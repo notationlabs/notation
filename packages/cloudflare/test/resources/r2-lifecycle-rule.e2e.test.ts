@@ -60,6 +60,7 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
         config: {
           RuleId: "abort-uploads",
           Enabled: true,
+          Prefix: "",
           AbortMultipartUploadsTransition: { Condition: { Type: "Age", MaxAge: 172800 } },
         },
         dependencies: { bucket: archive },
@@ -140,7 +141,7 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
       {
         id: "abort-uploads",
         enabled: true,
-        conditions: {},
+        conditions: { prefix: "" },
         abortMultipartUploadsTransition: {
           condition: { type: "Age", maxAge: 172800 },
         },

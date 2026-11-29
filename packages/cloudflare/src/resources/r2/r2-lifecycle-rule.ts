@@ -125,12 +125,13 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
   },
   /**
    * The key prefix of the objects and uploads that the rule applies to.
-   * Leave it out to apply the rule to all of them.
+   * Leave it out, or set it to an empty string, to apply the rule to all of
+   * them.
    */
   Prefix: {
     propertyType: "param",
     presence: "optional",
-    value: v.pipe(v.string(), v.minLength(1)),
+    value: v.string(),
   },
   /** When the rule deletes objects: at an age in seconds, or on a date. */
   DeleteObjectsTransition: {
@@ -147,8 +148,8 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
     }),
   },
   /**
-   * When the rule moves objects to Infrequent Access. A lifecycle rule
-   * can't move an object back to Standard.
+   * When the rule moves objects to Infrequent Access: at most one entry. A
+   * lifecycle rule can't move an object back to Standard.
    */
   StorageClassTransitions: {
     propertyType: "param",
@@ -160,10 +161,10 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
           StorageClass: v.literal("InfrequentAccess"),
         }),
       ),
-      v.minLength(1),
-      // Infrequent Access is the only class to move to, so one transition is
-      // enough. The order that Cloudflare returns several in is not known.
-      v.maxLength(1),
+      v.maxLength(
+        1,
+        "A lifecycle rule can have at most one storage class transition.",
+      ),
     ),
   },
 } as const);
@@ -233,7 +234,9 @@ const inBucket = (key: R2LifecycleRuleKey) =>
   `the bucket ${key.BucketName} in the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
 
 // Cloudflare refuses a rule with no transition only when the PUT is sent.
-// The check runs first, so the message names the rule.
+// The check runs first, so the message names the rule. Cloudflare accepts an
+// empty list of storage class transitions as a rule's only transition, but
+// such a rule does nothing, so it is refused here.
 function checkHasTransition(
   key: R2LifecycleRuleKey,
   params: R2LifecycleRuleParams,
@@ -241,7 +244,7 @@ function checkHasTransition(
   if (
     !params.DeleteObjectsTransition &&
     !params.AbortMultipartUploadsTransition &&
-    !params.StorageClassTransitions
+    !params.StorageClassTransitions?.length
   ) {
     throw new Error(
       `The lifecycle rule ${JSON.stringify(key.RuleId)} for ${inBucket(key)} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.`,
@@ -278,7 +281,7 @@ const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 3.3.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 3.4.0.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({

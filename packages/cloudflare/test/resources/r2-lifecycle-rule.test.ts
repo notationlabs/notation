@@ -246,7 +246,6 @@ describe("R2LifecycleRule", () => {
   it.each([
     ["an empty id", { RuleId: "" }],
     ["an id of 256 characters", { RuleId: "a".repeat(256) }],
-    ["an empty prefix", { Prefix: "" }],
     [
       "a max age of 0",
       { DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: 0 } } },
@@ -267,7 +266,18 @@ describe("R2LifecycleRule", () => {
         },
       },
     ],
-    ["no storage class transitions", { StorageClassTransitions: [] }],
+    [
+      "two storage class transitions",
+      {
+        StorageClassTransitions: [
+          ...ruleParams.StorageClassTransitions,
+          {
+            Condition: { Type: "Age", MaxAge: 5184000 },
+            StorageClass: "InfrequentAccess",
+          },
+        ],
+      },
+    ],
   ])("refuses %s", (_, change) => {
     expect(
       () =>
@@ -276,6 +286,36 @@ describe("R2LifecycleRule", () => {
           dependencies: {} as any,
         }),
     ).toThrow();
+  });
+
+  it("accepts an empty prefix and an empty list of storage class transitions", () => {
+    expect(
+      () =>
+        new R2LifecycleRule("rule:empty", {
+          config: { ...rule.config, Prefix: "", StorageClassTransitions: [] },
+          dependencies: {} as any,
+        }),
+    ).not.toThrow();
+  });
+
+  it("sends an empty prefix and reads it back as an empty string", async () => {
+    mockResponses([ok({ rules: [] }), ok()]);
+    await rule.create({ ...params, Prefix: "" });
+    expect(calls[1]!.body.rules[0].conditions).toEqual({ prefix: "" });
+
+    mockResponses([
+      ok({ rules: [{ ...apiRule, conditions: { prefix: "" } }] }),
+    ]);
+    await expect(rule.read!(key)).resolves.toMatchObject({ Prefix: "" });
+  });
+
+  it("fails before any call when the only transition is an empty list", async () => {
+    mockResponses([]);
+
+    await expect(
+      rule.create({ ...key, Enabled: true, StorageClassTransitions: [] }),
+    ).rejects.toThrow("has no transition");
+    expect(calls).toHaveLength(0);
   });
 
   it("accepts an id of 255 characters and a UTC time with milliseconds", () => {
