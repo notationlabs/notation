@@ -49,7 +49,7 @@ const bucketPath = (account: string, name: string) =>
   `${bucketsPath(account)}/${encodeURIComponent(name)}`;
 
 const r2 = <T>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "PUT" | "POST" | "PATCH" | "DELETE",
   path: string,
   jurisdiction: Jurisdiction,
   options: { body?: object; headers?: Record<string, string> } = {},
@@ -110,4 +110,94 @@ export async function deleteBucket(
   jurisdiction: Jurisdiction,
 ): Promise<void> {
   await r2("DELETE", bucketPath(account, name), jurisdiction);
+}
+
+export type LifecycleCondition =
+  { type: "Age"; maxAge: number } | { type: "Date"; date: string };
+
+export type LifecycleRule = {
+  id: string;
+  enabled: boolean;
+  conditions: { prefix?: string };
+  deleteObjectsTransition?: { condition: LifecycleCondition };
+  abortMultipartUploadsTransition?: {
+    condition: { type: "Age"; maxAge: number };
+  };
+  storageClassTransitions?: {
+    condition: LifecycleCondition;
+    storageClass: "InfrequentAccess";
+  }[];
+};
+
+/**
+ * Returns the bucket's lifecycle rules, sorted by id, or `undefined` if the
+ * bucket doesn't exist.
+ */
+export async function getLifecycleRules(
+  account: string,
+  name: string,
+  jurisdiction: Jurisdiction,
+): Promise<LifecycleRule[] | undefined> {
+  try {
+    const result = await r2<{ rules: LifecycleRule[] }>(
+      "GET",
+      `${bucketPath(account, name)}/lifecycle`,
+      jurisdiction,
+    );
+    return result.rules ?? [];
+  } catch (error) {
+    if (isNoSuchBucket(error)) return undefined;
+    throw error;
+  }
+}
+
+/** Replaces all of the bucket's lifecycle rules with `rules`. */
+export async function putLifecycleRules(
+  account: string,
+  name: string,
+  jurisdiction: Jurisdiction,
+  rules: LifecycleRule[],
+): Promise<void> {
+  await r2("PUT", `${bucketPath(account, name)}/lifecycle`, jurisdiction, {
+    body: { rules },
+  });
+}
+
+export type ManagedDomain = {
+  enabled: boolean;
+  domain: string;
+  bucketId: string;
+};
+
+/** Returns `undefined` if the bucket doesn't exist. */
+export async function getManagedDomain(
+  account: string,
+  name: string,
+  jurisdiction: Jurisdiction,
+): Promise<ManagedDomain | undefined> {
+  try {
+    return await r2<ManagedDomain>(
+      "GET",
+      `${bucketPath(account, name)}/domains/managed`,
+      jurisdiction,
+    );
+  } catch (error) {
+    if (isNoSuchBucket(error)) return undefined;
+    throw error;
+  }
+}
+
+/** Turns public access through the bucket's r2.dev domain on or off. */
+export async function setManagedDomain(
+  account: string,
+  name: string,
+  jurisdiction: Jurisdiction,
+  enabled: boolean,
+): Promise<ManagedDomain> {
+  return await r2<ManagedDomain>(
+    "PUT",
+    `${bucketPath(account, name)}/domains/managed`,
+    jurisdiction,
+    { body: { enabled } },
+  );
 }
