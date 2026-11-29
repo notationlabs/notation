@@ -259,6 +259,14 @@ describe("R2LifecycleRule", () => {
       },
     ],
     [
+      "midnight UTC written as a time",
+      {
+        DeleteObjectsTransition: {
+          Condition: { Type: "Date", Date: "2031-06-15T00:00:00.000Z" },
+        },
+      },
+    ],
+    [
       "a day that doesn't exist",
       {
         DeleteObjectsTransition: {
@@ -332,5 +340,9 @@ describe("R2LifecycleRule", () => {
           dependencies: {} as any,
         }),
     ).not.toThrow();
+  });
+
+  it("replaces create-first, since a replace always changes the key", () => {
+    expect(rule.replaceCreatesFirst).toBe(true);
   });
 });

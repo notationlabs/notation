@@ -19,10 +19,12 @@ const ageSchema = v.pipe(
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UTC_MILLISECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const MIDNIGHT = "T00:00:00.000Z";
 
 // Cloudflare returns each date as UTC with milliseconds. A day comes back as
 // its midnight, which `fromApiDate` turns back into the day. Only the two
-// forms that come back as they were sent are accepted.
+// forms that come back as they were sent are accepted. Midnight is accepted
+// only as a day, since the read returns it as one.
 const dateSchema = v.pipe(
   v.string(),
   v.check(
@@ -31,6 +33,10 @@ const dateSchema = v.pipe(
       !Number.isNaN(Date.parse(date)) &&
       new Date(date).toISOString().startsWith(date.slice(0, 10)),
     "A lifecycle date must be a day, such as 2031-06-15, or a UTC time with milliseconds, such as 2031-06-15T08:30:00.000Z.",
+  ),
+  v.check(
+    (date) => !date.endsWith(MIDNIGHT),
+    "A lifecycle date at midnight UTC must be written as the day, such as 2031-06-15.",
   ),
 );
 
@@ -78,6 +84,9 @@ const r2LifecycleRule = resource<R2LifecycleRuleSchema>({
   // A bucket created again under the same name has only Cloudflare's
   // default rule.
   blocksDeleteOf: [R2Bucket.type],
+  // A replace changes the rule id or the bucket, so the new rule never
+  // collides with the old one.
+  replaceCreatesFirst: true,
 });
 
 const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
@@ -176,7 +185,7 @@ function toApiCondition(condition: Condition): LifecycleCondition {
 }
 
 function fromApiDate(date: string): string {
-  return date.endsWith("T00:00:00.000Z") ? date.slice(0, 10) : date;
+  return date.endsWith(MIDNIGHT) ? date.slice(0, 10) : date;
 }
 
 function fromApiCondition(condition: LifecycleCondition): Condition {
@@ -230,8 +239,8 @@ function fromApiRule(rule: LifecycleRule): R2LifecycleRuleParams {
   };
 }
 
-const inBucket = (key: R2LifecycleRuleKey) =>
-  `the bucket ${key.BucketName} in the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
+const bucketOf = (key: R2LifecycleRuleKey) =>
+  `bucket ${key.BucketName} in the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
 
 // Cloudflare refuses a rule with no transition only when the PUT is sent.
 // The check runs first, so the message names the rule. Cloudflare accepts an
@@ -247,7 +256,7 @@ function checkHasTransition(
     !params.StorageClassTransitions?.length
   ) {
     throw new Error(
-      `The lifecycle rule ${JSON.stringify(key.RuleId)} for ${inBucket(key)} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.`,
+      `The lifecycle rule ${JSON.stringify(key.RuleId)} for the ${bucketOf(key)} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.`,
     );
   }
 }
@@ -259,7 +268,7 @@ async function rulesOf(key: R2LifecycleRuleKey): Promise<LifecycleRule[]> {
     key.Jurisdiction,
   );
   if (!rules) {
-    throw new Error(`${inBucket(key)} doesn't exist.`.replace(/^t/, "T"));
+    throw new Error(`The ${bucketOf(key)} doesn't exist.`);
   }
   return rules;
 }
@@ -276,7 +285,8 @@ const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
  * and the write is lost.
  *
  * A new bucket has Cloudflare's rule `Default Multipart Abort Rule`, which
- * aborts multipart uploads after seven days. This resource leaves it alone.
+ * aborts multipart uploads after seven days. This resource leaves it alone,
+ * and can't manage it: create fails for its id, as for any existing id.
  *
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
@@ -294,10 +304,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       const rules = await rulesOf(key);
       if (rules.some((rule) => rule.id === RuleId)) {
         throw new Error(
-          `${inBucket(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`.replace(
-            /^t/,
-            "T",
-          ),
+          `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
         );
       }
       await cloudflareCreate(putRules)(key, [

@@ -220,6 +220,42 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
     ]);
   });
 
+  it("removes a param that was removed from the config", async () => {
+    const { Prefix: _, ...withoutPrefix } = expire;
+    writeProject({
+      expire: withoutPrefix,
+      withArchiveRule: false,
+      publicAccess: true,
+    });
+    await project.notation("deploy");
+
+    expect(
+      (await rulesOf(uploads, "default")).find((rule) => rule.id === "expire"),
+    ).toEqual({
+      id: "expire",
+      enabled: true,
+      conditions: {},
+      deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
+    });
+    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+  });
+
+  it("recreates the rule and public access when the bucket was deleted outside notation", async () => {
+    const deleted = await api("DELETE", `/r2/buckets/${uploads}`);
+    expect(deleted.errors).toEqual([]);
+    // Cloudflare refuses a bucket with a deleted bucket's name for 60
+    // seconds (10073), and R2Bucket doesn't retry it.
+    await new Promise((resolve) => setTimeout(resolve, 65_000));
+
+    await project.notation("deploy");
+
+    expect((await rulesOf(uploads, "default")).map((rule) => rule.id)).toEqual([
+      defaultRule.id,
+      "expire",
+    ]);
+    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+  });
+
   it("deletes the rules and buckets on destroy", async () => {
     await project.notation("destroy");
 

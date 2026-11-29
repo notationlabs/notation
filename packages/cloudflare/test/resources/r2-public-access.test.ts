@@ -113,4 +113,8 @@ describe("R2PublicAccess", () => {
 
     await expect(access.delete(key, {} as any)).resolves.toBeUndefined();
   });
+
+  it("replaces create-first, since a replace always changes the key", () => {
+    expect(access.replaceCreatesFirst).toBe(true);
+  });
 });

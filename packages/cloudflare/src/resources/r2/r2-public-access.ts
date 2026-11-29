@@ -32,6 +32,9 @@ const r2PublicAccess = resource<R2PublicAccessSchema>({
   // A bucket created again under the same name has public access off and a
   // new r2.dev domain.
   blocksDeleteOf: [R2Bucket.type],
+  // A replace changes the bucket, so turning access on for the new bucket
+  // doesn't touch the old one.
+  replaceCreatesFirst: true,
 });
 
 const r2PublicAccessSchema = r2PublicAccess.defineSchema({
