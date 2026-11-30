@@ -187,7 +187,7 @@ export class BlueprintEmitter {
     const { collection, item } = parseType(field.type);
     const entry =
       item === "object"
-        ? this.object(this.index.container(path))
+        ? this.object(this.index.container(path), field.role === "output")
         : scalar(item, field.values, path);
     if (collection === "list") return `v.array(${entry})`;
     if (collection === "map") return `v.record(v.string(), ${entry})`;
@@ -196,13 +196,15 @@ export class BlueprintEmitter {
 
   // An object whose fields are required when a sibling enum has some value
   // becomes a variant on that enum, with a case per value.
-  private object(container: string): string {
+  // An output object can hold output fields. An input object can't, since
+  // a request would send them.
+  private object(container: string, output: boolean): string {
     const members = this.index
       .children(container)
       .filter((path) => !this.excluded(path));
     for (const path of members) {
       const field = this.index.get(path);
-      if (field.role === "output") {
+      if (field.role === "output" && !output) {
         throw new Error(
           `${path} is an output field inside an input value. Exclude it with the reason.`,
         );

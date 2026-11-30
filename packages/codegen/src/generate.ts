@@ -364,12 +364,16 @@ export function generateResource(
     for (const param of params) {
       if (param.name in (mapping.unread ?? {})) continue;
       if (param.field.sensitive) continue;
+      if (!callList(param.field.readCall).includes(readCall.name)) continue;
       const returned = readCall.returns
         .filter(isMapped)
         .find((entry) => entry.field === param.path);
-      if (returned && callList(param.field.readCall).includes(readCall.name)) {
+      if (returned) {
         read.set(param.name, resultPath(readCall, returned.path));
+        continue;
       }
+      const object = objectReturned(index, readCall, param.path);
+      if (object) read.set(param.name, resultPath(readCall, object));
     }
     for (const [param, reason] of Object.entries(mapping.unread ?? {})) {
       report.push(`not read ${param}: ${reason}`);
@@ -554,6 +558,31 @@ function wrap(text: string, width: number): string[] {
   }
   if (line) out.push(line);
   return out;
+}
+
+// The response path of an object field that the call returns field by
+// field, such as `result.status` for `result.status.ssl` and
+// `result.status.ownership`. Every field of the object must be returned
+// under the same path.
+function objectReturned(
+  index: FieldIndex,
+  call: Call,
+  path: string,
+): string | undefined {
+  if (index.get(path).type !== "object") return undefined;
+  const children = index.children(index.container(path));
+  let parent: string | undefined;
+  for (const child of children) {
+    const entry = call.returns
+      .filter(isMapped)
+      .find((entry) => entry.field === child);
+    const name = index.get(child).name;
+    if (!entry?.path.endsWith(`.${name}`)) return undefined;
+    const prefix = entry.path.slice(0, -name.length - 1);
+    if (parent !== undefined && parent !== prefix) return undefined;
+    parent = prefix;
+  }
+  return parent;
 }
 
 // The path of a response member inside the Cloudflare envelope's `result`.
@@ -866,6 +895,15 @@ function generateApi(
         if (key) return `key.${key.name}`;
         const param = paramOf(path)!;
         if (callList(param.field.changeCall).length === 0) return undefined;
+        // A param left out of the config is unset with the value that the
+        // blueprint gives for the update call.
+        const unset = param.field.unsetRequest?.value;
+        if (
+          unset !== undefined &&
+          callList(param.field.unsetCall).includes(operations.update!.call)
+        ) {
+          return `params.${param.name} ?? ${unset}`;
+        }
         return `params.${param.name}`;
       })
     : [];
@@ -889,10 +927,17 @@ function generateApi(
     (param) =>
       `  ${propertyKey(read.get(param.name)!)}?: ${responseType(index, param.path)} | null;`,
   );
-  const readEntries = readParams.map(
-    (param) =>
-      `  ${param.name}: output.${read.get(param.name)!.replace(/\./g, "?.")} ?? undefined,`,
-  );
+  // An object's members can be null in a response, and a resource leaves
+  // them out.
+  const isObject = (param: Param) =>
+    parseType(param.field.type).item === "object";
+  const readEntries = readParams.map((param) => {
+    const member = `output.${read.get(param.name)!.replace(/\./g, "?.")}`;
+    return isObject(param)
+      ? `  ${param.name}: ${member} ? withoutNulls(${member}) : undefined,`
+      : `  ${param.name}: ${member} ?? undefined,`;
+  });
+  const usesWithoutNulls = readParams.some(isObject);
 
   // 4. Each operation's errors, with the mapping's action for each.
   const descriptors = lifecycle.map((operation) =>
@@ -900,7 +945,11 @@ function generateApi(
   );
 
   const usesQuery = descriptors.some((code) => code.includes("${query("));
-  const runtime = [usesQuery ? "query" : "", "type Operation"].filter(Boolean);
+  const runtime = [
+    usesQuery ? "query" : "",
+    usesWithoutNulls ? "withoutNulls" : "",
+    "type Operation",
+  ].filter(Boolean);
   const schemaTypes = [
     ...lifecycle.map((operation) => `${operation.name}Input`),
     `${name}CreateParams`,
@@ -941,9 +990,12 @@ function operationCode(
   if (new Set(ids).size !== ids.length) {
     throw new Error(`${name}: two errors of ${call.name} have the same id`);
   }
-  const missing = errors.filter(
-    (error) => !(errorId(error) in (error.calls ? actions : everyCall)),
-  );
+  // An error of every call takes the operation's action, or else the
+  // everyCall action.
+  const chosenFor = (error: (typeof errors)[number]) =>
+    actions[errorId(error)] ??
+    (error.calls ? undefined : everyCall[errorId(error)]);
+  const missing = errors.filter((error) => chosenFor(error) === undefined);
   if (missing.length > 0) {
     throw new Error(
       `${name}: the mapping has no action for these errors of ${operation.name}: ${missing.map(errorId).join(", ")}`,
@@ -952,11 +1004,6 @@ function operationCode(
   for (const id of Object.keys(actions)) {
     const error = errors.find((e) => errorId(e) === id);
     if (!error) throw new Error(`${name}: ${call.name} has no error ${id}`);
-    if (!error.calls) {
-      throw new Error(
-        `${name}: ${id} is an error of every call. Decide it in everyCall.`,
-      );
-    }
   }
   for (const id of Object.keys(everyCall)) {
     if (!index.blueprint.errors.some((e) => !e.calls && errorId(e) === id)) {
@@ -965,11 +1012,17 @@ function operationCode(
       );
     }
   }
-  const notFound = call.notFound?.error;
+  // A resource can't exist without the parent that a field of its identity
+  // key refers to, so the error for a missing parent also means not found.
+  const notFoundIds = new Set<string>();
+  if (call.notFound?.error) notFoundIds.add(errorId(call.notFound.error));
+  for (const path of callList(index.blueprint.identity.key)) {
+    const parentMissing = index.get(path).references?.whenMissing?.error;
+    if (parentMissing) notFoundIds.add(errorId(parentMissing));
+  }
   for (const error of errors) {
-    const chosen = (error.calls ? actions : everyCall)[errorId(error)]!;
-    const isNotFound =
-      notFound !== undefined && errorId(error) === errorId(notFound);
+    const chosen = chosenFor(error)!;
+    const isNotFound = notFoundIds.has(errorId(error));
     if (chosen === "notFound" && !isNotFound) {
       throw new Error(
         `${name}: ${call.name} doesn't return ${errorId(error)} for a resource that doesn't exist`,
@@ -982,9 +1035,15 @@ function operationCode(
     }
   }
   const entries = errors.map((error) => {
-    const chosen = (error.calls ? actions : everyCall)[errorId(error)]!;
+    const chosen = chosenFor(error)!;
     const matchers = [matcher(error, errors)];
-    return `    { tag: ${JSON.stringify(errorId(error))}, matchers: ${JSON.stringify(matchers)}, action: ${action(chosen as ErrorAction)} },`;
+    // A server error can have taken effect, unless the blueprint says it
+    // can't. Only then does the runtime apply the action to it.
+    const notApplied =
+      (error.status ?? 0) >= 500 && error.callMayHaveApplied?.value === false
+        ? ", notApplied: true"
+        : "";
+    return `    { tag: ${JSON.stringify(errorId(error))}, matchers: ${JSON.stringify(matchers)}, action: ${action(chosen as ErrorAction)}${notApplied} },`;
   });
   return descriptor(operation, call, isRead, entries);
 }

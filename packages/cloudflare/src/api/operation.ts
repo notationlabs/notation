@@ -35,6 +35,11 @@ export type OperationError = {
   /** Alternatives: the error matches if any matcher does. */
   readonly matchers: readonly ErrorMatcher[];
   readonly action: ErrorAction;
+  /**
+   * Set on a server error that the blueprint says can't have taken effect,
+   * so that `send` applies the action to it.
+   */
+  readonly notApplied?: true;
 };
 
 export type Operation = {
@@ -77,11 +82,15 @@ export async function send<O extends Operation>(
     );
   } catch (error) {
     if (!(error instanceof CloudflareApiError)) throw error;
-    // A server error may have taken effect, so it is never handled here.
-    // `cloudflareCreate` needs to see it.
-    if (error.status >= 500) throw error;
     const match = matchError(operation.errors, error);
-    if (!match || match.action === "fail") throw error;
+    // A server error may have taken effect, so it isn't handled here unless
+    // the blueprint says it can't have. `cloudflareCreate` needs to see it.
+    if (error.status >= 500 && !match?.notApplied) throw error;
+    if (!match) throw error;
+    if (match.action === "fail") {
+      if (match.notApplied) throw new Error(error.message, { cause: error });
+      throw error;
+    }
     if ("value" in match.action) return match.action.value as ActionValue<O>;
     throw new Error(match.action.message, { cause: error });
   }
@@ -104,6 +113,30 @@ export function query(values: Record<string, unknown>): string {
   const search = new URLSearchParams(definedStrings(values)).toString();
   return search ? `?${search}` : "";
 }
+
+/**
+ * Returns the value with every `null` inside it left out. Cloudflare returns
+ * `null` for a member that has no value, and a resource leaves it out.
+ */
+export function withoutNulls<T>(value: T): WithoutNulls<T> {
+  if (Array.isArray(value)) {
+    return value.map(withoutNulls) as WithoutNulls<T>;
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, member]) => member !== null)
+        .map(([name, member]) => [name, withoutNulls(member)]),
+    ) as WithoutNulls<T>;
+  }
+  return value as WithoutNulls<T>;
+}
+
+export type WithoutNulls<T> = T extends (infer I)[]
+  ? WithoutNulls<I>[]
+  : T extends object
+    ? { [K in keyof T]: WithoutNulls<Exclude<T[K], null>> }
+    : T;
 
 function definedStrings(values: Record<string, unknown>) {
   return Object.fromEntries(

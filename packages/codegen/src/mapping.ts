@@ -95,7 +95,8 @@ export type ResourceMapping = {
    * Per operation name, the action for each error of the operation's call.
    * An error's id is its code and kind, such as `10006 not found`, or its
    * status and kind when it has no code, such as `status 400 invalid input`.
-   * The generator fails if an error is missing.
+   * The generator fails if an error is missing. An action here for an error
+   * of every call overrides the one in `everyCall`.
    */
   errors?: Record<string, Record<string, ErrorAction>>;
   /** The action for each error that every call can return, by id. */
@@ -106,7 +107,7 @@ export type ResourceMapping = {
 export type CodegenConfig = {
   /**
    * The module that the generated code imports `send`, `sendCreate`,
-   * `query` and the `Operation` type from, such as `src/api/operation`.
+   * `query`, `withoutNulls` and the `Operation` type from, such as `src/api/operation`.
    * `sendCreate` reports a failure that may have taken effect as a create
    * of unknown outcome.
    */
