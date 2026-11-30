@@ -1,0 +1,22 @@
+{
+  "type": "module",
+  "name": "@notation/codegen",
+  "version": "0.28.1",
+  "private": true,
+  "description": "Generates notation resources from resource blueprints.",
+  "bin": {
+    "notation-codegen": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/mapping.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@notation/blueprints-schema": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5"
+  }
+}
