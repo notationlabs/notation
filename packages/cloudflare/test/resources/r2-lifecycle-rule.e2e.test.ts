@@ -1,0 +1,264 @@
+import { expect, it } from "vitest";
+import { api, bucketsWithPrefix, describeE2e, useProject } from "../e2e";
+
+type Rule = { id: string; [key: string]: unknown };
+
+const defaultRule = {
+  id: "Default Multipart Abort Rule",
+  enabled: true,
+  conditions: {},
+  abortMultipartUploadsTransition: {
+    condition: { type: "Age", maxAge: 604800 },
+  },
+};
+
+describeE2e("R2LifecycleRule and R2PublicAccess", () => {
+  const project = useProject();
+  const uploads = `${project.scope}uploads`;
+  const archive = `${project.scope}archive`;
+
+  function writeProject({
+    expire,
+    withArchiveRule,
+    publicAccess,
+  }: {
+    expire: object;
+    withArchiveRule: boolean;
+    publicAccess: boolean;
+  }) {
+    project.write(
+      "infra/main.ts",
+      `
+      import { r2 } from "@notation/cloudflare/resources";
+
+      const uploads = new r2.R2Bucket("bucket:uploads", {
+        config: { BucketName: ${JSON.stringify(uploads)}, Jurisdiction: "default", StorageClass: "Standard" },
+      });
+      const archive = new r2.R2Bucket("bucket:archive", {
+        config: { BucketName: ${JSON.stringify(archive)}, Jurisdiction: "eu", StorageClass: "Standard" },
+      });
+
+      new r2.R2LifecycleRule("rule:expire", {
+        config: ${JSON.stringify(expire)},
+        dependencies: { bucket: uploads },
+      });
+      ${
+        withArchiveRule
+          ? `new r2.R2LifecycleRule("rule:archive", {
+        config: {
+          RuleId: "archive",
+          Enabled: true,
+          Prefix: "old/",
+          DeleteObjectsTransition: { Condition: { Type: "Date", Date: "2031-06-15" } },
+          StorageClassTransitions: [{ Condition: { Type: "Age", MaxAge: 2592000 }, StorageClass: "InfrequentAccess" }],
+        },
+        dependencies: { bucket: uploads },
+      });`
+          : ""
+      }
+      new r2.R2LifecycleRule("rule:eu", {
+        config: {
+          RuleId: "abort-uploads",
+          Enabled: true,
+          Prefix: "",
+          AbortMultipartUploadsTransition: { Condition: { Type: "Age", MaxAge: 172800 } },
+        },
+        dependencies: { bucket: archive },
+      });
+      ${
+        publicAccess
+          ? `new r2.R2PublicAccess("bucket:uploads:public", { config: {}, dependencies: { bucket: uploads } });`
+          : ""
+      }
+      `,
+    );
+  }
+
+  async function rulesOf(name: string, jurisdiction: string): Promise<Rule[]> {
+    const response = await api<{ rules: Rule[] }>(
+      "GET",
+      `/r2/buckets/${name}/lifecycle`,
+      undefined,
+      { "cf-r2-jurisdiction": jurisdiction },
+    );
+    if (!response.success) {
+      throw new Error(
+        `Reading the lifecycle rules of ${name} failed: ${JSON.stringify(response.errors)}`,
+      );
+    }
+    return response.result.rules;
+  }
+
+  async function managedDomain(name: string) {
+    const response = await api<{ enabled: boolean; domain: string }>(
+      "GET",
+      `/r2/buckets/${name}/domains/managed`,
+    );
+    if (!response.success) {
+      throw new Error(
+        `Reading the r2.dev domain of ${name} failed: ${JSON.stringify(response.errors)}`,
+      );
+    }
+    return response.result;
+  }
+
+  const expire = {
+    RuleId: "expire",
+    Enabled: true,
+    Prefix: "tmp/",
+    DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: 86400 } },
+  };
+
+  it("creates the rules next to Cloudflare's default rule, and turns on public access", async () => {
+    writeProject({ expire, withArchiveRule: true, publicAccess: true });
+    await project.notation("deploy");
+
+    expect(await rulesOf(uploads, "default")).toEqual([
+      defaultRule,
+      {
+        id: "archive",
+        enabled: true,
+        conditions: { prefix: "old/" },
+        deleteObjectsTransition: {
+          condition: { type: "Date", date: "2031-06-15T00:00:00.000Z" },
+        },
+        storageClassTransitions: [
+          {
+            condition: { type: "Age", maxAge: 2592000 },
+            storageClass: "InfrequentAccess",
+          },
+        ],
+      },
+      {
+        id: "expire",
+        enabled: true,
+        conditions: { prefix: "tmp/" },
+        deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
+      },
+    ]);
+    expect(await rulesOf(archive, "eu")).toEqual([
+      defaultRule,
+      {
+        id: "abort-uploads",
+        enabled: true,
+        conditions: { prefix: "" },
+        abortMultipartUploadsTransition: {
+          condition: { type: "Age", maxAge: 172800 },
+        },
+      },
+    ]);
+    expect(await managedDomain(uploads)).toMatchObject({
+      enabled: true,
+      domain: expect.stringMatching(/^pub-[0-9a-f]{32}\.r2\.dev$/),
+    });
+  });
+
+  it("plans no change after the deploy, so the read matches the config", async () => {
+    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const decisions = Object.fromEntries(
+      plan.nodes.map((node: { id: string; decision: string }) => [
+        node.id,
+        node.decision,
+      ]),
+    );
+    expect(decisions).toEqual({
+      "bucket:uploads": "noop",
+      "bucket:archive": "noop",
+      "rule:expire": "noop",
+      "rule:archive": "noop",
+      "rule:eu": "noop",
+      "bucket:uploads:public": "noop",
+    });
+  });
+
+  it("updates a rule in place, deletes a removed rule, and turns off public access", async () => {
+    writeProject({
+      expire: {
+        ...expire,
+        Enabled: false,
+        Prefix: "scratch/",
+        AbortMultipartUploadsTransition: {
+          Condition: { Type: "Age", MaxAge: 3600 },
+        },
+      },
+      withArchiveRule: false,
+      publicAccess: false,
+    });
+    await project.notation("deploy");
+
+    expect(await rulesOf(uploads, "default")).toEqual([
+      defaultRule,
+      {
+        id: "expire",
+        enabled: false,
+        conditions: { prefix: "scratch/" },
+        deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
+        abortMultipartUploadsTransition: {
+          condition: { type: "Age", maxAge: 3600 },
+        },
+      },
+    ]);
+    expect((await rulesOf(archive, "eu")).map((rule) => rule.id)).toEqual([
+      defaultRule.id,
+      "abort-uploads",
+    ]);
+    expect(await managedDomain(uploads)).toMatchObject({ enabled: false });
+  });
+
+  it("recreates a rule that was deleted outside notation", async () => {
+    const rules = await rulesOf(uploads, "default");
+    const put = await api("PUT", `/r2/buckets/${uploads}/lifecycle`, {
+      rules: rules.filter((rule) => rule.id !== "expire"),
+    });
+    expect(put.errors).toEqual([]);
+
+    await project.notation("deploy");
+
+    expect((await rulesOf(uploads, "default")).map((rule) => rule.id)).toEqual([
+      defaultRule.id,
+      "expire",
+    ]);
+  });
+
+  it("removes a param that was removed from the config", async () => {
+    const { Prefix: _, ...withoutPrefix } = expire;
+    writeProject({
+      expire: withoutPrefix,
+      withArchiveRule: false,
+      publicAccess: true,
+    });
+    await project.notation("deploy");
+
+    expect(
+      (await rulesOf(uploads, "default")).find((rule) => rule.id === "expire"),
+    ).toEqual({
+      id: "expire",
+      enabled: true,
+      conditions: {},
+      deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
+    });
+    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+  });
+
+  it("recreates the rule and public access when the bucket was deleted outside notation", async () => {
+    const deleted = await api("DELETE", `/r2/buckets/${uploads}`);
+    expect(deleted.errors).toEqual([]);
+    // Cloudflare refuses a bucket with a deleted bucket's name for 60
+    // seconds (10073), and R2Bucket doesn't retry it.
+    await new Promise((resolve) => setTimeout(resolve, 65_000));
+
+    await project.notation("deploy");
+
+    expect((await rulesOf(uploads, "default")).map((rule) => rule.id)).toEqual([
+      defaultRule.id,
+      "expire",
+    ]);
+    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+  });
+
+  it("deletes the rules and buckets on destroy", async () => {
+    await project.notation("destroy");
+
+    expect(await bucketsWithPrefix(project.scope)).toEqual([]);
+  });
+});

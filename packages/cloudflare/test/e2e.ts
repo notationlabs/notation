@@ -52,12 +52,12 @@ export type Project = {
   read(file: string): string;
   /**
    * Runs the built CLI in the project, as a user would, with no terminal.
-   * `input` is written to its stdin.
+   * `input` is written to its stdin. Returns its stdout.
    */
   notation(
     command: "deploy" | "destroy" | string[],
     options?: { input?: string },
-  ): Promise<void>;
+  ): Promise<string>;
   /** The names of the account's Workers that deploy created. */
   workerNames(): Promise<string[]>;
   /** The workers.dev URL of the Worker named `name`. */
@@ -102,7 +102,7 @@ export function useProject({
           { cwd: project.root, env: process.env, maxBuffer: 16 * 1024 * 1024 },
         );
         run.child.stdin?.end(options?.input ?? "");
-        await run;
+        return (await run).stdout;
       } catch (error) {
         const { stdout, stderr } = error as {
           stdout?: string;
