@@ -33,11 +33,11 @@ importers:
         specifier: workspace:*
         version: link:packages/std
       '@pokit/core':
-        specifier: ^1.0.1
-        version: 1.0.1
+        specifier: ^1.0.2
+        version: 1.0.2
       '@pokit/terminal':
-        specifier: ^1.0.1
-        version: 1.0.1(@pokit/core@1.0.1)
+        specifier: ^1.0.2
+        version: 1.0.2(@pokit/core@1.0.2)
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
@@ -49,7 +49,7 @@ importers:
         version: 9.1.7
       pok-plugins:
         specifier: github:djgrant/pok-plugins
-        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/68ca57ef90b1154a5cf79090fd83a6696d8032a0(@pokit/core@1.0.1)
+        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/68ca57ef90b1154a5cf79090fd83a6696d8032a0(@pokit/core@1.0.2)
       pokit:
         specifier: ^0.5.1
         version: 0.5.1
@@ -1756,15 +1756,15 @@ packages:
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
-  '@pokit/core@1.0.1':
-    resolution: {integrity: sha512-5aUaY+oYKsVkTgVUznGA3tfyDFpQSVbtSbUdz+kvjVpitbAXgWpvyFE4MWuW5Zak07j6S082mhyG7bkXcz6dog==}
+  '@pokit/core@1.0.2':
+    resolution: {integrity: sha512-x4WzIjT/Uns5p6nld5uxOFPXBaIgUMY63UR5XG3bzMk+iN9evpJsnhlWfGxVKEb3A5/gRQs3pFGQO12bzD8RBQ==}
     engines: {bun: '>=1.0.0', node: '>=22.17.0'}
 
-  '@pokit/terminal@1.0.1':
-    resolution: {integrity: sha512-nKFnRbz1GN2UQzhMTfUd9EoaGwU2N51WLW29MYddMU2PxN+xc1NFFFfzlF9Nvkvms4AMwC2D/v0W+lJv7rc0pw==}
+  '@pokit/terminal@1.0.2':
+    resolution: {integrity: sha512-olQXksSRYWKNQnBgefqXO4Z7QdWJWmMLGTCKSGIX6Rr1s8qcWXTznNlUhEakI0v+wSRDgvH5+RfYBKpfWa15iA==}
     engines: {bun: '>=1.0.0'}
     peerDependencies:
-      '@pokit/core': 1.0.1
+      '@pokit/core': 1.0.2
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -4833,18 +4833,22 @@ packages:
   yuku-analyzer@0.19.0:
     resolution: {integrity: sha512-Iu7DV5cWOQ3ERSA7oBquz/RT5IEGsUyUeCivYs9lQaZ4nSjM31yD17mH616JKcTyVoVWYivsFZ+twT3UyBosTA==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-ast@0.19.0:
     resolution: {integrity: sha512-PyCsiScaelhxBGzL8dyeJkLqvRZycoh78R31Vrt/WqYrm0hMFoKwIw/X7Dx5mBKLWAMlV9I9HEyBOHnj2gZVyw==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku@0.27.0:
     resolution: {integrity: sha512-YmSD4xYlESRi8egxzC4guegQdMhAcz1G9NUsMNrTABAIV9dQxoBzDC7ZyAG/dSG18o1Oxt4xDok2irvPy9FSJQ==}
@@ -6144,13 +6148,13 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@pokit/core@1.0.1':
+  '@pokit/core@1.0.2':
     dependencies:
       picomatch: 4.0.7
 
-  '@pokit/terminal@1.0.1(@pokit/core@1.0.1)':
+  '@pokit/terminal@1.0.2(@pokit/core@1.0.2)':
     dependencies:
-      '@pokit/core': 1.0.1
+      '@pokit/core': 1.0.2
       marked: 15.0.12
       picocolors: 1.1.1
 
@@ -8191,9 +8195,9 @@ snapshots:
       exsolve: 1.2.0
       pathe: 2.0.3
 
-  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/68ca57ef90b1154a5cf79090fd83a6696d8032a0(@pokit/core@1.0.1):
+  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/68ca57ef90b1154a5cf79090fd83a6696d8032a0(@pokit/core@1.0.2):
     dependencies:
-      '@pokit/core': 1.0.1
+      '@pokit/core': 1.0.2
       bumpp: 10.4.1
       zod: 4.6.7
     transitivePeerDependencies:
