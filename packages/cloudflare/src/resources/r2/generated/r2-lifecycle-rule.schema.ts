@@ -1,4 +1,4 @@
-// Generated from the blueprint cloudflare/r2/bucket at 1.0.0.
+// Generated from the blueprint cloudflare/r2/bucket at 1.1.0.
 // The schema checks types, allowed values and required fields only. It doesn't
 // check the other rules in the blueprint, such as constraints and refusals.
 
