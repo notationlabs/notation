@@ -11,11 +11,9 @@ import {
 } from "src/api/r2";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
-const ageSchema = v.pipe(
-  v.number(),
-  v.integer(),
-  v.minValue(1, "A lifecycle age must be at least 1 second."),
-);
+// Cloudflare stores any whole number. A delete rule with an age of 0 or less
+// deletes objects in the same pass as one with an age of 1.
+const ageSchema = v.pipe(v.number(), v.integer());
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UTC_MILLISECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -84,9 +82,6 @@ const r2LifecycleRule = resource<R2LifecycleRuleSchema>({
   // A bucket created again under the same name has only Cloudflare's
   // default rule.
   blocksDeleteOf: [R2Bucket.type],
-  // A replace changes the rule id or the bucket, so the new rule never
-  // collides with the old one.
-  replaceCreatesFirst: true,
 });
 
 const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
@@ -291,7 +286,7 @@ const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 3.4.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 3.5.0.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ResourceNotFoundError } from "@notation/resource";
+import {
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { R2PublicAccess } from "src/resources/r2/r2-public-access";
 
 type Call = {
@@ -66,17 +69,53 @@ afterEach(() => {
 
 describe("R2PublicAccess", () => {
   it("turns the r2.dev domain on, in the bucket's jurisdiction", async () => {
-    mockResponses([ok({ enabled: true, domain, bucketId })]);
+    mockResponses([
+      ok({ enabled: false, domain, bucketId }),
+      ok({ enabled: true, domain, bucketId }),
+    ]);
 
     await access.create(key);
 
+    expect(calls.map((call) => [call.method, call.url])).toEqual([
+      ["GET", MANAGED_URL],
+      ["PUT", MANAGED_URL],
+    ]);
+    expect(calls[1]!.body).toEqual({ enabled: true });
+    expect(calls.map((call) => call.headers["cf-r2-jurisdiction"])).toEqual([
+      "eu",
+      "eu",
+    ]);
+  });
+
+  it("doesn't take over public access that is already on", async () => {
+    mockResponses([ok({ enabled: true, domain, bucketId })]);
+
+    await expect(access.create(key)).rejects.toThrow(
+      `The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc already has public access through ${domain}.`,
+    );
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      method: "PUT",
-      url: MANAGED_URL,
-      body: { enabled: true },
-    });
-    expect(calls[0]!.headers["cf-r2-jurisdiction"]).toBe("eu");
+  });
+
+  it("fails to create public access for a bucket that doesn't exist", async () => {
+    mockResponses([noSuchBucket()]);
+
+    await expect(access.create(key)).rejects.toThrow(
+      "The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc doesn't exist.",
+    );
+  });
+
+  it("reports a create whose PUT got a server error as unknown", async () => {
+    mockResponses([
+      ok({ enabled: false, domain, bucketId }),
+      Response.json(
+        { success: false, errors: [{ code: 10001, message: "internal" }] },
+        { status: 500 },
+      ),
+    ]);
+
+    await expect(access.create(key)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
   });
 
   it("reads the domain and URL", async () => {
@@ -112,9 +151,5 @@ describe("R2PublicAccess", () => {
     mockResponses([noSuchBucket()]);
 
     await expect(access.delete(key, {} as any)).resolves.toBeUndefined();
-  });
-
-  it("replaces create-first, since a replace always changes the key", () => {
-    expect(access.replaceCreatesFirst).toBe(true);
   });
 });

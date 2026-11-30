@@ -247,8 +247,8 @@ describe("R2LifecycleRule", () => {
     ["an empty id", { RuleId: "" }],
     ["an id of 256 characters", { RuleId: "a".repeat(256) }],
     [
-      "a max age of 0",
-      { DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: 0 } } },
+      "a max age that isn't a whole number",
+      { DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: 1.5 } } },
     ],
     [
       "a date with an offset",
@@ -342,7 +342,21 @@ describe("R2LifecycleRule", () => {
     ).not.toThrow();
   });
 
-  it("replaces create-first, since a replace always changes the key", () => {
-    expect(rule.replaceCreatesFirst).toBe(true);
+  it.each([0, -1])("accepts a max age of %d", (maxAge) => {
+    expect(
+      () =>
+        new R2LifecycleRule("rule:zero", {
+          config: {
+            ...rule.config,
+            DeleteObjectsTransition: {
+              Condition: { Type: "Age", MaxAge: maxAge },
+            },
+            AbortMultipartUploadsTransition: {
+              Condition: { Type: "Age", MaxAge: maxAge },
+            },
+          },
+          dependencies: {} as any,
+        }),
+    ).not.toThrow();
   });
 });
