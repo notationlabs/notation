@@ -1,5 +1,21 @@
 # @notation/cloudflare
 
+## 0.29.0
+
+### Minor Changes
+
+- 4a3ebb3: Add `r2.R2LifecycleRule`, which manages one lifecycle rule of an R2 bucket and keeps the bucket's other rules, and `r2.R2PublicAccess`, which turns on public access through the bucket's r2.dev domain.
+- aee1729: `$worker` and `worker()` take `observability`, to turn on Workers Logs with an optional `headSamplingRate`, `logpush`, to send trace events to the account's Logpush jobs, and `tailConsumers`, a function that returns the Workers that receive the Worker's tail events. `headSamplingRate` must be from 0 to 1, and set only with `enabled: true`. `WorkerScript` takes the matching params `Observability`, `Logpush` and `TailConsumers`, sends them in the upload, and reads back each one that the params set. Each upload sends all three settings, and turns off an option that the params leave out. A Worker declared with `$worker` or `worker()` sets all three params, so a setting changed in the dashboard shows as drift and deploy sets it back. The first deploy after the upgrade updates each Worker, to record the new params. That deploy turns off Workers Logs, Logpush and tail consumers that were set in the dashboard or by wrangler. Add each setting that you want to keep to config before that deploy. A Worker in a gradual rollout must finish the rollout before that deploy. Each Worker has a `scriptName` output, the name that deploy gives the Worker in Cloudflare, which `wrangler tail` takes.
+
+### Patch Changes
+
+- Updated dependencies [d657c95]
+  - @notation/resource@0.29.0
+  - @notation/build@0.29.0
+  - @notation/core@0.29.0
+  - @notation/std@0.29.0
+  - @notation/utils@0.29.0
+
 ## 0.28.1
 
 ### Patch Changes

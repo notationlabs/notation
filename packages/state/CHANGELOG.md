@@ -1,5 +1,12 @@
 # @notation/state
 
+## 0.29.0
+
+### Patch Changes
+
+- Updated dependencies [d657c95]
+  - @notation/resource@0.29.0
+
 ## 0.28.1
 
 ### Patch Changes

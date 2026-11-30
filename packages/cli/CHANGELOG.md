@@ -1,5 +1,13 @@
 # @notation/cli
 
+## 0.29.0
+
+### Patch Changes
+
+- @notation/build@0.29.0
+- @notation/core@0.29.0
+- @notation/dashboard@0.29.0
+
 ## 0.28.1
 
 ### Patch Changes

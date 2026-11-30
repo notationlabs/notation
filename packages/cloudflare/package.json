@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/cloudflare",
-  "version": "0.28.1",
+  "version": "0.29.0",
   "sideEffects": false,
   "exports": {
     "./workers": {
