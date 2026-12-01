@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+} from "@notation/resource";
+import { R2CustomDomain } from "src/resources/r2/r2-custom-domain";
+
+type Call = {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+};
+let calls: Call[];
+
+function mockFetch(respond: (call: Call) => Response) {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const call = {
+      method: init?.method ?? "GET",
+      url: String(url),
+      headers: { ...(init?.headers as Record<string, string>) },
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    };
+    calls.push(call);
+    return respond(call);
+  });
+}
+
+const ok = (result: unknown = null) =>
+  Response.json({ success: true, errors: [], result });
+
+const fail = (status: number, code: number) =>
+  Response.json(
+    { success: false, errors: [{ code, message: "failed" }], result: null },
+    { status },
+  );
+
+const CUSTOM_URL =
+  "https://api.cloudflare.com/client/v4/accounts/acc/r2/buckets/assets/domains/custom";
+
+const key = {
+  AccountId: "acc",
+  BucketName: "assets",
+  Jurisdiction: "eu" as const,
+  Domain: "cdn.example.com",
+};
+const params = { ...key, ZoneId: "zone", Enabled: true };
+
+const config = { Domain: "cdn.example.com", ZoneId: "zone", Enabled: true };
+const domain = new R2CustomDomain("cdn", {
+  config,
+  dependencies: {} as any,
+});
+
+beforeEach(() => {
+  calls = [];
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("R2CustomDomain", () => {
+  it("attaches the domain to the bucket, in the bucket's jurisdiction", async () => {
+    mockFetch(() => ok({ domain: "cdn.example.com" }));
+
+    await domain.create({ ...params, MinTLS: "1.2" });
+
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        url: CUSTOM_URL,
+        headers: expect.objectContaining({ "cf-r2-jurisdiction": "eu" }),
+        body: {
+          domain: "cdn.example.com",
+          zoneId: "zone",
+          enabled: true,
+          minTLS: "1.2",
+        },
+      },
+    ]);
+  });
+
+  it("fails an attach of a domain that is already attached, with a message", async () => {
+    mockFetch(() => fail(409, 10052));
+
+    await expect(domain.create(params)).rejects.toThrow(
+      "The domain is already attached to an R2 bucket in this jurisdiction of the account.",
+    );
+  });
+
+  it("fails an attach that Cloudflare refuses with an internal error, rather than reporting it as unknown", async () => {
+    mockFetch(() => fail(500, 10001));
+
+    const attach = domain.create({ ...params, Ciphers: ["NOT-A-CIPHER"] });
+
+    await expect(attach).rejects.toThrow(
+      /a cipher name that it doesn't support/,
+    );
+    await expect(attach).rejects.not.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+  });
+
+  it("reports an attach that got another server error as unknown", async () => {
+    mockFetch(() => fail(502, 10000));
+
+    await expect(domain.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+  });
+
+  it("refuses ciphers with MinTLS 1.3 without calling Cloudflare", async () => {
+    mockFetch(() => ok());
+    const tls13 = {
+      ...params,
+      MinTLS: "1.3" as const,
+      Ciphers: ["ECDHE-RSA-AES128-GCM-SHA256"],
+    };
+
+    await expect(domain.create(tls13)).rejects.toThrow(
+      "A custom domain with MinTLS 1.3 can't set Ciphers",
+    );
+    await expect(
+      domain.update!(key, {} as any, tls13, {} as any),
+    ).rejects.toThrow("A custom domain with MinTLS 1.3 can't set Ciphers");
+    expect(calls).toEqual([]);
+  });
+
+  it("sends every param in an update, and an empty cipher list when the ciphers are left out", async () => {
+    mockFetch(() => ok({ domain: "cdn.example.com" }));
+
+    const update = { ...params, Enabled: false, MinTLS: "1.2" as const };
+    await domain.update!(key, { Enabled: false } as any, update, {} as any);
+
+    expect(calls).toEqual([
+      {
+        method: "PUT",
+        url: `${CUSTOM_URL}/cdn.example.com`,
+        headers: expect.objectContaining({ "cf-r2-jurisdiction": "eu" }),
+        body: { enabled: false, minTLS: "1.2", ciphers: [] },
+      },
+    ]);
+  });
+
+  it("reads the domain and its status, leaving out null members and an empty cipher list", async () => {
+    mockFetch(() =>
+      ok({
+        domain: "cdn.example.com",
+        enabled: true,
+        zoneId: "zone",
+        zoneName: "example.com",
+        minTLS: null,
+        ciphers: [],
+        status: { ssl: "pending", ownership: null },
+      }),
+    );
+
+    expect(await domain.read!(key)).toEqual({
+      ...key,
+      ZoneId: "zone",
+      ZoneName: "example.com",
+      Enabled: true,
+      Status: { ssl: "pending" },
+    });
+    expect(calls[0]!.url).toBe(`${CUSTOM_URL}/cdn.example.com`);
+  });
+
+  it.each([
+    ["a domain that isn't attached", 10053],
+    ["the domain of a missing bucket", 10006],
+  ])("reads %s as not found", async (_, code) => {
+    mockFetch(() => fail(404, code));
+
+    await expect(domain.read!(key)).rejects.toBeInstanceOf(
+      ResourceNotFoundError,
+    );
+  });
+
+  it.each([
+    ["the domain of a missing bucket", 404, 10006],
+    ["a domain that another bucket has", 409, 10052],
+  ])("deletes %s without an error", async (_, status, code) => {
+    mockFetch(() => fail(status, code));
+
+    await expect(domain.delete(key, {} as any)).resolves.toBeUndefined();
+  });
+
+  it.each(["CDN.example.com", "*.example.com", "cdn.example.com.", "cdn"])(
+    "rejects the domain %s when it is declared",
+    (Domain) => {
+      expect(
+        () =>
+          new R2CustomDomain("cdn", {
+            config: { ...config, Domain },
+            dependencies: {} as any,
+          }),
+      ).toThrow("A custom domain must be a lower-case host name");
+    },
+  );
+
+  it.each([
+    [["ecdhe-rsa-aes128-gcm-sha256"], "A cipher name must be an upper-case"],
+    [["TLS_AES_128_GCM_SHA256"], "A cipher name must be an upper-case"],
+    [[], "Leave Ciphers out"],
+    [
+      ["ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-RSA-AES128-GCM-SHA256"],
+      "more than once",
+    ],
+  ])("rejects the ciphers %j when they are declared", (Ciphers, message) => {
+    expect(
+      () =>
+        new R2CustomDomain("cdn", {
+          config: { ...config, Ciphers },
+          dependencies: {} as any,
+        }),
+    ).toThrow(message);
+  });
+
+  it("refuses to remove MinTLS, which Cloudflare can't unset, unless the domain is replaced", () => {
+    const rejectChange = R2CustomDomain.rejectChange!;
+    const previous = { ...params, MinTLS: "1.2" as const };
+
+    expect(rejectChange(previous, params, { replace: false })).toBe(
+      "Cloudflare can't remove MinTLS from the custom domain cdn.example.com. Set MinTLS back to 1.2, or set it to another version.",
+    );
+    expect(rejectChange(previous, params, { replace: true })).toBeUndefined();
+    expect(
+      rejectChange(previous, { ...params, MinTLS: "1.3" }, { replace: false }),
+    ).toBeUndefined();
+    expect(
+      rejectChange(previous, undefined, { replace: false }),
+    ).toBeUndefined();
+  });
+});
