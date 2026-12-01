@@ -168,12 +168,18 @@ export const createCustomDomain = {
     {
       tag: "10051 invalid input",
       matchers: [{ code: 10051, status: 400 }],
-      action: "fail",
+      action: {
+        message:
+          "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
+      },
     },
     {
       tag: "10052 already exists",
       matchers: [{ code: 10052, status: 409 }],
-      action: "fail",
+      action: {
+        message:
+          "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
+      },
     },
     {
       tag: "10057 invalid input",
@@ -188,7 +194,12 @@ export const createCustomDomain = {
     {
       tag: "10001 unknown",
       matchers: [{ code: 10001, status: 500 }],
-      action: "fail",
+      // Cloudflare answers some invalid input with this internal error, and
+      // fails the same input on every attempt.
+      action: {
+        message:
+          "Cloudflare refused the custom domain with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support.",
+      },
       notApplied: true,
     },
   ],
@@ -217,7 +228,10 @@ export const updateCustomDomain = {
     {
       tag: "10001 unknown",
       matchers: [{ code: 10001, status: 500 }],
-      action: "fail",
+      action: {
+        message:
+          "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
+      },
       notApplied: true,
     },
   ],
@@ -254,7 +268,9 @@ export const deleteCustomDomain = {
     {
       tag: "10052 already exists",
       matchers: [{ code: 10052, status: 409 }],
-      action: "fail",
+      // The domain is attached to another bucket, so this bucket doesn't
+      // have it. The delete leaves the other bucket's domain alone.
+      action: { value: undefined },
     },
   ],
 } as const satisfies Operation;
