@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   api,
   bucketsWithPrefix,
@@ -7,9 +7,11 @@ import {
   useProject,
 } from "../e2e";
 
-// The zone that the e2e tests attach names under. Never attach its apex.
-const zoneName = "test-zone.example";
-const zoneId = "00000000000000000000000000000000";
+// A zone in the test account. The tests attach names under it, and never its
+// apex.
+const zoneName = process.env.NOTATION_E2E_CLOUDFLARE_ZONE_NAME!;
+const zoneId = process.env.NOTATION_E2E_CLOUDFLARE_ZONE_ID!;
+const describeWithZone = zoneName && zoneId ? describeE2e : describe.skip;
 
 type CustomDomain = {
   domain: string;
@@ -22,7 +24,7 @@ type CustomDomain = {
 
 const cipher = "ECDHE-RSA-AES128-GCM-SHA256";
 
-describeE2e("R2CustomDomain", () => {
+describeWithZone("R2CustomDomain", () => {
   const project = useProject();
   const assets = `${project.scope}assets`;
   const domain = `${runPrefix}-cdn.${zoneName}`;
