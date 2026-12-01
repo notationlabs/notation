@@ -121,8 +121,9 @@ const r2CustomDomainItems = {
   },
   /**
    * The lowest TLS version that the domain accepts. Without it, the domain
-   * accepts TLS 1.0 and later. Cloudflare can't remove it once it is set, so
-   * deploy fails when it is removed from the config.
+   * accepts TLS 1.0 and later. The zone's minimum TLS version doesn't apply
+   * to the domain, also when it is higher. Cloudflare can't remove MinTLS
+   * once it is set, so deploy fails when it is removed from the config.
    */
   MinTLS: {
     propertyType: "param",
@@ -249,7 +250,7 @@ const readParams = (output: api.GetCustomDomainOutput) => ({
  * same jurisdiction, so a domain attached outside notation is never detached
  * by it.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.0.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.1.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
