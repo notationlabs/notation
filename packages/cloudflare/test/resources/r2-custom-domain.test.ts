@@ -80,7 +80,70 @@ describe("R2CustomDomain", () => {
           minTLS: "1.2",
         },
       },
+      {
+        method: "GET",
+        url: `${CUSTOM_URL}/cdn.example.com`,
+        headers: expect.objectContaining({ "cf-r2-jurisdiction": "eu" }),
+        body: undefined,
+      },
     ]);
+  });
+
+  describe("waiting for the certificate after the attach", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    function respondWithSsl(states: (string | Response)[]) {
+      mockFetch((call) => {
+        if (call.method === "POST") return ok({ domain: "cdn.example.com" });
+        const state = states.shift() ?? "pending";
+        if (state instanceof Response) return state;
+        return ok({ domain: "cdn.example.com", status: { ssl: state } });
+      });
+    }
+
+    const reads = () => calls.filter((call) => call.method === "GET").length;
+
+    it("reads the domain until its certificate is active", async () => {
+      respondWithSsl(["initializing", "pending", "active"]);
+
+      const attach = domain.create(params);
+      await vi.runAllTimersAsync();
+      await attach;
+
+      expect(reads()).toBe(3);
+    });
+
+    it.each(["error", "deactivated", "unknown"])(
+      "stops waiting when the certificate is %s",
+      async (state) => {
+        respondWithSsl([state]);
+
+        await domain.create(params);
+
+        expect(reads()).toBe(1);
+      },
+    );
+
+    it("stops waiting when a read fails, and the attach still succeeds", async () => {
+      respondWithSsl(["pending", fail(500, 10000)]);
+
+      const attach = domain.create(params);
+      await vi.runAllTimersAsync();
+
+      await expect(attach).resolves.toBeUndefined();
+      expect(reads()).toBe(2);
+    });
+
+    it("stops waiting after 10 minutes", async () => {
+      respondWithSsl([]);
+
+      const attach = domain.create(params);
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+
+      await expect(attach).resolves.toBeUndefined();
+      expect(reads()).toBe(60);
+    });
   });
 
   it("fails an attach of a domain that is already attached, with a message", async () => {
