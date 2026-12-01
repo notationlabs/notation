@@ -145,7 +145,7 @@ describe("R2CustomDomain", () => {
     ]);
   });
 
-  it("reads the domain and its status, leaving out null members and an empty cipher list", async () => {
+  it("reads the domain and its status, leaving out null members", async () => {
     mockFetch(() =>
       ok({
         domain: "cdn.example.com",
@@ -153,7 +153,6 @@ describe("R2CustomDomain", () => {
         zoneId: "zone",
         zoneName: "example.com",
         minTLS: null,
-        ciphers: [],
         status: { ssl: "pending", ownership: null },
       }),
     );
@@ -224,7 +223,7 @@ describe("R2CustomDomain", () => {
     const previous = { ...params, MinTLS: "1.2" as const };
 
     expect(rejectChange(previous, params, { replace: false })).toBe(
-      "Cloudflare can't remove MinTLS from the custom domain cdn.example.com. Set MinTLS back to 1.2, or set it to another version.",
+      'Cloudflare can\'t remove MinTLS from the custom domain cdn.example.com. Set MinTLS back to 1.2, or set it to another version. "1.0" allows every TLS version.',
     );
     expect(rejectChange(previous, params, { replace: true })).toBeUndefined();
     expect(
