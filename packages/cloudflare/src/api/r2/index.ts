@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { CloudflareApiError, cloudflare } from "./client";
+import { CloudflareApiError, cloudflare } from "../client";
 
 const NO_SUCH_BUCKET = 10006;
 
