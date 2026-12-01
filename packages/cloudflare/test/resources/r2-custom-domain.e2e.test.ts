@@ -17,6 +17,7 @@ type CustomDomain = {
   zoneId: string;
   minTLS?: string;
   ciphers?: string[];
+  status?: { ssl?: string; ownership?: string };
 };
 
 const cipher = "ECDHE-RSA-AES128-GCM-SHA256";
@@ -57,7 +58,7 @@ describeE2e("R2CustomDomain", () => {
     return response.result;
   }
 
-  it("attaches the domain to the bucket", async () => {
+  it("attaches the domain to the bucket, and waits until its certificate is active", async () => {
     writeProject({ Enabled: true, MinTLS: "1.2", Ciphers: [cipher] });
     await project.notation("deploy");
 
@@ -67,8 +68,9 @@ describeE2e("R2CustomDomain", () => {
       zoneId,
       minTLS: "1.2",
       ciphers: [cipher],
+      status: { ssl: "active", ownership: "active" },
     });
-  });
+  }, 600_000);
 
   it("plans no change after the deploy, so the read matches the config", async () => {
     const plan = JSON.parse(await project.notation(["plan", "--json"]));
@@ -117,7 +119,7 @@ describeE2e("R2CustomDomain", () => {
       enabled: false,
       minTLS: "1.3",
     });
-  });
+  }, 600_000);
 
   it("removes the domain and deletes the bucket on destroy", async () => {
     await project.notation("destroy");

@@ -159,10 +159,11 @@ const r2CustomDomainItems = {
     ),
   },
   /**
-   * The progress of the domain's DNS record and certificate. The domain
-   * serves the bucket's objects once `ssl` and `ownership` are `active`,
-   * which takes up to 8 minutes after the attach. They become `unknown`
-   * when the same domain is attached to a bucket in another jurisdiction.
+   * The progress of the domain's host name and certificate. The deploy waits
+   * up to 10 minutes for `ssl` to become `active`, which takes up to 8
+   * minutes after the attach. The domain serves the bucket's objects after
+   * that. They become `unknown` when the same domain is attached to a bucket
+   * in another jurisdiction.
    */
   Status: {
     propertyType: "computed",
@@ -210,6 +211,29 @@ const keyRequest = (key: R2CustomDomainKey) => ({
   domain: key.Domain,
 });
 
+const ACTIVE_WITHIN_MS = 10 * 60 * 1000;
+const ACTIVE_RETRY_MS = 10 * 1000;
+
+/**
+ * Waits until the domain's certificate is active, which takes up to 8 minutes
+ * after the attach. The domain serves the bucket's objects after that. On a
+ * read error, on a state that doesn't become active by itself, or after 10
+ * minutes, it returns, and the `Status` output shows the state.
+ */
+async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
+  const deadline = Date.now() + ACTIVE_WITHIN_MS;
+  while (Date.now() < deadline) {
+    let ssl: string | null | undefined;
+    try {
+      ssl = (await send(api.getCustomDomain, keyRequest(key)))?.status?.ssl;
+    } catch {
+      return;
+    }
+    if (ssl !== "initializing" && ssl !== "pending") return;
+    await new Promise((resolve) => setTimeout(resolve, ACTIVE_RETRY_MS));
+  }
+}
+
 const readParams = (output: api.GetCustomDomainOutput) => ({
   ZoneId: output.zoneId ?? undefined,
   ZoneName: output.zoneName ?? undefined,
@@ -225,7 +249,7 @@ const readParams = (output: api.GetCustomDomainOutput) => ({
  * same jurisdiction, so a domain attached outside notation is never detached
  * by it.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.3.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.0.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
@@ -239,6 +263,7 @@ export const R2CustomDomain = r2CustomDomain
         minTLS: params.MinTLS,
         ciphers: params.Ciphers,
       });
+      await waitUntilActive(params);
     },
 
     read: async (key) => {
