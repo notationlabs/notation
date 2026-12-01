@@ -8,7 +8,6 @@ export const jurisdictionSchema = v.picklist([
   "eu",
   "us",
   "fedramp",
-  "fedramp-high",
 ]);
 
 export type Jurisdiction = v.InferOutput<typeof jurisdictionSchema>;

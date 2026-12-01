@@ -1,4 +1,5 @@
 import { type Operation } from "src/api/operation";
+import { type Jurisdiction } from "./index";
 import * as shared from "./shared";
 
 export type CreateCustomDomainInput = {
@@ -11,7 +12,7 @@ export type CreateCustomDomainInput = {
    *
    * Default: `"default"`.
    */
-  jurisdiction?: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  jurisdiction?: Jurisdiction;
   /**
    * The host name at which the bucket's objects are served.
    *
@@ -52,7 +53,7 @@ export type UpdateCustomDomainInput = {
    *
    * Default: `"default"`.
    */
-  jurisdiction?: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  jurisdiction?: Jurisdiction;
   /**
    * The host name at which the bucket's objects are served.
    *
@@ -87,7 +88,7 @@ export type GetCustomDomainInput = {
    *
    * Default: `"default"`.
    */
-  jurisdiction?: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  jurisdiction?: Jurisdiction;
   /**
    * The host name at which the bucket's objects are served.
    *
@@ -106,7 +107,7 @@ export type DeleteCustomDomainInput = {
    *
    * Default: `"default"`.
    */
-  jurisdiction?: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  jurisdiction?: Jurisdiction;
   /**
    * The host name at which the bucket's objects are served.
    *

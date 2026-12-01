@@ -162,7 +162,7 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Request headers
 
-Every request in `packages/cloudflare/src/api/r2.ts` sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp" | "fedramp-high"`). `setBucketStorageClass` updates `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
+Every request in `packages/cloudflare/src/api/r2/index.ts` sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp"`). `setBucketStorageClass` updates `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
 
 ### Location hint handling
 
