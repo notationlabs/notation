@@ -225,7 +225,7 @@ const readParams = (output: api.GetCustomDomainOutput) => ({
  * same jurisdiction, so a domain attached outside notation is never detached
  * by it.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.2.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.3.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
