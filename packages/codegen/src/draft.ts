@@ -116,6 +116,14 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const paths = draftPaths(blueprint);
   const name = resourceName(blueprint);
   const files = new Map<string, string>();
+  // An import of `src/api/<service>` resolves to the file before the folder,
+  // so the file and the draft's folder would be two modules with one name.
+  const serviceFile = `src/api/${serviceDir(blueprint)}.ts`;
+  if (options.existing(serviceFile) !== undefined) {
+    throw new Error(
+      `The package has ${serviceFile}, and the draft writes its api modules into the folder src/api/${serviceDir(blueprint)}/. Move ${serviceFile} to src/api/${serviceDir(blueprint)}/index.ts first. Its imports then stay the same.`,
+    );
+  }
 
   // 1. The call of each operation. An operation with more than one step makes
   // its first call, and the other steps become TODOs.
