@@ -22,11 +22,13 @@ import { kebab, literal, lowerFirst, matcher, pascal, wrap } from "./code.ts";
 export type DraftOptions = {
   /** The blueprints of the `related` list that the blueprints repo has, by id. */
   related: Map<string, Blueprint>;
+
   /**
    * Returns the contents of a file of the provider package, by its path in
    * the package, or `undefined` when the file doesn't exist.
    */
   existing: (path: string) => string | undefined;
+
   /** The runtime module and its test, written when the package lacks them. */
   templates: { operation: string; operationTest: string };
 };
@@ -34,6 +36,7 @@ export type DraftOptions = {
 export type Draft = {
   /** The provider package's directory in `packages`, such as `cloudflare`. */
   packageName: string;
+
   /** The code of each file to write, by its path in the package. */
   files: Map<string, string>;
 };
@@ -94,8 +97,10 @@ type Dependency = {
   key: string;
   className: string;
   module: string;
+
   /** The params that the dependency gives, and its output for each. */
   gives: Map<string, string>;
+
   /** Why the resource blocks the delete of the dependency, if it does. */
   blocksDelete?: string;
 };
@@ -116,6 +121,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const paths = draftPaths(blueprint);
   const name = resourceName(blueprint);
   const files = new Map<string, string>();
+
   // An import of `src/api/<service>` resolves to the file before the folder,
   // so the file and the draft's folder would be two modules with one name.
   const serviceFile = `src/api/${serviceDir(blueprint)}.ts`;
@@ -135,18 +141,22 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       (step) =>
         `make ${step.call}${step.when ? ` when ${step.when}` : ""}, which is also a step of the blueprint's ${operation.name} operation`,
     );
+
     if (operation.whenExists) {
       const { sameInput, otherInput, error } = operation.whenExists;
       todos.push(
         `when the resource exists, Cloudflare answers a create with the same input with "${sameInput ?? "unknown"}" and one with other input with "${otherInput ?? "unknown"}"${error ? `, with ${refId(index, error)}` : ""}`,
       );
     }
+
     if (operation.readLag && operation.readLag.seconds > 0) {
       todos.push(
         `the read can show the old state for ${operation.readLag.seconds} seconds after the ${operation.name}`,
       );
     }
+
     for (const note of operation.notes) todos.push(note.behaviour);
+
     operations.set(operation.name, {
       lifecycle: operation.name,
       name: `${VERBS[operation.name]}${blueprint.name}`,
@@ -154,15 +164,18 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       todos,
     });
   }
+
   for (const lifecycle of ["create", "read", "delete"] as const) {
     if (!operations.has(lifecycle)) {
       throw new Error(`The blueprint has no ${lifecycle} operation`);
     }
   }
+
   const create = operations.get("create")!;
   const read = operations.get("read")!;
   const update = operations.get("update");
   const remove = operations.get("delete")!;
+
   const sends = (operation: DraftOperation, path: string) =>
     operation.call.sends.some(
       (entry) => isMapped(entry) && entry.field === path,
@@ -181,6 +194,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     immutable: true,
     todos: [],
   }));
+
   for (const note of blueprint.identity.notes) {
     resourceTodos.push(note.behaviour);
   }
@@ -191,6 +205,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     if (identity.includes(path)) continue;
     const field = index.get(path);
     const todos: string[] = [];
+
     if (field.role === "output") {
       params.push({
         name: paramName(blueprint, field.name),
@@ -203,6 +218,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       });
       continue;
     }
+
     if (!sends(create, path)) {
       const calls = [
         ...callList(field.createCall),
@@ -213,6 +229,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       );
       continue;
     }
+
     let required = requiredBy(field, create.call.name);
     if (update && requiredBy(field, update.call.name) && !required) {
       required = true;
@@ -220,6 +237,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
         `required, since ${update.call.name} refuses a request without it, though ${create.call.name} accepts one`,
       );
     }
+
     const change = callList(field.changeCall);
     let immutable = true;
     if (update && change.includes(update.call.name)) {
@@ -229,6 +247,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
         `immutable, since it is changed by ${change.join(", ")}, which the update doesn't make`,
       );
     }
+
     params.push({
       name: paramName(blueprint, field.name),
       path,
@@ -239,6 +258,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       todos,
     });
   }
+
   const paramOf = (path: string) => params.find((param) => param.path === path);
 
   // 4. The facts of each field that the schema doesn't check.
@@ -278,9 +298,11 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       );
       continue;
     }
+
     const otherIdentity = callList(other.identity.key);
     const gives = new Map<string, string>();
     let blocksDelete: string | undefined;
+
     for (const param of params) {
       if (param.propertyType !== "param") continue;
       if (dependencies.some((dependency) => dependency.gives.has(param.name)))
@@ -295,6 +317,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
         gives.set(param.name, paramName(other, param.field.name));
       }
     }
+
     dependencies.push({
       key: lowerFirst(related.name),
       className: resourceName(other),
@@ -303,9 +326,11 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       blocksDelete,
     });
   }
+
   const given = new Set(
     dependencies.flatMap((dependency) => [...dependency.gives.keys()]),
   );
+
   // Cloudflare's runtime knows the account.
   const runtimeGives = params
     .filter(
@@ -324,6 +349,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
           (match) => match[1]!,
         ),
   );
+
   if (existingShared === undefined) files.set(paths.shared, shared.code);
   if (options.existing(paths.operation) === undefined) {
     files.set(paths.operation, options.templates.operation);
@@ -336,6 +362,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const ordered = [create, update, read, remove].filter(
     (operation): operation is DraftOperation => operation !== undefined,
   );
+
   files.set(
     paths.api,
     apiModule(blueprint, index, ordered, read, shared, sharedNames),
@@ -356,6 +383,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       apiModule: paths.api.replace(/\.ts$/, ""),
     }),
   );
+
   return { packageName: paths.packageName, files };
 }
 
@@ -368,26 +396,31 @@ function unchecked(index: FieldIndex, path: string): string[] {
     ...index.paths().filter((other) => other.startsWith(`${path}.`)),
     ...index.paths().filter((other) => other.startsWith(`${path}[].`)),
   ];
+
   for (const current of paths) {
     const field = index.get(current);
     const at = current === path ? "" : `${current}: `;
     if (field.constraint) out.push(`${at}check: ${field.constraint}`);
+
     if (field.role === "output" && current !== path) {
       const parent = index.ancestors(current)[0];
       if (parent && index.get(parent).role !== "output") {
         out.push(`${at}an output inside an input value, left out`);
       }
     }
+
     for (const refusal of field.refuses ?? []) {
       out.push(
         `${at}Cloudflare refuses ${refusal.input}${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.join(", ")}` : ""}, with ${refId(index, refusal.error)}`,
       );
     }
+
     for (const rule of field.uniqueBy ?? []) {
       out.push(
         `${at}Cloudflare refuses two entries with the same ${rule.fields.join(" and ")}${rule.error ? `, with ${refId(index, rule.error)}` : ""}`,
       );
     }
+
     if (field.requiredWhen) {
       out.push(
         `${at}required when ${describeCondition(field.requiredWhen)}, which the schema may not check`,
@@ -419,10 +452,12 @@ function unchecked(index: FieldIndex, path: string): string[] {
           : `${at}when the ${field.references.resource} doesn't exist, Cloudflare accepts the call`,
       );
     }
+
     for (const note of field.notes) {
       out.push(`${at}${note.behaviour}`);
     }
   }
+
   return out;
 }
 
@@ -472,10 +507,13 @@ function objectReturned(
 type Shared = {
   code: string;
   names: string[];
+
   /** The path that every call starts with, and the function that builds it. */
   path?: { prefix: string; name: string; labels: string[] };
+
   /** The headers that every call sends, and the function that builds them. */
   headers?: { name: string; entries: { header: string; field: string }[] };
+
   /** The errors of every call, by error id. */
   errors: Map<string, string>;
 };
@@ -567,6 +605,7 @@ function apiModule(
   const parts: string[] = [];
   let usesShared = false;
   let usesQuery = false;
+
   for (const operation of operations) {
     const { call } = operation;
     const required = (path: string) => requiredBy(index.get(path), call.name);
@@ -584,6 +623,7 @@ function apiModule(
       `export type ${operation.name}Input = {\n${[...members.values()].join("\n")}\n};`,
     );
   }
+
   parts.push(
     `/** The members of the ${read.name} result. */\nexport type ${read.name}Output = {\n${read.call.returns
       .filter(isMapped)
@@ -596,6 +636,7 @@ function apiModule(
       .filter((line, i, all) => all.indexOf(line) === i)
       .join("\n")}\n};`,
   );
+
   for (const operation of operations) {
     const code = operationCode(
       blueprint,
@@ -609,10 +650,12 @@ function apiModule(
     if (code.includes("${query(")) usesQuery = true;
     parts.push(code);
   }
+
   const imports = [
     `import { ${usesQuery ? "query, " : ""}type Operation } from "src/api/operation";`,
     usesShared ? `import * as shared from "./shared";` : "",
   ].filter(Boolean);
+
   return `${[imports.join("\n"), ...parts].join("\n\n")}\n`;
 }
 
@@ -624,6 +667,7 @@ function topResponseType(index: FieldIndex, call: Call, path: string): string {
     .filter(isMapped)
     .find((entry) => entry.path === `result.${top}`);
   if (direct) return responseType(index, direct.field);
+
   const nested = call.returns
     .filter(isMapped)
     .filter((entry) => entry.path.startsWith(`result.${top}.`));
@@ -659,18 +703,21 @@ function defaultAction(
       comment: `The identifier can be used again ${reuse.seconds} seconds after a delete.`,
     };
   }
+
   if (error.kind === "retry") {
     return {
       code: "{ retryAfterSeconds: 10 }",
       comment: "TODO: the blueprint doesn't say how long to wait.",
     };
   }
+
   if (
     error.kind === "not found" &&
     (operation.lifecycle === "read" || operation.lifecycle === "delete")
   ) {
     return { code: "{ value: undefined }" };
   }
+
   return { code: `"fail"` };
 }
 
@@ -686,11 +733,13 @@ function operationCode(
   const match = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/.exec(call.name);
   if (!match) throw new Error(`${call.name} is not an HTTP method and path`);
   const [, method, uri] = match;
+
   const mapped = call.sends.filter(isMapped);
   const of = (part: string | undefined) =>
     mapped.filter((entry) => entry.in === part);
   const inputType = `${operation.name}Input`;
   const input = (field: string) => `input.${member(field)}`;
+
   const labels = new Map(of("path").map((entry) => [entry.path, entry.field]));
   const fieldOf = (label: string) => {
     const field = labels.get(label);
@@ -714,6 +763,7 @@ function operationCode(
     start = `\${shared.${shared.path.name}(${args.join(", ")})}`;
     rest = rest.slice(shared.path.prefix.length);
   }
+
   const pathCode =
     start +
     rest.replace(
@@ -780,6 +830,7 @@ function operationCode(
       ? shared.errors.get(errorId(error))
       : undefined;
     const lines = comment ? `    // ${comment}\n` : "";
+
     if (sharedName && sharedNames.has(sharedName)) {
       return `${lines}    { ...shared.${sharedName}, action: ${action},${notApplied} },`;
     }
@@ -802,6 +853,7 @@ function operationCode(
       : "",
     `  errors: [\n${entries.join("\n")}\n  ],`,
   ].filter(Boolean);
+
   return `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`;
 }
 
@@ -851,9 +903,11 @@ function resourceModule(input: ResourceInput): string {
       .ancestors(path)
       .some((ancestor) => index.get(ancestor).role !== "output");
   };
+
   const emitter = new BlueprintEmitter(index, excluded, (path) =>
     requiredBy(index.get(path), create.call.name),
   );
+
   const items = params.map((param) => {
     const value = emitter.value(param.path);
     const flags = [
@@ -868,6 +922,7 @@ function resourceModule(input: ResourceInput): string {
     ].filter(Boolean);
     return `${todoLines(param.todos, "  ")}${jsDocOf(param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
   });
+
   for (const line of emitter.report) {
     input.resourceTodos.push(line);
   }
@@ -880,6 +935,7 @@ function resourceModule(input: ResourceInput): string {
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
       : requestType(index, param.path, () => true);
   };
+
   const typeMembers = (list: Param[], allRequired = false) =>
     list
       .map(
@@ -887,6 +943,7 @@ function resourceModule(input: ResourceInput): string {
           `  ${param.name}${param.required || allRequired ? "" : "?"}: ${typeOf(param)};`,
       )
       .join("\n");
+
   const keys = params.filter((param) => param.role);
   const inputs = params.filter((param) => param.propertyType === "param");
   const mutable = inputs.filter((param) => !param.immutable);
@@ -913,16 +970,19 @@ function resourceModule(input: ResourceInput): string {
     }
     return entries;
   };
+
   const fromKey = (param: Param) =>
     param.role ? `key.${param.name}` : undefined;
   const createEntries = entriesOf(create, (param) => `params.${param.name}`);
   const keyEntries = entriesOf(read, fromKey);
   const deleteEntries = entriesOf(remove, fromKey);
   const sameKey = JSON.stringify(keyEntries) === JSON.stringify(deleteEntries);
+
   const updateEntries = update
     ? entriesOf(update, (param) => {
         if (param.role) return `key.${param.name}`;
         if (param.immutable) return undefined;
+
         // A param left out of the config is unset with the value that the
         // blueprint gives for the update call.
         const unset = param.field.unsetRequest?.value;
@@ -935,6 +995,7 @@ function resourceModule(input: ResourceInput): string {
         return `params.${param.name}`;
       })
     : [];
+
   const api = (operation: DraftOperation) =>
     `api.${lowerFirst(operation.name)}`;
 
@@ -948,6 +1009,7 @@ function resourceModule(input: ResourceInput): string {
         ? `  ${param.name}: ${at} ? withoutNulls(${at}) : undefined,`
         : `  ${param.name}: ${at} ?? undefined,`;
     });
+
   const usesWithoutNulls = readEntries.some((entry) =>
     entry.includes("withoutNulls("),
   );
@@ -962,6 +1024,7 @@ function resourceModule(input: ResourceInput): string {
       : "",
     `${todoLines(remove.todos, "    ")}    delete: async (key) => {\n      await send(${api(remove)}, ${sameKey ? "keyRequest" : "deleteRequest"}(key));\n    },`,
   ];
+
   const runtimeEntries = input.runtimeGives.map(
     (param) => `${param}: accountId()`,
   );
@@ -1004,6 +1067,7 @@ function resourceModule(input: ResourceInput): string {
     "sendCreate",
     usesWithoutNulls ? "withoutNulls" : "",
   ].filter(Boolean);
+
   const imports = [
     `import * as v from "valibot";`,
     `import { resource, ResourceNotFoundError } from "@notation/resource";`,
@@ -1015,9 +1079,11 @@ function resourceModule(input: ResourceInput): string {
         : `import type { ${dependency.className}Instance } from "${dependency.module}";`,
     ),
   ];
+
   const summary = wrap(blueprint.summary, 77)
     .map((line) => ` * ${line}`)
     .join("\n");
+
   const code = [
     imports.join("\n"),
     `export type ${name}Key = {\n${typeMembers(keys, true)}\n};`,
@@ -1041,5 +1107,6 @@ function resourceModule(input: ResourceInput): string {
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${local}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.filter(Boolean).join("\n\n")}\n  })${chain};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
+
   return `${code.join("\n\n")}\n`;
 }

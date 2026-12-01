@@ -60,6 +60,7 @@ describe("matchError", () => {
     const errors = [
       { tag: "Gone", matchers: [{ status: 410 }], action: "fail" },
     ] as const;
+
     expect(tagOf(errors, apiError(410, []))).toBe("Gone");
   });
 
@@ -73,6 +74,7 @@ describe("matchError", () => {
       },
       { tag: "ByCode", matchers: [{ code: 7 }], action: "fail" },
     ] as const;
+
     expect(tagOf(errors, apiError(400, [{ code: 7, message: "x" }]))).toBe(
       "ByStatusAndCode",
     );
@@ -91,6 +93,7 @@ describe("matchError", () => {
     const errors = [
       { tag: "Empty", matchers: [{ message: {} }], action: "fail" },
     ] as const;
+
     expect(
       tagOf(errors, apiError(400, [{ message: "anything" }])),
     ).toBeUndefined();

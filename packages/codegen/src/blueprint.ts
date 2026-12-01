@@ -164,8 +164,10 @@ export function requiredBy(field: Field, call: string): boolean {
 export class BlueprintEmitter {
   /** Facts about fields inside a value that the validator doesn't check. */
   readonly report: string[] = [];
+
   /** The sensitive fields inside the values emitted so far. */
   readonly sensitive: string[] = [];
+
   private readonly index: FieldIndex;
   private readonly excluded: (path: string) => boolean;
   private readonly required: (path: string) => boolean;
@@ -189,6 +191,7 @@ export class BlueprintEmitter {
       item === "object"
         ? this.object(this.index.container(path), field.role === "output")
         : scalar(item, field.values, path);
+
     if (collection === "list") return `v.array(${entry})`;
     if (collection === "map") return `v.record(v.string(), ${entry})`;
     return entry;
@@ -202,6 +205,7 @@ export class BlueprintEmitter {
     const members = this.index
       .children(container)
       .filter((path) => !this.excluded(path));
+
     for (const path of members) {
       const field = this.index.get(path);
       if (field.role === "output" && !output) {
@@ -211,16 +215,19 @@ export class BlueprintEmitter {
       }
       if (field.sensitive) this.sensitive.push(path);
     }
+
     const discriminator = this.discriminator(container, members);
     if (!discriminator) {
       return `v.object({\n${members.map((path) => this.member(path, this.required(path))).join("\n")}\n})`;
     }
+
     const cases = this.index.get(discriminator).values!.map((value) => {
       const entries = members.map((path) => {
         const field = this.index.get(path);
         if (path === discriminator) {
           return `${jsDocOf(field, "  ")}  ${propertyKey(field.name)}: v.literal(${JSON.stringify(value)}),`;
         }
+
         const required =
           this.required(path) ||
           (!!field.requiredWhen &&
@@ -228,8 +235,10 @@ export class BlueprintEmitter {
             field.requiredWhen.is!.includes(value));
         return this.member(path, required);
       });
+
       return `v.object({\n${entries.join("\n")}\n})`;
     });
+
     return `v.variant(${JSON.stringify(this.index.get(discriminator).name)}, [\n${cases.join(",\n")},\n])`;
   }
 
@@ -242,6 +251,7 @@ export class BlueprintEmitter {
         (entry): entry is { path: string; when: Condition } => !!entry.when,
       );
     if (conditions.length === 0) return undefined;
+
     const target = conditions[0]!.when.field;
     const enumField = this.index.has(target)
       ? this.index.get(target)
@@ -252,11 +262,13 @@ export class BlueprintEmitter {
       this.required(target) &&
       conditions.every(({ when }) => when.field === target && when.is);
     if (expressible) return target;
+
     for (const { path, when } of conditions) {
       this.report.push(
         `${path}: optional, since the validator can't check that it is required when ${describeCondition(when)}`,
       );
     }
+
     return undefined;
   }
 
@@ -306,6 +318,7 @@ export function requestType(
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
   let entry: string;
+
   if (item === "object") {
     const members = index
       .children(index.container(path))
@@ -319,6 +332,7 @@ export function requestType(
   } else {
     entry = scalarType(field);
   }
+
   if (collection === "list") return `Array<${entry}>`;
   if (collection === "map") return `Record<string, ${entry}>`;
   return entry;
@@ -339,6 +353,7 @@ export function responseType(index: FieldIndex, path: string): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
   let entry: string;
+
   if (item === "object") {
     const members = index.children(index.container(path)).map((member) => {
       const name = propertyKey(index.get(member).name);
@@ -348,6 +363,7 @@ export function responseType(index: FieldIndex, path: string): string {
   } else {
     entry = scalarType(field);
   }
+
   if (collection === "list") return `Array<${entry}>`;
   if (collection === "map") return `Record<string, ${entry}>`;
   return entry;
@@ -368,6 +384,7 @@ export function jsDocOf(field: Field, indent: string): string {
   const lines: string[] = [];
   if (field.description) lines.push(field.description);
   if (field.constraint) lines.push(`Constraint: ${field.constraint}`);
+
   const fallback = field.default;
   if (fallback?.value !== undefined) {
     lines.push(`Default: \`${fallback.value}\`.`);
@@ -376,6 +393,7 @@ export function jsDocOf(field: Field, indent: string): string {
   } else if (fallback?.omitted) {
     lines.push("Default: the read leaves it out.");
   }
+
   if (lines.length === 0) return "";
   const text = lines.join("\n\n").replace(/\*\//g, "*\\/");
   const all = text.split("\n");

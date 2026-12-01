@@ -24,6 +24,7 @@ execFileSync(
   ["prettier", "--write", ...written.map((file) => path.join(repoDir, file))],
   { cwd: repoDir, stdio: "ignore" },
 );
+
 try {
   execFileSync("npx", ["tsc", "--noEmit", "-p", "."], {
     cwd: packageDir,
