@@ -1,8 +1,8 @@
+import { ResourceOperationPendingError } from "@notation/resource";
 import {
   CloudflareApiError,
   cloudflare,
   cloudflareCreate,
-  type Method,
 } from "src/api/client";
 
 export { accountId } from "src/api/client";
@@ -26,9 +26,14 @@ export type ErrorMatcher = {
  * - `"fail"` throws the `CloudflareApiError`.
  * - `{ message }` throws an error with this message.
  * - `{ value }` returns the value.
+ * - `{ retryAfterSeconds }` throws `ResourceOperationPendingError`, so that
+ *   deploy tries the operation again after that many seconds.
  */
 export type ErrorAction =
-  "fail" | { readonly message: string } | { readonly value: unknown };
+  | "fail"
+  | { readonly message: string }
+  | { readonly value: unknown }
+  | { readonly retryAfterSeconds: number };
 
 export type OperationError = {
   readonly tag: string;
@@ -41,6 +46,8 @@ export type OperationError = {
    */
   readonly notApplied?: true;
 };
+
+export type Method = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
 
 export type Operation = {
   readonly name: string;
@@ -92,6 +99,12 @@ export async function send<O extends Operation>(
       throw error;
     }
     if ("value" in match.action) return match.action.value as ActionValue<O>;
+    if ("retryAfterSeconds" in match.action) {
+      throw new ResourceOperationPendingError(error.message, {
+        retryAfterMs: match.action.retryAfterSeconds * 1000,
+        cause: error,
+      });
+    }
     throw new Error(match.action.message, { cause: error });
   }
 }

@@ -377,9 +377,6 @@ importers:
       '@notation/cli':
         specifier: workspace:*
         version: link:../cli
-      '@notation/codegen':
-        specifier: workspace:*
-        version: link:../codegen
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler

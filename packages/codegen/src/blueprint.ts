@@ -267,9 +267,12 @@ export class BlueprintEmitter {
   }
 }
 
+// A blueprint's `values` are the values that the provider accepts, so a
+// string with values is checked like an enum.
 function scalar(type: string, values: string[] | undefined, path: string) {
   switch (type) {
     case "string":
+      return values?.length ? picklist(values) : "v.string()";
     case "binary":
       return "v.string()";
     case "integer":
@@ -279,12 +282,56 @@ function scalar(type: string, values: string[] | undefined, path: string) {
       return "v.boolean()";
     case "enum":
       if (!values?.length) throw new Error(`The enum ${path} has no values`);
-      return values.length === 1
-        ? `v.literal(${JSON.stringify(values[0])})`
-        : `v.picklist(${JSON.stringify(values)})`;
+      return picklist(values);
     default:
       throw new Error(`No validator for the type ${type} of ${path}`);
   }
+}
+
+function picklist(values: string[]) {
+  return values.length === 1
+    ? `v.literal(${JSON.stringify(values[0])})`
+    : `v.picklist(${JSON.stringify(values)})`;
+}
+
+/**
+ * An inline TS type for a field's value in a request. A member of an object
+ * is optional unless `required` says the request needs it.
+ */
+export function requestType(
+  index: FieldIndex,
+  path: string,
+  required: (path: string) => boolean,
+): string {
+  const field = index.get(path);
+  const { collection, item } = parseType(field.type);
+  let entry: string;
+  if (item === "object") {
+    const members = index
+      .children(index.container(path))
+      .filter((member) => index.get(member).role !== "output")
+      .map((member) => {
+        const name = propertyKey(index.get(member).name);
+        const optional = required(member) ? "" : "?";
+        return `${name}${optional}: ${requestType(index, member, required)};`;
+      });
+    entry = `{ ${members.join(" ")} }`;
+  } else {
+    entry = scalarType(field);
+  }
+  if (collection === "list") return `Array<${entry}>`;
+  if (collection === "map") return `Record<string, ${entry}>`;
+  return entry;
+}
+
+function scalarType(field: Field): string {
+  const { item } = parseType(field.type);
+  if ((item === "enum" || item === "string") && field.values?.length) {
+    return field.values.map((value) => JSON.stringify(value)).join(" | ");
+  }
+  if (item === "integer" || item === "long") return "number";
+  if (item === "boolean") return "boolean";
+  return "string";
 }
 
 /** An inline TS type for a field's value in a response. */
@@ -298,14 +345,8 @@ export function responseType(index: FieldIndex, path: string): string {
       return `${name}?: ${responseType(index, member)} | null;`;
     });
     entry = `{ ${members.join(" ")} }`;
-  } else if (item === "enum") {
-    entry = field.values!.map((value) => JSON.stringify(value)).join(" | ");
-  } else if (item === "integer" || item === "long") {
-    entry = "number";
-  } else if (item === "boolean") {
-    entry = "boolean";
   } else {
-    entry = "string";
+    entry = scalarType(field);
   }
   if (collection === "list") return `Array<${entry}>`;
   if (collection === "map") return `Record<string, ${entry}>`;
