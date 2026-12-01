@@ -18,6 +18,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
     const file = path.join(blueprintsDir, `${id}.json`);
     if (fs.existsSync(file)) related.set(id, loadBlueprint(file));
   }
+
   const packageDir = path.join(
     repoDir,
     "packages",
@@ -26,6 +27,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   if (!fs.existsSync(packageDir)) {
     throw new Error(`The package ${packageDir} doesn't exist`);
   }
+
   const result: Draft = draft(blueprint, {
     related,
     existing: (file) => {
@@ -40,6 +42,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
       ),
     },
   });
+
   const written: string[] = [];
   const skipped: string[] = [];
   for (const [file, code] of result.files) {
@@ -53,6 +56,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
     fs.writeFileSync(full, code);
     written.push(relative);
   }
+
   return { packageDir, written, skipped };
 }
 
@@ -60,8 +64,10 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
 function blueprintsDirOf(file: string, blueprint: Blueprint): string {
   const resolved = path.resolve(file);
   const suffix = `${blueprint.id}.json`;
+
   if (!resolved.endsWith(suffix)) {
     throw new Error(`${file} is not at a path that ends in ${suffix}`);
   }
+
   return resolved.slice(0, -suffix.length);
 }

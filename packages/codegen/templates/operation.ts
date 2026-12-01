@@ -37,9 +37,11 @@ export type ErrorAction =
 
 export type OperationError = {
   readonly tag: string;
+
   /** Alternatives: the error matches if any matcher does. */
   readonly matchers: readonly ErrorMatcher[];
   readonly action: ErrorAction;
+
   /**
    * Set on a server error that the blueprint says can't have taken effect,
    * so that `send` applies the action to it.
@@ -55,6 +57,7 @@ export type Operation = {
   readonly path: (input: any) => string;
   readonly headers?: (input: any) => Record<string, unknown>;
   readonly body?: (input: any) => unknown;
+
   /** Type-level only: the type of the operation's result. */
   readonly result?: unknown;
   readonly errors: readonly OperationError[];
@@ -90,10 +93,12 @@ export async function send<O extends Operation>(
   } catch (error) {
     if (!(error instanceof CloudflareApiError)) throw error;
     const match = matchError(operation.errors, error);
+
     // A server error may have taken effect, so it isn't handled here unless
     // the blueprint says it can't have. `cloudflareCreate` needs to see it.
     if (error.status >= 500 && !match?.notApplied) throw error;
     if (!match) throw error;
+
     if (match.action === "fail") {
       if (match.notApplied) throw new Error(error.message, { cause: error });
       throw error;
@@ -171,6 +176,7 @@ export function matchError(
     error.errors.length > 0
       ? error.errors
       : [{ code: undefined, message: `HTTP ${error.status}` }];
+
   let best: { error: OperationError; specificity: number } | undefined;
   for (const candidate of errors) {
     for (const matcher of candidate.matchers) {
@@ -183,6 +189,7 @@ export function matchError(
       }
     }
   }
+
   return best?.error;
 }
 

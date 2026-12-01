@@ -41,6 +41,7 @@ describe("draft of the R2 custom domain blueprint", () => {
       "src/api/r2/custom-domain.ts",
       "src/resources/r2/r2-custom-domain.ts",
     ]);
+
     for (const [file, snapshot] of [
       ["src/resources/r2/r2-custom-domain.ts", "r2-custom-domain.ts.snap"],
       ["src/api/r2/custom-domain.ts", "custom-domain.ts.snap"],
