@@ -102,6 +102,14 @@ describe("draft of the R2 custom domain blueprint", () => {
   });
 });
 
+describe("a package with a service module file", () => {
+  it("refuses to draft into a folder with the same module name", () => {
+    expect(() => draft(customDomain, options({ "src/api/r2.ts": "" }))).toThrow(
+      "The package has src/api/r2.ts, and the draft writes its api modules into the folder src/api/r2/. Move src/api/r2.ts to src/api/r2/index.ts first.",
+    );
+  });
+});
+
 describe("draft of the R2 bucket blueprint", () => {
   const files = draft(bucket, options()).files;
   const api = files.get("src/api/r2/bucket.ts")!;
