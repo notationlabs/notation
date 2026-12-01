@@ -3,12 +3,12 @@
   "name": "@notation/codegen",
   "version": "0.28.1",
   "private": true,
-  "description": "Generates notation resources from resource blueprints.",
+  "description": "Drafts notation resources from resource blueprints.",
   "bin": {
     "notation-codegen": "./src/cli.ts"
   },
   "exports": {
-    ".": "./src/mapping.ts"
+    ".": "./src/draft.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

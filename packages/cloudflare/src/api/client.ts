@@ -100,7 +100,7 @@ function isRateLimited(errors: CloudflareErrorItem[]): boolean {
   );
 }
 
-export type Method = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
 
 /**
  * Returns the response's `result`. Throws a throttled

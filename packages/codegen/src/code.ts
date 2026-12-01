@@ -1,22 +1,5 @@
-import {
-  type BlueprintError,
-  type Call,
-  propertyKey,
-  errorId,
-  isMapped,
-} from "./blueprint.ts";
-import type { ErrorAction, OperationCall } from "./mapping.ts";
+import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
 
-// An input member is named by its field's path, with `_` for each dot,
-// since `literal` splits a path at its dots.
-export function member(path: string): string {
-  return path.replace(/\./g, "_");
-}
-export function literalOf(entries: (readonly [string, string])[]): string {
-  return literal(
-    entries.map(([expression, path]) => [expression, member(path)] as const),
-  );
-}
 // An error matches on its code and status. When another error of the call
 // has the same code, or the error has no code, the message tells them apart.
 export function matcher(error: BlueprintError, errors: BlueprintError[]) {
@@ -39,57 +22,6 @@ export function matcher(error: BlueprintError, errors: BlueprintError[]) {
           };
   }
   return out;
-}
-export function descriptor(
-  operation: OperationCall,
-  call: Call,
-  isRead: boolean,
-  errors: string[],
-): string {
-  const match = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/.exec(call.name);
-  if (!match) throw new Error(`${call.name} is not an HTTP method and path`);
-  const [, method, uri] = match;
-  const sends = call.sends.filter(isMapped);
-  const of = (part: string | undefined) =>
-    sends.filter((entry) => entry.in === part);
-  const inputType = `${operation.name}Input`;
-  const input = (field: string) => `input.${member(field)}`;
-  const labels = new Map(of("path").map((entry) => [entry.path, entry.field!]));
-  const path = uri!.replace(/\{([^}]+)\}/g, (_, label: string) => {
-    const field = labels.get(label);
-    if (!field)
-      throw new Error(
-        `${call.name} sends no field for the path parameter ${label}`,
-      );
-    return `\${encodeURIComponent(${input(field)})}`;
-  });
-  const query = of("query").map(
-    (entry) => `${JSON.stringify(entry.path)}: ${input(entry.field!)}`,
-  );
-  const pathCode =
-    query.length > 0
-      ? `\`${path}\${query({ ${query.join(", ")} })}\``
-      : `\`${path}\``;
-  const headers = of("header").map(
-    (entry) => `${JSON.stringify(entry.path)}: ${input(entry.field!)}`,
-  );
-  const body = of(undefined).map(
-    (entry) => [input(entry.field!), entry.path] as const,
-  );
-  const fields = [
-    `  name: "${operation.name}",`,
-    `  method: "${method}",`,
-    `  path: (input: ${inputType}) => ${pathCode},`,
-    isRead ? `  result: undefined as unknown as ${operation.name}Output,` : "",
-    headers.length > 0
-      ? `  headers: (input: ${inputType}) => ({ ${headers.join(", ")} }),`
-      : "",
-    body.length > 0
-      ? `  body: (input: ${inputType}) => (${literal(body)}),`
-      : "",
-    `  errors: [\n${errors.join("\n")}\n  ],`,
-  ].filter(Boolean);
-  return `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`;
 }
 export function pascal(name: string): string {
   return name
@@ -116,12 +48,6 @@ export function literal(entries: (readonly [string, string])[]): string {
   };
   return print(tree);
 }
-export function action(action: ErrorAction): string {
-  if (action === "fail") return `"fail"`;
-  if (action === "notFound") return "{ value: undefined }";
-  if ("value" in action) return `{ value: ${JSON.stringify(action.value)} }`;
-  return `{ message: ${JSON.stringify(action.message)} }`;
-}
 export function kebab(name: string): string {
   return name
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
@@ -130,4 +56,20 @@ export function kebab(name: string): string {
 }
 export function lowerFirst(name: string): string {
   return name.charAt(0).toLowerCase() + name.slice(1);
+}
+
+/** Splits text into lines of at most `width` characters, at spaces. */
+export function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && line.length + 1 + word.length > width) {
+      out.push(line);
+      line = word;
+    } else {
+      line = line ? `${line} ${word}` : word;
+    }
+  }
+  if (line) out.push(line);
+  return out;
 }

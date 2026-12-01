@@ -3,5 +3,6 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "types": ["node"]
-  }
+  },
+  "include": ["src", "test"]
 }
