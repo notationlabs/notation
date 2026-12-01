@@ -81,7 +81,7 @@ const r2CustomDomainItems = {
   /**
    * The host name at which the bucket's objects are served, such as
    * `cdn.example.com`. It must be in the zone given by `ZoneId`. The attach
-   * adds a DNS record for it to the zone.
+   * adds a DNS record for it to the zone, and the delete removes the record.
    */
   Domain: {
     propertyType: "param",
@@ -120,8 +120,9 @@ const r2CustomDomainItems = {
     value: v.boolean(),
   },
   /**
-   * The lowest TLS version that the domain accepts. Cloudflare can't remove
-   * it once it is set, so deploy fails when it is removed from the config.
+   * The lowest TLS version that the domain accepts. Without it, the domain
+   * accepts TLS 1.0 and later. Cloudflare can't remove it once it is set, so
+   * deploy fails when it is removed from the config.
    */
   MinTLS: {
     propertyType: "param",
@@ -214,7 +215,7 @@ const readParams = (output: api.GetCustomDomainOutput) => ({
   ZoneName: output.zoneName ?? undefined,
   Enabled: output.enabled ?? undefined,
   MinTLS: output.minTLS ?? undefined,
-  Ciphers: output.ciphers?.length ? output.ciphers : undefined,
+  Ciphers: output.ciphers ?? undefined,
   Status: output.status ? withoutNulls(output.status) : undefined,
 });
 
@@ -224,7 +225,7 @@ const readParams = (output: api.GetCustomDomainOutput) => ({
  * same jurisdiction, so a domain attached outside notation is never detached
  * by it.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.1.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.2.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
@@ -269,7 +270,7 @@ export const R2CustomDomain = r2CustomDomain
       desired !== undefined &&
       desired.MinTLS === undefined &&
       !context.replace
-        ? `Cloudflare can't remove MinTLS from the custom domain ${desired.Domain}. Set MinTLS back to ${previous.MinTLS}, or set it to another version.`
+        ? `Cloudflare can't remove MinTLS from the custom domain ${desired.Domain}. Set MinTLS back to ${previous.MinTLS}, or set it to another version. "1.0" allows every TLS version.`
         : undefined,
   })
   .requireDependencies<R2CustomDomainDependencies>()
