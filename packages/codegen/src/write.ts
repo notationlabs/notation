@@ -58,7 +58,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
  * tsc in the package checks the facts, so they are not checked here.
  */
 export function loadDialect(packageDir: string): DialectFacts {
-  const file = path.join(packageDir, "src/api/dialect.ts");
+  const file = path.resolve(packageDir, "src/api/dialect.ts");
   if (!fs.existsSync(file)) {
     throw new Error(
       `The package ${packageDir} has no src/api/dialect.ts, which tells the generator how to draft into the package`,
