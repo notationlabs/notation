@@ -7,16 +7,14 @@ import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
-  assertSameRunOptions,
+  assertResumable,
   createNotationRouter,
   resolveRunOptions,
-  type RunOptions,
+  type NotationRunOptions,
 } from "../router";
 
-export type DestroyAppOptions = {
+export type DestroyAppOptions = NotationRunOptions & {
   deployment: Deployment;
-  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
-  maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -28,19 +26,20 @@ export type DestroyAppOptions = {
 
 export async function destroyApp({
   deployment,
-  maxOperationAttempts,
   registry,
   runtime,
   executionId,
   databasePath,
   emit = createLoggerReconcilerSubscriber(),
+  dryRun,
+  maxOperationAttempts,
 }: DestroyAppOptions) {
   const graph = await getResourceGraph(
     deployment.entryPoint,
     { app: deployment.app, stage: deployment.stage },
     { declarationChecks: false },
   );
-  const options: RunOptions = { maxOperationAttempts };
+  const options: NotationRunOptions = { dryRun, maxOperationAttempts };
   await withRuntime(
     { deployment, runtime, databasePath },
     async (activeRuntime) => {
@@ -55,7 +54,7 @@ export async function destroyApp({
         executionId,
         params: resolveRunOptions(options),
         assertResumable: (saved) =>
-          assertSameRunOptions(executionId, saved, options),
+          assertResumable(executionId, saved, options),
       });
     },
   );

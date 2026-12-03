@@ -40,6 +40,7 @@ describe("createNotationRouter", () => {
     await runtime.run(router, {
       workflowId: "deploy",
       executionId: "deploy-1",
+      // An option that is set to undefined is not saved.
       params: { driftDetection: false, dryRun: undefined },
     });
     await expect(runtime.state.get("thing")).resolves.toMatchObject({
@@ -73,5 +74,14 @@ describe("createNotationRouter", () => {
     ).rejects.toThrow(
       "Execution belongs to deployment shop:dev, but the router's state belongs to shop:prod",
     );
+  });
+
+  it("refuses a state backend with an invalid deployment ID", () => {
+    expect(() =>
+      createNotationRouter({
+        resources: [],
+        state: new DurableStateBackend(undefined as never, "not-valid"),
+      }),
+    ).toThrow("Deployment ID not-valid is not valid");
   });
 });

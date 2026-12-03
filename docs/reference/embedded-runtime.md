@@ -188,12 +188,12 @@ export type NotationRouterOptions = {
   emit?: ReconcilerEventEmitter;
 };
 
-export type RunOptions = {
+export type NotationRunOptions = {
   dryRun?: boolean;
   maxOperationAttempts?: number;
 };
 
-export type DeployRunOptions = RunOptions & {
+export type DeployRunOptions = NotationRunOptions & {
   driftDetection?: boolean;
   overrides?: Overrides;
 };
@@ -203,7 +203,7 @@ export function createNotationRouter(
 ): NotationRouter;
 ```
 
-The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The runtime adds `deploymentId` to the params when it admits an execution. Each workflow throws if `deploymentId` is not the deployment of `state`.
+The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The host must add `deploymentId` to the params when it admits an execution. `NodeDurableRuntime.run` does this. Each workflow throws if the params have no `deploymentId`, or if `deploymentId` is not the deployment of `state`. `createNotationRouter` throws if the deployment ID of `state` is not valid.
 
 A host that resumes an execution must give the router the same resources.
 
@@ -236,7 +236,7 @@ try {
 }
 ```
 
-`assertSameRunOptions` (`@notation/core`) throws when a resume passes an option with another value than the saved one. An option that the resume does not pass is not checked. An option that is missing from the saved params counts as its default value. `deployApp` and `destroyApp` call it from `assertResumable`.
+`assertResumable(executionId, saved, given)` (`@notation/core`) throws when a resume passes a run option or overrides with another value than the saved one. An option that the resume does not pass is not checked. A run option that is missing from the saved params counts as its default value. `deployApp` and `destroyApp` call it from the `assertResumable` option of `NodeDurableRuntime.run`.
 
 ## Deployment holds
 

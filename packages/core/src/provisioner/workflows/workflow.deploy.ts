@@ -1,28 +1,20 @@
 import {
   createLoggerReconcilerSubscriber,
-  formatOverrides,
   type ReconcilerEventEmitter,
-  type Overrides,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
-  assertSameRunOptions,
+  assertResumable,
   createNotationRouter,
   resolveDeployRunOptions,
   type DeployRunOptions,
 } from "../router";
 
-export type DeployAppOptions = {
+export type DeployAppOptions = DeployRunOptions & {
   deployment: Deployment;
-  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
-  driftDetection?: boolean;
-  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
-  dryRun?: boolean;
-  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
-  maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -30,25 +22,18 @@ export type DeployAppOptions = {
   executionId: string;
   databasePath?: string;
   emit?: ReconcilerEventEmitter;
-  /**
-   * The replaces and credentials that the user asked for. Saved with a new
-   * execution, without the values of the credentials. A resume uses the
-   * saved overrides, and fails if this one differs from it.
-   */
-  overrides?: Overrides;
 };
 
 export async function deployApp({
   deployment,
-  // Defaulted in one place: `resolveDeployRunOptions` in the router.
-  driftDetection,
-  dryRun,
-  maxOperationAttempts,
   registry,
   runtime,
   executionId,
   databasePath,
   emit = createLoggerReconcilerSubscriber(),
+  dryRun,
+  driftDetection,
+  maxOperationAttempts,
   overrides,
 }: DeployAppOptions): Promise<void> {
   // Code that runs while infra is evaluated, such as `workerNames` in
@@ -75,34 +60,9 @@ export async function deployApp({
         workflowId: "deploy",
         executionId,
         params: resolveDeployRunOptions(options),
-        assertResumable: (saved) => {
-          assertSameOverrides(
-            executionId,
-            saved.overrides as Overrides | undefined,
-            overrides,
-          );
-          assertSameRunOptions(executionId, saved, options);
-        },
+        assertResumable: (saved) =>
+          assertResumable(executionId, saved, options),
       });
     },
-  );
-}
-
-/**
- * Throws if a resume passes overrides that differ from the ones that the
- * execution started with. A resume that passes none uses the saved ones.
- */
-export function assertSameOverrides(
-  executionId: string,
-  saved: Overrides | undefined,
-  given: Overrides | undefined,
-): void {
-  if (given === undefined) return;
-  const started = formatOverrides(saved);
-  if (formatOverrides(given) === started) return;
-  throw new Error(
-    started
-      ? `Execution ${executionId} was started with ${started}. Leave out --replace and --credential, or pass the same flags.`
-      : `Execution ${executionId} was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.`,
   );
 }
