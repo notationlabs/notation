@@ -1,9 +1,7 @@
-import type { Dialect } from "../dialect.ts";
-import { prepareHttp } from "./http.ts";
+import { httpDialect } from "./http.ts";
 
 /** Drafts calls as HTTP requests, for packages/cloudflare. */
-export const cloudflare: Dialect = {
-  runtime: "src/api/operation",
+export const cloudflare = httpDialect({
   nulls: true,
   runtimeParams: { account_id: "accountId" },
 
@@ -24,6 +22,4 @@ export const cloudflare: Dialect = {
       ...(message !== undefined && { message }),
     };
   },
-
-  prepare: prepareHttp,
-};
+});

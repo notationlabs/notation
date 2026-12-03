@@ -3,6 +3,7 @@ import type { Blueprint, Call } from "../src/blueprint.ts";
 import type { Dialect } from "../src/dialect.ts";
 import { aws } from "../src/dialects/aws.ts";
 import { cloudflare } from "../src/dialects/cloudflare.ts";
+import { httpDialect } from "../src/dialects/http.ts";
 
 const field = { name: "name", type: "string", role: "input", notes: [] };
 
@@ -22,6 +23,27 @@ function callCode(dialect: Dialect, call: Partial<Call>) {
     .prepare({ blueprint: blueprintOf([full]), hasShared: () => true })
     .call(full, "Input");
 }
+
+describe("httpDialect", () => {
+  const plain = httpDialect({ matcher: () => ({}) });
+
+  it("defaults to the runtime at src/api/operation, without nulls or runtime params", () => {
+    expect(plain.runtime).toBe("src/api/operation");
+    expect(plain.nulls).toBe(false);
+    expect(plain.runtimeParams).toEqual({});
+  });
+
+  it("reads a response member where the blueprint says it is", () => {
+    expect(plain.responsePath({ name: "GET /x" } as Call, "id")).toBe("id");
+  });
+
+  it("drafts a call as an HTTP request", () => {
+    expect(callCode(plain, { name: "GET /things" }).members).toContainEqual([
+      "method",
+      '"GET"',
+    ]);
+  });
+});
 
 describe("the Cloudflare dialect", () => {
   it("refuses a response member outside the envelope's result", () => {
