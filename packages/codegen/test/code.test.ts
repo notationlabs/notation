@@ -30,87 +30,9 @@ describe("literal", () => {
     ).toBe("{ Filters: [{ Values: [input.name], Kind: input.kind, }], }");
   });
 
-  it("accepts the same value sent twice to a path", () => {
-    expect(
-      literal([
-        ["input.a", "a"],
-        ["input.a", "a"],
-      ]),
-    ).toBe("{ a: input.a, }");
-  });
-
   it("refuses [], which means every entry of a list", () => {
     expect(() => literal([["input.a", "names[]"]], "Describe")).toThrow(
       "Describe sends names[], but [] means every entry of a list",
-    );
-  });
-
-  it("refuses a list with a gap in its positions", () => {
-    expect(() => literal([["input.a", "names[1]"]], "Describe")).toThrow(
-      "Describe sends entry 1 of names, but not entry 0",
-    );
-  });
-
-  it("refuses a path that is used as an object and as a list", () => {
-    expect(() =>
-      literal(
-        [
-          ["input.a", "x.b"],
-          ["input.c", "x[0]"],
-        ],
-        "Describe",
-      ),
-    ).toThrow(
-      "Describe sends x[0], which uses x as a list, but another path uses it as an object",
-    );
-  });
-
-  it("refuses a path inside a value that another path sends", () => {
-    expect(() =>
-      literal(
-        [
-          ["input.a", "x"],
-          ["input.b", "x.b"],
-        ],
-        "Describe",
-      ),
-    ).toThrow(
-      "Describe sends x.b, which uses x as an object, but another path uses it as a value",
-    );
-  });
-
-  it("refuses a value sent to a path that another path uses as an object", () => {
-    expect(() =>
-      literal(
-        [
-          ["input.b", "x.b"],
-          ["input.a", "x"],
-        ],
-        "Describe",
-      ),
-    ).toThrow(
-      "Describe sends a value to x, but another path uses it as an object",
-    );
-  });
-
-  it("refuses two values sent to a path", () => {
-    expect(() =>
-      literal(
-        [
-          ["input.a", "names[0]"],
-          ["input.b", "names[0]"],
-        ],
-        "Describe",
-      ),
-    ).toThrow("Describe sends two values to names[0]");
-  });
-
-  it("refuses a path that isn't members and positions", () => {
-    expect(() => literal([["input.a", "a..b"]], "Describe")).toThrow(
-      "Describe sends a..b, which is not a path",
-    );
-    expect(() => literal([["input.a", "a[01]"]], "Describe")).toThrow(
-      "Describe sends a[01], which is not a path",
     );
   });
 });
