@@ -109,7 +109,10 @@ program
       executionId: options.executionId,
       resumeCommand: resumeCommand("deploy", options),
       compile: options.compile,
-      driftDetection: options.driftDetection,
+      // Commander sets driftDetection to true when the flag is absent. Only
+      // --no-drift-detection is passed on, so that a resume without the flag
+      // uses the saved value.
+      driftDetection: options.driftDetection === false ? false : undefined,
       overrides: parseOverrides(options),
       config: options.config,
     });

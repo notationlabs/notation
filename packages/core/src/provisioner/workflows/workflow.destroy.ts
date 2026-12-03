@@ -6,8 +6,12 @@ import {
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
-import { createNotationRouter, runParams, type RunOptions } from "../router";
-import { assertSameRunOptions } from "./workflow.deploy";
+import {
+  assertSameRunOptions,
+  createNotationRouter,
+  runParams,
+  type RunOptions,
+} from "../router";
 
 export type DestroyAppOptions = {
   deployment: Deployment;

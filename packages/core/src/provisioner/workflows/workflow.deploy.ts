@@ -9,6 +9,7 @@ import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
+  assertSameRunOptions,
   createNotationRouter,
   runParams,
   type DeployRunOptions,
@@ -38,7 +39,7 @@ export async function deployApp({
   deployment,
   // Defaulted in one place: the reconciler's drift gate treats absent as on.
   driftDetection,
-  dryRun = false,
+  dryRun,
   maxOperationAttempts,
   registry,
   runtime,
@@ -97,34 +98,5 @@ export function assertSameOverrides(
     started
       ? `Execution ${executionId} was started with ${started}. Leave out --replace and --credential, or pass the same flags.`
       : `Execution ${executionId} was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.`,
-  );
-}
-
-/**
- * Throws if a resume passes a run option that differs from the one that the
- * execution started with. A resume runs with the saved options, so a
- * different value would be ignored without this check. An option that the
- * resume does not pass is not checked.
- */
-export function assertSameRunOptions(
-  executionId: string,
-  saved: Record<string, unknown>,
-  given: Omit<DeployRunOptions, "overrides">,
-): void {
-  for (const [name, value] of Object.entries(given)) {
-    if (name === "overrides" || value === undefined) continue;
-    if (saved[name] === value) continue;
-    // An execution saved before run options were saved has none of them.
-    if (!(name in saved) && isDefault(name, value)) continue;
-    throw new Error(
-      `Execution ${executionId} was started with ${name} ${String(saved[name] ?? "unset")}, not ${String(value)}. Resume it with the same options.`,
-    );
-  }
-}
-
-function isDefault(name: string, value: unknown): boolean {
-  return (
-    (name === "dryRun" && value === false) ||
-    (name === "driftDetection" && value === true)
   );
 }

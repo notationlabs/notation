@@ -122,12 +122,6 @@ describe("assertSameRunOptions", () => {
     expect(() => assertSameRunOptions("e", saved, {})).not.toThrow();
   });
 
-  it("allows the default values for an execution that saved no options", () => {
-    expect(() =>
-      assertSameRunOptions("e", {}, { dryRun: false, driftDetection: true }),
-    ).not.toThrow();
-  });
-
   it("refuses a resume with another option value", () => {
     expect(() =>
       assertSameRunOptions(

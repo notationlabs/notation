@@ -52,21 +52,29 @@ export function createNotationRouter({
   registry,
   emit = () => {},
 }: NotationRouterOptions) {
+  // Loads the classes of the state providers and adds the host's classes.
+  async function* loadRegistry(step: durable.DurableStep) {
+    const providerRegistry = yield* loadStateProviderRegistry(
+      step,
+      state,
+      resources,
+      emit,
+    );
+    return mergeResourceRegistries(providerRegistry, registry);
+  }
+
   return createWorkflowRouter({
     deploy: workflow(async function* (step, event) {
-      const params = event.params as Deployed<DeployRunOptions>;
-      const { app, stage } = readDeployment(params.deploymentId, state);
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        state,
-        resources,
-        emit,
-      );
+      const params = (event.params ?? {}) as Partial<
+        Deployed<DeployRunOptions>
+      >;
+      const { app, stage } = assertDeployment(params.deploymentId, state);
+      const fullRegistry = yield* loadRegistry(step);
       yield* durable.deploy(step, {
         executionId: event.executionId,
         resources,
         state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
+        registry: fullRegistry,
         emit,
         dryRun: params.dryRun,
         driftDetection: params.driftDetection,
@@ -77,19 +85,14 @@ export function createNotationRouter({
       });
     }),
     destroy: workflow(async function* (step, event) {
-      const params = event.params as Deployed<RunOptions>;
-      readDeployment(params.deploymentId, state);
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        state,
-        resources,
-        emit,
-      );
+      const params = (event.params ?? {}) as Partial<Deployed<RunOptions>>;
+      assertDeployment(params.deploymentId, state);
+      const fullRegistry = yield* loadRegistry(step);
       yield* durable.destroy(step, {
         executionId: event.executionId,
         resources,
         state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
+        registry: fullRegistry,
         emit,
         dryRun: params.dryRun,
         maxOperationAttempts: params.maxOperationAttempts,
@@ -104,17 +107,39 @@ export type NotationRouter = ReturnType<typeof createNotationRouter>;
  * Throws if the execution belongs to another deployment than the state
  * backend, so that an execution never writes into another deployment's state.
  */
-function readDeployment(
-  deploymentId: string,
+function assertDeployment(
+  deploymentId: string | undefined,
   state: durable.DurableStateBackend,
 ) {
-  const deployment = parseDeploymentId(deploymentId);
+  const deployment =
+    deploymentId === undefined ? undefined : parseDeploymentId(deploymentId);
   if (!deployment || deploymentId !== state.deploymentId) {
     throw new Error(
       `Execution belongs to deployment ${deploymentId}, but the router's state belongs to ${state.deploymentId}`,
     );
   }
   return deployment;
+}
+
+/**
+ * Throws if a resume passes a run option that differs from the one that the
+ * execution started with. A resume runs with the saved options, so a
+ * different value would be ignored without this check. An option that the
+ * resume does not pass is not checked. Overrides are checked by
+ * `assertSameOverrides`.
+ */
+export function assertSameRunOptions(
+  executionId: string,
+  saved: Record<string, unknown>,
+  given: DeployRunOptions,
+): void {
+  for (const [name, value] of Object.entries(given)) {
+    if (name === "overrides" || value === undefined) continue;
+    if (saved[name] === value) continue;
+    throw new Error(
+      `Execution ${executionId} was started with ${name} ${String(saved[name] ?? "unset")}, not ${String(value)}. Resume it with the same options.`,
+    );
+  }
 }
 
 /**
