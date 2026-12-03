@@ -15,6 +15,7 @@ export const cloudflare: DialectFacts = {
 export const aws: DialectFacts = {
   encoding: {
     kind: "aws-sdk",
+    clientModule: "src/resources/utils/aws-clients",
     services: {
       "CloudWatch Logs": {
         sdkPackage: "@aws-sdk/client-cloudwatch-logs",

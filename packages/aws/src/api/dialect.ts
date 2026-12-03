@@ -5,6 +5,7 @@ import type { ErrorMatcher } from "./operation";
 export const dialect = {
   encoding: {
     kind: "aws-sdk",
+    clientModule: "src/resources/utils/aws-clients",
 
     // The names don't follow from the service's name, so each service is
     // listed.

@@ -5,14 +5,15 @@ import type { DialectFacts } from "../facts.ts";
 
 const CALL = /^[A-Z][A-Za-z0-9]*$/;
 
-type Services = Extract<
-  DialectFacts["encoding"],
-  { kind: "aws-sdk" }
->["services"];
+type AwsSdk = Extract<DialectFacts["encoding"], { kind: "aws-sdk" }>;
 
-type Service = Services[string];
+type Service = AwsSdk["services"][string];
 
-function sdkCommand(service: Service, call: Call): Member[] {
+function sdkCommand(
+  clientModule: string,
+  service: Service,
+  call: Call,
+): Member[] {
   if (!CALL.test(call.name)) {
     throw new Error(`${call.name} is not the name of an AWS API operation`);
   }
@@ -32,7 +33,7 @@ function sdkCommand(service: Service, call: Call): Member[] {
       name: "client",
       value: {
         imported: service.client,
-        from: "src/resources/utils/aws-clients",
+        from: clientModule,
       },
     },
     {
@@ -49,14 +50,17 @@ function sdkCommand(service: Service, call: Call): Member[] {
 
 /** Drafts calls as AWS SDK commands of the given services. */
 export function awsSdk(
-  services: Services,
+  { clientModule, services }: AwsSdk,
   { blueprint }: EncodingInput,
 ): PreparedEncoding {
   const service = services[blueprint.service];
   if (!service) {
     throw new Error(
-      `The package's dialect has no SDK package for ${blueprint.service}. Add it to services in src/api/dialect.ts, and add its client to src/resources/utils/aws-clients.ts.`,
+      `The package's dialect has no SDK package for ${blueprint.service}. Add it to services in src/api/dialect.ts, and add its client to ${clientModule}.ts.`,
     );
   }
-  return { shared: [], call: (call) => sdkCommand(service, call) };
+  return {
+    shared: [],
+    call: (call) => sdkCommand(clientModule, service, call),
+  };
 }

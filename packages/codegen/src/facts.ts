@@ -13,6 +13,12 @@ export type DialectFacts = {
     | {
         kind: "aws-sdk";
 
+        /**
+         * The package's module that exports each service's client, such as
+         * `src/resources/utils/aws-clients`.
+         */
+        clientModule: string;
+
         /** The SDK package and the client of each service, by its name. */
         services: Record<string, { sdkPackage: string; client: string }>;
       };
