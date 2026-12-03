@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Blueprint, Call } from "../src/blueprint.ts";
-import { writeExpression } from "../src/code.ts";
 import type { Encoding, SharedFunction } from "../src/encoding.ts";
 import { encodingOf } from "../src/encodings/index.ts";
+import { importsOf, writeExpression } from "../src/expr.ts";
 import { aws as awsFacts } from "./fixtures/dialects.ts";
 
 const http = encodingOf({ encoding: { kind: "http" }, errorCode: "number" });
@@ -25,16 +25,17 @@ const fields = {
   requiredBy: () => false,
 };
 
-// The code of a call, in a blueprint that has only that call.
-function callCode(encoding: Encoding, call: Partial<Call>) {
+// The members of a call, in a blueprint that has only that call.
+function callMembers(encoding: Encoding, call: Partial<Call>) {
   const full = { sends: [], returns: [], ...call } as Call;
   return encoding({ blueprint: blueprintOf([full]), ...fields }).call(full);
 }
 
 // The TS of one member of the call's operation.
 function memberCode(encoding: Encoding, call: Partial<Call>, name: string) {
-  const code = callCode(encoding, call);
-  const found = code.members.find((member) => member.name === name);
+  const found = callMembers(encoding, call).find(
+    (member) => member.name === name,
+  );
   return found && writeExpression(found.value, call.name!);
 }
 
@@ -50,7 +51,7 @@ describe("the HTTP encoding", () => {
   });
 
   it("refuses a call that isn't an HTTP method and path", () => {
-    expect(() => callCode(http, { name: "GetThing" })).toThrow(
+    expect(() => callMembers(http, { name: "GetThing" })).toThrow(
       "GetThing is not an HTTP method and path",
     );
   });
@@ -61,7 +62,7 @@ describe("the HTTP encoding", () => {
       sends: [{ path: "file", field: "name", in: "part" }],
     } as Partial<Call>;
 
-    expect(() => callCode(http, call)).toThrow(
+    expect(() => callMembers(http, call)).toThrow(
       "PUT /x sends a multipart body, which the generator doesn't build",
     );
   });
@@ -81,7 +82,7 @@ describe("the HTTP encoding", () => {
       sends: [{ path: "names[0]", field: "name", in: "query" }],
     } as Partial<Call>;
 
-    expect(() => callCode(http, call)).toThrow(
+    expect(() => callMembers(http, call)).toThrow(
       "GET /things sends names[0] in the query, where a list position has no meaning",
     );
   });
@@ -92,9 +93,11 @@ describe("the HTTP encoding", () => {
       sends: [{ path: "name", field: "name", in: "query" }],
     } as Partial<Call>;
 
-    expect(callCode(http, call).imports).toEqual([
-      { from: "@notation/resource", names: ["query"] },
-    ]);
+    const imports = callMembers(http, call).flatMap((member) =>
+      importsOf(member.value),
+    );
+
+    expect(imports).toEqual([{ from: "@notation/resource", names: ["query"] }]);
   });
 });
 
@@ -189,7 +192,7 @@ describe("the shared code of the HTTP encoding", () => {
     });
     const headers = prepared
       .call(calls[0]!)
-      .members.find((member) => member.name === "headers")!;
+      .find((member) => member.name === "headers")!;
 
     expect(writeExpression(headers.value, "GET /a")).toBe(
       '{ "x-kind": input.name }',
@@ -207,7 +210,7 @@ describe("the AWS SDK encoding", () => {
   });
 
   it("refuses a call that isn't an AWS operation name", () => {
-    expect(() => callCode(aws, { name: "GET /x" })).toThrow(
+    expect(() => callMembers(aws, { name: "GET /x" })).toThrow(
       "GET /x is not the name of an AWS API operation",
     );
   });
@@ -218,7 +221,7 @@ describe("the AWS SDK encoding", () => {
       sends: [{ path: "x-name", field: "name", in: "header" }],
     } as Partial<Call>;
 
-    expect(() => callCode(aws, call)).toThrow(
+    expect(() => callMembers(aws, call)).toThrow(
       "CreateThing sends x-name in the header, which an SDK command doesn't have",
     );
   });
