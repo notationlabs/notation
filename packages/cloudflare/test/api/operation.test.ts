@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  matchFailure,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "@notation/resource";
 import { CloudflareApiError } from "src/api/client";
 import {
-  matchError,
+  failureOf,
   send,
   sendCreate,
   type Operation,
@@ -18,9 +19,9 @@ const apiError = (
 ) => new CloudflareApiError("GET /x", status, errors);
 
 const tagOf = (errors: readonly OperationError[], error: CloudflareApiError) =>
-  matchError(errors, error)?.tag;
+  matchFailure(errors, failureOf(error)!)?.tag;
 
-describe("matchError", () => {
+describe("the error that a failed response matches", () => {
   const create = [
     {
       tag: "10004 already exists",

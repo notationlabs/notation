@@ -116,7 +116,7 @@ export const createLogGroup = {
     // TODO: fail, or use "alreadyExists" so that deploy takes over the existing resource.
     {
       tag: "ResourceAlreadyExistsException already exists",
-      matchers: [{ name: "ResourceAlreadyExistsException", status: 400 }],
+      matchers: [{ code: "ResourceAlreadyExistsException", status: 400 }],
       action: "fail",
     },
     // TODO: the blueprint doesn't say how long to wait.
@@ -129,7 +129,7 @@ export const createLogGroup = {
       tag: "AccessDeniedException invalid input",
       matchers: [
         {
-          name: "AccessDeniedException",
+          code: "AccessDeniedException",
           status: 400,
           message: {
             matches:
@@ -149,7 +149,7 @@ export const createLogGroup = {
     },
     {
       tag: "LimitExceededException quota",
-      matchers: [{ name: "LimitExceededException" }],
+      matchers: [{ code: "LimitExceededException" }],
       action: "fail",
     },
   ],
@@ -168,7 +168,7 @@ export const updateLogGroup = {
     { ...shared.invalidInputInvalidParameterException, action: "fail" },
     {
       tag: "ValidationException invalid input",
-      matchers: [{ name: "ValidationException", status: 400 }],
+      matchers: [{ code: "ValidationException", status: 400 }],
       action: "fail",
     },
     { ...shared.notFoundResourceNotFoundException, action: "fail" },
@@ -182,7 +182,7 @@ export const updateLogGroup = {
       tag: "AccessDeniedException invalid input",
       matchers: [
         {
-          name: "AccessDeniedException",
+          code: "AccessDeniedException",
           status: 400,
           message: {
             matches:
@@ -247,7 +247,7 @@ export const deleteLogGroup = {
       tag: "InvalidParameterException refused",
       matchers: [
         {
-          name: "InvalidParameterException",
+          code: "InvalidParameterException",
           status: 400,
           message:
             "LogGroup has delete protection enabled. Disable delete protection before attempting to delete the resource.",

@@ -50,7 +50,7 @@ export const aws: Dialect = {
 
   matcher(error, message) {
     return {
-      ...(error.code !== undefined && { name: error.code }),
+      ...(error.code !== undefined && { code: error.code }),
       ...(error.status !== undefined && { status: error.status }),
       ...(message !== undefined && { message }),
     };
