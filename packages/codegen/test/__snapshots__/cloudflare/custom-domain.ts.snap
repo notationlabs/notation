@@ -170,6 +170,7 @@ export const createCustomDomain = {
       matchers: [{ code: 10051, status: 400 }],
       action: "fail",
     },
+    // TODO: fail, or use "alreadyExists" so that deploy takes over the existing resource.
     {
       tag: "10052 already exists",
       matchers: [{ code: 10052, status: 409 }],

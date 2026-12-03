@@ -106,6 +106,7 @@ export const createLogGroup = {
   errors: [
     { ...shared.invalidInputInvalidParameterException, action: "fail" },
     { ...shared.notFoundResourceNotFoundException, action: "fail" },
+    // TODO: fail, or use "alreadyExists" so that deploy takes over the existing resource.
     {
       tag: "ResourceAlreadyExistsException already exists",
       matchers: [{ name: "ResourceAlreadyExistsException", status: 400 }],
