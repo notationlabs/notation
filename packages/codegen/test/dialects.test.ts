@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Blueprint, Call } from "../src/blueprint.ts";
+import type { Blueprint, BlueprintError, Call } from "../src/blueprint.ts";
 import type { Dialect } from "../src/dialect.ts";
 import { aws } from "../src/dialects/aws.ts";
 import { cloudflare } from "../src/dialects/cloudflare.ts";
@@ -97,6 +97,14 @@ describe("the Cloudflare dialect", () => {
     expect(() =>
       cloudflare.responsePath({ name: "GET /x" } as Call, "errors"),
     ).toThrow("GET /x returns errors outside the envelope's result");
+  });
+
+  it("refuses an error code that isn't a number", () => {
+    const error = { code: "BucketNotFound", kind: "not found" };
+
+    expect(() =>
+      cloudflare.matcher(error as BlueprintError, undefined),
+    ).toThrow("The Cloudflare error code BucketNotFound is not a number");
   });
 
   it("refuses a call that isn't an HTTP method and path", () => {

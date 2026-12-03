@@ -16,6 +16,11 @@ export const cloudflare = httpDialect({
   },
 
   matcher(error, message) {
+    if (error.code !== undefined && !/^\d+$/.test(error.code)) {
+      throw new Error(
+        `The Cloudflare error code ${error.code} is not a number`,
+      );
+    }
     return {
       ...(error.code !== undefined && { code: Number(error.code) }),
       ...(error.status !== undefined && { status: error.status }),
