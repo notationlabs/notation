@@ -100,6 +100,39 @@ describe("draft of the R2 custom domain blueprint", () => {
   });
 });
 
+describe("a call with a query", () => {
+  it("imports query from @notation/resource, and Operation as a type", () => {
+    const blueprint: Blueprint = structuredClone(customDomain);
+    const read = blueprint.calls.find(
+      (call) =>
+        call.name ===
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
+    )!;
+    read.sends.push({ path: "domain", field: "domain", in: "query" });
+    const api = draft(blueprint, options()).files.get(
+      "src/api/r2/custom-domain.ts",
+    )!;
+
+    expect(api.split("\n").slice(0, 3)).toEqual([
+      'import { query } from "@notation/resource";',
+      'import type { Operation } from "src/api/operation";',
+      'import * as shared from "./shared";',
+    ]);
+    expect(api).toContain('${query({ "domain": input.domain })}`');
+  });
+});
+
+describe("a shared error with a code that isn't a number", () => {
+  it("refuses to draft for Cloudflare", () => {
+    const blueprint: Blueprint = structuredClone(customDomain);
+    blueprint.errors.find((error) => !error.calls)!.code = "BucketNotFound";
+
+    expect(() => draft(blueprint, options())).toThrow(
+      "The Cloudflare error code BucketNotFound is not a number",
+    );
+  });
+});
+
 describe("a package without the runtime module", () => {
   it("refuses to draft, since the draft imports send and sendCreate from it", () => {
     expect(() =>

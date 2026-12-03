@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Blueprint, BlueprintError, Call } from "../src/blueprint.ts";
-import type { Dialect } from "../src/dialect.ts";
+import { writeExpression } from "../src/code.ts";
+import type { Dialect, SharedFunction } from "../src/dialect.ts";
 import { aws } from "../src/dialects/aws.ts";
 import { cloudflare } from "../src/dialects/cloudflare.ts";
 import { httpDialect } from "../src/dialects/http.ts";
@@ -27,8 +28,21 @@ function callCode(dialect: Dialect, call: Partial<Call>) {
   const full = { sends: [], returns: [], ...call } as Call;
   return dialect
     .prepare({ blueprint: blueprintOf([full]), ...facts })
-    .call(full, "Input");
+    .call(full);
 }
+
+// The TS of one member of the call's operation.
+function memberCode(dialect: Dialect, call: Partial<Call>, name: string) {
+  const code = callCode(dialect, call);
+  const found = code.members.find((member) => member.name === name);
+  return found && writeExpression(found.value, call.name!);
+}
+
+// The TS that a shared function returns.
+const returned = (functions: SharedFunction[], name: string) => {
+  const found = functions.find((fn) => fn.name === name);
+  return found && writeExpression(found.returns, name);
+};
 
 describe("httpDialect", () => {
   const plain = httpDialect({ matcher: () => ({}) });
@@ -44,10 +58,7 @@ describe("httpDialect", () => {
   });
 
   it("drafts a call as an HTTP request", () => {
-    expect(callCode(plain, { name: "GET /things" }).members).toContainEqual([
-      "method",
-      '"GET"',
-    ]);
+    expect(memberCode(plain, { name: "GET /things" }, "method")).toBe('"GET"');
   });
 });
 
@@ -64,17 +75,17 @@ describe("the shared code of an HTTP dialect", () => {
     }).shared;
 
   it("has no shared code for a blueprint without calls", () => {
-    expect(shared([]).size).toBe(0);
+    expect(shared([])).toEqual([]);
   });
 
   it("keeps a header's name whole, also when it has a dot", () => {
     const header = { path: "x.trace", field: "name", in: "header" } as const;
-    const code = shared([
+    const functions = shared([
       { name: "GET /a", sends: [header] },
       { name: "GET /b", sends: [header] },
-    ]).get("headers");
+    ]);
 
-    expect(code).toContain('"x.trace": name');
+    expect(returned(functions, "headers")).toBe('{ "x.trace": name }');
   });
 
   it("types the parameters of the shared path and headers like their fields", () => {
@@ -82,13 +93,72 @@ describe("the shared code of an HTTP dialect", () => {
       { path: "count", field: "count", in: "path" },
       { path: "x-kind", field: "kind", in: "header" },
     ] as const;
-    const code = shared([
+    const functions = shared([
       { name: "GET /things/{count}/a", sends: [...sends] },
       { name: "GET /things/{count}/b", sends: [...sends] },
     ]);
+    const params = (name: string) =>
+      functions.find((fn) => fn.name === name)?.params;
 
-    expect(code.get("countPath")).toContain("(count: number) =>");
-    expect(code.get("headers")).toContain('(kind: "a" | "b" | undefined) =>');
+    expect(params("countPath")).toEqual([{ name: "count", type: "number" }]);
+    expect(returned(functions, "countPath")).toBe(
+      "`/things/${encodeURIComponent(count)}`",
+    );
+    expect(params("headers")).toEqual([
+      { name: "kind", type: '"a" | "b" | undefined' },
+    ]);
+  });
+
+  it("types a header's parameter without undefined when every call requires the field", () => {
+    const header = { path: "x-kind", field: "kind", in: "header" } as const;
+    const functions = plain.prepare({
+      blueprint: blueprintOf([
+        { name: "GET /a", sends: [header], returns: [] } as unknown as Call,
+        { name: "GET /b", sends: [header], returns: [] } as unknown as Call,
+      ]),
+      hasShared: () => true,
+      fieldType: () => "string",
+      requiredBy: () => true,
+    }).shared;
+
+    expect(functions[0]!.params).toEqual([{ name: "kind", type: "string" }]);
+  });
+
+  it("refuses a path parameter that calls map to fields of different types", () => {
+    expect(() =>
+      shared([
+        {
+          name: "GET /things/{id}/a",
+          sends: [{ path: "id", field: "count", in: "path" }],
+        },
+        {
+          name: "GET /things/{id}/b",
+          sends: [{ path: "id", field: "name", in: "path" }],
+        },
+      ]),
+    ).toThrow(
+      'The calls map the path parameter id to fields of different types: count (number), name ("a" | "b")',
+    );
+  });
+
+  it("sends a call's own headers when shared.ts doesn't export the shared headers", () => {
+    const header = { path: "x-kind", field: "name", in: "header" } as const;
+    const calls = [
+      { name: "GET /a", sends: [header], returns: [] },
+      { name: "GET /b", sends: [header], returns: [] },
+    ] as unknown as Call[];
+    const prepared = plain.prepare({
+      blueprint: blueprintOf(calls),
+      ...facts,
+      hasShared: (name) => name !== "headers",
+    });
+    const headers = prepared
+      .call(calls[0]!)
+      .members.find((member) => member.name === "headers")!;
+
+    expect(writeExpression(headers.value, "GET /a")).toBe(
+      '{ "x-kind": input.name }',
+    );
   });
 });
 
@@ -130,10 +200,9 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(callCode(cloudflare, call).members).toContainEqual([
-      "body",
-      "(input: Input) => ({ names: [input.name], })",
-    ]);
+    expect(memberCode(cloudflare, call, "body")).toBe(
+      "{ names: [input.name], }",
+    );
   });
 
   it("refuses a list position in the query", () => {
@@ -194,10 +263,7 @@ describe("the AWS dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(callCode(aws, call).members).toContainEqual([
-      "input",
-      "(input: Input) => ({ names: [input.name], })",
-    ]);
+    expect(memberCode(aws, call, "input")).toBe("{ names: [input.name], }");
   });
 
   it("refuses a member sent to every entry of a list", () => {
@@ -206,7 +272,7 @@ describe("the AWS dialect", () => {
       sends: [{ path: "names[]", field: "name" }],
     } as Partial<Call>;
 
-    expect(() => callCode(aws, call)).toThrow(
+    expect(() => memberCode(aws, call, "input")).toThrow(
       "DescribeThings sends names[], but [] means every entry of a list",
     );
   });

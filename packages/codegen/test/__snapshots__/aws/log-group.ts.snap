@@ -1,6 +1,6 @@
 import * as sdk from "@aws-sdk/client-cloudwatch-logs";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
-import { type Operation } from "src/api/operation";
+import type { Operation } from "src/api/operation";
 import * as shared from "./shared";
 
 export type CreateLogGroupInput = {

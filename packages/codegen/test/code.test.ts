@@ -189,4 +189,32 @@ describe("importLines", () => {
       ]),
     ).toEqual(['import { x, y } from "a";', 'import * as b from "b";']);
   });
+
+  it("marks type names, and imports a module of types only with import type", () => {
+    expect(
+      importLines([
+        { from: "a", names: ["X"], types: ["XInstance"] },
+        { from: "b", types: ["Operation"] },
+        { from: "b", types: ["Operation"] },
+      ]),
+    ).toEqual([
+      'import { X, type XInstance } from "a";',
+      'import type { Operation } from "b";',
+    ]);
+  });
+
+  it("imports a name as a value when one import has it as a value and another as a type", () => {
+    expect(
+      importLines([
+        { from: "a", types: ["X"] },
+        { from: "a", names: ["X"] },
+      ]),
+    ).toEqual(['import { X } from "a";']);
+  });
+
+  it("refuses an import without names or a namespace", () => {
+    expect(() => importLines([{ from: "a" }])).toThrow(
+      "An import from a has no names",
+    );
+  });
 });
