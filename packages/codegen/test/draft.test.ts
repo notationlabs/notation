@@ -133,6 +133,32 @@ describe("a shared error with a code that isn't a number", () => {
   });
 });
 
+describe("a blueprint without calls", () => {
+  it("refuses to draft", () => {
+    const blueprint: Blueprint = { ...structuredClone(logGroup), calls: [] };
+
+    expect(() => draft(blueprint, options())).toThrow(
+      "The blueprint aws/logs/log-group has no calls",
+    );
+  });
+});
+
+describe("a blueprint that the dialect can't draft", () => {
+  it("fails with the dialect's reason before anything else", () => {
+    const blueprint: Blueprint = {
+      ...structuredClone(logGroup),
+      service: "Simple Queue Service",
+      operations: [],
+    };
+
+    expect(() =>
+      draft(blueprint, { ...options(), existing: () => undefined }),
+    ).toThrow(
+      "The AWS dialect doesn't know the SDK package of Simple Queue Service",
+    );
+  });
+});
+
 describe("a package without the runtime module", () => {
   it("refuses to draft, since the draft imports send and sendCreate from it", () => {
     expect(() =>
