@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   importLines,
   importsOf,
+  paramsOf,
   literal,
   writeExpression,
   type Expression,
@@ -15,7 +16,7 @@ describe("writeExpression", () => {
   });
 
   it("writes a literal part of a template as escaped text", () => {
-    expect(write({ template: [{ literal: "/a`${b}" }, { name: "c" }] })).toBe(
+    expect(write({ template: [{ literal: "/a`${b}" }, { param: "c" }] })).toBe(
       "`/a\\`\\${b}${c}`",
     );
   });
@@ -36,6 +37,19 @@ describe("writeExpression", () => {
   });
 });
 
+describe("paramsOf", () => {
+  it("finds the parameters that the expression uses, at any depth", () => {
+    expect(
+      paramsOf({
+        template: [
+          { literal: "/things/" },
+          { call: { global: "encodeURIComponent" }, args: [{ param: "id" }] },
+        ],
+      }),
+    ).toEqual(["id"]);
+  });
+});
+
 describe("importsOf", () => {
   it("imports each imported name that the expression uses, at any depth", () => {
     expect(
@@ -45,7 +59,7 @@ describe("importsOf", () => {
           [
             "b",
             {
-              call: { name: "f" },
+              call: { global: "encodeURIComponent" },
               args: [{ imported: "B", from: "b-pkg", namespace: "b" }],
             },
           ],

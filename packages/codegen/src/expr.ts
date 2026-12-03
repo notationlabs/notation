@@ -3,7 +3,8 @@ import { propertyKey } from "./blueprint.ts";
 /**
  * A TS expression, as data:
  * - `literal`: a string, number or boolean.
- * - `name`: a name in scope, such as a parameter or a global.
+ * - `param`: a parameter of the shared function that returns the expression.
+ * - `global`: a global function.
  * - `input`: a field of the operation's input, such as `input.status_ssl` for
  *   `status.ssl`.
  * - `imported`: a name that the module imports. With `namespace`, the module
@@ -16,7 +17,8 @@ import { propertyKey } from "./blueprint.ts";
  */
 export type Expression =
   | { literal: string | number | boolean }
-  | { name: string }
+  | { param: string }
+  | { global: "encodeURIComponent" }
   | { input: string }
   | { imported: string; from: string; namespace?: string }
   | { template: Expression[] }
@@ -221,7 +223,8 @@ export function importLines(imports: Import[]): string[] {
 export function writeExpression(value: Expression, owner: string): string {
   const write = (inner: Expression) => writeExpression(inner, owner);
   if ("literal" in value) return JSON.stringify(value.literal);
-  if ("name" in value) return value.name;
+  if ("param" in value) return value.param;
+  if ("global" in value) return value.global;
   if ("input" in value) return `input.${member(value.input)}`;
   if ("imported" in value) {
     return value.namespace
@@ -283,6 +286,12 @@ function children(value: Expression): Expression[] {
 export function sharedCalls(value: Expression): string[] {
   const own = "shared" in value ? [value.shared] : [];
   return [...own, ...children(value).flatMap(sharedCalls)];
+}
+
+/** The shared function parameters that the expression uses. */
+export function paramsOf(value: Expression): string[] {
+  const own = "param" in value ? [value.param] : [];
+  return [...own, ...children(value).flatMap(paramsOf)];
 }
 
 /** The imports of the names that the expression uses. */
