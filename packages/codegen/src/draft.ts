@@ -25,6 +25,7 @@ import {
   importsOf,
   literal,
   member,
+  paramsOf,
   sharedCalls,
   writeExpression,
   type Import,
@@ -793,6 +794,14 @@ function sharedModule(context: Context): Shared {
   const errors = new Map<string, string>();
 
   for (const fn of prepared.shared) {
+    const declared = new Set(fn.params.map((param) => param.name));
+    for (const param of paramsOf(fn.returns)) {
+      if (!declared.has(param)) {
+        throw new Error(
+          `The shared function ${fn.name} uses ${param}, which is not one of its parameters`,
+        );
+      }
+    }
     const params = fn.params.map((param) => `${param.name}: ${param.type}`);
     const body = arrowBody(writeExpression(fn.returns, fn.name));
     parts.push(
@@ -1037,6 +1046,15 @@ function operationCode(
       ? `  ${name}: (input: ${operation.name}Input) => ${arrowBody(code)},`
       : `  ${name}: ${code},`;
   });
+  for (const { name, value } of callMembers) {
+    const [param] = paramsOf(value);
+    if (param !== undefined) {
+      throw new Error(
+        `The ${name} of ${call.name} uses the parameter ${param}, which only a shared function has`,
+      );
+    }
+  }
+
   const usedShared = callMembers.flatMap(({ value }) => sharedCalls(value));
   for (const name of usedShared) {
     if (!shared.exported.has(name)) {

@@ -27,7 +27,7 @@ type SharedHeaders = {
 
 const input = (field: string): Expression => ({ input: field });
 const argName = (label: string) => lowerFirst(pascal(label));
-const arg = (label: string): Expression => ({ name: argName(label) });
+const arg = (label: string): Expression => ({ param: argName(label) });
 
 // Literal text, with each `{label}` replaced by the encoded `value(label)`.
 function pathParts(
@@ -39,7 +39,7 @@ function pathParts(
   for (const match of path.matchAll(LABEL)) {
     if (match.index > at) parts.push({ literal: path.slice(at, match.index) });
     parts.push({
-      call: { name: "encodeURIComponent" },
+      call: { global: "encodeURIComponent" },
       args: [value(match[1]!)],
     });
     at = match.index + match[0].length;
