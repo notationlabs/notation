@@ -24,11 +24,9 @@ const aws: AwsSdk = {
   clientModule: "src/resources/utils/aws-clients",
 };
 
-const runtime = 'export { accountId } from "src/api/client";\n';
-
 // A package with the runtime module, and the files given.
 function options(files: Record<string, string> = {}): DraftOptions {
-  const all: Record<string, string> = { "src/api/send.ts": runtime, ...files };
+  const all: Record<string, string> = { "src/api/send.ts": "", ...files };
   return {
     aws,
     related: new Map([[bucket.id, bucket]]),
@@ -70,7 +68,7 @@ describe("draft of the R2 custom domain blueprint", () => {
 
   it("reads a domain that the read doesn't find as not found", () => {
     expect(resource).toContain(
-      'errors.getCustomDomain, { "not found": { value: undefined } });',
+      'errors.getCustomDomain, { "not found": "return undefined" });',
     );
     expect(resource).toContain(
       "const readParams = (output: GetCustomDomainOutput) => ({",
@@ -88,27 +86,20 @@ describe("draft of the R2 custom domain blueprint", () => {
     );
   });
 
-  it("takes the account from the runtime when the package has no bucket resource", () => {
+  it("leaves a key field that no dependency gives to config, with a TODO to derive it", () => {
     const resource = draft(customDomain, options()).files.get(
       "src/resources/r2/r2-custom-domain.ts",
     )!;
 
-    expect(resource).not.toContain("requireDependencies");
+    expect(resource).not.toContain("deriveParams");
     expect(resource).toContain(
-      'import { accountId, send, sendCreate } from "src/api/send";',
+      "// TODO: derive AccountId, or leave it a param that the user sets.",
     );
-    expect(resource).toContain(
-      "deriveParams: () => ({ AccountId: accountId() }),",
-    );
+    expect(resource).not.toContain("TODO: derive Domain");
   });
 
-  it("leaves the account to config when the runtime doesn't give it", () => {
-    const resource = draft(customDomain, {
-      ...options(),
-      existing: (file) => (file === "src/api/send.ts" ? "" : undefined),
-    }).files.get("src/resources/r2/r2-custom-domain.ts")!;
-
-    expect(resource).not.toContain("deriveParams");
+  it("derives no TODO for a key field that a dependency gives", () => {
+    expect(resource).not.toContain("TODO: derive AccountId");
   });
 });
 
@@ -116,12 +107,6 @@ describe("draft of the R2 bucket blueprint", () => {
   const resource = draft(bucket, options()).files.get(
     "src/resources/r2/r2-bucket.ts",
   )!;
-
-  it("waits out the blueprint's reuse delay when a create is refused for a name in use", () => {
-    expect(resource).toContain(
-      'errors.createBucket, { "10073": { retryAfterSeconds: 60 } });',
-    );
-  });
 
   it("says that sendCreate takes over a bucket that exists", () => {
     expect(resource).toMatch(
@@ -216,7 +201,7 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
 
   it("deletes a log group that is gone without an error", () => {
     expect(resource).toContain(
-      'errors.DeleteLogGroup, { "not found": { value: undefined } });',
+      'errors.DeleteLogGroup, { "not found": "return undefined" });',
     );
   });
 
@@ -326,7 +311,7 @@ describe("writeDraft", () => {
     fs.mkdirSync(path.join(repo, "packages/cloudflare/src/api"));
     fs.writeFileSync(
       path.join(repo, "packages/cloudflare/src/api/send.ts"),
-      runtime,
+      "",
     );
   });
 

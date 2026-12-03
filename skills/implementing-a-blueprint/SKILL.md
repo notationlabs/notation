@@ -22,7 +22,7 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 
 The provider package's runtime module, `src/api/send.ts`, exports `send` and `sendCreate`. Each takes a function that makes a call, the blueprint's errors of the call, and actions for some of the errors. It looks the error that the call threw up with `match` from `@notation/blueprints`, and acts on its kind with `actOnError` from `@notation/resource`. `sendCreate` also reports a create that may have made the resource as `ResourceCreationUnknownError`. It asks `createMayHaveApplied` from `@notation/resource`, which takes the `callMayHaveApplied` of the blueprint's error when the blueprint gives one. Otherwise the package decides from the error that the call threw: a network failure, a timeout or a server error may have reached the provider. The package owns the module and its tests.
 
-The runtime module can also export a function for a key field that the runtime gives, named after the field, such as `accountId` for `account_id`. The draft then takes the field from the function.
+The draft takes a key field from a dependency that gives it. It leaves every other key field except the primary key to config, with a `TODO: derive <Field>`. Derive such a field in `deriveParams` when the provider package already knows it, such as the Cloudflare account from `accountId()` in `src/api/client`.
 
 The draft makes a call in one of two ways:
 

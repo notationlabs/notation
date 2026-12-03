@@ -115,9 +115,6 @@ type Context = {
   paths: DraftPaths;
   client: ClientWriter;
 
-  /** The names that the runtime module exports. */
-  runtime: Set<string>;
-
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
 
@@ -194,6 +191,20 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   }));
 
   const dependencies = dependenciesOf(context, options, params);
+  const given = new Set(
+    dependencies.value.flatMap((dependency) => [...dependency.gives.keys()]),
+  );
+  const paramsToWrite = params.map((param) =>
+    param.role === "secondaryKey" && !given.has(param.name)
+      ? {
+          ...param,
+          todos: [
+            ...param.todos,
+            `derive ${param.name}, or leave it a param that the user sets`,
+          ],
+        }
+      : param,
+  );
   const resourceTodos = [
     ...update.todos,
     ...blueprint.identity.notes.map((note) => note.behaviour),
@@ -206,12 +217,11 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   files.set(
     paths.resource,
     resourceModule(context, {
-      params,
+      params: paramsToWrite,
       operations,
       readValues: readValues.at,
       shape,
       dependencies: dependencies.value,
-      runtimeGives: runtimeParamsOf(context, params, dependencies.value),
       resourceTodos,
     }),
   );
@@ -225,8 +235,7 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
   }
 
-  const runtime = options.existing(`${RUNTIME}.ts`);
-  if (runtime === undefined) {
+  if (options.existing(`${RUNTIME}.ts`) === undefined) {
     throw new Error(
       `The package has no ${RUNTIME}.ts, which the draft imports send and sendCreate from`,
     );
@@ -237,7 +246,6 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
     index: new FieldIndex(blueprint),
     paths,
     client: clientWriter(blueprint, options.aws),
-    runtime: exportsOf(runtime),
     name: resourceName(blueprint),
     identity: callList(blueprint.identity.key),
     operations: new Map(
@@ -247,26 +255,6 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
       ]),
     ),
   };
-}
-
-// The names that a module exports, found in its text.
-function exportsOf(code: string): Set<string> {
-  const declared = [
-    ...code.matchAll(/export (?:async )?(?:const|function) (\w+)/g),
-  ].map((match) => match[1]!);
-  const listed = [...code.matchAll(/export (?:type )?\{([^}]*)\}/g)].flatMap(
-    (match) =>
-      match[1]!
-        .split(",")
-        .map((name) =>
-          name
-            .trim()
-            .split(/\s+as\s+/)
-            .pop()!,
-        )
-        .filter(Boolean),
-  );
-  return new Set([...declared, ...listed]);
 }
 
 /** How the resource module makes the blueprint's calls. */
@@ -611,29 +599,6 @@ function dependenciesOf(
   return { value: dependencies, todos };
 }
 
-// A field that the runtime module exports a function for, such as
-// `accountId` for `account_id`, takes its value from that function.
-function runtimeParamsOf(
-  context: Context,
-  params: Param[],
-  dependencies: Dependency[],
-): Map<string, string> {
-  const given = new Set(
-    dependencies.flatMap((dependency) => [...dependency.gives.keys()]),
-  );
-  const runtimeFunction = (param: Param) =>
-    lowerFirst(pascal(param.field.name));
-  return new Map(
-    params
-      .filter((param) => param.role && !given.has(param.name))
-      .filter(
-        (param) => !["send", "sendCreate"].includes(runtimeFunction(param)),
-      )
-      .filter((param) => context.runtime.has(runtimeFunction(param)))
-      .map((param) => [param.name, runtimeFunction(param)]),
-  );
-}
-
 function uncheckedRules(index: FieldIndex, path: string): string[] {
   const out: string[] = [];
   const paths = [
@@ -787,14 +752,14 @@ function inOrder(operations: Operations): DraftOperation[] {
   ].filter((operation): operation is DraftOperation => operation !== undefined);
 }
 
-// `send` takes over a resource that already exists after a create, tries a
-// retry error again, and fails every other error, unless the call gives the
-// error's kind or code another action.
+// `sendCreate` takes over a resource that already exists, `send` and
+// `sendCreate` try a retry error again, and both fail every other error,
+// unless the call gives the error's kind or code another action.
 function callActions(
   context: Context,
   operation: DraftOperation,
 ): { code: string; todos: string[] } {
-  const { blueprint, index } = context;
+  const { index } = context;
   const errors = index.errorsOf(operation.call.name);
   const actions: string[] = [];
   const todos: string[] = [];
@@ -803,17 +768,10 @@ function callActions(
     (operation.lifecycle === "read" || operation.lifecycle === "delete") &&
     errors.some((error) => error.kind === "not found")
   ) {
-    actions.push(`"not found": { value: undefined }`);
+    actions.push(`"not found": "return undefined"`);
   }
 
   if (operation.lifecycle === "create") {
-    const reuse = blueprint.identity.reuseDelay;
-    const code = reuse?.error?.code;
-    if (reuse && reuse.seconds > 0 && code !== undefined) {
-      actions.push(
-        `${JSON.stringify(code)}: { retryAfterSeconds: ${reuse.seconds} }`,
-      );
-    }
     const exists = context.operations.get("create")?.whenExists?.error;
     if (
       errors.some((error) => error.kind === "already exists") ||
@@ -840,8 +798,6 @@ type ResourceInput = {
   shape: ReadShape;
   dependencies: Dependency[];
 
-  /** The params that the runtime gives, by the runtime's function. */
-  runtimeGives: Map<string, string>;
   resourceTodos: string[];
 };
 
@@ -873,7 +829,7 @@ function resourceModule(context: Context, input: ResourceInput): string {
     shape,
   );
   const lookup = readLookup(name, operations.read, keys, shape);
-  const derived = derivedParams(name, dependencies, input.runtimeGives);
+  const derived = derivedParams(name, dependencies);
   const readTodos = [
     ...operations.read.todos,
     ...pagingTodos(operations.read, keys, requests.keySent),
@@ -883,16 +839,13 @@ function resourceModule(context: Context, input: ResourceInput): string {
   const summary = wrap(blueprint.summary, 77)
     .map((line) => ` * ${line}`)
     .join("\n");
-  const body = [
-    ...operationBodies(
-      context,
-      operations,
-      requests.sameKey,
-      readTodos,
-      lookup.code,
-    ),
-    ...(derived.option ? [derived.option] : []),
-  ];
+  const body = operationBodies(
+    context,
+    operations,
+    requests.sameKey,
+    readTodos,
+    lookup.code,
+  );
 
   const code = [
     resourceImports(context, input, [...requests.types, read.type]).join("\n"),
@@ -904,7 +857,7 @@ function resourceModule(context: Context, input: ResourceInput): string {
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
     ...requests.code,
     read.code,
-    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${lowerFirst(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.join("\n\n")}\n  })${derived.chain};`,
+    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${lowerFirst(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
 
@@ -931,7 +884,7 @@ function resourceImports(
     ),
     {
       from: RUNTIME,
-      names: [...new Set(input.runtimeGives.values()), "send", "sendCreate"],
+      names: ["send", "sendCreate"],
     },
     ...input.dependencies.map((dependency) => ({
       from: dependency.module,
@@ -1219,39 +1172,16 @@ function operationBodies(
   ];
 }
 
-// A resource with dependencies derives its params in the chain, and one
-// without them in its operations.
-function derivedParams(
-  name: string,
-  dependencies: Dependency[],
-  runtimeGives: Map<string, string>,
-): { chain: string; option?: string } {
-  const runtimeEntries = [...runtimeGives].map(
-    ([param, runtimeFunction]) => `${param}: ${runtimeFunction}()`,
-  );
-  if (dependencies.length === 0) {
-    return {
-      chain: "",
-      option:
-        runtimeEntries.length > 0
-          ? `    deriveParams: () => ({ ${runtimeEntries.join(", ")} }),`
-          : undefined,
-    };
-  }
+// A resource with dependencies derives its params from them.
+function derivedParams(name: string, dependencies: Dependency[]): string {
+  if (dependencies.length === 0) return "";
 
-  const derived = [
-    ...dependencies.flatMap((dependency) =>
-      [...dependency.gives].map(
-        ([own, theirs]) =>
-          `    ${own}: deps.${dependency.key}.output.${theirs},`,
-      ),
+  const derived = dependencies.flatMap((dependency) =>
+    [...dependency.gives].map(
+      ([own, theirs]) => `    ${own}: deps.${dependency.key}.output.${theirs},`,
     ),
-    ...runtimeEntries.map((entry) => `    ${entry},`),
-  ];
-  const usesDeps = derived.some((line) => line.includes("deps."));
-  return {
-    chain: `\n  .requireDependencies<${name}Dependencies>()\n  .deriveParams(async (${usesDeps ? "{ deps }" : ""}) => ({\n${derived.join("\n")}\n  }))`,
-  };
+  );
+  return `\n  .requireDependencies<${name}Dependencies>()\n  .deriveParams(async (${derived.length > 0 ? "{ deps }" : ""}) => ({\n${derived.join("\n")}\n  }))`;
 }
 
 function resourceMeta(context: Context, dependencies: Dependency[]): string[] {

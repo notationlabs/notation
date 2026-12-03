@@ -333,7 +333,7 @@ export const R2CustomDomain = r2CustomDomain
       const output = await send(
         () => getCustomDomain(keyRequest(key)),
         errors.getCustomDomain,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
       if (!output)
         throw new ResourceNotFoundError("R2CustomDomain was not found");
@@ -354,7 +354,7 @@ export const R2CustomDomain = r2CustomDomain
       await send(
         () => deleteCustomDomain(keyRequest(key)),
         errors.deleteCustomDomain,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
     },
   })

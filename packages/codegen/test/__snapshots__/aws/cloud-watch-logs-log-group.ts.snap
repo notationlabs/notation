@@ -359,7 +359,7 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
             new sdk.DescribeLogGroupsCommand(readRequest(key)),
           ),
         errors.DescribeLogGroups,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
       const entry = output?.logGroups?.find(
         (entry) => entry.logGroupName === key.LogGroupName,
@@ -420,7 +420,7 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
             new sdk.DeleteLogGroupCommand(deleteRequest(key)),
           ),
         errors.DeleteLogGroup,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
     },
   });
