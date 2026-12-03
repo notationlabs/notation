@@ -92,6 +92,41 @@ describe("R2Bucket", () => {
     expect(calls[1]!.headers["cf-r2-jurisdiction"]).toBe("default");
   });
 
+  it.each([
+    ["wnam", "WNAM"],
+    ["WNAM", "WNAM"],
+    ["auto", "auto"],
+  ] as const)(
+    "sends the location hint %s as %s",
+    async (LocationHint, sent) => {
+      mockFetch((call) => (call.method === "GET" ? noSuchBucket() : ok({})));
+
+      await bucket.create({ ...params, LocationHint });
+
+      expect(calls[1]!.body).toMatchObject({ locationHint: sent });
+    },
+  );
+
+  it("leaves the location hint out of the create when it isn't set", async () => {
+    mockFetch((call) => (call.method === "GET" ? noSuchBucket() : ok({})));
+
+    await bucket.create(params);
+
+    expect(calls[1]!.body).not.toHaveProperty("locationHint");
+  });
+
+  it.each(["AUTO", "Wnam", "", "us"])(
+    "rejects the location hint %j when it is declared",
+    (LocationHint) => {
+      expect(
+        () =>
+          new R2Bucket("bucket:hint", {
+            config: { ...bucket.config, LocationHint: LocationHint as any },
+          }),
+      ).toThrow("Invalid LocationHint");
+    },
+  );
+
   it("doesn't keep the location hint in state, so a change to it doesn't replace the bucket", () => {
     const output = { ...params, LocationHint: "weur" as const };
 
@@ -212,17 +247,8 @@ describe("R2Bucket", () => {
     });
   });
 
-  it("reads a bucket without a storage class as Standard", async () => {
-    mockFetch(() => ok({ name: "app--dev--uploads" }));
-
-    await expect(bucket.read!(key)).resolves.toEqual({
-      ...key,
-      StorageClass: "Standard",
-    });
-  });
-
-  it("accepts a 64-character bucket name", () => {
-    const BucketName = "a".repeat(64);
+  it("accepts a 63-character bucket name", () => {
+    const BucketName = "a".repeat(63);
     expect(
       () =>
         new R2Bucket("bucket:long", {
@@ -237,14 +263,14 @@ describe("R2Bucket", () => {
     "uploads-",
     "Uploads",
     "up_loads",
-    "a".repeat(65),
+    "a".repeat(64),
   ])("rejects the bucket name %s when it is declared", (BucketName) => {
     expect(
       () =>
         new R2Bucket("bucket:invalid", {
           config: { ...bucket.config, BucketName },
         }),
-    ).toThrow("An R2 bucket name must be 3 to 64 lowercase letters");
+    ).toThrow("An R2 bucket name must be 3 to 63 lowercase letters");
   });
 
   it.each([

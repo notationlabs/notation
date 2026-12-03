@@ -174,7 +174,7 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 ### Location hint handling
 
-`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first, and sends the hint in uppercase, as the API returns it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
+`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 

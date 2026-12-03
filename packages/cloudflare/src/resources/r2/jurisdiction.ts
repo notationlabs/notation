@@ -1,7 +1,7 @@
 import * as v from "valibot";
-import type { GetBucketInput } from "@notation/blueprints/cloudflare/r2/bucket";
+import type { BucketJurisdiction } from "@notation/blueprints/cloudflare/r2/bucket";
 
-export type Jurisdiction = NonNullable<GetBucketInput["cf-r2-jurisdiction"]>;
+export type Jurisdiction = BucketJurisdiction;
 
 export const jurisdictionSchema = v.picklist([
   "default",

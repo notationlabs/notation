@@ -6,13 +6,15 @@ import {
   errors,
   getBucket,
   updateBucket,
-  type CreateBucketInput,
+  type BucketLocation,
+  type BucketStorageClass,
 } from "@notation/blueprints/cloudflare/r2/bucket";
 import { accountId, send, sendCreate } from "src/api/send";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
-// Cloudflare also accepts "auto", which is the same as leaving the hint out.
+// Cloudflare accepts each region in either case, and `auto` only in
+// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does.
 const locationHintSchema = v.picklist([
   "apac",
   "eeur",
@@ -20,15 +22,39 @@ const locationHintSchema = v.picklist([
   "weur",
   "wnam",
   "oc",
-] satisfies Lowercase<NonNullable<CreateBucketInput["locationHint"]>>[]);
+  "APAC",
+  "EEUR",
+  "ENAM",
+  "WEUR",
+  "WNAM",
+  "OC",
+  "auto",
+] satisfies (Lowercase<BucketLocation> | BucketLocation)[]);
 
 const storageClassSchema = v.picklist([
   "Standard",
   "InfrequentAccess",
-] satisfies CreateBucketInput["storageClass"][]);
+] satisfies BucketStorageClass[]);
 
 type LocationHint = v.InferOutput<typeof locationHintSchema>;
 type StorageClass = v.InferOutput<typeof storageClassSchema>;
+
+// The client types the regions in uppercase, as Cloudflare returns them.
+const LOCATIONS: Record<LocationHint, BucketLocation> = {
+  apac: "APAC",
+  eeur: "EEUR",
+  enam: "ENAM",
+  weur: "WEUR",
+  wnam: "WNAM",
+  oc: "OC",
+  APAC: "APAC",
+  EEUR: "EEUR",
+  ENAM: "ENAM",
+  WEUR: "WEUR",
+  WNAM: "WNAM",
+  OC: "OC",
+  auto: "auto",
+};
 
 type R2BucketKey = {
   AccountId: string;
@@ -64,7 +90,7 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: v.string(),
   },
   /**
-   * 3 to 64 lowercase letters, digits and hyphens. The name can't start or
+   * 3 to 63 lowercase letters, digits and hyphens. The name can't start or
    * end with a hyphen.
    */
   BucketName: {
@@ -77,8 +103,8 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: v.pipe(
       v.string(),
       v.regex(
-        /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/,
-        "An R2 bucket name must be 3 to 64 lowercase letters, digits and hyphens, and can't start or end with a hyphen.",
+        /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+        "An R2 bucket name must be 3 to 63 lowercase letters, digits and hyphens, and can't start or end with a hyphen.",
       ),
     ),
   },
@@ -96,7 +122,8 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: jurisdictionSchema,
   },
   /**
-   * Where Cloudflare places the bucket when it creates it. Cloudflare can
+   * Where Cloudflare places the bucket when it creates it: `apac`, `eeur`,
+   * `enam`, `weur`, `wnam` or `oc`, in either case, or `auto`. Cloudflare can
    * place it elsewhere, so the read doesn't return the hint. A change to the
    * hint doesn't move a bucket that exists.
    */
@@ -131,6 +158,15 @@ const getBucketOrUndefined = (key: R2BucketKey) =>
     "not found": { value: undefined },
   });
 
+/**
+ * An R2 bucket. Create fails when a bucket with the name already exists in
+ * the account and jurisdiction. Cloudflare blocks the name of a deleted
+ * bucket for 60 seconds, and a create in that time is tried again. A bucket
+ * created again with the name of a deleted bucket keeps the old bucket's
+ * location. Cloudflare deletes only an empty bucket.
+ *
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.1.0.
+ */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
   // check is outside `sendCreate`: if it throws, nothing was created.
@@ -144,10 +180,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
           account_id: params.AccountId,
           "cf-r2-jurisdiction": params.Jurisdiction,
           name: params.BucketName,
-          // The client types the regions in uppercase, as the API returns
-          // them. Create accepts them in either case.
-          locationHint: params.LocationHint?.toUpperCase() as
-            Uppercase<LocationHint> | undefined,
+          locationHint: params.LocationHint && LOCATIONS[params.LocationHint],
           storageClass: params.StorageClass,
         }),
       errors.createBucket,
@@ -164,8 +197,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       AccountId: key.AccountId,
       BucketName: key.BucketName,
       Jurisdiction: key.Jurisdiction,
-      // Cloudflare can leave out the storage class. The default is Standard.
-      StorageClass: bucket.result.storage_class ?? "Standard",
+      StorageClass: bucket.result.storage_class,
     };
   },
 

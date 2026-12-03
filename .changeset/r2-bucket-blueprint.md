@@ -1,0 +1,5 @@
+---
+"@notation/cloudflare": patch
+---
+
+`R2Bucket` follows the R2 bucket blueprint at 2.1.0. `BucketName` accepts at most 63 characters, since Cloudflare refuses a name of 64. `LocationHint` accepts each region in uppercase too, such as `"WNAM"`, and `"auto"`, which lets Cloudflare choose.
