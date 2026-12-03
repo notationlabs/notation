@@ -53,9 +53,10 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(callCode(cloudflare, call).members).toContain(
-      "  body: (input: Input) => ({ names: [input.name], }),",
-    );
+    expect(callCode(cloudflare, call).members).toContainEqual([
+      "body",
+      "(input: Input) => ({ names: [input.name], })",
+    ]);
   });
 
   it("refuses a list position in the query", () => {
@@ -76,7 +77,7 @@ describe("the Cloudflare dialect", () => {
     } as Partial<Call>;
 
     expect(callCode(cloudflare, call).imports).toEqual([
-      'import { query } from "@notation/resource";',
+      { from: "@notation/resource", names: ["query"] },
     ]);
   });
 });
@@ -116,9 +117,10 @@ describe("the AWS dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(callCode(aws, call).members).toContain(
-      "  input: (input: Input) => ({ names: [input.name], }),",
-    );
+    expect(callCode(aws, call).members).toContainEqual([
+      "input",
+      "(input: Input) => ({ names: [input.name], })",
+    ]);
   });
 
   it("refuses a member sent to every entry of a list", () => {

@@ -1,5 +1,5 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
-import type { MessageMatcher } from "./dialect.ts";
+import type { Import, MessageMatcher } from "./dialect.ts";
 
 /**
  * Returns the message that tells the error apart from errors with the same
@@ -206,4 +206,30 @@ export function wrap(text: string, width: number): string[] {
 
   if (line) out.push(line);
   return out;
+}
+
+/**
+ * Writes import statements, one for each module, with the names of every
+ * import from it. A namespace import gets its own statement.
+ */
+export function importLines(imports: Import[]): string[] {
+  const named = new Map<string, Set<string>>();
+  const lines = new Map<string, string>();
+
+  for (const entry of imports) {
+    if (entry.namespace) {
+      const key = `* ${entry.from}`;
+      lines.set(key, `import * as ${entry.namespace} from "${entry.from}";`);
+      continue;
+    }
+    const names = named.get(entry.from) ?? new Set<string>();
+    for (const name of entry.names ?? []) names.add(name);
+    named.set(entry.from, names);
+    lines.set(entry.from, "");
+  }
+
+  return [...lines].map(
+    ([key, line]) =>
+      line || `import { ${[...named.get(key)!].join(", ")} } from "${key}";`,
+  );
 }

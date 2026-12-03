@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BlueprintError } from "../src/blueprint.ts";
-import { literal, messageMatcher } from "../src/code.ts";
+import { importLines, literal, messageMatcher } from "../src/code.ts";
 
 const error = (fields: Partial<BlueprintError>) =>
   ({ kind: "invalid input", ...fields }) as BlueprintError;
@@ -176,5 +176,17 @@ describe("literal", () => {
     expect(() => literal([["input.a", "a[01]"]], "Describe")).toThrow(
       "Describe sends a[01], which is not a path",
     );
+  });
+});
+
+describe("importLines", () => {
+  it("merges the names imported from one module, in the order they come", () => {
+    expect(
+      importLines([
+        { from: "a", names: ["x"] },
+        { from: "b", namespace: "b" },
+        { from: "a", names: ["y", "x"] },
+      ]),
+    ).toEqual(['import { x, y } from "a";', 'import * as b from "b";']);
   });
 });

@@ -18,6 +18,7 @@ import {
   type Field,
 } from "./blueprint.ts";
 import {
+  importLines,
   kebab,
   literal,
   lowerFirst,
@@ -26,7 +27,7 @@ import {
   pascal,
   wrap,
 } from "./code.ts";
-import type { Dialect, PreparedDialect } from "./dialect.ts";
+import type { Dialect, Import, PreparedDialect } from "./dialect.ts";
 import { dialects } from "./dialects/index.ts";
 
 export type DraftOptions = {
@@ -697,8 +698,6 @@ type ApiInput = {
 function apiModule(input: ApiInput): string {
   const { index, dialect, operations, read, shape } = input;
   const parts: string[] = [];
-  const imports = new Set<string>();
-  const runtimeImports = new Set<string>();
 
   for (const operation of operations) {
     const { call } = operation;
@@ -744,20 +743,19 @@ function apiModule(input: ApiInput): string {
     );
   }
 
+  const imports: Import[] = [];
   let usesShared = false;
   for (const operation of operations) {
-    const code = operationCode(input, operation, imports, runtimeImports);
-    if (code.includes("shared.")) usesShared = true;
-    parts.push(code);
+    const drafted = operationCode(input, operation);
+    imports.push(...drafted.imports);
+    usesShared ||= drafted.usesShared;
+    parts.push(drafted.code);
   }
 
-  const lines = [
-    ...imports,
-    `import { ${[...runtimeImports, "type Operation"].join(", ")} } from "${dialect.runtime}";`,
-    usesShared ? `import * as shared from "./shared";` : "",
-  ].filter(Boolean);
+  imports.push({ from: dialect.runtime, names: ["type Operation"] });
+  if (usesShared) imports.push({ from: "./shared", namespace: "shared" });
 
-  return `${[lines.join("\n"), ...parts].join("\n\n")}\n`;
+  return `${[importLines(imports).join("\n"), ...parts].join("\n\n")}\n`;
 }
 
 // The type of the top-level member of the resource that holds the member at
@@ -845,20 +843,17 @@ function defaultAction(
 function operationCode(
   input: ApiInput,
   operation: DraftOperation,
-  imports: Set<string>,
-  runtimeImports: Set<string>,
-): string {
+): { code: string; imports: Import[]; usesShared: boolean } {
   const { blueprint, index, dialect, prepared, shared, sharedNames } = input;
   const { call } = operation;
 
   const callCode = prepared.call(call, `${operation.name}Input`);
-  for (const line of callCode.imports) imports.add(line);
-  for (const name of callCode.runtimeImports) runtimeImports.add(name);
 
   // The errors, each with the default action of its kind. The runtime takes
   // the first of two errors with the same matcher.
   const errors = index.errorsOf(call.name);
   const seen = new Map<string, string>();
+  let usesSharedErrors = false;
   const entries = errors.map((error) => {
     const { code: action, comment } = defaultAction(
       blueprint,
@@ -884,6 +879,7 @@ function operationCode(
       ? shared.errors.get(errorId(error))
       : undefined;
     if (sharedName && sharedNames.has(sharedName)) {
+      usesSharedErrors = true;
       return `${lines}    { ...shared.${sharedName}, action: ${action},${notApplied} },`;
     }
     return `${lines}    { tag: ${JSON.stringify(errorId(error))}, matchers: ${matchers}, action: ${action},${notApplied} },`;
@@ -891,14 +887,20 @@ function operationCode(
 
   const fields = [
     `  name: "${operation.name}",`,
-    ...callCode.members,
+    ...callCode.members.map(
+      ([name, expression]) => `  ${name}: ${expression},`,
+    ),
     operation === input.read
       ? `  result: undefined as unknown as ${operation.name}Output,`
       : "",
     `  errors: [\n${entries.join("\n")}\n  ],`,
   ].filter(Boolean);
 
-  return `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`;
+  return {
+    code: `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`,
+    imports: callCode.imports,
+    usesShared: usesSharedErrors || callCode.shared.length > 0,
+  };
 }
 
 type ResourceInput = {
