@@ -11,9 +11,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { NodeDurableRuntime, runDurableWorkflow } from "@notation/core";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import { createPlan, createResourceRegistry } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import {
   collectResourceGraph,
   ResourceGroup,
@@ -91,16 +90,16 @@ const collect = (declare: Declare) =>
 
 async function deploy(executionId: string, declare: Declare) {
   const { resources } = await collect(declare);
-  await runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, id) =>
-      durable.deploy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        ...scope,
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      state: runtime.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+    },
   );
 }
 

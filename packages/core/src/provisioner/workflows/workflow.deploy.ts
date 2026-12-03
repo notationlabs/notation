@@ -1,27 +1,20 @@
-import * as durable from "@notation/reconciler/durable";
 import {
   createLoggerReconcilerSubscriber,
-  formatOverrides,
   type ReconcilerEventEmitter,
-  type Overrides,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
+import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
-  loadStateProviderRegistry,
-  mergeResourceRegistries,
-} from "../resource-registry";
-import {
-  runDurableWorkflow,
-  type NodeDurableRuntime,
-} from "../durable-runtime";
+  assertResumable,
+  createNotationRouter,
+  resolveDeployRunOptions,
+  type DeployRunOptions,
+} from "../router";
 
-export type DeployAppOptions = {
+export type DeployAppOptions = DeployRunOptions & {
   deployment: Deployment;
-  driftDetection?: boolean;
-  dryRun?: boolean;
-  maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -29,25 +22,18 @@ export type DeployAppOptions = {
   executionId: string;
   databasePath?: string;
   emit?: ReconcilerEventEmitter;
-  /**
-   * The replaces and credentials that the user asked for. Saved with a new
-   * execution, without the values of the credentials. A resume uses the
-   * saved overrides, and fails if this one differs from it.
-   */
-  overrides?: Overrides;
 };
 
 export async function deployApp({
   deployment,
-  // Defaulted in one place: the reconciler's drift gate treats absent as on.
-  driftDetection,
-  dryRun = false,
-  maxOperationAttempts,
   registry,
   runtime,
   executionId,
   databasePath,
   emit = createLoggerReconcilerSubscriber(),
+  dryRun,
+  driftDetection,
+  maxOperationAttempts,
   overrides,
 }: DeployAppOptions): Promise<void> {
   // Code that runs while infra is evaluated, such as `workerNames` in
@@ -55,60 +41,28 @@ export async function deployApp({
   // scope deploy generates names in.
   const nameScope = { app: deployment.app, stage: deployment.stage };
   const graph = await getResourceGraph(deployment.entryPoint, nameScope);
-  await runDurableWorkflow(
-    {
-      deployment,
-      workflowId: "deploy",
-      runtime,
-      databasePath,
-      executionId,
-      params: overrides ? { overrides } : {},
-      assertResumable: (saved) =>
-        assertSameOverrides(
-          executionId,
-          saved.overrides as Overrides | undefined,
-          overrides,
-        ),
-    },
-    async function* (step, executionId, runtime, params) {
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        runtime.state,
-        graph.resources,
-        emit,
-      );
-      yield* durable.deploy(step, {
-        executionId,
+  const options: DeployRunOptions = {
+    dryRun,
+    driftDetection,
+    maxOperationAttempts,
+    overrides,
+  };
+  await withRuntime(
+    { deployment, runtime, databasePath },
+    async (activeRuntime) => {
+      const router = createNotationRouter({
         resources: graph.resources,
-        state: runtime.state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
+        state: activeRuntime.state,
+        registry,
         emit,
-        dryRun,
-        driftDetection,
-        maxOperationAttempts,
-        app: deployment.app,
-        stage: deployment.stage,
-        overrides: params.overrides as Overrides | undefined,
+      });
+      await activeRuntime.run(router, {
+        workflowId: "deploy",
+        executionId,
+        params: resolveDeployRunOptions(options),
+        assertResumable: (saved) =>
+          assertResumable(executionId, saved, options),
       });
     },
-  );
-}
-
-/**
- * Throws if a resume passes overrides that differ from the ones that the
- * execution started with. A resume that passes none uses the saved ones.
- */
-export function assertSameOverrides(
-  executionId: string,
-  saved: Overrides | undefined,
-  given: Overrides | undefined,
-): void {
-  if (given === undefined) return;
-  const started = formatOverrides(saved);
-  if (formatOverrides(given) === started) return;
-  throw new Error(
-    started
-      ? `Execution ${executionId} was started with ${started}. Leave out --replace and --credential, or pass the same flags.`
-      : `Execution ${executionId} was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.`,
   );
 }

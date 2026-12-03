@@ -3,13 +3,12 @@ import { readdir, readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NodeDurableRuntime, runDurableWorkflow } from "@notation/core";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import {
   createPlan,
   createResourceRegistry,
   type ReconcilerEvent,
 } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import { collectResourceGraph } from "@notation/resource";
 import * as cloudflare from "src/resources";
 import { loads, sourceValues, TestSource } from "../fixtures/test-source";
@@ -158,36 +157,31 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, id) =>
-      durable.deploy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        ...scope,
-        emit: (event) => {
-          events.push(event);
-        },
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      state: runtime.state,
+      emit: (event) => {
+        events.push(event);
+      },
+    }),
+    { workflowId: "deploy", executionId },
   );
 }
 
 async function destroy(executionId: string) {
   const { resources } = await collect();
-  await runDurableWorkflow(
-    { workflowId: "destroy", runtime, executionId },
-    (step, id) =>
-      durable.destroy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        emit: (event) => {
-          events.push(event);
-        },
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      state: runtime.state,
+      emit: (event) => {
+        events.push(event);
+      },
+    }),
+    { workflowId: "destroy", executionId },
   );
 }
 

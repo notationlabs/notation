@@ -1,4 +1,3 @@
-import * as durable from "@notation/reconciler/durable";
 import {
   createLoggerReconcilerSubscriber,
   type ReconcilerEventEmitter,
@@ -6,18 +5,16 @@ import {
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
+import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
-  loadStateProviderRegistry,
-  mergeResourceRegistries,
-} from "../resource-registry";
-import {
-  runDurableWorkflow,
-  type NodeDurableRuntime,
-} from "../durable-runtime";
+  assertResumable,
+  createNotationRouter,
+  resolveRunOptions,
+  type NotationRunOptions,
+} from "../router";
 
-export type DestroyAppOptions = {
+export type DestroyAppOptions = NotationRunOptions & {
   deployment: Deployment;
-  maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -29,34 +26,35 @@ export type DestroyAppOptions = {
 
 export async function destroyApp({
   deployment,
-  maxOperationAttempts,
   registry,
   runtime,
   executionId,
   databasePath,
   emit = createLoggerReconcilerSubscriber(),
+  dryRun,
+  maxOperationAttempts,
 }: DestroyAppOptions) {
   const graph = await getResourceGraph(
     deployment.entryPoint,
     { app: deployment.app, stage: deployment.stage },
     { declarationChecks: false },
   );
-  await runDurableWorkflow(
-    { deployment, workflowId: "destroy", runtime, databasePath, executionId },
-    async function* (step, executionId, runtime) {
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        runtime.state,
-        graph.resources,
-        emit,
-      );
-      yield* durable.destroy(step, {
-        executionId,
+  const options: NotationRunOptions = { dryRun, maxOperationAttempts };
+  await withRuntime(
+    { deployment, runtime, databasePath },
+    async (activeRuntime) => {
+      const router = createNotationRouter({
         resources: graph.resources,
-        state: runtime.state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
+        state: activeRuntime.state,
+        registry,
         emit,
-        maxOperationAttempts,
+      });
+      await activeRuntime.run(router, {
+        workflowId: "destroy",
+        executionId,
+        params: resolveRunOptions(options),
+        assertResumable: (saved) =>
+          assertResumable(executionId, saved, options),
       });
     },
   );
