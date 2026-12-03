@@ -212,10 +212,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     );
   }
 
-  // 1. A blueprint operation lists one or more calls, called steps, and a
-  // step can have a condition (`when`). The draft makes one call for each
-  // operation: the first step without a condition. It writes the other
-  // steps, and the condition, as TODOs, for a person to add.
+  // 1. Each operation makes one call: its first step without a `when`. The
+  // other steps become TODOs.
   const blueprintOperation = (lifecycle: Lifecycle) =>
     blueprint.operations.find(
       (operation): operation is BlueprintOperation & { name: Lifecycle } =>
@@ -245,19 +243,15 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const resourceTodos: string[] = [];
   const identity = callList(blueprint.identity.key);
 
-  // A field is a param when the create call sends it. Step 3 uses the same
-  // rule.
+  // A field is a param when the create call sends it.
   const isParam = (path: string) =>
     identity.includes(path) ||
     (index.children("").includes(path) &&
       index.get(path).role !== "output" &&
       sends(create.call, path));
 
-  // Every step of an update can have a condition, such as the log group's
-  // AssociateKmsKey, which is made only when `kmsKeyId` is set or changed.
-  // Then the draft makes the first step that changes a param and sends
-  // nothing but the key and params, because the resource's update gets only
-  // those to build the request from.
+  // When every update step has a `when`, use the first that changes a param
+  // and sends only the key and params, since the update has nothing else.
   let update: DraftOperation | undefined;
   const updateOperation = blueprintOperation("update");
   if (updateOperation) {
@@ -284,9 +278,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     }
   }
 
-  // 2. The fields of the blueprint's `identity.key` become the resource's
-  // keys. When there is more than one, the last is the primary key and the
-  // others are secondary keys.
+  // 2. The identity key's fields become the keys. The last is the primary key.
   const params: Param[] = identity.map((path, i) => ({
     name: paramName(blueprint, index.get(path).name),
     path,
@@ -302,11 +294,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     resourceTodos.push(note.behaviour);
   }
 
-  // 3. Every other top-level field becomes a param, which the user sets in
-  // the config, or a computed value, which the read returns (`role:
-  // "output"`). An input field that the create call doesn't send can't be
-  // set at create, so it isn't a param. The draft writes a TODO that names
-  // the calls that set it.
+  // 3. The other top-level fields become params, or computed values when
+  // they are outputs. A field that create doesn't send becomes a TODO.
   for (const path of index.children("")) {
     if (identity.includes(path)) continue;
     const field = index.get(path);
@@ -367,16 +356,13 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
 
   const paramOf = (path: string) => params.find((param) => param.path === path);
 
-  // 4. Blueprint rules that the schema can't check, such as a value that the
-  // provider refuses, become TODOs above the param.
+  // 4. Rules that the schema can't check become TODOs.
   for (const param of params) {
     param.todos.push(...unchecked(index, param.path));
   }
 
-  // 5. Find where the read call's response holds each param and computed
-  // value, so that the read can return it. A response can hold an object's
-  // fields as separate members, such as `status.ssl` and `status.ownership`
-  // for `status`. A value that the response doesn't hold gets a TODO.
+  // 5. Find each value in the read's response. An object can come back as
+  // separate members, such as `status.ssl` for `status`.
   const shape = readShape(dialect, read.call);
   const readMembers = new Map<string, string>();
   for (const param of params) {
@@ -393,11 +379,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     }
   }
 
-  // 6. A blueprint's `related` lists the resources that this one refers to,
-  // such as the bucket of a custom domain. When the package has a resource
-  // for one, the draft adds it as a dependency, so that the user passes the
-  // bucket instead of copying its keys. The dependency gives each key that
-  // refers to it, and each key with the same name as one of its own keys.
+  // 6. Each related resource that the package has becomes a dependency,
+  // which gives the keys that refer to it.
   const dependencies: Dependency[] = [];
   for (const related of blueprint.related) {
     const other = options.related.get(related.id);
@@ -441,8 +424,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     dependencies.flatMap((dependency) => [...dependency.gives.keys()]),
   );
 
-  // The runtime knows some params, such as Cloudflare's account ID, so the
-  // user doesn't set them.
+  // Params that the runtime knows, such as Cloudflare's account ID.
   const runtimeGives = new Map(
     params
       .filter((param) => !given.has(param.name))
@@ -450,10 +432,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       .map((param) => [param.name, dialect.runtimeParams[param.field.name]!]),
   );
 
-  // 7. shared.ts holds what every call of the service uses, such as the R2
-  // path prefix and the errors that any call can return. When the package
-  // already has shared.ts, the draft leaves it alone and uses only what it
-  // exports.
+  // 7. Code and errors that every call uses go in shared.ts. An existing
+  // shared.ts is left alone.
   const shared = sharedModule(index, dialect);
   const existingShared = options.existing(paths.shared);
   const sharedNames = new Set(
@@ -958,8 +938,8 @@ function resourceModule(input: ResourceInput): string {
   const { create, read, update } = operations;
   const remove = operations.delete;
 
-  // 1. The schema: a validator for each param. An output field inside an
-  // input object is left out, because the request would send it.
+  // 1. The schema. An output inside an input object is left out, since the
+  // request would send it.
   const excluded = (path: string) => {
     const field = index.get(path);
     if (field.role !== "output") return false;
@@ -991,8 +971,8 @@ function resourceModule(input: ResourceInput): string {
     input.resourceTodos.push(line);
   }
 
-  // 2. The TS types of the params. An object's type is inferred from its
-  // validator, so that the two can't disagree.
+  // 2. The param types. An object's type comes from its validator, so the two
+  // can't disagree.
   const typeOf = (param: Param) => {
     const { item } = parseType(param.field.type);
     return item === "object"
@@ -1013,9 +993,7 @@ function resourceModule(input: ResourceInput): string {
   const mutable = inputs.filter((param) => !param.immutable);
   const computed = params.filter((param) => param.propertyType === "computed");
 
-  // 3. The functions that build each call's input from the resource's key
-  // and params. A call that sends a field that is neither fails the draft,
-  // because the resource has no value to send.
+  // 3. Build each call's input from the key and params.
   const entriesOf = (
     operation: DraftOperation,
     source: (param: Param) => string | undefined,
@@ -1065,9 +1043,7 @@ function resourceModule(input: ResourceInput): string {
   const api = (operation: DraftOperation) =>
     `api.${lowerFirst(operation.name)}`;
 
-  // 4. The function that turns the read's response into params. A provider
-  // that returns `null` for a missing value needs the nulls removed, because
-  // the params leave such a value out.
+  // 4. Turn the read's response into params, without nulls.
   const readEntries = params
     .filter((param) => input.readMembers.has(param.name))
     .map((param) => {
@@ -1129,8 +1105,8 @@ function resourceModule(input: ResourceInput): string {
     entry.includes("withoutNulls("),
   );
 
-  // 5. The resource's create, read, update and delete, and where the params
-  // that the user doesn't set come from: dependencies and the runtime.
+  // 5. The create, read, update and delete, and the params that come from
+  // dependencies and the runtime.
   const body = [
     `${todoLines(create.todos, "    ")}    create: async (params) => {\n      await sendCreate(${api(create)}, createRequest(params));\n    },`,
     `${todoLines(read.todos, "    ")}    read: async (key) => {\n      const output = await send(${api(read)}, ${sameKey ? "keyRequest" : "readRequest"}(key));\n${readCode}\n    },`,
