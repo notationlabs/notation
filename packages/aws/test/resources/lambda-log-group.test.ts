@@ -8,7 +8,10 @@ import {
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
 import { LambdaLogGroup } from "src/resources/lambda/lambda-log-group";
 
-const params = { logGroupName: "/aws/lambda/app", retentionInDays: 7 };
+const params = {
+  logGroupName: "/aws/lambda/app",
+  retentionInDays: 7,
+} as const;
 
 const logGroup = new LambdaLogGroup("log-group", {
   config: { retentionInDays: 7 },
@@ -65,6 +68,21 @@ describe("LambdaLogGroup update", () => {
     });
   });
 
+  it("deletes the retention policy when config removes the retention", async () => {
+    const sent = recordSent();
+
+    await logGroup.update!(
+      key,
+      { retentionInDays: undefined } as any,
+      { logGroupName: key.logGroupName },
+      {} as any,
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toBeInstanceOf(sdk.DeleteRetentionPolicyCommand);
+    expect(sent[0]!.input).toEqual({ logGroupName: "/aws/lambda/app" });
+  });
+
   it("associates a KMS key, and disassociates one that config removed", async () => {
     const sent = recordSent();
     const kmsKeyId = "arn:aws:kms:eu-west-1:123456789012:key/a";
@@ -111,6 +129,36 @@ describe("LambdaLogGroup update", () => {
 });
 
 describe("LambdaLogGroup create", () => {
+  it("sets no retention policy when config has no retention", async () => {
+    const sent: unknown[] = [];
+    vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(
+      async (command: unknown) => {
+        sent.push(command);
+        return {};
+      },
+    );
+
+    await logGroup.create({ logGroupName: params.logGroupName });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toBeInstanceOf(sdk.CreateLogGroupCommand);
+  });
+
+  it.each([0, 2, 3650])(
+    "refuses the retention %j, which AWS doesn't accept, when it is declared",
+    (retentionInDays) => {
+      expect(
+        () =>
+          new LambdaLogGroup("log-group:retention", {
+            config: { retentionInDays: retentionInDays as any },
+            dependencies: {
+              lambda: { output: { FunctionName: "app" } } as any,
+            },
+          }),
+      ).toThrow("Invalid retentionInDays");
+    },
+  );
+
   it("reports a failure after the log group was created as unknown", async () => {
     vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(
       async (command: unknown) => {
@@ -157,14 +205,14 @@ describe("LambdaLogGroup read", () => {
     });
   });
 
-  it("reads the retention of a log group that Lambda made, which has none, as 0", async () => {
+  it("reads a log group whose events never expire without a retention", async () => {
     vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(async () => ({
       logGroups: [{ logGroupName: "/aws/lambda/app" }],
     }));
 
     await expect(logGroup.read!(key)).resolves.toEqual({
       logGroupName: "/aws/lambda/app",
-      retentionInDays: 0,
+      retentionInDays: undefined,
     });
   });
 
