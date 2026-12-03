@@ -14,6 +14,18 @@ the commands, or `pok <command> --help` for one of them.
 | `pok typecheck`     | Type-check every package                                    |
 | `pok format`        | Format the repository                                       |
 
+## The blueprints repo
+
+The R2 resources and `LambdaLogGroup` use the clients that the blueprints repo
+generates, from the package `@notation/blueprints`. The package is not
+published yet, so `pnpm-workspace.yaml` links it, and `@notation/blueprints-schema`,
+from a clone of the blueprints repo. Clone the blueprints repo at the path that
+the links give, and build the package before you install:
+
+```
+pnpm --filter @notation/blueprints build
+```
+
 ## Tests
 
 The tests of a provider mirror its source. Each resource or construct has two
