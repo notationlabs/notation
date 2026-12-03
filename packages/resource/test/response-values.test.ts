@@ -11,7 +11,9 @@ describe("withoutNulls", () => {
 
 describe("query", () => {
   it("returns the values that are set, as a query string", () => {
-    expect(query({ a: 1, b: undefined, c: null, d: "x y" })).toBe("?a=1&d=x+y");
+    expect(query({ a: 1, b: undefined, c: null, d: "x y" })).toBe(
+      "?a=1&d=x%20y",
+    );
   });
 
   it("returns an empty string when no value is set", () => {
