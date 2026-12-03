@@ -8,7 +8,7 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 ## Implementing a blueprint
 
 1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
-2. Run `node packages/codegen/src/cli.ts <blueprints repo>/blueprints/<id>.json`. It writes the resource module, the api module with the calls, and the shared modules that the package lacks. It never overwrites a file. It then typechecks the package.
+2. Run `node packages/codegen/src/cli.ts <blueprints repo>/blueprints/<id>.json`. It writes the resource module, the api module with the calls, and the service's shared module when the package lacks it. It never overwrites a file. It then typechecks the package. If the package has no runtime module, or the generator has no dialect for the package, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Change the error actions and messages in the api module where the default is wrong. The default treats a not-found error on a read or a delete as the resource being gone, and fails on every other error.
@@ -17,6 +17,15 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following `skills/proving-a-behaviour/SKILL.md` in the blueprints repo. Record each result in the blueprint, then change the resource by hand.
 5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
 6. Report each fact you needed that the blueprint lacked.
+
+## Adding a provider
+
+The generator writes the same resource module for every provider. Two parts depend on the provider:
+
+- The provider package's runtime module, `src/api/operation.ts`, sends the calls. It exports `send`, `sendCreate` and the `Operation` type that the api modules use. It uses the error matching and the error actions of `@notation/resource`. The package owns the module and its tests. `packages/cloudflare/src/api/operation.ts` sends HTTP requests, and `packages/aws/src/api/operation.ts` sends SDK commands.
+- The generator's dialect for the package, in `packages/codegen/src/dialects`, writes the code that the runtime takes: how a call is made, where the value of a response is, how an error is matched, and which params the runtime knows. Add the dialect to `packages/codegen/src/dialects/index.ts`.
+
+Test a new dialect with a blueprint of the provider in `packages/codegen/test`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
 
 ## Bringing a resource up to date with its blueprint
 

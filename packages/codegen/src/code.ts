@@ -1,30 +1,36 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
+import type { MessageMatcher } from "./dialect.ts";
 
-// An error matches on its code and status. When another error of the call
-// has the same code, or the error has no code, the message tells them apart.
-export function matcher(error: BlueprintError, errors: BlueprintError[]) {
-  const shared = errors.filter((other) => other.code === error.code).length > 1;
-  const out: Record<string, unknown> = {};
-  if (error.code !== undefined) out.code = Number(error.code);
-  if (error.status !== undefined) out.status = error.status;
+// The message that tells an error apart from the other errors with its code.
+// An error without a message needs no message when the other errors with its
+// code all have one: their matchers then have more constraints and win.
+export function messageMatcher(
+  error: BlueprintError,
+  errors: BlueprintError[],
+): MessageMatcher | undefined {
+  const same = errors.filter((other) => other.code === error.code);
+  if (error.code !== undefined && same.length === 1) return undefined;
 
-  if (error.code === undefined || shared) {
-    if (!error.message) {
+  if (!error.message) {
+    const withoutMessage = same.filter((other) => !other.message).length;
+    if (error.code === undefined || withoutMessage > 1) {
       throw new Error(
         `The error ${errorId(error)} has neither a code of its own nor a message to match`,
       );
     }
-
-    const parts = error.message.split(/\{[^}]+\}/);
-    out.message =
-      parts.length === 1
-        ? error.message
-        : {
-            matches: `^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`,
-          };
+    return undefined;
   }
 
-  return out;
+  const parts = error.message.split(/\{[^}]+\}/);
+  if (parts.length === 1) return error.message;
+  return {
+    matches: `^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`,
+  };
+}
+
+// An input member is named by its field's path, with `_` for each dot.
+export function member(path: string): string {
+  return path.replace(/\./g, "_");
 }
 
 export function pascal(name: string): string {

@@ -348,8 +348,15 @@ function scalarType(field: Field): string {
   return "string";
 }
 
-/** An inline TS type for a field's value in a response. */
-export function responseType(index: FieldIndex, path: string): string {
+/**
+ * An inline TS type for a field's value in a response. `nulls` says whether
+ * a member of an object can be `null`.
+ */
+export function responseType(
+  index: FieldIndex,
+  path: string,
+  nulls: boolean,
+): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
   let entry: string;
@@ -357,7 +364,7 @@ export function responseType(index: FieldIndex, path: string): string {
   if (item === "object") {
     const members = index.children(index.container(path)).map((member) => {
       const name = propertyKey(index.get(member).name);
-      return `${name}?: ${responseType(index, member)} | null;`;
+      return `${name}?: ${responseType(index, member, nulls)}${nulls ? " | null" : ""};`;
     });
     entry = `{ ${members.join(" ")} }`;
   } else {
