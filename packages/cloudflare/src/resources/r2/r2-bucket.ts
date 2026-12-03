@@ -14,48 +14,39 @@ import { send, sendCreate } from "src/api/send";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
-// Cloudflare accepts each region in either case, and `auto` only in
-// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does.
-const locationHintSchema = v.picklist([
-  "apac",
-  "eeur",
-  "enam",
-  "weur",
-  "wnam",
-  "oc",
+const REGIONS = [
   "APAC",
   "EEUR",
   "ENAM",
   "WEUR",
   "WNAM",
   "OC",
-  "auto",
-] satisfies (Lowercase<BucketLocation> | BucketLocation)[]);
+] as const satisfies readonly BucketLocation[];
+
+type Region = (typeof REGIONS)[number];
+type LocationHint = Region | Lowercase<Region> | "auto";
+
+// Cloudflare accepts each region in either case, and `auto` only in
+// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does. The
+// client types the regions in uppercase, as Cloudflare returns them.
+function locationOf(hint: string): BucketLocation | undefined {
+  if (hint === "auto") return "auto";
+  return REGIONS.find(
+    (region) => hint === region || hint === region.toLowerCase(),
+  );
+}
+
+const locationHintSchema = v.custom<LocationHint>(
+  (value) => typeof value === "string" && locationOf(value) !== undefined,
+  `Invalid location hint: expected one of ${REGIONS.join(", ")} in uppercase or lowercase, or auto`,
+);
 
 const storageClassSchema = v.picklist([
   "Standard",
   "InfrequentAccess",
 ] satisfies BucketStorageClass[]);
 
-type LocationHint = v.InferOutput<typeof locationHintSchema>;
 type StorageClass = v.InferOutput<typeof storageClassSchema>;
-
-// The client types the regions in uppercase, as Cloudflare returns them.
-const LOCATIONS: Record<LocationHint, BucketLocation> = {
-  apac: "APAC",
-  eeur: "EEUR",
-  enam: "ENAM",
-  weur: "WEUR",
-  wnam: "WNAM",
-  oc: "OC",
-  APAC: "APAC",
-  EEUR: "EEUR",
-  ENAM: "ENAM",
-  WEUR: "WEUR",
-  WNAM: "WNAM",
-  OC: "OC",
-  auto: "auto",
-};
 
 type R2BucketKey = {
   AccountId: string;
@@ -181,7 +172,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
           account_id: params.AccountId,
           "cf-r2-jurisdiction": params.Jurisdiction,
           name: params.BucketName,
-          locationHint: params.LocationHint && LOCATIONS[params.LocationHint],
+          locationHint: params.LocationHint && locationOf(params.LocationHint),
           storageClass: params.StorageClass,
         }),
       errors.createBucket,
