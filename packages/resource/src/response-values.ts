@@ -1,6 +1,11 @@
 /** Returns `?name=value` for the values that are set, or `""` when none are. */
 export function query(values: Record<string, unknown>): string {
-  const search = new URLSearchParams(definedStrings(values)).toString();
+  const search = Object.entries(definedStrings(values))
+    .map(
+      ([name, value]) =>
+        `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
+    )
+    .join("&");
   return search ? `?${search}` : "";
 }
 
