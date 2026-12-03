@@ -69,11 +69,17 @@ export function matchFailure<Code extends string | number>(
   );
 }
 
-type CreateWrapper = <Result>(
+/**
+ * Wraps a create so that a failure that may have taken effect fails with
+ * `ResourceCreationUnknownError`. Deploy then checks whether the resource
+ * exists before it creates it again.
+ */
+export type CreateWrapper = <Result>(
   create: () => Promise<Result>,
 ) => () => Promise<Result>;
 
-type Provider<Op, Code extends string | number> = {
+/** What a provider gives `defineSend`: how it runs an operation. */
+export type Runtime<Op, Code extends string | number> = {
   /** Makes the call and returns its result. */
   call(operation: Op, input: any): Promise<unknown>;
 
@@ -83,32 +89,30 @@ type Provider<Op, Code extends string | number> = {
    * throws that error unchanged.
    */
   failure(error: unknown): Failure<Code> | undefined;
-
-  /**
-   * Wraps a create so that a failure that may have taken effect fails with
-   * `ResourceCreationUnknownError`. Deploy then checks whether the resource
-   * exists before it creates it again.
-   */
   create: CreateWrapper;
 };
+
+type InputOf<O, Key extends keyof O> = O[Key] extends (input: infer I) => any
+  ? I
+  : never;
 
 /**
  * Returns the provider's `send` and `sendCreate`. A failed call that matches
  * one of the operation's errors gets that error's action.
  *
- * The input is not typed, because each kind of operation holds its input
- * type in another member. A provider with an HTTP API uses `defineHttpSend`,
- * which types it.
+ * `InputKey` names a member of `Op` that is a function of the operation's
+ * input, such as `path`. `send` takes the input type from that member.
  */
 export function defineSend<
   Op extends AnyOperation<Code>,
   Code extends string | number,
->(provider: Provider<Op, Code>) {
+  InputKey extends keyof Op,
+>(runtime: Runtime<Op, Code>) {
   const send = async (operation: Op, input: unknown): Promise<unknown> => {
     try {
-      return await provider.call(operation, input);
+      return await runtime.call(operation, input);
     } catch (error) {
-      const failure = provider.failure(error);
+      const failure = runtime.failure(error);
       if (!failure) throw error;
       return handleOperationError(
         matchFailure(operation.errors, failure),
@@ -119,9 +123,18 @@ export function defineSend<
   };
 
   const sendCreate = (operation: Op, input: unknown): Promise<unknown> =>
-    provider.create(() => send(operation, input))();
+    runtime.create(() => send(operation, input))();
 
-  return { send, sendCreate };
+  return {
+    send: send as <O extends Op>(
+      operation: O,
+      input: InputOf<O, InputKey>,
+    ) => Promise<Sent<O>>,
+    sendCreate: sendCreate as <O extends Op>(
+      operation: O,
+      input: InputOf<O, InputKey>,
+    ) => Promise<unknown>,
+  };
 }
 
 export type HttpMethod = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
@@ -143,40 +156,30 @@ export type HttpRequest = {
   body: unknown;
 };
 
-type HttpProvider<Code extends string | number> = {
+/** What a provider with an HTTP API gives `defineHttpSend`. */
+export type HttpRuntime<Code extends string | number> = {
   /**
    * Sends the request with the provider's client, and returns what the
    * operation's `result` type describes.
    */
   request(request: HttpRequest): Promise<unknown>;
-  failure: Provider<never, Code>["failure"];
+  failure: Runtime<never, Code>["failure"];
   create: CreateWrapper;
 };
 
 /** Returns `send` and `sendCreate` for a provider with an HTTP API. */
 export function defineHttpSend<Code extends string | number>(
-  provider: HttpProvider<Code>,
+  runtime: HttpRuntime<Code>,
 ) {
-  const { send, sendCreate } = defineSend<HttpOperation<Code>, Code>({
-    failure: provider.failure,
-    create: provider.create,
+  return defineSend<HttpOperation<Code>, Code, "path">({
+    failure: runtime.failure,
+    create: runtime.create,
     call: (operation, input) =>
-      provider.request({
+      runtime.request({
         method: operation.method,
         path: operation.path(input),
         headers: definedStrings(operation.headers?.(input) ?? {}),
         body: operation.body?.(input),
       }),
   });
-
-  return {
-    send: send as <O extends HttpOperation<Code>>(
-      operation: O,
-      input: Parameters<O["path"]>[0],
-    ) => Promise<Sent<O>>,
-    sendCreate: sendCreate as <O extends HttpOperation<Code>>(
-      operation: O,
-      input: Parameters<O["path"]>[0],
-    ) => Promise<unknown>,
-  };
 }

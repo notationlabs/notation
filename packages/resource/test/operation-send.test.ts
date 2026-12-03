@@ -86,7 +86,7 @@ describe("defineSend", () => {
     readonly run: (input: any) => unknown;
   };
 
-  const { send, sendCreate } = defineSend<Operation, number>({
+  const { send, sendCreate } = defineSend<Operation, number, "run">({
     call: async (operation, input) => operation.run(input),
     failure: failureOf,
     create,

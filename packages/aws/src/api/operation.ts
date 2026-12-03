@@ -4,7 +4,6 @@ import {
   type ErrorMatcher as GenericErrorMatcher,
   type Failure,
   type OperationError as GenericOperationError,
-  type Sent,
 } from "@notation/resource";
 import {
   awsCallMayHaveTakenEffect,
@@ -40,19 +39,9 @@ export function failureOf(error: unknown): Failure<string> | undefined {
 }
 
 // The service's client retries throttled and failed requests.
-const runtime = defineSend<Operation, string>({
+export const { send, sendCreate } = defineSend<Operation, string, "input">({
   call: (operation, input) =>
     operation.client().send(new operation.command(operation.input(input))),
   failure: failureOf,
   create: awsCreate,
 });
-
-export const send = runtime.send as <O extends Operation>(
-  operation: O,
-  input: Parameters<O["input"]>[0],
-) => Promise<Sent<O>>;
-
-export const sendCreate = runtime.sendCreate as <O extends Operation>(
-  operation: O,
-  input: Parameters<O["input"]>[0],
-) => Promise<unknown>;
