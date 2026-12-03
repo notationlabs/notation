@@ -201,13 +201,9 @@ export type DeployRunOptions = RunOptions & {
 export function createNotationRouter(
   opts: NotationRouterOptions,
 ): NotationRouter;
-
-export function runParams(
-  options: DeployRunOptions,
-): Record<string, DurableValue>;
 ```
 
-The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. `runParams` removes the options that are `undefined`, because params are saved as durable values. The runtime adds `deploymentId` to the params when it admits an execution. Each workflow throws if `deploymentId` is not the deployment of `state`.
+The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The runtime adds `deploymentId` to the params when it admits an execution. Each workflow throws if `deploymentId` is not the deployment of `state`.
 
 A host that resumes an execution must give the router the same resources.
 
@@ -217,7 +213,6 @@ import {
   NodeDurableRuntime,
   createNotationRouter,
   createResourceRegistry,
-  runParams,
 } from "@notation/core";
 
 const runtime = new NodeDurableRuntime({
@@ -234,14 +229,14 @@ try {
   await runtime.run(router, {
     workflowId: "deploy",
     executionId: randomUUID(),
-    params: runParams({ driftDetection: false }),
+    params: { driftDetection: false },
   });
 } finally {
   runtime.close();
 }
 ```
 
-`assertSameRunOptions` (`@notation/core`) throws when a resume passes an option with another value than the saved one. An option that the resume does not pass is not checked. `deployApp` and `destroyApp` call it from `assertResumable`.
+`assertSameRunOptions` (`@notation/core`) throws when a resume passes an option with another value than the saved one. An option that the resume does not pass is not checked. An option that is missing from the saved params counts as its default value. `deployApp` and `destroyApp` call it from `assertResumable`.
 
 ## Deployment holds
 

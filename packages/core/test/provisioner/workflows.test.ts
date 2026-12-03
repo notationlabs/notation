@@ -1,4 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { resource } from "@notation/resource";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import {
   assertSameOverrides,
   assertSameRunOptions,
@@ -134,6 +139,64 @@ describe("assertSameRunOptions", () => {
     );
     expect(() =>
       assertSameRunOptions("e", {}, { maxOperationAttempts: 2 }),
-    ).toThrow("Execution e was started with maxOperationAttempts unset, not 2");
+    ).toThrow("Execution e was started with maxOperationAttempts 30, not 2");
+  });
+
+  it("checks a resume against the defaults when the execution saved no options", () => {
+    expect(() =>
+      assertSameRunOptions("e", {}, { driftDetection: true, dryRun: false }),
+    ).not.toThrow();
+    expect(() =>
+      assertSameRunOptions("e", {}, { driftDetection: false }),
+    ).toThrow("Execution e was started with driftDetection true, not false");
+  });
+});
+
+describe("deployApp run options", () => {
+  const Thing = resource({ type: "test/workflows/thing", provider: "test" })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => undefined,
+      delete: async () => undefined,
+    });
+
+  it("saves the default options, and checks a resume against them", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-options-"));
+    const databasePath = path.join(directory, "workflows.db");
+    getResourceGraph.mockResolvedValue({
+      resources: [new Thing("thing")],
+    } as never);
+    const deploy = (options: {
+      driftDetection?: boolean;
+      dryRun?: boolean;
+    }) =>
+      deployApp({
+        deployment,
+        executionId: "e",
+        databasePath,
+        emit: () => {},
+        ...options,
+      });
+
+    try {
+      await deploy({});
+      const runtime = new NodeDurableRuntime({ deployment, databasePath });
+      const record = await runtime.execution("e");
+      runtime.close();
+      expect(record?.params).toEqual({
+        dryRun: false,
+        driftDetection: true,
+        maxOperationAttempts: 30,
+        deploymentId: "orders-app:prod",
+      });
+
+      await expect(deploy({ driftDetection: true })).resolves.toBeUndefined();
+      await expect(deploy({ dryRun: false })).resolves.toBeUndefined();
+      await expect(deploy({ driftDetection: false })).rejects.toThrow(
+        "Execution e was started with driftDetection true, not false",
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

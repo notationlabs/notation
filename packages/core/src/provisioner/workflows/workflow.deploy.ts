@@ -11,7 +11,7 @@ import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
   assertSameRunOptions,
   createNotationRouter,
-  runParams,
+  resolveDeployRunOptions,
   type DeployRunOptions,
 } from "../router";
 
@@ -40,7 +40,7 @@ export type DeployAppOptions = {
 
 export async function deployApp({
   deployment,
-  // Defaulted in one place: the reconciler's drift gate treats absent as on.
+  // Defaulted in one place: `resolveDeployRunOptions` in the router.
   driftDetection,
   dryRun,
   maxOperationAttempts,
@@ -74,7 +74,7 @@ export async function deployApp({
       await activeRuntime.run(router, {
         workflowId: "deploy",
         executionId,
-        params: runParams(options),
+        params: resolveDeployRunOptions(options),
         assertResumable: (saved) => {
           assertSameOverrides(
             executionId,

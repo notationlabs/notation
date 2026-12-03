@@ -14,7 +14,6 @@ import * as v from "valibot";
 import {
   NodeDurableRuntime,
   createNotationRouter,
-  runParams,
 } from "@notation/core";
 import { createPlan } from "@notation/reconciler";
 import {
@@ -283,7 +282,7 @@ function deploy(resources: BaseResource[], executionId: string) {
     {
       workflowId: "deploy",
       executionId,
-      params: runParams({ driftDetection: false }),
+      params: { driftDetection: false },
     },
   );
 }

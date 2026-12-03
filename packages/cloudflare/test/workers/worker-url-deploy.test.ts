@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
   createNotationRouter,
-  runParams,
   setConfigFile,
 } from "@notation/core";
 import {
@@ -133,7 +132,7 @@ async function deploy(executionId: string, overrides?: Overrides) {
     {
       workflowId: "deploy",
       executionId,
-      params: runParams({ overrides }),
+      params: { overrides },
     },
   );
 }

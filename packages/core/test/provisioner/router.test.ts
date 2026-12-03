@@ -5,7 +5,7 @@ import { DurableStateBackend } from "@notation/reconciler/durable";
 import { resource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
-import { createNotationRouter, runParams } from "src/provisioner/router";
+import { createNotationRouter } from "src/provisioner/router";
 
 const Thing = resource({ type: "test/router/thing", provider: "test" })
   .defineSchema({})
@@ -40,7 +40,7 @@ describe("createNotationRouter", () => {
     await runtime.run(router, {
       workflowId: "deploy",
       executionId: "deploy-1",
-      params: runParams({ driftDetection: false, dryRun: undefined }),
+      params: { driftDetection: false, dryRun: undefined },
     });
     await expect(runtime.state.get("thing")).resolves.toMatchObject({
       lastOperation: "create",

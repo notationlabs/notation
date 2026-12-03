@@ -1,8 +1,9 @@
 import { createWorkflowRouter, workflow } from "@notation/durable";
-import type {
-  Overrides,
-  ReconcilerEventEmitter,
-  ResourceRegistry,
+import {
+  DEFAULT_MAX_OPERATION_ATTEMPTS,
+  type Overrides,
+  type ReconcilerEventEmitter,
+  type ResourceRegistry,
 } from "@notation/reconciler";
 import * as durable from "@notation/reconciler/durable";
 import type { BaseResource } from "@notation/resource";
@@ -26,7 +27,8 @@ export type NotationRouterOptions = {
 
 /**
  * The options of one run. They are saved with the execution, and a resume
- * reads them from the execution record.
+ * reads them from the execution record. An option that is not set gets its
+ * value from `RUN_OPTION_DEFAULTS`.
  */
 export type RunOptions = {
   dryRun?: boolean;
@@ -41,6 +43,37 @@ export type DeployRunOptions = RunOptions & {
    */
   overrides?: Overrides;
 };
+
+// The workflows pass these values to the reconciler, so the reconciler's own
+// fallbacks are not used.
+const RUN_OPTION_DEFAULTS = {
+  dryRun: false,
+  driftDetection: true,
+  maxOperationAttempts: DEFAULT_MAX_OPERATION_ATTEMPTS,
+};
+
+/** Fills in the run options that are not set with their default values. */
+export function resolveRunOptions(options: RunOptions): Required<RunOptions> {
+  return {
+    dryRun: options.dryRun ?? RUN_OPTION_DEFAULTS.dryRun,
+    maxOperationAttempts:
+      options.maxOperationAttempts ?? RUN_OPTION_DEFAULTS.maxOperationAttempts,
+  };
+}
+
+/**
+ * Fills in the deploy run options that are not set with their default
+ * values. Overrides have no default.
+ */
+export function resolveDeployRunOptions(
+  options: DeployRunOptions,
+): Required<RunOptions> & { driftDetection: boolean; overrides?: Overrides } {
+  return {
+    ...resolveRunOptions(options),
+    driftDetection: options.driftDetection ?? RUN_OPTION_DEFAULTS.driftDetection,
+    overrides: options.overrides,
+  };
+}
 
 // The runtime adds `deploymentId` to the params when it admits an execution.
 type Deployed<Params> = Params & { deploymentId: string };
@@ -69,6 +102,9 @@ export function createNotationRouter({
         Deployed<DeployRunOptions>
       >;
       const { app, stage } = assertDeployment(params.deploymentId, state);
+      // An execution that was admitted without resolved options, for example
+      // one that started before options were saved, runs with the defaults.
+      const options = resolveDeployRunOptions(params);
       const fullRegistry = yield* loadRegistry(step);
       yield* durable.deploy(step, {
         executionId: event.executionId,
@@ -76,10 +112,7 @@ export function createNotationRouter({
         state,
         registry: fullRegistry,
         emit,
-        dryRun: params.dryRun,
-        driftDetection: params.driftDetection,
-        maxOperationAttempts: params.maxOperationAttempts,
-        overrides: params.overrides,
+        ...options,
         app,
         stage,
       });
@@ -87,6 +120,7 @@ export function createNotationRouter({
     destroy: workflow(async function* (step, event) {
       const params = (event.params ?? {}) as Partial<Deployed<RunOptions>>;
       assertDeployment(params.deploymentId, state);
+      const options = resolveRunOptions(params);
       const fullRegistry = yield* loadRegistry(step);
       yield* durable.destroy(step, {
         executionId: event.executionId,
@@ -94,8 +128,7 @@ export function createNotationRouter({
         state,
         registry: fullRegistry,
         emit,
-        dryRun: params.dryRun,
-        maxOperationAttempts: params.maxOperationAttempts,
+        ...options,
       });
     }),
   });
@@ -127,31 +160,23 @@ function assertDeployment(
  * Throws if a resume passes a run option that differs from the one that the
  * execution started with. A resume runs with the saved options, so a
  * different value would be ignored without this check. An option that the
- * resume does not pass is not checked. Overrides are checked by
- * `assertSameOverrides`.
+ * resume does not pass is not checked. An option that is missing from the
+ * saved params counts as its default value, because the workflow runs with
+ * the default. Overrides are checked by `assertSameOverrides`.
  */
 export function assertSameRunOptions(
   executionId: string,
   saved: Record<string, unknown>,
   given: DeployRunOptions,
 ): void {
+  const started: Record<string, unknown> = resolveDeployRunOptions(
+    saved as DeployRunOptions,
+  );
   for (const [name, value] of Object.entries(given)) {
     if (name === "overrides" || value === undefined) continue;
-    if (saved[name] === value) continue;
+    if (started[name] === value) continue;
     throw new Error(
-      `Execution ${executionId} was started with ${name} ${String(saved[name] ?? "unset")}, not ${String(value)}. Resume it with the same options.`,
+      `Execution ${executionId} was started with ${name} ${String(started[name])}, not ${String(value)}. Resume it with the same options.`,
     );
   }
-}
-
-/**
- * Removes the options that are undefined, because params are saved as
- * durable values.
- */
-export function runParams(
-  options: DeployRunOptions,
-): Record<string, NonNullable<DeployRunOptions[keyof DeployRunOptions]>> {
-  return Object.fromEntries(
-    Object.entries(options).filter(([, value]) => value !== undefined),
-  );
 }

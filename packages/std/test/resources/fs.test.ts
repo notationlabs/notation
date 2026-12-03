@@ -5,7 +5,6 @@ import path from "node:path";
 import {
   NodeDurableRuntime,
   createNotationRouter,
-  runParams,
 } from "@notation/core";
 import type { BaseResource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -40,7 +39,7 @@ function deploy(
     {
       workflowId: "deploy",
       executionId,
-      params: runParams({ driftDetection }),
+      params: { driftDetection },
     },
   );
 }

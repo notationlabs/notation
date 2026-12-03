@@ -9,7 +9,7 @@ import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
   assertSameRunOptions,
   createNotationRouter,
-  runParams,
+  resolveRunOptions,
   type RunOptions,
 } from "../router";
 
@@ -53,7 +53,7 @@ export async function destroyApp({
       await activeRuntime.run(router, {
         workflowId: "destroy",
         executionId,
-        params: runParams(options),
+        params: resolveRunOptions(options),
         assertResumable: (saved) =>
           assertSameRunOptions(executionId, saved, options),
       });
