@@ -18,6 +18,7 @@ import {
   type Field,
 } from "./blueprint.ts";
 import {
+  arrowBody,
   importLines,
   kebab,
   literal,
@@ -25,9 +26,16 @@ import {
   member,
   messageMatcher,
   pascal,
+  sharedCalls,
   wrap,
+  writeExpression,
 } from "./code.ts";
-import type { Dialect, Import, PreparedDialect } from "./dialect.ts";
+import type {
+  Dialect,
+  Import,
+  PreparedDialect,
+  SharedFunction,
+} from "./dialect.ts";
 import { dialects } from "./dialects/index.ts";
 
 export type DraftOptions = {
@@ -747,14 +755,18 @@ function matcherOf(
 function sharedModule(
   index: FieldIndex,
   dialect: Dialect,
-  dialectShared: Map<string, string>,
+  functions: SharedFunction[],
 ): Shared {
   const out: Shared = { code: "", names: [], errors: new Map() };
   const parts: string[] = [];
 
-  for (const [name, code] of dialectShared) {
-    parts.push(code);
-    out.names.push(name);
+  for (const fn of functions) {
+    const params = fn.params.map((param) => `${param.name}: ${param.type}`);
+    const body = arrowBody(writeExpression(fn.returns, fn.name));
+    parts.push(
+      `/** ${fn.doc} */\nexport const ${fn.name} = (${params.join(", ")}) =>\n  ${body};`,
+    );
+    out.names.push(fn.name);
   }
 
   const errors = index.blueprint.errors.filter((error) => !error.calls);
@@ -839,7 +851,7 @@ function apiModule(input: ApiInput): string {
     parts.push(drafted.code);
   }
 
-  imports.push({ from: dialect.runtime, names: ["type Operation"] });
+  imports.push({ from: dialect.runtime, types: ["Operation"] });
   if (usesShared) imports.push({ from: "./shared", namespace: "shared" });
 
   return `${[importLines(imports).join("\n"), ...parts].join("\n\n")}\n`;
@@ -931,7 +943,24 @@ function operationCode(
   const { blueprint, index, dialect, prepared, shared, sharedNames } = input;
   const { call } = operation;
 
-  const callCode = prepared.call(call, `${operation.name}Input`);
+  const callCode = prepared.call(call);
+  const inputType = `${operation.name}Input`;
+  const members = callCode.members.map(({ name, value, ofInput }) => {
+    const code = writeExpression(value, call.name);
+    return ofInput
+      ? `  ${name}: (input: ${inputType}) => ${arrowBody(code)},`
+      : `  ${name}: ${code},`;
+  });
+  const usedShared = callCode.members.flatMap(({ value }) =>
+    sharedCalls(value),
+  );
+  for (const name of usedShared) {
+    if (!sharedNames.has(name)) {
+      throw new Error(
+        `${call.name} uses shared.${name}, which shared.ts doesn't export`,
+      );
+    }
+  }
 
   // The runtime takes the first of two errors with the same matcher.
   const errors = index.errorsOf(call.name);
@@ -970,9 +999,7 @@ function operationCode(
 
   const fields = [
     `  name: "${operation.name}",`,
-    ...callCode.members.map(
-      ([name, expression]) => `  ${name}: ${expression},`,
-    ),
+    ...members,
     operation === input.read
       ? `  result: undefined as unknown as ${operation.name}Output,`
       : "",
@@ -982,7 +1009,7 @@ function operationCode(
   return {
     code: `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`,
     imports: callCode.imports,
-    usesShared: usesSharedErrors || callCode.shared.length > 0,
+    usesShared: usesSharedErrors || usedShared.length > 0,
   };
 }
 
@@ -1201,23 +1228,29 @@ function resourceModule(input: ResourceInput): string {
   const api = (operation: DraftOperation) =>
     `api.${lowerFirst(operation.name)}`;
 
-  const readEntries = params
+  const readValues = params
     .filter((param) => input.readMembers.has(param.name))
-    .map((param) => {
-      const at = `output.${input.readMembers.get(param.name)!.replace(/\./g, "?.")}`;
-      if (!dialect.nulls) return `  ${param.name}: ${at},`;
-      return parseType(param.field.type).item === "object"
-        ? `  ${param.name}: ${at} ? withoutNulls(${at}) : undefined,`
-        : `  ${param.name}: ${at} ?? undefined,`;
-    });
+    .map((param) => ({
+      param,
+      at: `output.${input.readMembers.get(param.name)!.replace(/\./g, "?.")}`,
+      nulls: !dialect.nulls
+        ? ("none" as const)
+        : parseType(param.field.type).item === "object"
+          ? ("inside" as const)
+          : ("value" as const),
+    }));
+  const readEntries = readValues.map(({ param, at, nulls }) => {
+    if (nulls === "none") return `  ${param.name}: ${at},`;
+    return nulls === "inside"
+      ? `  ${param.name}: ${at} ? withoutNulls(${at}) : undefined,`
+      : `  ${param.name}: ${at} ?? undefined,`;
+  });
 
   read.todos.push(...readTodos(read, keys, keyEntries.length > 0));
   const { shape } = input;
   const readCode = readBody(name, read, keys, shape);
 
-  const usesWithoutNulls = readEntries.some((entry) =>
-    entry.includes("withoutNulls("),
-  );
+  const usesWithoutNulls = readValues.some(({ nulls }) => nulls === "inside");
 
   const body = [
     `${todoLines(create.todos, "    ")}    create: async (params) => {\n      await sendCreate(${api(create)}, createRequest(params));\n    },`,
@@ -1264,28 +1297,27 @@ function resourceModule(input: ResourceInput): string {
       : "",
   ].filter(Boolean);
 
-  const runtime = [
-    ...new Set(input.runtimeGives.values()),
-    "send",
-    "sendCreate",
-  ];
-  const fromResource = [
-    "resource",
-    "ResourceNotFoundError",
-    usesWithoutNulls ? "withoutNulls" : "",
-  ].filter(Boolean);
-
-  const imports = [
-    `import * as v from "valibot";`,
-    `import { ${fromResource.join(", ")} } from "@notation/resource";`,
-    `import { ${runtime.join(", ")} } from "${dialect.runtime}";`,
-    `import * as api from "${input.apiModule}";`,
-    ...dependencies.map((dependency) =>
-      blocks.includes(dependency)
-        ? `import { ${dependency.className}, type ${dependency.className}Instance } from "${dependency.module}";`
-        : `import type { ${dependency.className}Instance } from "${dependency.module}";`,
-    ),
-  ];
+  const imports = importLines([
+    { from: "valibot", namespace: "v" },
+    {
+      from: "@notation/resource",
+      names: [
+        "resource",
+        "ResourceNotFoundError",
+        ...(usesWithoutNulls ? ["withoutNulls"] : []),
+      ],
+    },
+    {
+      from: dialect.runtime,
+      names: [...new Set(input.runtimeGives.values()), "send", "sendCreate"],
+    },
+    { from: input.apiModule, namespace: "api" },
+    ...dependencies.map((dependency) => ({
+      from: dependency.module,
+      names: blocks.includes(dependency) ? [dependency.className] : [],
+      types: [`${dependency.className}Instance`],
+    })),
+  ]);
 
   const summary = wrap(blueprint.summary, 77)
     .map((line) => ` * ${line}`)

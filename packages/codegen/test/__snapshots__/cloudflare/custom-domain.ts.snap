@@ -1,4 +1,4 @@
-import { type Operation } from "src/api/operation";
+import type { Operation } from "src/api/operation";
 import * as shared from "./shared";
 
 export type CreateCustomDomainInput = {

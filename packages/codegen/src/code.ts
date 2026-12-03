@@ -1,5 +1,5 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
-import type { Import, MessageMatcher } from "./dialect.ts";
+import type { Expression, Import, MessageMatcher } from "./dialect.ts";
 
 /**
  * Returns the message that tells the error apart from errors with the same
@@ -209,27 +209,110 @@ export function wrap(text: string, width: number): string[] {
 }
 
 /**
- * Writes import statements, one for each module, with the names of every
- * import from it. A namespace import gets its own statement.
+ * Writes one import statement for each module, with every name imported from
+ * it. A namespace import gets its own statement. Throws for an import without
+ * names or a namespace, which would import nothing.
  */
 export function importLines(imports: Import[]): string[] {
-  const named = new Map<string, Set<string>>();
-  const lines = new Map<string, string>();
+  const modules = new Map<
+    string,
+    { names: Set<string>; types: Set<string>; namespace?: string }
+  >();
 
   for (const entry of imports) {
-    if (entry.namespace) {
-      const key = `* ${entry.from}`;
-      lines.set(key, `import * as ${entry.namespace} from "${entry.from}";`);
-      continue;
+    if (!entry.namespace && !entry.names?.length && !entry.types?.length) {
+      throw new Error(`An import from ${entry.from} has no names`);
     }
-    const names = named.get(entry.from) ?? new Set<string>();
-    for (const name of entry.names ?? []) names.add(name);
-    named.set(entry.from, names);
-    lines.set(entry.from, "");
+    const key = entry.namespace
+      ? `${entry.namespace} ${entry.from}`
+      : entry.from;
+    const module = modules.get(key) ?? {
+      names: new Set<string>(),
+      types: new Set<string>(),
+      namespace: entry.namespace,
+    };
+    for (const name of entry.names ?? []) module.names.add(name);
+    for (const name of entry.types ?? []) module.types.add(name);
+    modules.set(key, module);
   }
 
-  return [...lines].map(
-    ([key, line]) =>
-      line || `import { ${[...named.get(key)!].join(", ")} } from "${key}";`,
-  );
+  return [...modules].map(([key, module]) => {
+    if (module.namespace) {
+      return `import * as ${module.namespace} from "${key.slice(module.namespace.length + 1)}";`;
+    }
+    const types = [...module.types].filter((name) => !module.names.has(name));
+    if (module.names.size === 0) {
+      return `import type { ${types.join(", ")} } from "${key}";`;
+    }
+    const names = [...module.names, ...types.map((name) => `type ${name}`)];
+    return `import { ${names.join(", ")} } from "${key}";`;
+  });
+}
+
+/**
+ * Writes an expression as TS. `owner` names the call in the error of a
+ * request whose paths conflict.
+ */
+export function writeExpression(value: Expression, owner: string): string {
+  const write = (inner: Expression) => writeExpression(inner, owner);
+  if (typeof value === "string") return value;
+
+  if ("template" in value) {
+    const parts = value.template.map((part) =>
+      typeof part === "object" && "text" in part
+        ? part.text.replace(/[`\\]|\$\{/g, (c) => `\\${c}`)
+        : `\${${write(part)}}`,
+    );
+    return `\`${parts.join("")}\``;
+  }
+
+  if ("object" in value) {
+    const spread = value.spread ?? [];
+    if (value.object.length === 0 && spread.length === 1) {
+      return write(spread[0]!);
+    }
+    const members = [
+      ...spread.map((inner) => `...${write(inner)}`),
+      ...value.object.map(
+        ([key, inner]) => `${JSON.stringify(key)}: ${write(inner)}`,
+      ),
+    ];
+    return `{ ${members.join(", ")} }`;
+  }
+
+  if ("request" in value) {
+    return literal(
+      value.request.map(([inner, path]) => [write(inner), path] as const),
+      owner,
+    );
+  }
+
+  const name = "call" in value ? value.call : `shared.${value.shared}`;
+  return `${name}(${value.args.map(write).join(", ")})`;
+}
+
+// An object literal must be in parentheses to be an arrow function's body.
+export function arrowBody(code: string): string {
+  return code.startsWith("{") ? `(${code})` : code;
+}
+
+/** The names of the shared.ts functions that the expression calls. */
+export function sharedCalls(value: Expression): string[] {
+  if (typeof value === "string") return [];
+  if ("template" in value) {
+    return value.template.flatMap((part) =>
+      typeof part === "object" && "text" in part ? [] : sharedCalls(part),
+    );
+  }
+  if ("object" in value) {
+    return [
+      ...(value.spread ?? []),
+      ...value.object.map(([, inner]) => inner),
+    ].flatMap(sharedCalls);
+  }
+  if ("request" in value) {
+    return value.request.flatMap(([inner]) => sharedCalls(inner));
+  }
+  const own = "shared" in value ? [value.shared] : [];
+  return [...own, ...value.args.flatMap(sharedCalls)];
 }
