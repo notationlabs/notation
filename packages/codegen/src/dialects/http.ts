@@ -92,7 +92,7 @@ function sharedCode(
     );
     out.set(
       headers.name,
-      `/** The headers that every call sends. */\nexport const ${headers.name} = (${args.map((arg) => `${arg}: string | undefined`).join(", ")}) => (${literal(headers.entries.map((entry, i) => [args[i]!, entry.header] as const))});`,
+      `/** The headers that every call sends. */\nexport const ${headers.name} = (${args.map((arg) => `${arg}: string | undefined`).join(", ")}) => ({ ${headers.entries.map((entry, i) => `${JSON.stringify(entry.header)}: ${args[i]}`).join(", ")} });`,
     );
   }
 
