@@ -53,28 +53,130 @@ export function pascal(name: string): string {
     .replace(/^[a-z]/, (c) => c.toUpperCase());
 }
 
-// Builds an object literal from dotted paths.
-export function literal(entries: (readonly [string, string])[]): string {
-  type Tree = { [member: string]: Tree | string };
-  const tree: Tree = {};
+type LiteralNode =
+  | { kind: "value"; expression: string }
+  | { kind: "object"; members: Map<string, LiteralNode> }
+  | { kind: "list"; items: LiteralNode[] };
+
+const KIND = { value: "a value", object: "an object", list: "a list" };
+
+const SEGMENT = /^([^[\]]+)((?:\[(?:0|[1-9]\d*)\])*)$/;
+
+// The members and list positions of a path, such as `a`, `0` and `b` for
+// `a[0].b`.
+function pathSegments(path: string, owner: string): (string | number)[] {
+  return path.split(".").flatMap((part) => {
+    if (part.includes("[]")) {
+      throw new Error(
+        `${owner} sends ${path}, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]`,
+      );
+    }
+    const match = SEGMENT.exec(part);
+    if (!match) throw new Error(`${owner} sends ${path}, which is not a path`);
+    const positions = [...match[2]!.matchAll(/\d+/g)].map(Number);
+    return [match[1]!, ...positions];
+  });
+}
+
+function childOf(
+  node: LiteralNode,
+  segment: string | number,
+): LiteralNode | undefined {
+  if (node.kind === "list") return node.items[segment as number];
+  if (node.kind === "object") return node.members.get(segment as string);
+  return undefined;
+}
+
+function setChild(
+  node: LiteralNode,
+  segment: string | number,
+  child: LiteralNode,
+) {
+  if (node.kind === "list") node.items[segment as number] = child;
+  if (node.kind === "object") node.members.set(segment as string, child);
+}
+
+/**
+ * Builds an object literal from request paths and their expressions. A path
+ * is members joined by dots, and `[n]` is the entry at position n of a list:
+ * `a[0].b` gives `{ a: [{ b: ... }] }`. `owner` names the call in errors.
+ */
+export function literal(
+  entries: (readonly [expression: string, path: string])[],
+  owner = "The request",
+): string {
+  const root: LiteralNode = { kind: "object", members: new Map() };
 
   for (const [expression, path] of entries) {
-    const segments = path.split(".");
-    let node = tree;
-    for (const segment of segments.slice(0, -1)) {
-      node = (node[segment] ??= {}) as Tree;
+    const segments = pathSegments(path, owner);
+    let node: LiteralNode = root;
+    let at = "";
+    for (const [i, segment] of segments.entries()) {
+      const last = i === segments.length - 1;
+      const kind = typeof segment === "number" ? "list" : "object";
+      if (node.kind !== kind) {
+        throw new Error(
+          `${owner} sends ${path}, which uses ${at} as ${KIND[kind]}, but another path uses it as ${KIND[node.kind]}`,
+        );
+      }
+      at =
+        typeof segment === "number"
+          ? `${at}[${segment}]`
+          : at
+            ? `${at}.${segment}`
+            : segment;
+
+      const existing = childOf(node, segment);
+
+      if (last) {
+        if (existing === undefined) {
+          setChild(node, segment, { kind: "value", expression });
+        } else if (existing.kind !== "value") {
+          throw new Error(
+            `${owner} sends a value to ${path}, but another path uses it as ${KIND[existing.kind]}`,
+          );
+        } else if (existing.expression !== expression) {
+          throw new Error(`${owner} sends two values to ${path}`);
+        }
+        break;
+      }
+
+      if (existing) {
+        node = existing;
+      } else {
+        const next = segments[i + 1]!;
+        const child: LiteralNode =
+          typeof next === "number"
+            ? { kind: "list", items: [] }
+            : { kind: "object", members: new Map() };
+        setChild(node, segment, child);
+        node = child;
+      }
     }
-    node[segments.at(-1)!] = expression;
   }
 
-  const print = (node: Tree | string): string => {
-    if (typeof node === "string") return node;
-    return `{ ${Object.entries(node)
-      .map(([member, value]) => `${propertyKey(member)}: ${print(value)},`)
+  const print = (node: LiteralNode, at: string): string => {
+    if (node.kind === "value") return node.expression;
+    if (node.kind === "list") {
+      const items = Array.from(node.items, (item, i) => {
+        if (item === undefined) {
+          throw new Error(
+            `${owner} sends entry ${node.items.length - 1} of ${at}, but not entry ${i}`,
+          );
+        }
+        return print(item, `${at}[${i}]`);
+      });
+      return `[${items.join(", ")}]`;
+    }
+    return `{ ${[...node.members]
+      .map(
+        ([member, value]) =>
+          `${propertyKey(member)}: ${print(value, at ? `${at}.${member}` : member)},`,
+      )
       .join(" ")} }`;
   };
 
-  return print(tree);
+  return print(root, "");
 }
 
 export function kebab(name: string): string {

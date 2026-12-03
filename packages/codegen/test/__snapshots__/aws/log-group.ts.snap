@@ -57,7 +57,14 @@ export type UpdateLogGroupInput = {
   kmsKeyId?: string;
 };
 
-export type GetLogGroupInput = {};
+export type GetLogGroupInput = {
+  /**
+   * The log group's name.
+   *
+   * Constraint: 1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It can't start with `aws/` in any letter case.
+   */
+  logGroupName: string;
+};
 
 export type DeleteLogGroupInput = {
   /**
@@ -201,7 +208,9 @@ export const getLogGroup = {
   name: "GetLogGroup",
   client: cloudWatchLogsClient,
   command: sdk.DescribeLogGroupsCommand,
-  input: (input: GetLogGroupInput) => ({}),
+  input: (input: GetLogGroupInput) => ({
+    logGroupIdentifiers: [input.logGroupName],
+  }),
   result: undefined as unknown as GetLogGroupOutput,
   errors: [
     { ...shared.invalidInputInvalidParameterException, action: "fail" },
