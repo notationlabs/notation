@@ -45,6 +45,27 @@ describe("httpDialect", () => {
   });
 });
 
+describe("the shared code of an HTTP dialect", () => {
+  const plain = httpDialect({ matcher: () => ({}) });
+  const shared = (calls: Partial<Call>[]) =>
+    plain.prepare({
+      blueprint: blueprintOf(
+        calls.map((call) => ({ sends: [], returns: [], ...call }) as Call),
+      ),
+      hasShared: () => true,
+    }).shared;
+
+  it("keeps a header's name whole, also when it has a dot", () => {
+    const header = { path: "x.trace", field: "name", in: "header" } as const;
+    const code = shared([
+      { name: "GET /a", sends: [header] },
+      { name: "GET /b", sends: [header] },
+    ]).get("headers");
+
+    expect(code).toContain('"x.trace": name');
+  });
+});
+
 describe("the Cloudflare dialect", () => {
   it("refuses a response member outside the envelope's result", () => {
     expect(() =>
