@@ -138,8 +138,9 @@ export function httpDialect(
 // The path prefix and the headers that every call shares go in shared.ts.
 function prepareHttp(input: DialectInput): PreparedDialect {
   const { blueprint, hasShared } = input;
-  const path = sharedPath(blueprint);
-  const headers = sharedHeaders(blueprint);
+  const hasCalls = blueprint.calls.length > 0;
+  const path = hasCalls ? sharedPath(blueprint) : undefined;
+  const headers = hasCalls ? sharedHeaders(blueprint) : undefined;
   return {
     shared: sharedCode(input, path, headers),
     call: (call, inputType) =>

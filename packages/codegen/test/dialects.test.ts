@@ -63,6 +63,10 @@ describe("the shared code of an HTTP dialect", () => {
       requiredBy: () => false,
     }).shared;
 
+  it("has no shared code for a blueprint without calls", () => {
+    expect(shared([]).size).toBe(0);
+  });
+
   it("keeps a header's name whole, also when it has a dot", () => {
     const header = { path: "x.trace", field: "name", in: "header" } as const;
     const code = shared([
