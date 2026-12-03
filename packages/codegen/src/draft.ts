@@ -301,8 +301,6 @@ function checkPackage(
   }
 }
 
-// The draft makes one call for each operation, and leaves the other calls as
-// TODOs.
 function draftOperation(
   context: Context,
   operation: BlueprintOperation,
@@ -343,8 +341,6 @@ function draftOperation(
   };
 }
 
-// When every step has a condition, the draft makes the first, and its
-// condition becomes a TODO.
 function stepToMake(operation: BlueprintOperation): number {
   const unconditional = operation.steps.findIndex((step) => !step.when);
   return unconditional === -1 ? 0 : unconditional;
@@ -365,7 +361,6 @@ function sentFields(call: Call): string[] {
   return call.sends.filter(isMapped).map((entry) => entry.field);
 }
 
-// A field can be in the config only if the create call sends it.
 function configurableFields(
   context: Context,
   createSends: Set<string>,
@@ -381,7 +376,6 @@ function configurableFields(
   ]);
 }
 
-// The update can build a request only from the key and the config.
 function updateStepToMake(
   context: Context,
   operation: BlueprintOperation,
@@ -583,7 +577,6 @@ function dependenciesOf(
   return { value: dependencies, todos };
 }
 
-// A param that a dependency gives doesn't come from the runtime.
 function runtimeParamsOf(
   dialect: Dialect,
   params: Param[],
@@ -600,8 +593,6 @@ function runtimeParamsOf(
   );
 }
 
-// The rules of the field, and of the fields inside it, that the schema can't
-// check.
 function uncheckedRules(index: FieldIndex, path: string): string[] {
   const out: string[] = [];
   const paths = [
@@ -833,7 +824,6 @@ function apiModule(
   ].join("\n\n")}\n`;
 }
 
-// An input member is optional unless the call needs it.
 function inputType(context: Context, operation: DraftOperation): string {
   const { index } = context;
   const { call } = operation;
@@ -1211,8 +1201,6 @@ function paramTypes(context: Context, itemsName: string, params: Param[]) {
   ];
 }
 
-// Each input member is built from the key or the config. A call that sends
-// anything else can't be built.
 function requestEntries(
   operation: DraftOperation,
   params: Param[],
@@ -1350,8 +1338,6 @@ function pagingTodos(
   return todos;
 }
 
-// A resource that is an entry of a list is found by the members of its key
-// that the entry has.
 function readLookup(
   name: string,
   read: DraftOperation,
