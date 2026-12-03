@@ -260,10 +260,10 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
 
   it("matches an error by its exception name, and by its message when another error has the name", () => {
     expect(api).toContain(
-      'matchers: [{"name":"ResourceAlreadyExistsException","status":400}]',
+      'matchers: [{"code":"ResourceAlreadyExistsException","status":400}]',
     );
     expect(api).toContain(
-      'matchers: [{"name":"InvalidParameterException","status":400,"message":"LogGroup has delete protection enabled.',
+      'matchers: [{"code":"InvalidParameterException","status":400,"message":"LogGroup has delete protection enabled.',
     );
   });
 

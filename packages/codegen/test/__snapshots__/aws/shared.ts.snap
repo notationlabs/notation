@@ -1,18 +1,18 @@
 export const invalidInputInvalidParameterException = {
   tag: "InvalidParameterException invalid input",
-  matchers: [{ name: "InvalidParameterException", status: 400 }],
+  matchers: [{ code: "InvalidParameterException", status: 400 }],
 } as const;
 
 export const notFoundResourceNotFoundException = {
   tag: "ResourceNotFoundException not found",
-  matchers: [{ name: "ResourceNotFoundException", status: 400 }],
+  matchers: [{ code: "ResourceNotFoundException", status: 400 }],
 } as const;
 
 export const retryOperationAbortedException = {
   tag: "OperationAbortedException retry",
   matchers: [
     {
-      name: "OperationAbortedException",
+      code: "OperationAbortedException",
       status: 400,
       message:
         "A conflicting operation is currently in progress against this resource. Please try again.",
@@ -24,7 +24,7 @@ export const permissionAccessDeniedException = {
   tag: "AccessDeniedException permission",
   matchers: [
     {
-      name: "AccessDeniedException",
+      code: "AccessDeniedException",
       status: 400,
       message: {
         matches:
@@ -36,15 +36,15 @@ export const permissionAccessDeniedException = {
 
 export const permissionUnrecognizedClientException = {
   tag: "UnrecognizedClientException permission",
-  matchers: [{ name: "UnrecognizedClientException", status: 400 }],
+  matchers: [{ code: "UnrecognizedClientException", status: 400 }],
 } as const;
 
 export const retryThrottlingException = {
   tag: "ThrottlingException retry",
-  matchers: [{ name: "ThrottlingException" }],
+  matchers: [{ code: "ThrottlingException" }],
 } as const;
 
 export const retryServiceUnavailableException = {
   tag: "ServiceUnavailableException retry",
-  matchers: [{ name: "ServiceUnavailableException" }],
+  matchers: [{ code: "ServiceUnavailableException" }],
 } as const;

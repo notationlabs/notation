@@ -69,3 +69,4 @@ export {
   type ResolvedValues,
   type StateRef,
 } from "./output-ref";
+export * from "./operation-send";

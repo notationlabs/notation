@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ResourceNotFoundException } from "@aws-sdk/client-cloudwatch-logs";
 import {
+  matchFailure,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "@notation/resource";
 import {
-  matchError,
+  failureOf,
   send,
   sendCreate,
   type Operation,
@@ -42,18 +43,21 @@ const failWith = (error: Error) => () => {
   throw error;
 };
 
-describe("matchError", () => {
+const matchError = (errors: readonly OperationError[], error: Error) =>
+  matchFailure(errors, failureOf(error)!);
+
+describe("the error that a service error matches", () => {
   const errors = [
     {
       tag: "InvalidParameterException invalid input",
-      matchers: [{ name: "InvalidParameterException", status: 400 }],
+      matchers: [{ code: "InvalidParameterException", status: 400 }],
       action: "fail",
     },
     {
       tag: "InvalidParameterException refused",
       matchers: [
         {
-          name: "InvalidParameterException",
+          code: "InvalidParameterException",
           status: 400,
           message: { matches: "^LogGroup has delete protection enabled\\." },
         },
@@ -105,7 +109,7 @@ describe("send", () => {
       [
         {
           tag: "ResourceNotFoundException not found",
-          matchers: [{ name: "ResourceNotFoundException" }],
+          matchers: [{ code: "ResourceNotFoundException" }],
           action: { value: undefined },
         },
       ],
@@ -120,7 +124,7 @@ describe("send", () => {
       [
         {
           tag: "OperationAbortedException retry",
-          matchers: [{ name: "OperationAbortedException" }],
+          matchers: [{ code: "OperationAbortedException" }],
           action: { retryAfterSeconds: 10 },
         },
       ],
@@ -140,7 +144,7 @@ describe("send", () => {
       [
         {
           tag: "ResourceNotFoundException not found",
-          matchers: [{ name: "ResourceNotFoundException", status: 400 }],
+          matchers: [{ code: "ResourceNotFoundException", status: 400 }],
           action: { value: undefined },
         },
       ],
@@ -193,7 +197,7 @@ describe("sendCreate", () => {
       [
         {
           tag: "ResourceAlreadyExistsException already exists",
-          matchers: [{ name: "ResourceAlreadyExistsException" }],
+          matchers: [{ code: "ResourceAlreadyExistsException" }],
           action: "alreadyExists",
         },
       ],
@@ -210,7 +214,7 @@ describe("sendCreate", () => {
       [
         {
           tag: "ServiceUnavailableException retry",
-          matchers: [{ name: "ServiceUnavailableException" }],
+          matchers: [{ code: "ServiceUnavailableException" }],
           action: "fail",
         },
       ],
@@ -227,7 +231,7 @@ describe("sendCreate", () => {
       [
         {
           tag: "ServiceUnavailableException refused",
-          matchers: [{ name: "ServiceUnavailableException" }],
+          matchers: [{ code: "ServiceUnavailableException" }],
           action: { message: "Refused" },
           notApplied: true,
         },
