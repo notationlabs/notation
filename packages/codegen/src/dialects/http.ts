@@ -182,6 +182,15 @@ export function httpCall({
     ),
   );
 
+  // A list position has a meaning only in a JSON body.
+  for (const entry of mapped) {
+    if (entry.in !== undefined && entry.path.includes("[")) {
+      throw new Error(
+        `${call.name} sends ${entry.path} in the ${entry.in}, where a list position has no meaning`,
+      );
+    }
+  }
+
   if (of("part").length > 0) {
     throw new Error(
       `${call.name} sends a multipart body, which the generator doesn't build`,
@@ -200,7 +209,7 @@ export function httpCall({
         ? `  headers: (input: ${inputType}) => ({ ${headerParts.join(", ")} }),`
         : "",
     body.length > 0
-      ? `  body: (input: ${inputType}) => (${literal(body)}),`
+      ? `  body: (input: ${inputType}) => (${literal(body, call.name)}),`
       : "",
   ].filter(Boolean);
 

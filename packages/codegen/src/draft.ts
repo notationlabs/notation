@@ -697,7 +697,10 @@ function apiModule(input: ApiInput): string {
     for (const entry of call.sends.filter(isMapped)) {
       if (members.has(entry.field)) continue;
       const field = index.get(entry.field);
-      const optional = entry.in === "path" || required(entry.field) ? "" : "?";
+      // A list can't hold an entry without a value.
+      const inList = /\[\d+\]/.test(entry.path);
+      const optional =
+        entry.in === "path" || inList || required(entry.field) ? "" : "?";
       members.set(
         entry.field,
         `${jsDocOf(field, "  ")}  ${member(entry.field)}${optional}: ${requestType(index, entry.field, required)};`,
@@ -1060,7 +1063,17 @@ function resourceModule(input: ResourceInput): string {
       `${read.call.name} sends no field of the key, so the request doesn't name the resource`,
     );
   }
-  if (read.call.pages) {
+  // A read that sends the key as an entry of a list, such as
+  // `logGroupIdentifiers[0]`, asks for that resource only, so the first page
+  // holds it.
+  const asksForKey = read.call.sends
+    .filter(isMapped)
+    .some(
+      (entry) =>
+        /\[\d+\]$/.test(entry.path) &&
+        keys.some((param) => param.path === entry.field),
+    );
+  if (read.call.pages && !asksForKey) {
     read.todos.push(
       `${read.call.name} returns its result in pages, and the draft reads only the first page`,
     );

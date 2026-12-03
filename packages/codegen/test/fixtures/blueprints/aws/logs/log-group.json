@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
   "id": "aws/logs/log-group",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "provider": "AWS",
   "service": "CloudWatch Logs",
   "name": "LogGroup",
@@ -3037,8 +3037,8 @@
           "text": "Returns the log groups whose names begin with the prefix."
         },
         {
-          "path": "logGroupIdentifiers",
-          "type": "list<string>",
+          "path": "logGroupIdentifiers[0]",
+          "field": "logGroupName",
           "text": "The names or `logGroupArn` values of the log groups to return."
         },
         {

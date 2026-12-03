@@ -36,12 +36,6 @@ function call({ blueprint, call, inputType }: CallContext) {
         `${call.name} sends ${entry.path} in the ${entry.in}, which an SDK command doesn't have`,
       );
     }
-    if (entry.path.includes("[")) {
-      throw new Error(
-        `${call.name} sends ${entry.path} inside a list, which the generator doesn't build`,
-      );
-    }
-    if (entries.some(([, path]) => path === entry.path)) continue;
     entries.push([`input.${member(entry.field)}`, entry.path] as const);
   }
 
@@ -50,7 +44,7 @@ function call({ blueprint, call, inputType }: CallContext) {
     members: [
       `  client: ${client},`,
       `  command: sdk.${call.name}Command,`,
-      `  input: (input: ${inputType}) => (${literal(entries)}),`,
+      `  input: (input: ${inputType}) => (${literal(entries, call.name)}),`,
     ],
     imports: [
       `import * as sdk from "${sdkPackage}";`,

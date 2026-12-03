@@ -47,6 +47,28 @@ describe("the Cloudflare dialect", () => {
     );
   });
 
+  it("sends a member as an entry of a list in the body", () => {
+    const call = {
+      name: "POST /things",
+      sends: [{ path: "names[0]", field: "name" }],
+    } as Partial<Call>;
+
+    expect(cloudflare.call(context(call)).members).toContain(
+      "  body: (input: Input) => ({ names: [input.name], }),",
+    );
+  });
+
+  it("refuses a list position in the query", () => {
+    const call = {
+      name: "GET /things",
+      sends: [{ path: "names[0]", field: "name", in: "query" }],
+    } as Partial<Call>;
+
+    expect(() => cloudflare.call(context(call))).toThrow(
+      "GET /things sends names[0] in the query, where a list position has no meaning",
+    );
+  });
+
   it("imports the runtime's query for a call with a query", () => {
     const call = {
       name: "GET /x",
@@ -83,14 +105,25 @@ describe("the AWS dialect", () => {
     );
   });
 
-  it("refuses a member inside a list", () => {
+  it("sends a member as an entry of a list", () => {
     const call = {
-      name: "CreateThing",
+      name: "DescribeThings",
+      sends: [{ path: "names[0]", field: "name" }],
+    } as Partial<Call>;
+
+    expect(aws.call(context(call)).members).toContain(
+      "  input: (input: Input) => ({ names: [input.name], }),",
+    );
+  });
+
+  it("refuses a member sent to every entry of a list", () => {
+    const call = {
+      name: "DescribeThings",
       sends: [{ path: "names[]", field: "name" }],
     } as Partial<Call>;
 
     expect(() => aws.call(context(call))).toThrow(
-      "CreateThing sends names[] inside a list, which the generator doesn't build",
+      "DescribeThings sends names[], but [] means every entry of a list",
     );
   });
 

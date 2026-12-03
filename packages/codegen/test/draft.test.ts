@@ -215,6 +215,34 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
     expect(resource).toContain(
       "const readParams = (output: api.GetLogGroupEntry)",
     );
+  });
+
+  it("names the log group in the read's list of identifiers, so the first page holds it", () => {
+    expect(api).toContain(
+      "input: (input: GetLogGroupInput) => ({ logGroupIdentifiers: [input.logGroupName], }),",
+    );
+    expect(api).toMatch(
+      /export type GetLogGroupInput = \{[^}]*logGroupName: string;/,
+    );
+    expect(resource).not.toContain("TODO: DescribeLogGroups sends no field");
+    expect(resource).not.toContain(
+      "TODO: DescribeLogGroups returns its result in pages",
+    );
+  });
+
+  it("reads only the first page when the read doesn't name the resource", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    const read = blueprint.calls.find(
+      (call) => call.name === "DescribeLogGroups",
+    )!;
+    read.sends = read.sends.filter((entry) => !("field" in entry));
+    const resource = draft(blueprint, options()).files.get(
+      "src/resources/logs/cloud-watch-logs-log-group.ts",
+    )!;
+
+    expect(resource).toContain(
+      "TODO: DescribeLogGroups sends no field of the key",
+    );
     expect(resource).toContain(
       "TODO: DescribeLogGroups returns its result in pages",
     );
