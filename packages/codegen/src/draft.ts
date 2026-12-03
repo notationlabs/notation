@@ -447,6 +447,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const prepared = dialect.prepare({
     blueprint,
     hasShared: (name) => existingNames?.has(name) ?? true,
+    fieldType: (path) => requestType(index, path, () => true),
+    requiredBy: (path, call) => requiredBy(index.get(path), call),
   });
   const shared = sharedModule(index, dialect, prepared.shared);
   const sharedNames = existingNames ?? new Set(shared.names);

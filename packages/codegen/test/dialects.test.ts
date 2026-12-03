@@ -16,11 +16,17 @@ function blueprintOf(calls: Call[], service = "CloudWatch Logs") {
   } as unknown as Blueprint;
 }
 
+const facts = {
+  hasShared: () => true,
+  fieldType: () => "string",
+  requiredBy: () => false,
+};
+
 // The code of a call, in a blueprint that has only that call.
 function callCode(dialect: Dialect, call: Partial<Call>) {
   const full = { sends: [], returns: [], ...call } as Call;
   return dialect
-    .prepare({ blueprint: blueprintOf([full]), hasShared: () => true })
+    .prepare({ blueprint: blueprintOf([full]), ...facts })
     .call(full, "Input");
 }
 
@@ -53,6 +59,8 @@ describe("the shared code of an HTTP dialect", () => {
         calls.map((call) => ({ sends: [], returns: [], ...call }) as Call),
       ),
       hasShared: () => true,
+      fieldType: (path) => (path === "count" ? "number" : '"a" | "b"'),
+      requiredBy: () => false,
     }).shared;
 
   it("keeps a header's name whole, also when it has a dot", () => {
@@ -63,6 +71,20 @@ describe("the shared code of an HTTP dialect", () => {
     ]).get("headers");
 
     expect(code).toContain('"x.trace": name');
+  });
+
+  it("types the parameters of the shared path and headers like their fields", () => {
+    const sends = [
+      { path: "count", field: "count", in: "path" },
+      { path: "x-kind", field: "kind", in: "header" },
+    ] as const;
+    const code = shared([
+      { name: "GET /things/{count}/a", sends: [...sends] },
+      { name: "GET /things/{count}/b", sends: [...sends] },
+    ]);
+
+    expect(code.get("countPath")).toContain("(count: number) =>");
+    expect(code.get("headers")).toContain('(kind: "a" | "b" | undefined) =>');
   });
 });
 
@@ -130,7 +152,7 @@ describe("the AWS dialect", () => {
     expect(() =>
       aws.prepare({
         blueprint: blueprintOf([], "Simple Queue Service"),
-        hasShared: () => true,
+        ...facts,
       }),
     ).toThrow(
       "The AWS dialect doesn't know the SDK package of Simple Queue Service",

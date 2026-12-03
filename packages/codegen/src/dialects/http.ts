@@ -68,13 +68,24 @@ function sharedHeaders(blueprint: Blueprint): SharedHeaders | undefined {
 }
 
 function sharedCode(
+  input: DialectInput,
   path: SharedPath | undefined,
   headers: SharedHeaders | undefined,
 ): Map<string, string> {
   const out = new Map<string, string>();
+  const { blueprint, fieldType, requiredBy } = input;
 
   if (path) {
-    const args = path.labels.map((label) => lowerFirst(pascal(label)));
+    const first = blueprint.calls[0]!.sends.filter(isMapped);
+    const typeOf = (label: string) => {
+      const field = first.find(
+        (entry) => entry.in === "path" && entry.path === label,
+      )?.field;
+      return field ? fieldType(field) : "string";
+    };
+    const args = path.labels.map(
+      (label) => `${lowerFirst(pascal(label))}: ${typeOf(label)}`,
+    );
     const template = path.prefix.replace(
       /\{([^}]+)\}/g,
       (_, label: string) =>
@@ -82,7 +93,7 @@ function sharedCode(
     );
     out.set(
       path.name,
-      `/** \`${path.prefix}\` */\nexport const ${path.name} = (${args.map((arg) => `${arg}: string`).join(", ")}) =>\n  \`${template}\`;`,
+      `/** \`${path.prefix}\` */\nexport const ${path.name} = (${args.join(", ")}) =>\n  \`${template}\`;`,
     );
   }
 
@@ -90,9 +101,13 @@ function sharedCode(
     const args = headers.entries.map((entry) =>
       lowerFirst(pascal(entry.field)),
     );
+    const typeOf = (field: string) =>
+      blueprint.calls.every((call) => requiredBy(field, call.name))
+        ? fieldType(field)
+        : `${fieldType(field)} | undefined`;
     out.set(
       headers.name,
-      `/** The headers that every call sends. */\nexport const ${headers.name} = (${args.map((arg) => `${arg}: string | undefined`).join(", ")}) => ({ ${headers.entries.map((entry, i) => `${JSON.stringify(entry.header)}: ${args[i]}`).join(", ")} });`,
+      `/** The headers that every call sends. */\nexport const ${headers.name} = (${args.map((arg, i) => `${arg}: ${typeOf(headers.entries[i]!.field)}`).join(", ")}) => ({ ${headers.entries.map((entry, i) => `${JSON.stringify(entry.header)}: ${args[i]}`).join(", ")} });`,
     );
   }
 
@@ -121,11 +136,12 @@ export function httpDialect(
 }
 
 // The path prefix and the headers that every call shares go in shared.ts.
-function prepareHttp({ blueprint, hasShared }: DialectInput): PreparedDialect {
+function prepareHttp(input: DialectInput): PreparedDialect {
+  const { blueprint, hasShared } = input;
   const path = sharedPath(blueprint);
   const headers = sharedHeaders(blueprint);
   return {
-    shared: sharedCode(path, headers),
+    shared: sharedCode(input, path, headers),
     call: (call, inputType) =>
       httpCall(call, inputType, {
         path: path && hasShared(path.name) ? path : undefined,
