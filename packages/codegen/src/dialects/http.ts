@@ -1,6 +1,6 @@
-import { isMapped, type Call, type FieldIndex } from "../blueprint.ts";
+import { isMapped, type Blueprint, type Call } from "../blueprint.ts";
 import { literal, lowerFirst, member, pascal } from "../code.ts";
-import type { CallCode, CallContext } from "../dialect.ts";
+import type { CallCode, DialectInput, PreparedDialect } from "../dialect.ts";
 
 // Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
@@ -20,8 +20,8 @@ type SharedHeaders = {
 
 // The prefix that every call's path shares, up to its last parameter, such as
 // `/accounts/{account_id}/r2/buckets/{bucket_name}`.
-function sharedPath(index: FieldIndex): SharedPath | undefined {
-  const segments = index.blueprint.calls.map((call) =>
+function sharedPath(blueprint: Blueprint): SharedPath | undefined {
+  const segments = blueprint.calls.map((call) =>
     methodAndPath(call)[1].split("/"),
   );
 
@@ -48,8 +48,8 @@ function headersOf(call: Call) {
     .map((entry) => ({ header: entry.path, field: entry.field }));
 }
 
-function sharedHeaders(index: FieldIndex): SharedHeaders | undefined {
-  const calls = index.blueprint.calls;
+function sharedHeaders(blueprint: Blueprint): SharedHeaders | undefined {
+  const calls = blueprint.calls;
   const entries = headersOf(calls[0]!).filter((header) =>
     calls.every((call) =>
       headersOf(call).some(
@@ -62,14 +62,12 @@ function sharedHeaders(index: FieldIndex): SharedHeaders | undefined {
   return entries.length > 0 ? { name: "headers", entries } : undefined;
 }
 
-/**
- * The shared path prefix, and the headers that every call sends from the same
- * field.
- */
-export function httpShared(index: FieldIndex): Map<string, string> {
+function sharedCode(
+  path: SharedPath | undefined,
+  headers: SharedHeaders | undefined,
+): Map<string, string> {
   const out = new Map<string, string>();
 
-  const path = sharedPath(index);
   if (path) {
     const args = path.labels.map((label) => lowerFirst(pascal(label)));
     const template = path.prefix.replace(
@@ -83,7 +81,6 @@ export function httpShared(index: FieldIndex): Map<string, string> {
     );
   }
 
-  const headers = sharedHeaders(index);
   if (headers) {
     const args = headers.entries.map((entry) =>
       lowerFirst(pascal(entry.field)),
@@ -97,13 +94,31 @@ export function httpShared(index: FieldIndex): Map<string, string> {
   return out;
 }
 
-/** The call's `method`, and its `path`, `headers` and `body` functions. */
-export function httpCall({
-  index,
-  call,
-  inputType,
-  sharedNames,
-}: CallContext): CallCode {
+/**
+ * Prepares HTTP calls: each call's name is its method and path. The path
+ * prefix and the headers that every call shares go in shared.ts.
+ */
+export function prepareHttp({
+  blueprint,
+  hasShared,
+}: DialectInput): PreparedDialect {
+  const path = sharedPath(blueprint);
+  const headers = sharedHeaders(blueprint);
+  return {
+    shared: sharedCode(path, headers),
+    call: (call, inputType) =>
+      httpCall(call, inputType, {
+        path: path && hasShared(path.name) ? path : undefined,
+        headers: headers && hasShared(headers.name) ? headers : undefined,
+      }),
+  };
+}
+
+function httpCall(
+  call: Call,
+  inputType: string,
+  shared: { path?: SharedPath; headers?: SharedHeaders },
+): CallCode {
   const [method, uri] = methodAndPath(call);
   const mapped = call.sends.filter(isMapped);
   const of = (part: string | undefined) =>
@@ -121,17 +136,12 @@ export function httpCall({
     return field;
   };
 
-  const shared = sharedPath(index);
   let rest = uri;
   let start = "";
-  if (
-    shared &&
-    sharedNames.has(shared.name) &&
-    rest.startsWith(shared.prefix)
-  ) {
-    const args = shared.labels.map((label) => input(fieldOf(label)));
-    start = `\${shared.${shared.name}(${args.join(", ")})}`;
-    rest = rest.slice(shared.prefix.length);
+  if (shared.path && rest.startsWith(shared.path.prefix)) {
+    const args = shared.path.labels.map((label) => input(fieldOf(label)));
+    start = `\${shared.${shared.path.name}(${args.join(", ")})}`;
+    rest = rest.slice(shared.path.prefix.length);
   }
 
   const pathCode =
@@ -148,12 +158,11 @@ export function httpCall({
       ? `\`${pathCode}\${query({ ${query.join(", ")} })}\``
       : `\`${pathCode}\``;
 
-  const headers = sharedHeaders(index);
+  const { headers } = shared;
   let headerEntries = of("header");
   const headerParts: string[] = [];
   if (
     headers &&
-    sharedNames.has(headers.name) &&
     headers.entries.every((entry) =>
       headerEntries.some(
         (other) => other.path === entry.header && other.field === entry.field,

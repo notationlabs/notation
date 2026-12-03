@@ -1,26 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { FieldIndex, type Blueprint, type Call } from "../src/blueprint.ts";
-import type { CallContext } from "../src/dialect.ts";
+import type { Blueprint, Call } from "../src/blueprint.ts";
+import type { Dialect } from "../src/dialect.ts";
 import { aws } from "../src/dialects/aws.ts";
 import { cloudflare } from "../src/dialects/cloudflare.ts";
 
 const field = { name: "name", type: "string", role: "input", notes: [] };
 
-function context(call: Partial<Call>, service = "CloudWatch Logs") {
-  const full = { sends: [], returns: [], ...call } as Call;
-  const blueprint = {
+function blueprintOf(calls: Call[], service = "CloudWatch Logs") {
+  return {
     service,
     fields: [field],
-    calls: [full],
+    calls,
     errors: [],
   } as unknown as Blueprint;
-  return {
-    blueprint,
-    index: new FieldIndex(blueprint),
-    call: full,
-    inputType: "Input",
-    sharedNames: new Set<string>(),
-  } satisfies CallContext;
+}
+
+// The code of a call, in a blueprint that has only that call.
+function callCode(dialect: Dialect, call: Partial<Call>) {
+  const full = { sends: [], returns: [], ...call } as Call;
+  return dialect
+    .prepare({ blueprint: blueprintOf([full]), hasShared: () => true })
+    .call(full, "Input");
 }
 
 describe("the Cloudflare dialect", () => {
@@ -31,7 +31,7 @@ describe("the Cloudflare dialect", () => {
   });
 
   it("refuses a call that isn't an HTTP method and path", () => {
-    expect(() => cloudflare.call(context({ name: "GetThing" }))).toThrow(
+    expect(() => callCode(cloudflare, { name: "GetThing" })).toThrow(
       "GetThing is not an HTTP method and path",
     );
   });
@@ -42,7 +42,7 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "file", field: "name", in: "part" }],
     } as Partial<Call>;
 
-    expect(() => cloudflare.call(context(call))).toThrow(
+    expect(() => callCode(cloudflare, call)).toThrow(
       "PUT /x sends a multipart body, which the generator doesn't build",
     );
   });
@@ -53,7 +53,7 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(cloudflare.call(context(call)).members).toContain(
+    expect(callCode(cloudflare, call).members).toContain(
       "  body: (input: Input) => ({ names: [input.name], }),",
     );
   });
@@ -64,7 +64,7 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "names[0]", field: "name", in: "query" }],
     } as Partial<Call>;
 
-    expect(() => cloudflare.call(context(call))).toThrow(
+    expect(() => callCode(cloudflare, call)).toThrow(
       "GET /things sends names[0] in the query, where a list position has no meaning",
     );
   });
@@ -75,23 +75,26 @@ describe("the Cloudflare dialect", () => {
       sends: [{ path: "name", field: "name", in: "query" }],
     } as Partial<Call>;
 
-    expect(cloudflare.call(context(call)).imports).toEqual([
+    expect(callCode(cloudflare, call).imports).toEqual([
       'import { query } from "@notation/resource";',
     ]);
   });
 });
 
 describe("the AWS dialect", () => {
-  it("refuses a service whose SDK package it doesn't know", () => {
+  it("refuses a service whose SDK package it doesn't know, before it drafts a call", () => {
     expect(() =>
-      aws.call(context({ name: "CreateQueue" }, "Simple Queue Service")),
+      aws.prepare({
+        blueprint: blueprintOf([], "Simple Queue Service"),
+        hasShared: () => true,
+      }),
     ).toThrow(
       "The AWS dialect doesn't know the SDK package of Simple Queue Service",
     );
   });
 
   it("refuses a call that isn't an AWS operation name", () => {
-    expect(() => aws.call(context({ name: "GET /x" }))).toThrow(
+    expect(() => callCode(aws, { name: "GET /x" })).toThrow(
       "GET /x is not the name of an AWS API operation",
     );
   });
@@ -102,7 +105,7 @@ describe("the AWS dialect", () => {
       sends: [{ path: "x-name", field: "name", in: "header" }],
     } as Partial<Call>;
 
-    expect(() => aws.call(context(call))).toThrow(
+    expect(() => callCode(aws, call)).toThrow(
       "CreateThing sends x-name in the header, which an SDK command doesn't have",
     );
   });
@@ -113,7 +116,7 @@ describe("the AWS dialect", () => {
       sends: [{ path: "names[0]", field: "name" }],
     } as Partial<Call>;
 
-    expect(aws.call(context(call)).members).toContain(
+    expect(callCode(aws, call).members).toContain(
       "  input: (input: Input) => ({ names: [input.name], }),",
     );
   });
@@ -124,7 +127,7 @@ describe("the AWS dialect", () => {
       sends: [{ path: "names[]", field: "name" }],
     } as Partial<Call>;
 
-    expect(() => aws.call(context(call))).toThrow(
+    expect(() => callCode(aws, call)).toThrow(
       "DescribeThings sends names[], but [] means every entry of a list",
     );
   });
