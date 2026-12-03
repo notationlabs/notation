@@ -27,7 +27,7 @@ The generator writes the same resource module for every provider. These parts de
 
 The generator has one encoding for each kind of `Operation` type, in `packages/codegen/src/encodings`: `http` for HTTP requests, and `aws-sdk` for AWS SDK commands. A provider whose calls fit neither needs a new encoding, and a runtime module with a matching `Operation` type.
 
-Test a new provider with a blueprint of the provider in `packages/codegen/test`, and with a copy of its dialect in `packages/codegen/test/fixtures/dialects.ts`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
+Test a new provider with a blueprint of the provider in `packages/codegen/test`, and load its dialect in `packages/codegen/test/fixtures/dialects.ts`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
 
 ## Bringing a resource up to date with its blueprint
 

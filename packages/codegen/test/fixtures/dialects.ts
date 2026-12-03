@@ -1,27 +1,10 @@
-import type { DialectFacts } from "../../src/facts.ts";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadDialect } from "../../src/write.ts";
 
-// Copies of the facts in packages/cloudflare and packages/aws. The tests of
-// loadDialect check that they agree. Importing the packages' files instead
-// would make tsc here follow their `src/` path alias.
+// The tests load the providers' dialects at runtime. A static import would
+// make tsc here follow the providers' `src/` path alias.
+const packages = fileURLToPath(new URL("../../../", import.meta.url));
 
-export const cloudflare: DialectFacts = {
-  encoding: { kind: "http" },
-  errorCode: "number",
-  nulls: true,
-  runtimeParams: { account_id: "accountId" },
-  result: "result",
-};
-
-export const aws: DialectFacts = {
-  encoding: {
-    kind: "aws-sdk",
-    clientModule: "src/resources/utils/aws-clients",
-    services: {
-      "CloudWatch Logs": {
-        sdkPackage: "@aws-sdk/client-cloudwatch-logs",
-        client: "cloudWatchLogsClient",
-      },
-    },
-  },
-  errorCode: "string",
-};
+export const cloudflare = loadDialect(path.join(packages, "cloudflare"));
+export const aws = loadDialect(path.join(packages, "aws"));

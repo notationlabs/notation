@@ -468,11 +468,6 @@ describe("writeDraft", () => {
 describe("loadDialect", () => {
   const packages = fileURLToPath(new URL("../../", import.meta.url));
 
-  it("reads the facts of each provider package, which the test fixtures copy", () => {
-    expect(loadDialect(path.join(packages, "cloudflare"))).toEqual(cloudflare);
-    expect(loadDialect(path.join(packages, "aws"))).toEqual(aws);
-  });
-
   it("refuses a package without src/api/dialect.ts", () => {
     expect(() => loadDialect(path.join(packages, "codegen"))).toThrow(
       /has no src\/api\/dialect.ts, which tells the generator how to draft into the package/,
