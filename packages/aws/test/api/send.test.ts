@@ -38,6 +38,12 @@ const errors = [
   },
   { kind: "retry", code: "ThrottlingException", message: "Rate exceeded" },
   { kind: "retry", code: "ServiceUnavailableException" },
+  {
+    kind: "invalid input",
+    code: "InternalFailure",
+    status: 500,
+    callMayHaveApplied: false,
+  },
 ] as const;
 
 const failWith = (error: unknown) => async () => {
@@ -147,6 +153,12 @@ describe("sendCreate", () => {
     expect(await failure(sendCreate(failWith(error), errors))).toBeInstanceOf(
       ResourceCreationUnknownError,
     );
+  });
+
+  it("fails a server error that the blueprint says changed nothing", async () => {
+    const error = serviceError("InternalFailure", 500, "Internal");
+
+    expect(await failure(sendCreate(failWith(error), errors))).toBe(error);
   });
 
   it("fails an error that says the service refused the create", async () => {

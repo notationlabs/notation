@@ -7,7 +7,15 @@ import {
  * An error that a blueprint lists for a call, as `match` from
  * `@notation/blueprints` returns it.
  */
-export type KnownError = { readonly kind: string; readonly code?: string };
+export type KnownError = {
+  readonly kind: string;
+  readonly code?: string;
+  /**
+   * Whether a call that returned the error can have changed the resource.
+   * Absent when the blueprint doesn't say.
+   */
+  readonly callMayHaveApplied?: boolean;
+};
 
 /**
  * What a provider's `send` does when a call fails with an error that the
@@ -103,13 +111,24 @@ export function applyErrorAction(action: ErrorAction, error: unknown): unknown {
 }
 
 /**
- * Whether a create that failed with an error that the call may have applied,
- * such as a server error, may still have made the resource. A blueprint's
- * error of another kind than `retry` or `unknown` says that the provider
- * refused the call.
+ * Whether a create that failed may still have made the resource. When the
+ * blueprint gives the error a `callMayHaveApplied`, that value is the answer.
+ * Otherwise the create may have made the resource when `outcomeUnknown` is
+ * true and the blueprint doesn't list the error or gives it the kind `retry`
+ * or `unknown`. An error of another kind says that the provider refused the call.
  */
-export function createMayHaveApplied(known: KnownError | undefined): boolean {
+export function createMayHaveApplied(
+  known: KnownError | undefined,
+  /**
+   * True when the error that the call threw doesn't tell whether the call
+   * changed something: a network failure, a timeout or a server error. The
+   * provider's `send` decides it from the error alone.
+   */
+  outcomeUnknown: boolean,
+): boolean {
+  if (known?.callMayHaveApplied !== undefined) return known.callMayHaveApplied;
   return (
-    known === undefined || known.kind === "retry" || known.kind === "unknown"
+    outcomeUnknown &&
+    (known === undefined || known.kind === "retry" || known.kind === "unknown")
   );
 }

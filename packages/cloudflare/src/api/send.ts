@@ -1,5 +1,8 @@
 import { match, type BlueprintError } from "@notation/blueprints";
-import { CloudflareError } from "@notation/blueprints/cloudflare/transport";
+import {
+  CloudflareError,
+  CloudflareNetworkError,
+} from "@notation/blueprints/cloudflare/transport";
 import {
   applyErrorAction,
   createMayHaveApplied,
@@ -52,7 +55,9 @@ export async function send<
  * `send` for a call that creates a resource. An `already exists` error takes
  * over the existing resource by default. A create that may have made the
  * resource fails with `ResourceCreationUnknownError`, so that deploy looks
- * the resource up before it creates it again.
+ * the resource up before it creates it again. `createMayHaveApplied` decides
+ * it from the blueprint's `callMayHaveApplied` of the error, when the
+ * blueprint gives one.
  */
 export async function sendCreate<
   T,
@@ -69,7 +74,7 @@ export async function sendCreate<
   } catch (error) {
     throwIfRateLimited(error);
     const known = match(errors, error);
-    if (callMayHaveApplied(error) && createMayHaveApplied(known)) {
+    if (createMayHaveApplied(known, outcomeUnknown(error))) {
       throw new ResourceCreationUnknownError(
         `Cloudflare did not report whether the resource was created: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
@@ -97,9 +102,10 @@ function throwIfRateLimited(error: unknown) {
   }
 }
 
-// fetch throws a TypeError when the request fails on the network. The
-// request may have reached Cloudflare.
-function callMayHaveApplied(error: unknown): boolean {
+// A CloudflareNetworkError, which includes a CloudflareTimeoutError, is a
+// request that failed before Cloudflare answered. It may have reached
+// Cloudflare.
+function outcomeUnknown(error: unknown): boolean {
   if (error instanceof CloudflareError) return error.status >= 500;
-  return error instanceof TypeError;
+  return error instanceof CloudflareNetworkError;
 }

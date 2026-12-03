@@ -89,17 +89,34 @@ describe("applyErrorAction", () => {
 });
 
 describe("createMayHaveApplied", () => {
-  it("is true for an error that the blueprint doesn't list", () => {
-    expect(createMayHaveApplied(undefined)).toBe(true);
+  it("is true for an unknown outcome and an error that the blueprint doesn't list", () => {
+    expect(createMayHaveApplied(undefined, true)).toBe(true);
   });
 
-  it("is true for a retry or an unknown error", () => {
-    expect(createMayHaveApplied({ kind: "retry" })).toBe(true);
-    expect(createMayHaveApplied({ kind: "unknown" })).toBe(true);
+  it("is true for an unknown outcome and a retry or an unknown error", () => {
+    expect(createMayHaveApplied({ kind: "retry" }, true)).toBe(true);
+    expect(createMayHaveApplied({ kind: "unknown" }, true)).toBe(true);
   });
 
   it("is false for an error that says the provider refused the call", () => {
-    expect(createMayHaveApplied({ kind: "invalid input" })).toBe(false);
-    expect(createMayHaveApplied({ kind: "already exists" })).toBe(false);
+    expect(createMayHaveApplied({ kind: "invalid input" }, true)).toBe(false);
+    expect(createMayHaveApplied({ kind: "already exists" }, true)).toBe(false);
+  });
+
+  it("is false when the error tells the outcome and the blueprint doesn't say", () => {
+    expect(createMayHaveApplied(undefined, false)).toBe(false);
+    expect(createMayHaveApplied({ kind: "retry" }, false)).toBe(false);
+  });
+
+  it("takes the blueprint's callMayHaveApplied over the outcome and the kind", () => {
+    expect(
+      createMayHaveApplied({ kind: "retry", callMayHaveApplied: false }, true),
+    ).toBe(false);
+    expect(
+      createMayHaveApplied(
+        { kind: "invalid input", callMayHaveApplied: true },
+        false,
+      ),
+    ).toBe(true);
   });
 });

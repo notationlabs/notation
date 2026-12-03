@@ -6,13 +6,13 @@
 
 Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
 
-The R2 resources call the clients that the blueprints repo generates, in `@notation/blueprints/cloudflare/r2/*`. Each generated function sends its call through the package's transport, `@notation/blueprints/cloudflare/transport`. The transport waits and calls again after a `429`, up to 5 tries, and throws a `CloudflareError` when the call fails. `send` and `sendCreate` in `packages/cloudflare/src/api/send.ts` make such a call. They look the error up in the blueprint's errors with `match`, and act on the error's kind:
+The R2 resources call the clients that the blueprints repo generates, in `@notation/blueprints/cloudflare/r2/*`. Each generated function sends its call through the package's transport, `@notation/blueprints/cloudflare/transport`. The transport waits and calls again after a `429`, up to 5 tries, and throws a `CloudflareError` when Cloudflare answers with an error. It throws a `CloudflareNetworkError` when a request fails before Cloudflare answers, and a `CloudflareTimeoutError`, which is also a `CloudflareNetworkError`, when a request has no answer after 120 seconds. Notation passes the transport no `signal`, because an operation gets no signal from deploy. `send` and `sendCreate` in `packages/cloudflare/src/api/send.ts` make such a call. They look the error up in the blueprint's errors with `match`, and act on the error's kind:
 
 - A `retry` error throws `ResourceOperationPendingError`, so deploy tries the operation again.
 - An `already exists` error of `sendCreate` throws `ResourceAlreadyExistsError`, so deploy takes over the existing resource.
 - Every other error fails.
 
-A resource can give another action for an error's kind or code, such as `{ "not found": { value: undefined } }` for a read. `sendCreate` throws `ResourceCreationUnknownError` after a server error or a network failure, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`.
+A resource can give another action for an error's kind or code, such as `{ "not found": { value: undefined } }` for a read. `sendCreate` throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint gives the error a `callMayHaveApplied`, that value decides. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareTimeoutError`, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`.
 
 ### Timeout handling
 

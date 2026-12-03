@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { call } from "@notation/blueprints/cloudflare/transport";
+import {
+  call,
+  CloudflareNetworkError,
+  CloudflareTimeoutError,
+} from "@notation/blueprints/cloudflare/transport";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -24,6 +28,20 @@ const errors = [
   { kind: "retry", code: "10073", status: 409, message: "Blocked." },
   { kind: "not found", code: "10006", status: 404, message: "Missing." },
   { kind: "invalid input", code: "10001", status: 500, message: "Internal." },
+  {
+    kind: "invalid input",
+    code: "10002",
+    status: 500,
+    message: "Refused.",
+    callMayHaveApplied: false,
+  },
+  {
+    kind: "invalid input",
+    code: "10003",
+    status: 400,
+    message: "Half done.",
+    callMayHaveApplied: true,
+  },
 ] as const;
 
 const failure = (promise: Promise<unknown>) =>
@@ -156,6 +174,60 @@ describe("sendCreate", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(
       new TypeError("fetch failed"),
     );
+
+    const error = await failure(sendCreate(createThing, errors));
+
+    expect(error).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((error as Error).cause).toBeInstanceOf(CloudflareNetworkError);
+  });
+
+  it("reports a timeout as unknown", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal!.reason),
+          ),
+        ),
+    );
+
+    const error = await failure(
+      sendCreate(
+        () =>
+          call(
+            "POST /accounts/{id}/things",
+            { path: { id: "acc" } },
+            { timeoutMs: 1 },
+          ),
+        errors,
+      ),
+    );
+
+    expect(error).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((error as Error).cause).toBeInstanceOf(CloudflareTimeoutError);
+  });
+
+  it("fails an error that isn't from Cloudflare unchanged", async () => {
+    const thrown = new TypeError("not a fetch failure");
+
+    const error = await failure(
+      sendCreate(() => Promise.reject(thrown), errors),
+    );
+
+    expect(error).toBe(thrown);
+  });
+
+  it("fails a server error that the blueprint says changed nothing", async () => {
+    answer(fail(500, 10002, "Refused."));
+
+    const error = await failure(sendCreate(createThing, errors));
+
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(error).toMatchObject({ code: "10002", status: 500 });
+  });
+
+  it("reports an error that the blueprint says may have changed the resource as unknown", async () => {
+    answer(fail(400, 10003, "Half done."));
 
     const error = await failure(sendCreate(createThing, errors));
 

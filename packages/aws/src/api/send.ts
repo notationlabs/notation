@@ -44,7 +44,9 @@ export async function send<
  * `send` for a call that creates a resource. An `already exists` error takes
  * over the existing resource by default. A create that may have made the
  * resource fails with `ResourceCreationUnknownError`, so that deploy looks
- * the resource up before it creates it again.
+ * the resource up before it creates it again. `createMayHaveApplied` decides
+ * it from the blueprint's `callMayHaveApplied` of the error, when the
+ * blueprint gives one.
  */
 export async function sendCreate<
   T,
@@ -59,7 +61,7 @@ export async function sendCreate<
     return await call();
   } catch (error) {
     const known = match(errors, error);
-    if (awsCallMayHaveTakenEffect(error) && createMayHaveApplied(known)) {
+    if (createMayHaveApplied(known, awsCallMayHaveTakenEffect(error))) {
       throw new ResourceCreationUnknownError(
         `AWS did not report whether the resource was created: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
