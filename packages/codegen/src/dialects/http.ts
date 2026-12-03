@@ -2,7 +2,7 @@ import { isMapped, type Call, type FieldIndex } from "../blueprint.ts";
 import { literal, lowerFirst, member, pascal } from "../code.ts";
 import type { CallCode, CallContext } from "../dialect.ts";
 
-// A call is named by its HTTP method and path.
+// Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
 
 function methodAndPath(call: Call): [method: string, path: string] {
@@ -11,17 +11,15 @@ function methodAndPath(call: Call): [method: string, path: string] {
   return [match[1]!, match[2]!];
 }
 
-/** The path that every call of the service starts with. */
 type SharedPath = { name: string; prefix: string; labels: string[] };
 
-/** The headers that every call of the service sends from the same field. */
 type SharedHeaders = {
   name: string;
   entries: { header: string; field: string }[];
 };
 
-// The longest prefix of whole segments that every path has, up to its last
-// path parameter.
+// The prefix that every call's path shares, up to its last parameter, such as
+// `/accounts/{account_id}/r2/buckets/{bucket_name}`.
 function sharedPath(index: FieldIndex): SharedPath | undefined {
   const segments = index.blueprint.calls.map((call) =>
     methodAndPath(call)[1].split("/"),
@@ -65,8 +63,8 @@ function sharedHeaders(index: FieldIndex): SharedHeaders | undefined {
 }
 
 /**
- * The code that every HTTP call of the service shares: the start of the path
- * and the headers that every call sends.
+ * The shared path prefix, and the headers that every call sends from the same
+ * field.
  */
 export function httpShared(index: FieldIndex): Map<string, string> {
   const out = new Map<string, string>();
@@ -99,12 +97,7 @@ export function httpShared(index: FieldIndex): Map<string, string> {
   return out;
 }
 
-/**
- * The members of an HTTP call: the method, the path with its query, the
- * headers and the body. The call's name is its method and path, such as
- * `GET /accounts/{account_id}/r2/buckets`. A call that sends a query uses the
- * runtime's `query`.
- */
+/** The call's `method`, and its `path`, `headers` and `body` functions. */
 export function httpCall({
   index,
   call,
@@ -128,7 +121,6 @@ export function httpCall({
     return field;
   };
 
-  // The path, which starts with the shared path when the package has it.
   const shared = sharedPath(index);
   let rest = uri;
   let start = "";
@@ -156,7 +148,6 @@ export function httpCall({
       ? `\`${pathCode}\${query({ ${query.join(", ")} })}\``
       : `\`${pathCode}\``;
 
-  // The headers, which use the shared headers when the package has them.
   const headers = sharedHeaders(index);
   let headerEntries = of("header");
   const headerParts: string[] = [];
@@ -182,7 +173,7 @@ export function httpCall({
     ),
   );
 
-  // A list position has a meaning only in a JSON body.
+  // Only a JSON body can hold a list.
   for (const entry of mapped) {
     if (entry.in !== undefined && entry.path.includes("[")) {
       throw new Error(

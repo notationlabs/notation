@@ -5,56 +5,48 @@ import type {
   FieldIndex,
 } from "./blueprint.ts";
 
-/** Exact text, or a regex that the text must match. */
+/** A message to match exactly, or a regex in `matches`. */
 export type MessageMatcher = string | { matches: string };
 
 /**
- * The parts of a draft that depend on how a provider's API is called. The
- * provider package has a runtime module that sends the calls. The dialect
- * writes the code that the runtime takes.
+ * The provider-specific part of a draft. To draft into another provider
+ * package, add its dialect to dialects/index.ts.
  */
 export type Dialect = {
   /**
-   * The module of the provider package that exports `send`, `sendCreate`
-   * and the `Operation` type, such as `src/api/operation`.
+   * The module that drafts import `send`, `sendCreate` and `Operation` from,
+   * such as `src/api/operation`.
    */
   runtime: string;
 
-  /**
-   * Whether the provider returns `null` for a member that has no value. The
-   * draft then types the members of a result as nullable, and leaves out the
-   * nulls with the runtime's `withoutNulls`.
-   */
+  /** Whether the provider returns `null` for a member without a value. */
   nulls: boolean;
 
   /**
-   * The params that the runtime knows, by the name of their field. The value
-   * is the runtime's function that returns the param, such as `accountId`.
+   * Fields that the runtime supplies, and the runtime function that returns
+   * each, such as `{ account_id: "accountId" }`.
    */
   runtimeParams: Record<string, string>;
 
   /**
-   * The path of a response member in the value that `send` returns. Throws
-   * when `send` doesn't return the member.
+   * Maps a blueprint response path to its path in what `send` returns, such as
+   * `result.id` to `id`. Throws when `send` doesn't return it.
    */
   responsePath(call: Call, path: string): string;
 
   /**
-   * An error matcher of the runtime's `ErrorMatcher` type. `message` is set
-   * when the error needs its message to be told apart from the other errors.
+   * The runtime's `ErrorMatcher` for the error, such as `{ code: 10052 }`.
+   * `message` is set when the code doesn't identify the error.
    */
   matcher(
     error: BlueprintError,
     message: MessageMatcher | undefined,
   ): Record<string, unknown>;
 
-  /**
-   * The code that every call of the service shares, which the dialect adds to
-   * the service's shared module, by the name that the code exports.
-   */
+  /** Code for the service's shared.ts, by the name that it exports. */
   shared(index: FieldIndex): Map<string, string>;
 
-  /** The members of an operation's object that make its call. */
+  /** The operation's members that say how to send its call. */
   call(context: CallContext): CallCode;
 };
 
@@ -63,20 +55,20 @@ export type CallContext = {
   index: FieldIndex;
   call: Call;
 
-  /** The type of the operation's input, such as `CreateCustomDomainInput`. */
+  /** Such as `CreateCustomDomainInput`. */
   inputType: string;
 
-  /** The names that the package's shared module of the service exports. */
+  /** The names that the service's shared.ts exports. */
   sharedNames: Set<string>;
 };
 
 export type CallCode = {
-  /** The members of the operation's object, each with its trailing comma. */
+  /** Lines of the operation's object literal, such as `  method: "GET",`. */
   members: string[];
 
-  /** The import lines that the members need. */
+  /** Such as `import * as sdk from "@aws-sdk/client-cloudwatch-logs";`. */
   imports: string[];
 
-  /** The names that the members need from the runtime module. */
+  /** Names to import from the runtime, such as `query`. */
   runtimeImports: string[];
 };
