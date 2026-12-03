@@ -222,11 +222,9 @@ const keyRequest = (key: R2CustomDomainKey) => ({
 /** Returns `undefined` if the domain or the bucket doesn't exist. */
 const getDomain = async (key: R2CustomDomainKey) =>
   (
-    await send(
-      () => getCustomDomain(keyRequest(key)),
-      errors.getCustomDomain,
-      { "not found": { value: undefined } },
-    )
+    await send(() => getCustomDomain(keyRequest(key)), errors.getCustomDomain, {
+      "not found": { value: undefined },
+    })
   )?.result;
 
 const ACTIVE_WITHIN_MS = 10 * 60 * 1000;

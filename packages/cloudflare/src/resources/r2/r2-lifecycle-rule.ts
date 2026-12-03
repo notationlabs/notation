@@ -10,8 +10,7 @@ import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
 type LifecycleCondition =
-  | { type: "Age"; maxAge: number }
-  | { type: "Date"; date: string };
+  { type: "Age"; maxAge: number } | { type: "Date"; date: string };
 
 type LifecycleRule = {
   id: string;

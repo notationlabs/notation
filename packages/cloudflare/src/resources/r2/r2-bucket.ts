@@ -147,8 +147,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
           // The client types the regions in uppercase, as the API returns
           // them. Create accepts them in either case.
           locationHint: params.LocationHint?.toUpperCase() as
-            | Uppercase<LocationHint>
-            | undefined,
+            Uppercase<LocationHint> | undefined,
           storageClass: params.StorageClass,
         }),
       errors.createBucket,
