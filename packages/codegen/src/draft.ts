@@ -17,7 +17,17 @@ import {
   type ErrorRef,
   type Field,
 } from "./blueprint.ts";
-import { kebab, literal, lowerFirst, matcher, pascal, wrap } from "./code.ts";
+import {
+  kebab,
+  literal,
+  lowerFirst,
+  member,
+  messageMatcher,
+  pascal,
+  wrap,
+} from "./code.ts";
+import type { Dialect } from "./dialect.ts";
+import { dialects } from "./dialects/index.ts";
 
 export type DraftOptions = {
   /** The blueprints of the `related` list that the blueprints repo has, by id. */
@@ -28,9 +38,6 @@ export type DraftOptions = {
    * the package, or `undefined` when the file doesn't exist.
    */
   existing: (path: string) => string | undefined;
-
-  /** The runtime module and its test, written when the package lacks them. */
-  templates: { operation: string; operationTest: string };
 };
 
 export type Draft = {
@@ -41,21 +48,45 @@ export type Draft = {
   files: Map<string, string>;
 };
 
-/** The paths of a blueprint's resource and api modules in its package. */
+/**
+ * The paths of a blueprint's resource and api modules in its package. A
+ * blueprint's id is `<package>/<service>/<name>`, such as
+ * `cloudflare/r2/custom-domain`.
+ */
 export function draftPaths(blueprint: Blueprint) {
   const service = serviceDir(blueprint);
   return {
-    packageName: kebab(blueprint.provider),
+    packageName: idParts(blueprint)[0],
     resource: `src/resources/${service}/${kebab(resourceName(blueprint))}.ts`,
     api: `src/api/${service}/${kebab(blueprint.name)}.ts`,
     shared: `src/api/${service}/shared.ts`,
-    operation: "src/api/operation.ts",
-    operationTest: "test/api/operation.test.ts",
   };
 }
 
+function idParts(blueprint: Blueprint): [string, string, string] {
+  const parts = blueprint.id.split("/");
+  if (parts.length !== 3) {
+    throw new Error(
+      `The blueprint id ${blueprint.id} is not <package>/<service>/<name>`,
+    );
+  }
+  return parts as [string, string, string];
+}
+
 function serviceDir(blueprint: Blueprint): string {
-  return kebab(blueprint.service.replace(/\W+/g, ""));
+  return idParts(blueprint)[1];
+}
+
+/** The dialect of the blueprint's provider package. */
+export function dialectOf(blueprint: Blueprint): Dialect {
+  const { packageName } = draftPaths(blueprint);
+  const dialect = dialects[packageName];
+  if (!dialect) {
+    throw new Error(
+      `The generator has no dialect for the package ${packageName}. Add one in packages/codegen/src/dialects.`,
+    );
+  }
+  return dialect;
 }
 
 function resourceName(blueprint: Blueprint): string {
@@ -112,6 +143,50 @@ const VERBS: Record<Lifecycle, string> = {
   delete: "Delete",
 };
 
+type BlueprintOperation = Blueprint["operations"][number];
+
+// An operation that makes the call of one step. The other steps, and the
+// condition of the step, become TODOs.
+function draftOperation(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  operation: BlueprintOperation & { name: Lifecycle },
+  main: number,
+): DraftOperation {
+  const step = operation.steps[main]!;
+  const todos: string[] = [];
+
+  if (step.when) todos.push(`make ${step.call} only when ${step.when}`);
+  operation.steps.forEach((other, i) => {
+    if (i === main) return;
+    todos.push(
+      `${i < main ? "before" : "after"} ${step.call}, make ${other.call}${other.when ? ` when ${other.when}` : ""}`,
+    );
+  });
+
+  if (operation.whenExists) {
+    const { sameInput, otherInput, error } = operation.whenExists;
+    todos.push(
+      `when the resource exists, ${blueprint.provider} answers a create with the same input with "${sameInput ?? "unknown"}" and one with other input with "${otherInput ?? "unknown"}"${error ? `, with ${refId(index, error)}` : ""}`,
+    );
+  }
+
+  if (operation.readLag && operation.readLag.seconds > 0) {
+    todos.push(
+      `the read can show the old state for ${operation.readLag.seconds} seconds after the ${operation.name}`,
+    );
+  }
+
+  for (const note of operation.notes) todos.push(note.behaviour);
+
+  return {
+    lifecycle: operation.name,
+    name: `${VERBS[operation.name]}${blueprint.name}`,
+    call: index.call(step.call),
+    todos,
+  };
+}
+
 /**
  * Drafts a resource from a blueprint: the resource module, the api module
  * with its calls, and the modules they import when the package lacks them.
@@ -119,8 +194,15 @@ const VERBS: Record<Lifecycle, string> = {
 export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const index = new FieldIndex(blueprint);
   const paths = draftPaths(blueprint);
+  const dialect = dialectOf(blueprint);
   const name = resourceName(blueprint);
   const files = new Map<string, string>();
+
+  if (options.existing(`${dialect.runtime}.ts`) === undefined) {
+    throw new Error(
+      `The package has no ${dialect.runtime}.ts, which the draft imports send and sendCreate from`,
+    );
+  }
 
   // An import of `src/api/<service>` resolves to the file before the folder,
   // so the file and the draft's folder would be two modules with one name.
@@ -131,59 +213,72 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     );
   }
 
-  // 1. The call of each operation. An operation with more than one step makes
-  // its first call, and the other steps become TODOs.
-  const operations = new Map<Lifecycle, DraftOperation>();
-  for (const operation of blueprint.operations) {
-    if (operation.name === "list") continue;
-    const [first, ...rest] = operation.steps;
-    const todos = rest.map(
-      (step) =>
-        `make ${step.call}${step.when ? ` when ${step.when}` : ""}, which is also a step of the blueprint's ${operation.name} operation`,
+  // 1. The call of each operation: the first step without a condition. The
+  // other steps become TODOs.
+  const blueprintOperation = (lifecycle: Lifecycle) =>
+    blueprint.operations.find(
+      (operation): operation is BlueprintOperation & { name: Lifecycle } =>
+        operation.name === lifecycle,
     );
-
-    if (operation.whenExists) {
-      const { sameInput, otherInput, error } = operation.whenExists;
-      todos.push(
-        `when the resource exists, Cloudflare answers a create with the same input with "${sameInput ?? "unknown"}" and one with other input with "${otherInput ?? "unknown"}"${error ? `, with ${refId(index, error)}` : ""}`,
-      );
-    }
-
-    if (operation.readLag && operation.readLag.seconds > 0) {
-      todos.push(
-        `the read can show the old state for ${operation.readLag.seconds} seconds after the ${operation.name}`,
-      );
-    }
-
-    for (const note of operation.notes) todos.push(note.behaviour);
-
-    operations.set(operation.name, {
-      lifecycle: operation.name,
-      name: `${VERBS[operation.name]}${blueprint.name}`,
-      call: index.call(first.call),
-      todos,
-    });
-  }
-
-  for (const lifecycle of ["create", "read", "delete"] as const) {
-    if (!operations.has(lifecycle)) {
+  const mainStep = (lifecycle: "create" | "read" | "delete") => {
+    const operation = blueprintOperation(lifecycle);
+    if (!operation) {
       throw new Error(`The blueprint has no ${lifecycle} operation`);
     }
-  }
-
-  const create = operations.get("create")!;
-  const read = operations.get("read")!;
-  const update = operations.get("update");
-  const remove = operations.get("delete")!;
-
-  const sends = (operation: DraftOperation, path: string) =>
-    operation.call.sends.some(
-      (entry) => isMapped(entry) && entry.field === path,
+    const unconditional = operation.steps.findIndex((step) => !step.when);
+    return draftOperation(
+      blueprint,
+      index,
+      operation,
+      unconditional === -1 ? 0 : unconditional,
     );
+  };
+
+  const create = mainStep("create");
+  const read = mainStep("read");
+  const remove = mainStep("delete");
+
+  const sends = (call: Call, path: string) =>
+    call.sends.some((entry) => isMapped(entry) && entry.field === path);
 
   // 2. The keys, from the identity key. The last field is the primary key.
   const resourceTodos: string[] = [];
   const identity = callList(blueprint.identity.key);
+
+  // The update's call. When every step of the update has a condition, it is
+  // the first step that changes a param and sends only the key and params.
+  // An input field is a param when the create call sends it.
+  const isParam = (path: string) =>
+    identity.includes(path) ||
+    (index.children("").includes(path) &&
+      index.get(path).role !== "output" &&
+      sends(create.call, path));
+  let update: DraftOperation | undefined;
+  const updateOperation = blueprintOperation("update");
+  if (updateOperation) {
+    let main = updateOperation.steps.findIndex((step) => !step.when);
+    if (main === -1) {
+      main = updateOperation.steps.findIndex((step) => {
+        const fields = index
+          .call(step.call)
+          .sends.filter(isMapped)
+          .map((entry) => entry.field);
+        return (
+          fields.every(isParam) &&
+          fields.some((field) => !identity.includes(field))
+        );
+      });
+    }
+
+    if (main === -1) {
+      resourceTodos.push(
+        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${updateOperation.steps.map((step) => step.call).join(", ")}`,
+      );
+    } else {
+      update = draftOperation(blueprint, index, updateOperation, main);
+    }
+  }
+
   const params: Param[] = identity.map((path, i) => ({
     name: paramName(blueprint, index.get(path).name),
     path,
@@ -219,7 +314,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       continue;
     }
 
-    if (!sends(create, path)) {
+    if (!sends(create.call, path)) {
       const calls = [
         ...callList(field.createCall),
         ...callList(field.changeCall),
@@ -268,16 +363,15 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
 
   // 5. The read result: each param or computed value that the read call
   // returns. An object can be returned field by field.
+  const shape = readShape(dialect, read.call);
   const readMembers = new Map<string, string>();
   for (const param of params) {
     if (param.role) continue;
     if (param.field.sensitive) continue;
-    const returned = read.call.returns
-      .filter(isMapped)
-      .find((entry) => entry.field === param.path);
+    const returned = shape.members.find((entry) => entry.field === param.path);
     const at = returned
-      ? resultPath(read.call, returned.path)
-      : objectReturned(index, read.call, param.path);
+      ? returned.path
+      : objectReturned(index, shape, param.path);
     if (at) {
       readMembers.set(param.name, at);
     } else {
@@ -331,16 +425,18 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     dependencies.flatMap((dependency) => [...dependency.gives.keys()]),
   );
 
-  // Cloudflare's runtime knows the account.
-  const runtimeGives = params
-    .filter(
-      (param) => param.field.name === "account_id" && !given.has(param.name),
-    )
-    .map((param) => param.name);
+  // The params that the runtime knows, such as the account, by the
+  // runtime's function that returns each.
+  const runtimeGives = new Map(
+    params
+      .filter((param) => !given.has(param.name))
+      .filter((param) => Object.hasOwn(dialect.runtimeParams, param.field.name))
+      .map((param) => [param.name, dialect.runtimeParams[param.field.name]!]),
+  );
 
-  // 7. The shared module of the service: the path that every call starts
-  // with, the headers that every call sends, and the errors of every call.
-  const shared = sharedModule(index);
+  // 7. The shared module of the service: the code that the dialect shares
+  // between the calls, and the errors of every call.
+  const shared = sharedModule(index, dialect);
   const existingShared = options.existing(paths.shared);
   const sharedNames = new Set(
     existingShared === undefined
@@ -350,12 +446,8 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
         ),
   );
 
-  if (existingShared === undefined) files.set(paths.shared, shared.code);
-  if (options.existing(paths.operation) === undefined) {
-    files.set(paths.operation, options.templates.operation);
-  }
-  if (options.existing(paths.operationTest) === undefined) {
-    files.set(paths.operationTest, options.templates.operationTest);
+  if (existingShared === undefined && shared.names.length > 0) {
+    files.set(paths.shared, shared.code);
   }
 
   // 8. The api module and the resource module.
@@ -365,18 +457,29 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
 
   files.set(
     paths.api,
-    apiModule(blueprint, index, ordered, read, shared, sharedNames),
+    apiModule({
+      blueprint,
+      index,
+      dialect,
+      operations: ordered,
+      read,
+      shape,
+      shared,
+      sharedNames,
+    }),
   );
   files.set(
     paths.resource,
     resourceModule({
       blueprint,
       index,
+      dialect,
       name,
       params,
       paramOf,
       operations: { create, read, update, delete: remove },
       readMembers,
+      shape,
       dependencies,
       runtimeGives,
       resourceTodos,
@@ -411,13 +514,13 @@ function unchecked(index: FieldIndex, path: string): string[] {
 
     for (const refusal of field.refuses ?? []) {
       out.push(
-        `${at}Cloudflare refuses ${refusal.input}${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.join(", ")}` : ""}, with ${refId(index, refusal.error)}`,
+        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
       );
     }
 
     for (const rule of field.uniqueBy ?? []) {
       out.push(
-        `${at}Cloudflare refuses two entries with the same ${rule.fields.join(" and ")}${rule.error ? `, with ${refId(index, rule.error)}` : ""}`,
+        `${at}${index.blueprint.provider} refuses two entries with the same ${rule.fields.join(" and ")}${rule.error ? `, with ${refId(index, rule.error)}` : ""}`,
       );
     }
 
@@ -448,8 +551,8 @@ function unchecked(index: FieldIndex, path: string): string[] {
       const { result, error } = field.references.whenMissing;
       out.push(
         result === "refused"
-          ? `${at}when the ${field.references.resource} doesn't exist, Cloudflare refuses the call${error ? ` with ${refId(index, error)}` : ""}`
-          : `${at}when the ${field.references.resource} doesn't exist, Cloudflare accepts the call`,
+          ? `${at}when the ${field.references.resource} doesn't exist, ${index.blueprint.provider} refuses the call${error ? ` with ${refId(index, error)}` : ""}`
+          : `${at}when the ${field.references.resource} doesn't exist, ${index.blueprint.provider} accepts the call`,
       );
     }
 
@@ -472,117 +575,93 @@ function refId(index: FieldIndex, ref: ErrorRef): string {
   return error ? errorId(error) : `${ref.kind} (${ref.message})`;
 }
 
-// The path of a response member inside the Cloudflare envelope's `result`.
-function resultPath(call: Call, path: string): string {
-  if (!path.startsWith("result.")) {
-    throw new Error(
-      `${call.name} returns ${path} outside the envelope's result`,
-    );
+type ReadShape = {
+  /**
+   * The list in the read's result that holds the resource as an entry, such
+   * as `logGroups`, or `undefined` when the result is the resource.
+   */
+  list?: string;
+
+  /** The members that the read returns, by their path in the resource. */
+  members: { path: string; field: string }[];
+};
+
+// The shape of the read's result. When every member that the read returns
+// is in the entries of one list, the resource is an entry of the list.
+function readShape(dialect: Dialect, call: Call): ReadShape {
+  const members = call.returns.filter(isMapped).map((entry) => ({
+    path: dialect.responsePath(call, entry.path),
+    field: entry.field,
+  }));
+  const lists = new Set(
+    members.map((entry) => /^([^.[]+)\[\]\./.exec(entry.path)?.[1]),
+  );
+  const [list] = lists;
+  if (members.length === 0 || lists.size !== 1 || list === undefined) {
+    return { members };
   }
-  return path.slice("result.".length);
+
+  return {
+    list,
+    members: members.map((entry) => ({
+      path: entry.path.slice(`${list}[].`.length),
+      field: entry.field,
+    })),
+  };
 }
 
-// The result path of an object field that the call returns field by field,
-// such as `status` for `result.status.ssl` and `result.status.ownership`.
+// The path of an object field that the read returns field by field, such as
+// `status` for `status.ssl` and `status.ownership`.
 function objectReturned(
   index: FieldIndex,
-  call: Call,
+  shape: ReadShape,
   path: string,
 ): string | undefined {
   if (index.get(path).type !== "object") return undefined;
   let parent: string | undefined;
   for (const child of index.children(index.container(path))) {
-    const entry = call.returns
-      .filter(isMapped)
-      .find((entry) => entry.field === child);
+    const entry = shape.members.find((entry) => entry.field === child);
     const name = index.get(child).name;
     if (!entry?.path.endsWith(`.${name}`)) return undefined;
     const prefix = entry.path.slice(0, -name.length - 1);
     if (parent !== undefined && parent !== prefix) return undefined;
     parent = prefix;
   }
-  return parent && resultPath(call, parent);
+  return parent;
 }
 
 type Shared = {
   code: string;
   names: string[];
 
-  /** The path that every call starts with, and the function that builds it. */
-  path?: { prefix: string; name: string; labels: string[] };
-
-  /** The headers that every call sends, and the function that builds them. */
-  headers?: { name: string; entries: { header: string; field: string }[] };
-
   /** The errors of every call, by error id. */
   errors: Map<string, string>;
 };
 
-// The parts that every call of the blueprint shares.
-function sharedModule(index: FieldIndex): Shared {
-  const calls = index.blueprint.calls;
-  const pathOf = (call: Call) => call.name.split(" ")[1]!;
+function matcherOf(
+  dialect: Dialect,
+  error: BlueprintError,
+  errors: BlueprintError[],
+) {
+  return dialect.matcher(error, messageMatcher(error, errors));
+}
+
+// The parts that every call of the blueprint shares: the dialect's code and
+// the errors that every call can return.
+function sharedModule(index: FieldIndex, dialect: Dialect): Shared {
   const out: Shared = { code: "", names: [], errors: new Map() };
   const parts: string[] = [];
 
-  // The longest prefix of whole segments that every path has, up to its last
-  // path parameter.
-  const segments = calls.map((call) => pathOf(call).split("/"));
-  const common: string[] = [];
-  for (let i = 0; segments.every((list) => i < list.length); i++) {
-    const segment = segments[0]![i]!;
-    if (!segments.every((list) => list[i] === segment)) break;
-    common.push(segment);
-  }
-  const last = common.findLastIndex((segment) => segment.startsWith("{"));
-  if (last > 0) {
-    const prefix = common.slice(0, last + 1).join("/");
-    const labels = [...prefix.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
-    const base = labels.at(-1)!.replace(/(_name|_id|Name|Id)$/, "");
-    const name = `${lowerFirst(pascal(base))}Path`;
-    const args = labels.map((label) => lowerFirst(pascal(label)));
-    const template = prefix.replace(
-      /\{([^}]+)\}/g,
-      (_, label: string) =>
-        `\${encodeURIComponent(${lowerFirst(pascal(label))})}`,
-    );
-    parts.push(
-      `/** \`${prefix}\` */\nexport const ${name} = (${args.map((arg) => `${arg}: string`).join(", ")}) =>\n  \`${template}\`;`,
-    );
+  for (const [name, code] of dialect.shared(index)) {
+    parts.push(code);
     out.names.push(name);
-    out.path = { prefix, name, labels };
   }
 
-  // The headers that every call sends from the same field.
-  const headersOf = (call: Call) =>
-    call.sends
-      .filter(isMapped)
-      .filter((entry) => entry.in === "header")
-      .map((entry) => ({ header: entry.path, field: entry.field }));
-  const everyCall = headersOf(calls[0]!).filter((header) =>
-    calls.every((call) =>
-      headersOf(call).some(
-        (other) =>
-          other.header === header.header && other.field === header.field,
-      ),
-    ),
-  );
-  if (everyCall.length > 0) {
-    const name = "headers";
-    const args = everyCall.map((entry) => lowerFirst(pascal(entry.field)));
-    parts.push(
-      `/** The headers that every call sends. */\nexport const ${name} = (${args.map((arg) => `${arg}: string | undefined`).join(", ")}) => (${literal(everyCall.map((entry, i) => [args[i]!, entry.header] as const))});`,
-    );
-    out.names.push(name);
-    out.headers = { name, entries: everyCall };
-  }
-
-  // The errors that every call can return.
   const errors = index.blueprint.errors.filter((error) => !error.calls);
   for (const error of errors) {
     const name = `${lowerFirst(pascal(error.kind.replace(/ /g, "_")))}${error.code ?? `Status${error.status}`}`;
     parts.push(
-      `export const ${name} = {\n  tag: ${JSON.stringify(errorId(error))},\n  matchers: ${JSON.stringify([matcher(error, index.blueprint.errors)])},\n} as const;`,
+      `export const ${name} = {\n  tag: ${JSON.stringify(errorId(error))},\n  matchers: ${JSON.stringify([matcherOf(dialect, error, index.blueprint.errors)])},\n} as const;`,
     );
     out.names.push(name);
     out.errors.set(errorId(error), name);
@@ -592,19 +671,24 @@ function sharedModule(index: FieldIndex): Shared {
   return out;
 }
 
+type ApiInput = {
+  blueprint: Blueprint;
+  index: FieldIndex;
+  dialect: Dialect;
+  operations: DraftOperation[];
+  read: DraftOperation;
+  shape: ReadShape;
+  shared: Shared;
+  sharedNames: Set<string>;
+};
+
 // The api module: each operation's input type, the read's output type, and
 // each operation's call and errors.
-function apiModule(
-  blueprint: Blueprint,
-  index: FieldIndex,
-  operations: DraftOperation[],
-  read: DraftOperation,
-  shared: Shared,
-  sharedNames: Set<string>,
-): string {
+function apiModule(input: ApiInput): string {
+  const { index, dialect, operations, read, shape } = input;
   const parts: string[] = [];
-  let usesShared = false;
-  let usesQuery = false;
+  const imports = new Set<string>();
+  const runtimeImports = new Set<string>();
 
   for (const operation of operations) {
     const { call } = operation;
@@ -624,63 +708,65 @@ function apiModule(
     );
   }
 
-  parts.push(
-    `/** The members of the ${read.name} result. */\nexport type ${read.name}Output = {\n${read.call.returns
-      .filter(isMapped)
-      .filter((entry) => entry.path.startsWith("result."))
-      .filter((entry) => !entry.path.slice("result.".length).includes("["))
-      .map(
-        (entry) =>
-          `  ${propertyKey(entry.path.slice("result.".length).split(".")[0]!)}?: ${topResponseType(index, read.call, entry.path)} | null;`,
-      )
-      .filter((line, i, all) => all.indexOf(line) === i)
-      .join("\n")}\n};`,
-  );
+  // The members of the resource that the read returns. A member inside an
+  // object is typed as a member of the object.
+  const nullable = dialect.nulls ? " | null" : "";
+  const resourceMembers = shape.members
+    .filter((entry) => !entry.path.includes("["))
+    .map(
+      (entry) =>
+        `  ${propertyKey(entry.path.split(".")[0]!)}?: ${topResponseType(index, dialect, shape, entry.path)}${nullable};`,
+    )
+    .filter((line, i, all) => all.indexOf(line) === i)
+    .join("\n");
 
-  for (const operation of operations) {
-    const code = operationCode(
-      blueprint,
-      index,
-      operation,
-      operation === read,
-      shared,
-      sharedNames,
+  if (shape.list) {
+    parts.push(
+      `/** An entry of the ${shape.list} list in the ${read.name} result. */\nexport type ${read.name}Entry = {\n${resourceMembers}\n};`,
+      `/** The members of the ${read.name} result. */\nexport type ${read.name}Output = {\n  ${propertyKey(shape.list)}?: ${read.name}Entry[]${nullable};\n};`,
     );
+  } else {
+    parts.push(
+      `/** The members of the ${read.name} result. */\nexport type ${read.name}Output = {\n${resourceMembers}\n};`,
+    );
+  }
+
+  let usesShared = false;
+  for (const operation of operations) {
+    const code = operationCode(input, operation, imports, runtimeImports);
     if (code.includes("shared.")) usesShared = true;
-    if (code.includes("${query(")) usesQuery = true;
     parts.push(code);
   }
 
-  const imports = [
-    `import { ${usesQuery ? "query, " : ""}type Operation } from "src/api/operation";`,
+  const lines = [
+    ...imports,
+    `import { ${[...runtimeImports, "type Operation"].join(", ")} } from "${dialect.runtime}";`,
     usesShared ? `import * as shared from "./shared";` : "",
   ].filter(Boolean);
 
-  return `${[imports.join("\n"), ...parts].join("\n\n")}\n`;
+  return `${[lines.join("\n"), ...parts].join("\n\n")}\n`;
 }
 
-// The type of the top-level member of a result that holds the entry at
-// `path`, such as `status` for `result.status.ssl`.
-function topResponseType(index: FieldIndex, call: Call, path: string): string {
-  const top = path.slice("result.".length).split(".")[0]!;
-  const direct = call.returns
-    .filter(isMapped)
-    .find((entry) => entry.path === `result.${top}`);
-  if (direct) return responseType(index, direct.field);
+// The type of the top-level member of the resource that holds the member at
+// `path`, such as `status` for `status.ssl`.
+function topResponseType(
+  index: FieldIndex,
+  dialect: Dialect,
+  shape: ReadShape,
+  path: string,
+): string {
+  const top = path.split(".")[0]!;
+  const direct = shape.members.find((entry) => entry.path === top);
+  if (direct) return responseType(index, direct.field, dialect.nulls);
 
-  const nested = call.returns
-    .filter(isMapped)
-    .filter((entry) => entry.path.startsWith(`result.${top}.`));
-  const members = nested.map((entry) => {
-    const name = entry.path.slice(`result.${top}.`.length);
-    return `${propertyKey(name)}?: ${responseType(index, entry.field)} | null;`;
-  });
+  const nullable = dialect.nulls ? " | null" : "";
+  const members = shape.members
+    .filter((entry) => entry.path.startsWith(`${top}.`))
+    .map((entry) => {
+      const name = entry.path.slice(`${top}.`.length);
+      return `${propertyKey(name)}?: ${responseType(index, entry.field, dialect.nulls)}${nullable};`;
+    });
   return `{ ${members.join(" ")} }`;
-}
-
-// An input member is named by its field's path, with `_` for each dot.
-function member(path: string): string {
-  return path.replace(/\./g, "_");
 }
 
 // The action of an error, from its kind. A not-found error on a read or a
@@ -721,100 +807,31 @@ function defaultAction(
   return { code: `"fail"` };
 }
 
+// An operation of the api module: its name, the dialect's call, the read's
+// result type, and the errors.
 function operationCode(
-  blueprint: Blueprint,
-  index: FieldIndex,
+  input: ApiInput,
   operation: DraftOperation,
-  isRead: boolean,
-  shared: Shared,
-  sharedNames: Set<string>,
+  imports: Set<string>,
+  runtimeImports: Set<string>,
 ): string {
+  const { blueprint, index, dialect, shared, sharedNames } = input;
   const { call } = operation;
-  const match = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/.exec(call.name);
-  if (!match) throw new Error(`${call.name} is not an HTTP method and path`);
-  const [, method, uri] = match;
 
-  const mapped = call.sends.filter(isMapped);
-  const of = (part: string | undefined) =>
-    mapped.filter((entry) => entry.in === part);
-  const inputType = `${operation.name}Input`;
-  const input = (field: string) => `input.${member(field)}`;
+  const callCode = dialect.call({
+    blueprint,
+    index,
+    call,
+    inputType: `${operation.name}Input`,
+    sharedNames,
+  });
+  for (const line of callCode.imports) imports.add(line);
+  for (const name of callCode.runtimeImports) runtimeImports.add(name);
 
-  const labels = new Map(of("path").map((entry) => [entry.path, entry.field]));
-  const fieldOf = (label: string) => {
-    const field = labels.get(label);
-    if (!field) {
-      throw new Error(
-        `${call.name} sends no field for the path parameter ${label}`,
-      );
-    }
-    return field;
-  };
-
-  // The path, which starts with the shared path when the package has it.
-  let rest = uri!;
-  let start = "";
-  if (
-    shared.path &&
-    sharedNames.has(shared.path.name) &&
-    rest.startsWith(shared.path.prefix)
-  ) {
-    const args = shared.path.labels.map((label) => input(fieldOf(label)));
-    start = `\${shared.${shared.path.name}(${args.join(", ")})}`;
-    rest = rest.slice(shared.path.prefix.length);
-  }
-
-  const pathCode =
-    start +
-    rest.replace(
-      /\{([^}]+)\}/g,
-      (_, label: string) => `\${encodeURIComponent(${input(fieldOf(label))})}`,
-    );
-  const query = of("query").map(
-    (entry) => `${JSON.stringify(entry.path)}: ${input(entry.field)}`,
-  );
-  const path =
-    query.length > 0
-      ? `\`${pathCode}\${query({ ${query.join(", ")} })}\``
-      : `\`${pathCode}\``;
-
-  // The headers, which use the shared headers when the package has them.
-  let headerEntries = of("header");
-  const headerParts: string[] = [];
-  if (shared.headers && sharedNames.has(shared.headers.name)) {
-    const sharedHeaders = shared.headers.entries;
-    if (
-      sharedHeaders.every((entry) =>
-        headerEntries.some(
-          (other) => other.path === entry.header && other.field === entry.field,
-        ),
-      )
-    ) {
-      headerParts.push(
-        `...shared.${shared.headers.name}(${sharedHeaders.map((entry) => input(entry.field)).join(", ")})`,
-      );
-      headerEntries = headerEntries.filter(
-        (entry) => !sharedHeaders.some((other) => other.header === entry.path),
-      );
-    }
-  }
-  headerParts.push(
-    ...headerEntries.map(
-      (entry) => `${JSON.stringify(entry.path)}: ${input(entry.field)}`,
-    ),
-  );
-
-  const body = of(undefined).map(
-    (entry) => [input(entry.field), entry.path] as const,
-  );
-  if (of("part").length > 0) {
-    throw new Error(
-      `${call.name} sends a multipart body, which the generator doesn't build`,
-    );
-  }
-
-  // The errors, each with the default action of its kind.
+  // The errors, each with the default action of its kind. The runtime takes
+  // the first of two errors with the same matcher.
   const errors = index.errorsOf(call.name);
+  const seen = new Map<string, string>();
   const entries = errors.map((error) => {
     const { code: action, comment } = defaultAction(
       blueprint,
@@ -826,30 +843,30 @@ function operationCode(
       (error.status ?? 0) >= 500 && error.callMayHaveApplied?.value === false
         ? " notApplied: true,"
         : "";
+    const matchers = JSON.stringify([matcherOf(dialect, error, errors)]);
+    const comments = [
+      comment,
+      seen.has(matchers)
+        ? `TODO: ${errorId(error)} has the same matcher as ${seen.get(matchers)}, so the runtime takes it for ${seen.get(matchers)}.`
+        : undefined,
+    ].filter(Boolean);
+    if (!seen.has(matchers)) seen.set(matchers, errorId(error));
+    const lines = comments.map((line) => `    // ${line}\n`).join("");
+
     const sharedName = !error.calls
       ? shared.errors.get(errorId(error))
       : undefined;
-    const lines = comment ? `    // ${comment}\n` : "";
-
     if (sharedName && sharedNames.has(sharedName)) {
       return `${lines}    { ...shared.${sharedName}, action: ${action},${notApplied} },`;
     }
-    const matchers = JSON.stringify([matcher(error, errors)]);
     return `${lines}    { tag: ${JSON.stringify(errorId(error))}, matchers: ${matchers}, action: ${action},${notApplied} },`;
   });
 
   const fields = [
     `  name: "${operation.name}",`,
-    `  method: "${method}",`,
-    `  path: (input: ${inputType}) => ${path},`,
-    isRead ? `  result: undefined as unknown as ${operation.name}Output,` : "",
-    headerParts.length === 1 && headerParts[0]!.startsWith("...")
-      ? `  headers: (input: ${inputType}) => ${headerParts[0]!.slice(3)},`
-      : headerParts.length > 0
-        ? `  headers: (input: ${inputType}) => ({ ${headerParts.join(", ")} }),`
-        : "",
-    body.length > 0
-      ? `  body: (input: ${inputType}) => (${literal(body)}),`
+    ...callCode.members,
+    operation === input.read
+      ? `  result: undefined as unknown as ${operation.name}Output,`
       : "",
     `  errors: [\n${entries.join("\n")}\n  ],`,
   ].filter(Boolean);
@@ -860,6 +877,7 @@ function operationCode(
 type ResourceInput = {
   blueprint: Blueprint;
   index: FieldIndex;
+  dialect: Dialect;
   name: string;
   params: Param[];
   paramOf: (path: string) => Param | undefined;
@@ -870,8 +888,11 @@ type ResourceInput = {
     delete: DraftOperation;
   };
   readMembers: Map<string, string>;
+  shape: ReadShape;
   dependencies: Dependency[];
-  runtimeGives: string[];
+
+  /** The params that the runtime gives, by the runtime's function. */
+  runtimeGives: Map<string, string>;
   resourceTodos: string[];
   apiModule: string;
 };
@@ -889,7 +910,8 @@ function todoLines(todos: string[], indent: string): string {
 }
 
 function resourceModule(input: ResourceInput): string {
-  const { blueprint, index, name, params, operations, dependencies } = input;
+  const { blueprint, index, dialect, name, params, operations, dependencies } =
+    input;
   const local = lowerFirst(name);
   const itemsName = `${local}Items`;
   const { create, read, update } = operations;
@@ -999,16 +1021,55 @@ function resourceModule(input: ResourceInput): string {
   const api = (operation: DraftOperation) =>
     `api.${lowerFirst(operation.name)}`;
 
-  // 4. The read result. An object's members can be null in a response, and a
-  // resource leaves them out.
+  // 4. The read result. When the provider returns nulls, an object's members
+  // can be null in a response, and a resource leaves them out.
   const readEntries = params
     .filter((param) => input.readMembers.has(param.name))
     .map((param) => {
       const at = `output.${input.readMembers.get(param.name)!.replace(/\./g, "?.")}`;
+      if (!dialect.nulls) return `  ${param.name}: ${at},`;
       return parseType(param.field.type).item === "object"
         ? `  ${param.name}: ${at} ? withoutNulls(${at}) : undefined,`
         : `  ${param.name}: ${at} ?? undefined,`;
     });
+
+  if (keyEntries.length === 0) {
+    read.todos.push(
+      `${read.call.name} sends no field of the key, so the request doesn't name the resource`,
+    );
+  }
+  if (read.call.pages) {
+    read.todos.push(
+      `${read.call.name} returns its result in pages, and the draft reads only the first page`,
+    );
+  }
+
+  // A resource that is an entry of a list is found by the members of its key
+  // that the entry has.
+  const { shape } = input;
+  let readCode: string;
+  if (shape.list) {
+    const conditions = keys
+      .map((param) => {
+        const returned = shape.members.find(
+          (entry) => entry.field === param.path,
+        );
+        return returned && `entry.${returned.path} === key.${param.name}`;
+      })
+      .filter(Boolean);
+    if (conditions.length === 0) {
+      read.todos.push(
+        `find the resource's entry, since the entries of ${shape.list} have no field of the key`,
+      );
+    }
+    const lookup =
+      conditions.length > 0
+        ? `find((entry) => ${conditions.join(" && ")})`
+        : "at(0)";
+    readCode = `      const entry = output?.${shape.list}?.${lookup};\n      if (!entry) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(entry) };`;
+  } else {
+    readCode = `      if (!output) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(output) };`;
+  }
 
   const usesWithoutNulls = readEntries.some((entry) =>
     entry.includes("withoutNulls("),
@@ -1018,15 +1079,15 @@ function resourceModule(input: ResourceInput): string {
   // the runtime.
   const body = [
     `${todoLines(create.todos, "    ")}    create: async (params) => {\n      await sendCreate(${api(create)}, createRequest(params));\n    },`,
-    `${todoLines(read.todos, "    ")}    read: async (key) => {\n      const output = await send(${api(read)}, ${sameKey ? "keyRequest" : "readRequest"}(key));\n      if (!output) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(output) };\n    },`,
+    `${todoLines(read.todos, "    ")}    read: async (key) => {\n      const output = await send(${api(read)}, ${sameKey ? "keyRequest" : "readRequest"}(key));\n${readCode}\n    },`,
     update
       ? `${todoLines(update.todos, "    ")}    update: async (key, _patch, params) => {\n      await send(${api(update)}, updateRequest(key, params));\n    },`
       : "",
     `${todoLines(remove.todos, "    ")}    delete: async (key) => {\n      await send(${api(remove)}, ${sameKey ? "keyRequest" : "deleteRequest"}(key));\n    },`,
   ];
 
-  const runtimeEntries = input.runtimeGives.map(
-    (param) => `${param}: accountId()`,
+  const runtimeEntries = [...input.runtimeGives].map(
+    ([param, runtimeFunction]) => `${param}: ${runtimeFunction}()`,
   );
   let chain = "";
   if (dependencies.length > 0) {
@@ -1046,7 +1107,7 @@ function resourceModule(input: ResourceInput): string {
 
   const blocks = dependencies.filter((dependency) => dependency.blocksDelete);
   const meta = [
-    `  type: ${JSON.stringify(`${draftPaths(blueprint).packageName}/${kebab(blueprint.service.replace(/\W+/g, ""))}/${name}`)},`,
+    `  type: ${JSON.stringify(`${draftPaths(blueprint).packageName}/${serviceDir(blueprint)}/${name}`)},`,
     `  provider: ${JSON.stringify(`@notation/${draftPaths(blueprint).packageName}/resources`)},`,
     blocks.length > 0
       ? `${blocks
@@ -1062,7 +1123,7 @@ function resourceModule(input: ResourceInput): string {
   ].filter(Boolean);
 
   const runtime = [
-    input.runtimeGives.length > 0 ? "accountId" : "",
+    ...new Set(input.runtimeGives.values()),
     "send",
     "sendCreate",
     usesWithoutNulls ? "withoutNulls" : "",
@@ -1071,7 +1132,7 @@ function resourceModule(input: ResourceInput): string {
   const imports = [
     `import * as v from "valibot";`,
     `import { resource, ResourceNotFoundError } from "@notation/resource";`,
-    `import { ${runtime.join(", ")} } from "src/api/operation";`,
+    `import { ${runtime.join(", ")} } from "${dialect.runtime}";`,
     `import * as api from "${input.apiModule}";`,
     ...dependencies.map((dependency) =>
       blocks.includes(dependency)
@@ -1103,7 +1164,7 @@ function resourceModule(input: ResourceInput): string {
     sameKey
       ? `const keyRequest = (key: ${name}Key) => (${literal(keyEntries)});`
       : `const readRequest = (key: ${name}Key) => (${literal(keyEntries)});\n\nconst deleteRequest = (key: ${name}Key) => (${literal(deleteEntries)});`,
-    `const readParams = (output: api.${read.name}Output) => ({\n${readEntries.join("\n")}\n});`,
+    `const readParams = (output: api.${read.name}${shape.list ? "Entry" : "Output"}) => ({\n${readEntries.join("\n")}\n});`,
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${local}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.filter(Boolean).join("\n\n")}\n  })${chain};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);

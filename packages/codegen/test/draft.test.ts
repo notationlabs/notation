@@ -15,13 +15,14 @@ const bucket = loadBlueprint(`${fixtures}cloudflare/r2/bucket.json`);
 const customDomain = loadBlueprint(
   `${fixtures}cloudflare/r2/custom-domain.json`,
 );
-const templates = { operation: "// operation\n", operationTest: "// test\n" };
+const logGroup = loadBlueprint(`${fixtures}aws/logs/log-group.json`);
 
+// A package with the runtime module, and the files given.
 function options(files: Record<string, string> = {}): DraftOptions {
+  const all: Record<string, string> = { "src/api/operation.ts": "", ...files };
   return {
     related: new Map([[bucket.id, bucket]]),
-    existing: (file) => files[file],
-    templates,
+    existing: (file) => all[file],
   };
 }
 
@@ -36,8 +37,6 @@ describe("draft of the R2 custom domain blueprint", () => {
     expect(packageName).toBe("cloudflare");
     expect([...files.keys()]).toEqual([
       "src/api/r2/shared.ts",
-      "src/api/operation.ts",
-      "test/api/operation.test.ts",
       "src/api/r2/custom-domain.ts",
       "src/resources/r2/r2-custom-domain.ts",
     ]);
@@ -48,7 +47,7 @@ describe("draft of the R2 custom domain blueprint", () => {
       ["src/api/r2/shared.ts", "shared.ts.snap"],
     ]) {
       await expect(await formatted(files.get(file!)!)).toMatchFileSnapshot(
-        `__snapshots__/${snapshot}`,
+        `__snapshots__/cloudflare/${snapshot}`,
       );
     }
   });
@@ -85,8 +84,6 @@ describe("draft of the R2 custom domain blueprint", () => {
         ...withBucket,
         "src/api/r2/shared.ts":
           "export const bucketPath = (accountId: string, bucketName: string) => ``;\n",
-        "src/api/operation.ts": "",
-        "test/api/operation.test.ts": "",
       }),
     ).files;
     const api = files.get("src/api/r2/custom-domain.ts")!;
@@ -100,6 +97,26 @@ describe("draft of the R2 custom domain blueprint", () => {
     );
     expect(api).toContain('"cf-r2-jurisdiction": input.jurisdiction');
     expect(api).toContain('tag: "10006 not found"');
+  });
+});
+
+describe("a package without the runtime module", () => {
+  it("refuses to draft, since the draft imports send and sendCreate from it", () => {
+    expect(() =>
+      draft(customDomain, { related: new Map(), existing: () => undefined }),
+    ).toThrow(
+      "The package has no src/api/operation.ts, which the draft imports send and sendCreate from",
+    );
+  });
+});
+
+describe("a blueprint of a package without a dialect", () => {
+  it("refuses to draft", () => {
+    const blueprint: Blueprint = { ...bucket, id: "gcp/storage/bucket" };
+
+    expect(() => draft(blueprint, options())).toThrow(
+      "The generator has no dialect for the package gcp. Add one in packages/codegen/src/dialects.",
+    );
   });
 });
 
@@ -130,16 +147,124 @@ describe("draft of the R2 bucket blueprint", () => {
     expect(resource).toContain("TODO: cors is not a param");
     expect(resource).not.toMatch(/^\s+Cors: \{/m);
   });
+
+  it("makes the update's first step that changes a param, and lists the other steps as TODOs", () => {
+    expect(resource).toContain(
+      "TODO: make PATCH /accounts/{account_id}/r2/buckets/{bucket_name} only",
+    );
+    expect(resource).toMatch(
+      /TODO: after PATCH \/accounts\/\{account_id\}\/r2\/buckets\/\{bucket_name\}, make\s+\/\/\s+PUT \/accounts\/\{account_id\}\/r2\/buckets\/\{bucket_name\}\/cors when CORS/,
+    );
+  });
 });
 
-describe("a retry error without a reuse delay", () => {
-  it("waits 10 seconds, with a TODO", () => {
-    const blueprint: Blueprint = structuredClone(bucket);
-    delete blueprint.identity.reuseDelay;
-    const api = draft(blueprint, options()).files.get("src/api/r2/bucket.ts")!;
+describe("draft of the CloudWatch Logs log group blueprint", () => {
+  const files = draft(logGroup, options()).files;
+  const api = files.get("src/api/logs/log-group.ts")!;
+  const resource = files.get(
+    "src/resources/logs/cloud-watch-logs-log-group.ts",
+  )!;
 
-    expect(api).toContain("TODO: the blueprint doesn't say how long to wait.");
-    expect(api).toMatch(/tag: "10073 retry".*retryAfterSeconds: 10 /);
+  it("writes the resource and api modules", async () => {
+    expect([...files.keys()]).toEqual([
+      "src/api/logs/shared.ts",
+      "src/api/logs/log-group.ts",
+      "src/resources/logs/cloud-watch-logs-log-group.ts",
+    ]);
+
+    for (const [file, snapshot] of [
+      [
+        "src/resources/logs/cloud-watch-logs-log-group.ts",
+        "cloud-watch-logs-log-group.ts.snap",
+      ],
+      ["src/api/logs/log-group.ts", "log-group.ts.snap"],
+      ["src/api/logs/shared.ts", "shared.ts.snap"],
+    ]) {
+      await expect(await formatted(files.get(file!)!)).toMatchFileSnapshot(
+        `__snapshots__/aws/${snapshot}`,
+      );
+    }
+  });
+
+  it("makes each call with the SDK command of the service's client", () => {
+    expect(api).toContain(
+      'import * as sdk from "@aws-sdk/client-cloudwatch-logs";',
+    );
+    expect(api).toContain(
+      'import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";',
+    );
+    expect(api).toContain("command: sdk.CreateLogGroupCommand,");
+    expect(api).toContain(
+      "input: (input: DeleteLogGroupInput) => ({ logGroupName: input.logGroupName, }),",
+    );
+  });
+
+  it("matches an error by its exception name, and by its message when another error has the name", () => {
+    expect(api).toContain(
+      'matchers: [{"name":"ResourceAlreadyExistsException","status":400}]',
+    );
+    expect(api).toContain(
+      'matchers: [{"name":"InvalidParameterException","status":400,"message":"LogGroup has delete protection enabled.',
+    );
+  });
+
+  it("finds the log group's entry in the list that the read returns, by its key", () => {
+    expect(resource).toContain(
+      "const entry = output?.logGroups?.find((entry) => entry.logGroupName === key.LogGroupName);",
+    );
+    expect(resource).toContain(
+      "const readParams = (output: api.GetLogGroupEntry)",
+    );
+    expect(resource).toContain(
+      "TODO: DescribeLogGroups returns its result in pages",
+    );
+  });
+
+  it("types the result without nulls, since the SDK leaves out a member without a value", () => {
+    expect(api).toContain("logGroups?: GetLogGroupEntry[];");
+    expect(api).not.toContain("| null");
+    expect(resource).not.toContain("withoutNulls");
+    expect(resource).toContain("Arn: output.arn,");
+  });
+
+  it("makes the step without a condition, after the steps with one", () => {
+    expect(api).toContain("command: sdk.DeleteLogGroupCommand,");
+    expect(resource).toMatch(
+      /TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when/,
+    );
+  });
+
+  it("makes the update's first step that changes a param", () => {
+    expect(api).toContain("command: sdk.AssociateKmsKeyCommand,");
+    expect(resource).toContain(
+      "TODO: make AssociateKmsKey only when kmsKeyId is set or changed.",
+    );
+  });
+
+  it("names the provider in the TODOs", () => {
+    expect(resource).toMatch(/TODO: AWS refuses in CreateLogGroup with\s/);
+    expect(resource).not.toContain("Cloudflare");
+  });
+});
+
+describe("an update whose steps don't change a param", () => {
+  it("is left out, with a TODO", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    const update = blueprint.operations.find(
+      (operation) => operation.name === "update",
+    )!;
+    update.steps = [
+      { call: "DisassociateKmsKey", when: "kmsKeyId is removed" },
+    ];
+    const resource = draft(blueprint, options()).files.get(
+      "src/resources/logs/cloud-watch-logs-log-group.ts",
+    )!;
+
+    expect(resource).toContain("TODO: write the update.");
+    expect(resource).not.toContain("update: async");
+    expect(resource).toContain(
+      'KmsKeyId: {\n    propertyType: "param",\n    presence: "optional",\n    immutable: true,',
+    );
   });
 });
 
@@ -151,6 +276,11 @@ describe("writeDraft", () => {
     fs.mkdirSync(path.join(repo, "packages/cloudflare/src/resources/r2"), {
       recursive: true,
     });
+    fs.mkdirSync(path.join(repo, "packages/cloudflare/src/api"));
+    fs.writeFileSync(
+      path.join(repo, "packages/cloudflare/src/api/operation.ts"),
+      "",
+    );
   });
 
   afterEach(() => {
@@ -174,8 +304,6 @@ describe("writeDraft", () => {
     ]);
     expect(written).toEqual([
       "packages/cloudflare/src/api/r2/shared.ts",
-      "packages/cloudflare/src/api/operation.ts",
-      "packages/cloudflare/test/api/operation.test.ts",
       "packages/cloudflare/src/api/r2/custom-domain.ts",
     ]);
     expect(fs.readFileSync(resource, "utf8")).toBe("// owned by hand\n");

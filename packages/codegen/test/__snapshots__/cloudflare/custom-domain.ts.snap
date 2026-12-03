@@ -229,8 +229,8 @@ export const getCustomDomain = {
   method: "GET",
   path: (input: GetCustomDomainInput) =>
     `${shared.bucketPath(input.account_id, input.bucket_name)}/domains/custom/${encodeURIComponent(input.domain)}`,
-  result: undefined as unknown as GetCustomDomainOutput,
   headers: (input: GetCustomDomainInput) => shared.headers(input.jurisdiction),
+  result: undefined as unknown as GetCustomDomainOutput,
   errors: [
     { ...shared.notFound10006, action: { value: undefined } },
     {

@@ -1,0 +1,50 @@
+export const invalidInputInvalidParameterException = {
+  tag: "InvalidParameterException invalid input",
+  matchers: [{ name: "InvalidParameterException", status: 400 }],
+} as const;
+
+export const notFoundResourceNotFoundException = {
+  tag: "ResourceNotFoundException not found",
+  matchers: [{ name: "ResourceNotFoundException", status: 400 }],
+} as const;
+
+export const retryOperationAbortedException = {
+  tag: "OperationAbortedException retry",
+  matchers: [
+    {
+      name: "OperationAbortedException",
+      status: 400,
+      message:
+        "A conflicting operation is currently in progress against this resource. Please try again.",
+    },
+  ],
+} as const;
+
+export const permissionAccessDeniedException = {
+  tag: "AccessDeniedException permission",
+  matchers: [
+    {
+      name: "AccessDeniedException",
+      status: 400,
+      message: {
+        matches:
+          "^User: .* is not authorized to perform: .* on resource: .* because no identity-based policy allows the .* action$",
+      },
+    },
+  ],
+} as const;
+
+export const permissionUnrecognizedClientException = {
+  tag: "UnrecognizedClientException permission",
+  matchers: [{ name: "UnrecognizedClientException", status: 400 }],
+} as const;
+
+export const retryThrottlingException = {
+  tag: "ThrottlingException retry",
+  matchers: [{ name: "ThrottlingException" }],
+} as const;
+
+export const retryServiceUnavailableException = {
+  tag: "ServiceUnavailableException retry",
+  matchers: [{ name: "ServiceUnavailableException" }],
+} as const;

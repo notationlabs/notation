@@ -3,8 +3,6 @@ import * as path from "node:path";
 import { loadBlueprint, type Blueprint } from "./blueprint.ts";
 import { draft, draftPaths, type Draft } from "./draft.ts";
 
-const templatesDir = new URL("../templates/", import.meta.url);
-
 /**
  * Drafts the resource of the blueprint file into its package in `repoDir`.
  * Returns the files written and the files skipped because they exist, by
@@ -33,13 +31,6 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
     existing: (file) => {
       const full = path.join(packageDir, file);
       return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : undefined;
-    },
-    templates: {
-      operation: fs.readFileSync(new URL("operation.ts", templatesDir), "utf8"),
-      operationTest: fs.readFileSync(
-        new URL("operation.test.ts", templatesDir),
-        "utf8",
-      ),
     },
   });
 
