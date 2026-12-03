@@ -1,7 +1,9 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { send, sendCreate } from "src/api/operation";
-import * as api from "src/api/logs/log-group";
+import { errors } from "@notation/blueprints/aws/logs/log-group";
+import * as sdk from "@aws-sdk/client-cloudwatch-logs";
+import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import { send, sendCreate } from "src/api/send";
 
 export type CloudWatchLogsLogGroupKey = {
   LogGroupName: string;
@@ -264,7 +266,7 @@ const cloudWatchLogsLogGroupItems = {
 
 const createRequest = (
   params: CloudWatchLogsLogGroupCreateParams,
-): api.CreateLogGroupInput => ({
+): sdk.CreateLogGroupCommandInput => ({
   logGroupName: params.LogGroupName,
   logGroupClass: params.LogGroupClass,
   kmsKeyId: params.KmsKeyId,
@@ -275,16 +277,22 @@ const createRequest = (
 const updateRequest = (
   key: CloudWatchLogsLogGroupKey,
   params: CloudWatchLogsLogGroupUpdateParams,
-): api.UpdateLogGroupInput => ({
+): sdk.AssociateKmsKeyCommandInput => ({
   logGroupName: key.LogGroupName,
   kmsKeyId: params.KmsKeyId,
 });
 
-const keyRequest = (key: CloudWatchLogsLogGroupKey) => ({
+const readRequest = (key: CloudWatchLogsLogGroupKey) => ({
+  logGroupIdentifiers: [key.LogGroupName],
+});
+
+const deleteRequest = (key: CloudWatchLogsLogGroupKey) => ({
   logGroupName: key.LogGroupName,
 });
 
-const readParams = (output: api.GetLogGroupEntry) => ({
+const readParams = (
+  output: NonNullable<sdk.DescribeLogGroupsCommandOutput["logGroups"]>[number],
+) => ({
   LogGroupClass: output.logGroupClass,
   KmsKeyId: output.kmsKeyId,
   RetentionPolicyName: output.retentionPolicyName,
@@ -322,8 +330,16 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceAlreadyExistsException already exists.
+    // TODO: sendCreate takes over the existing resource after an "already
+    //   exists" error. Give the error the action { message } to fail instead.
     create: async (params) => {
-      await sendCreate(api.createLogGroup, createRequest(params));
+      await sendCreate(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.CreateLogGroupCommand(createRequest(params)),
+          ),
+        errors.CreateLogGroup,
+      );
     },
 
     // TODO: after DescribeLogGroups, make ListTagsForResource.
@@ -337,7 +353,14 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   log groups whose names start with the name, so the program keeps the
     //   entry whose `logGroupName` equals the name.
     read: async (key) => {
-      const output = await send(api.getLogGroup, keyRequest(key));
+      const output = await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.DescribeLogGroupsCommand(readRequest(key)),
+          ),
+        errors.DescribeLogGroups,
+        { "not found": { value: undefined } },
+      );
       const entry = output?.logGroups?.find(
         (entry) => entry.logGroupName === key.LogGroupName,
       );
@@ -377,7 +400,13 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: after AssociateKmsKey, make DeleteResourcePolicy when the resource
     //   policy is removed; with the revisionId from the read.
     update: async (key, _patch, params) => {
-      await send(api.updateLogGroup, updateRequest(key, params));
+      await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.AssociateKmsKeyCommand(updateRequest(key, params)),
+          ),
+        errors.AssociateKmsKey,
+      );
     },
 
     // TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when
@@ -385,7 +414,14 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: DeleteLogGroup deletes the log group's log events, tags, retention,
     //   resource policy and transformer with it.
     delete: async (key) => {
-      await send(api.deleteLogGroup, keyRequest(key));
+      await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.DeleteLogGroupCommand(deleteRequest(key)),
+          ),
+        errors.DeleteLogGroup,
+        { "not found": { value: undefined } },
+      );
     },
   });
 

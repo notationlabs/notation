@@ -28,13 +28,19 @@ export type ErrorAction =
   | { readonly value: unknown }
   | { readonly retryAfterSeconds: number };
 
+// An entry without a code has no `code` member, so `E["code"]` can't be read
+// from a union with such an entry.
+type CodeOf<E> = E extends { readonly code: infer C extends string }
+  ? C
+  : never;
+
 /**
  * Actions by the kind or the code of the blueprint's error, such as
  * `{ "not found": { value: undefined } }`. The action of an error's code wins
  * over the action of its kind.
  */
 export type ErrorActions<E extends KnownError> = {
-  readonly [K in E["kind"] | NonNullable<E["code"]>]?: ErrorAction;
+  readonly [K in E["kind"] | CodeOf<E>]?: ErrorAction;
 };
 
 /**
@@ -43,7 +49,7 @@ export type ErrorActions<E extends KnownError> = {
  */
 export type OnlyErrorActions<E extends KnownError, A> = A &
   ErrorActions<E> & {
-    readonly [K in Exclude<keyof A, E["kind"] | NonNullable<E["code"]>>]: never;
+    readonly [K in Exclude<keyof A, E["kind"] | CodeOf<E>>]: never;
   };
 
 /** The type of the values that the `{ value }` actions return. */

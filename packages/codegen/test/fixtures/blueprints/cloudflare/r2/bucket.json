@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
   "id": "cloudflare/r2/bucket",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "provider": "Cloudflare",
   "service": "R2",
   "name": "Bucket",
@@ -11,10 +11,7 @@
     "key": ["account_id", "jurisdiction", "name"],
     "reuseDelay": {
       "seconds": 60,
-      "error": {
-        "code": "10073",
-        "kind": "retry"
-      },
+      "error": { "code": "10073", "kind": "retry" },
       "proof": {
         "tests": [
           {
@@ -33,7 +30,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
               "name": "a name is unique per jurisdiction",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -48,12 +45,8 @@
       "type": "string",
       "role": "input",
       "required": [
-        {
-          "call": "POST /accounts/{account_id}/r2/buckets"
-        },
-        {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
-        }
+        { "call": "POST /accounts/{account_id}/r2/buckets" },
+        { "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}" }
       ],
       "createCall": [
         "POST /accounts/{account_id}/r2/buckets",
@@ -85,9 +78,7 @@
             ]
           }
         },
-        {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
-        }
+        { "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}" }
       ],
       "constraint": "3 to 63 characters of a-z, 0-9 and -. The first and last characters are a letter or a digit.",
       "createCall": [
@@ -236,7 +227,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/reference/data-location/"
@@ -254,12 +245,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -274,17 +265,17 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "an eu bucket is only reachable with the eu jurisdiction header",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle-jurisdiction.test.ts",
                 "name": "with the eu header, lifecycle PUT and GET act on the eu bucket and not on the default bucket of the same name",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle-jurisdiction.test.ts",
                 "name": "without the header, lifecycle GET and PUT on a name that exists only in eu are refused with 404 and leave the eu rules unchanged",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -296,7 +287,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -307,7 +298,7 @@
       "name": "location",
       "description": "The region where the bucket is placed. Create takes it as `locationHint`; the responses return it as `location`.",
       "type": "enum",
-      "values": ["apac", "eeur", "enam", "weur", "wnam", "oc", "auto"],
+      "values": ["APAC", "EEUR", "ENAM", "WEUR", "WNAM", "OC", "auto"],
       "role": "input",
       "createCall": "POST /accounts/{account_id}/r2/buckets",
       "changeCall": null,
@@ -320,7 +311,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/location.test.ts",
               "name": "without a hint, a location is still assigned",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ],
           "source": "https://developers.cloudflare.com/r2/reference/data-location/"
@@ -338,13 +329,13 @@
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
-                "name": "an uppercase hint is accepted; an unknown or empty hint is refused",
-                "verifiedAt": "2026-11-29"
+                "name": "an unknown or empty hint is refused",
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
                 "name": "create accepts auto in lowercase only, and R2 chooses one of the regions",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -352,31 +343,27 @@
       ],
       "notes": [
         {
-          "behaviour": "Create and get return the location in uppercase, such as `WNAM`, though the API model lists lowercase values. A program that compares the value to its input has to ignore case.",
+          "behaviour": "Create, get and PATCH return the location in uppercase, such as `WNAM`, though the API model lists lowercase values. The values list the regions in uppercase for this reason.",
+          "path": "values",
           "proof": {
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
-                "name": "each location hint is stored and returned in uppercase",
-                "verifiedAt": "2026-11-29"
+                "name": "each region is accepted as a hint in uppercase and in lowercase, and is stored and returned in uppercase",
+                "verifiedAt": "2026-12-03"
               }
             ],
             "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
           }
         },
         {
-          "behaviour": "Create accepts a region hint in either case. For a new name in the default jurisdiction, the stored location is the hint.",
+          "behaviour": "Create accepts a region hint in uppercase or in lowercase. For a new name in the default jurisdiction, the stored location is the hint, in uppercase.",
           "proof": {
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
-                "name": "an uppercase hint is accepted; an unknown or empty hint is refused",
-                "verifiedAt": "2026-11-29"
-              },
-              {
-                "path": "tests/cloudflare/r2/bucket/location.test.ts",
-                "name": "each location hint is stored and returned in uppercase",
-                "verifiedAt": "2026-11-29"
+                "name": "each region is accepted as a hint in uppercase and in lowercase, and is stored and returned in uppercase",
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -401,13 +388,13 @@
           }
         },
         {
-          "behaviour": "In the `eu` jurisdiction create accepts a hint outside the EU, such as `wnam`, and ignores it. The bucket gets an EU location.",
+          "behaviour": "In the `eu` jurisdiction create accepts a hint outside the EU, such as `WNAM`, and ignores it. The bucket gets an EU location.",
           "proof": {
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "an eu bucket ignores a location hint outside the eu",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -419,7 +406,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
                 "name": "PATCH does not change the location",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -432,7 +419,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/location.test.ts",
                 "name": "create accepts auto in lowercase only, and R2 chooses one of the regions",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -2555,10 +2542,7 @@
             },
             {
               "input": "any value",
-              "when": {
-                "field": "jurisdiction",
-                "is": ["eu"]
-              },
+              "when": { "field": "jurisdiction", "is": ["eu"] },
               "error": {
                 "code": "10080",
                 "kind": "refused",
@@ -3085,10 +3069,7 @@
               "refuses": [
                 {
                   "input": "any value",
-                  "when": {
-                    "field": "sippy.source.accountKey",
-                    "set": true
-                  },
+                  "when": { "field": "sippy.source.accountKey", "set": true },
                   "error": {
                     "code": "10040",
                     "kind": "invalid input",
@@ -3339,64 +3320,31 @@
   "calls": [
     {
       "name": "POST /accounts/{account_id}/r2/buckets",
+      "function": "createBucket",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "name",
-          "field": "name"
-        },
-        {
-          "path": "locationHint",
-          "field": "location"
-        },
-        {
-          "path": "storageClass",
-          "field": "storage_class"
-        }
+        { "path": "name", "field": "name" },
+        { "path": "locationHint", "field": "location" },
+        { "path": "storageClass", "field": "storage_class" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.name",
-          "field": "name"
-        },
-        {
-          "path": "result.creation_date",
-          "field": "creation_date"
-        },
-        {
-          "path": "result.location",
-          "field": "location"
-        },
-        {
-          "path": "result.storage_class",
-          "field": "storage_class"
-        },
-        {
-          "path": "result.jurisdiction",
-          "field": "jurisdiction"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.name", "field": "name" },
+        { "path": "result.creation_date", "field": "creation_date" },
+        { "path": "result.location", "field": "location" },
+        { "path": "result.storage_class", "field": "storage_class" },
+        { "path": "result.jurisdiction", "field": "jurisdiction" }
       ],
       "permission": "Workers R2 Storage Write",
       "proof": {
@@ -3418,17 +3366,10 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}",
+      "function": "putBucket",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3441,39 +3382,18 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.name",
-          "field": "name"
-        },
-        {
-          "path": "result.creation_date",
-          "field": "creation_date"
-        },
-        {
-          "path": "result.location",
-          "field": "location"
-        },
-        {
-          "path": "result.storage_class",
-          "field": "storage_class"
-        },
-        {
-          "path": "result.jurisdiction",
-          "field": "jurisdiction"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.name", "field": "name" },
+        { "path": "result.creation_date", "field": "creation_date" },
+        { "path": "result.location", "field": "location" },
+        { "path": "result.storage_class", "field": "storage_class" },
+        { "path": "result.jurisdiction", "field": "jurisdiction" }
       ],
       "permission": "Workers R2 Storage Write",
       "proof": {
@@ -3497,17 +3417,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
+      "function": "getBucket",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3515,45 +3428,21 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.name",
-          "field": "name"
-        },
-        {
-          "path": "result.creation_date",
-          "field": "creation_date"
-        },
-        {
-          "path": "result.location",
-          "field": "location"
-        },
-        {
-          "path": "result.storage_class",
-          "field": "storage_class"
-        },
-        {
-          "path": "result.jurisdiction",
-          "field": "jurisdiction"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.name", "field": "name" },
+        { "path": "result.creation_date", "field": "creation_date" },
+        { "path": "result.location", "field": "location" },
+        { "path": "result.storage_class", "field": "storage_class" },
+        { "path": "result.jurisdiction", "field": "jurisdiction" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -3579,17 +3468,10 @@
     },
     {
       "name": "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}",
+      "function": "updateBucket",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3602,45 +3484,21 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.name",
-          "field": "name"
-        },
-        {
-          "path": "result.creation_date",
-          "field": "creation_date"
-        },
-        {
-          "path": "result.location",
-          "field": "location"
-        },
-        {
-          "path": "result.storage_class",
-          "field": "storage_class"
-        },
-        {
-          "path": "result.jurisdiction",
-          "field": "jurisdiction"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.name", "field": "name" },
+        { "path": "result.creation_date", "field": "creation_date" },
+        { "path": "result.location", "field": "location" },
+        { "path": "result.storage_class", "field": "storage_class" },
+        { "path": "result.jurisdiction", "field": "jurisdiction" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -3666,17 +3524,10 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}",
+      "function": "deleteBucket",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3684,30 +3535,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -3733,12 +3571,9 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets",
+      "function": "listBuckets",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3770,27 +3605,15 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.buckets[].name",
-          "field": "name"
-        },
-        {
-          "path": "result.buckets[].creation_date",
-          "field": "creation_date"
-        },
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.buckets[].name", "field": "name" },
+        { "path": "result.buckets[].creation_date", "field": "creation_date" },
         {
           "path": "result_info.cursor",
           "type": "string",
@@ -3801,10 +3624,7 @@
           "type": "integer",
           "text": "Present only when there is a cursor."
         },
-        {
-          "path": "result_info.total_count",
-          "type": "integer"
-        }
+        { "path": "result_info.total_count", "type": "integer" }
       ],
       "pages": "cursor",
       "notFound": {
@@ -3883,52 +3703,29 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+      "function": "putBucketCors",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "rules",
-          "field": "cors.rules"
-        }
+        { "path": "rules", "field": "cors.rules" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -3954,17 +3751,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+      "function": "getBucketCors",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -3972,29 +3762,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.rules",
-          "field": "cors.rules"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.rules", "field": "cors.rules" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4020,17 +3798,10 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+      "function": "deleteBucketCors",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4038,30 +3809,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4087,52 +3845,29 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+      "function": "putBucketLifecycle",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "rules",
-          "field": "lifecycle.rules"
-        }
+        { "path": "rules", "field": "lifecycle.rules" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4158,17 +3893,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+      "function": "getBucketLifecycle",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4176,29 +3904,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.rules",
-          "field": "lifecycle.rules"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.rules", "field": "lifecycle.rules" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4224,41 +3940,25 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+      "function": "putBucketLock",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "rules",
-          "field": "lock.rules"
-        }
+        { "path": "rules", "field": "lock.rules" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
+        { "path": "messages", "type": "list<object>" },
         {
           "path": "result.rules",
           "type": "list<object>",
@@ -4266,10 +3966,7 @@
         }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4295,17 +3992,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+      "function": "getBucketLock",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4313,29 +4003,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.rules",
-          "field": "lock.rules"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.rules", "field": "lock.rules" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4361,17 +4039,10 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+      "function": "deleteBucketLock",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4379,30 +4050,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4428,59 +4086,31 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
+      "function": "putManagedDomain",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "enabled",
-          "field": "managedDomain.enabled"
-        }
+        { "path": "enabled", "field": "managedDomain.enabled" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.enabled",
-          "field": "managedDomain.enabled"
-        },
-        {
-          "path": "result.domain",
-          "field": "managedDomain.domain"
-        },
-        {
-          "path": "result.bucketId",
-          "field": "managedDomain.bucketId"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.enabled", "field": "managedDomain.enabled" },
+        { "path": "result.domain", "field": "managedDomain.domain" },
+        { "path": "result.bucketId", "field": "managedDomain.bucketId" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4519,17 +4149,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
+      "function": "getManagedDomain",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4537,37 +4160,19 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.enabled",
-          "field": "managedDomain.enabled"
-        },
-        {
-          "path": "result.domain",
-          "field": "managedDomain.domain"
-        },
-        {
-          "path": "result.bucketId",
-          "field": "managedDomain.bucketId"
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.enabled", "field": "managedDomain.enabled" },
+        { "path": "result.domain", "field": "managedDomain.domain" },
+        { "path": "result.bucketId", "field": "managedDomain.bucketId" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4593,52 +4198,29 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
+      "function": "putLocalUploads",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "enabled",
-          "field": "localUploads.enabled"
-        }
+        { "path": "enabled", "field": "localUploads.enabled" }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result",
-          "type": "object",
-          "text": "An empty object."
-        }
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result", "type": "object", "text": "An empty object." }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4664,17 +4246,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
+      "function": "getLocalUploads",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4682,20 +4257,11 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
-        {
-          "path": "result.enabled",
-          "field": "localUploads.enabled"
-        }
+        { "path": "success", "type": "boolean" },
+        { "path": "result.enabled", "field": "localUploads.enabled" }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -4721,70 +4287,30 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+      "function": "putSippy",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
           "field": "jurisdiction"
         },
-        {
-          "path": "source.provider",
-          "field": "sippy.source.provider"
-        },
-        {
-          "path": "source.bucket",
-          "field": "sippy.source.bucket"
-        },
-        {
-          "path": "source.region",
-          "field": "sippy.source.region"
-        },
-        {
-          "path": "source.bucketUrl",
-          "field": "sippy.source.bucketUrl"
-        },
-        {
-          "path": "source.container",
-          "field": "sippy.source.container"
-        },
-        {
-          "path": "source.accountName",
-          "field": "sippy.source.accountName"
-        },
-        {
-          "path": "source.accessKeyId",
-          "field": "sippy.source.accessKeyId"
-        },
+        { "path": "source.provider", "field": "sippy.source.provider" },
+        { "path": "source.bucket", "field": "sippy.source.bucket" },
+        { "path": "source.region", "field": "sippy.source.region" },
+        { "path": "source.bucketUrl", "field": "sippy.source.bucketUrl" },
+        { "path": "source.container", "field": "sippy.source.container" },
+        { "path": "source.accountName", "field": "sippy.source.accountName" },
+        { "path": "source.accessKeyId", "field": "sippy.source.accessKeyId" },
         {
           "path": "source.secretAccessKey",
           "field": "sippy.source.secretAccessKey"
         },
-        {
-          "path": "source.clientEmail",
-          "field": "sippy.source.clientEmail"
-        },
-        {
-          "path": "source.privateKey",
-          "field": "sippy.source.privateKey"
-        },
-        {
-          "path": "source.accountKey",
-          "field": "sippy.source.accountKey"
-        },
-        {
-          "path": "source.sasToken",
-          "field": "sippy.source.sasToken"
-        },
+        { "path": "source.clientEmail", "field": "sippy.source.clientEmail" },
+        { "path": "source.privateKey", "field": "sippy.source.privateKey" },
+        { "path": "source.accountKey", "field": "sippy.source.accountKey" },
+        { "path": "source.sasToken", "field": "sippy.source.sasToken" },
         {
           "path": "destination.provider",
           "field": "sippy.destination.provider"
@@ -4799,35 +4325,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.enabled",
-          "field": "sippy.enabled"
-        },
-        {
-          "path": "result.source.provider",
-          "field": "sippy.source.provider"
-        },
-        {
-          "path": "result.source.bucket",
-          "field": "sippy.source.bucket"
-        },
-        {
-          "path": "result.source.region",
-          "field": "sippy.source.region"
-        },
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.enabled", "field": "sippy.enabled" },
+        { "path": "result.source.provider", "field": "sippy.source.provider" },
+        { "path": "result.source.bucket", "field": "sippy.source.bucket" },
+        { "path": "result.source.region", "field": "sippy.source.region" },
         {
           "path": "result.source.bucketUrl",
           "field": "sippy.source.bucketUrl"
@@ -4919,17 +4427,10 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+      "function": "getSippy",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -4937,35 +4438,17 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
-        {
-          "path": "result.enabled",
-          "field": "sippy.enabled"
-        },
-        {
-          "path": "result.source.provider",
-          "field": "sippy.source.provider"
-        },
-        {
-          "path": "result.source.bucket",
-          "field": "sippy.source.bucket"
-        },
-        {
-          "path": "result.source.region",
-          "field": "sippy.source.region"
-        },
+        { "path": "messages", "type": "list<object>" },
+        { "path": "result.enabled", "field": "sippy.enabled" },
+        { "path": "result.source.provider", "field": "sippy.source.provider" },
+        { "path": "result.source.bucket", "field": "sippy.source.bucket" },
+        { "path": "result.source.region", "field": "sippy.source.region" },
         {
           "path": "result.source.bucketUrl",
           "field": "sippy.source.bucketUrl"
@@ -4992,10 +4475,7 @@
         }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -5031,17 +4511,10 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+      "function": "deleteSippy",
       "sends": [
-        {
-          "path": "account_id",
-          "in": "path",
-          "field": "account_id"
-        },
-        {
-          "path": "bucket_name",
-          "in": "path",
-          "field": "name"
-        },
+        { "path": "account_id", "in": "path", "field": "account_id" },
+        { "path": "bucket_name", "in": "path", "field": "name" },
         {
           "path": "cf-r2-jurisdiction",
           "in": "header",
@@ -5049,19 +4522,13 @@
         }
       ],
       "returns": [
-        {
-          "path": "success",
-          "type": "boolean"
-        },
+        { "path": "success", "type": "boolean" },
         {
           "path": "errors",
           "type": "list<object>",
           "text": "Each entry has `code` and `message`."
         },
-        {
-          "path": "messages",
-          "type": "list<object>"
-        },
+        { "path": "messages", "type": "list<object>" },
         {
           "path": "result.enabled",
           "field": "sippy.enabled",
@@ -5069,10 +4536,7 @@
         }
       ],
       "notFound": {
-        "error": {
-          "code": "10006",
-          "kind": "not found"
-        },
+        "error": { "code": "10006", "kind": "not found" },
         "proof": {
           "tests": [
             {
@@ -5106,9 +4570,7 @@
     {
       "name": "create",
       "steps": [
-        {
-          "call": "POST /accounts/{account_id}/r2/buckets"
-        },
+        { "call": "POST /accounts/{account_id}/r2/buckets" },
         {
           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
           "when": "CORS rules are set",
@@ -5209,21 +4671,18 @@
       "whenExists": {
         "sameInput": "refused",
         "otherInput": "refused",
-        "error": {
-          "code": "10004",
-          "kind": "already exists"
-        },
+        "error": { "code": "10004", "kind": "already exists" },
         "proof": {
           "tests": [
             {
               "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
               "name": "a second create with the same input is refused with 10004",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
               "name": "a second create with different input is refused and leaves the bucket unchanged",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -5245,27 +4704,19 @@
     {
       "name": "read",
       "steps": [
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}"
-        },
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
-        },
+        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}" },
+        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors" },
         {
           "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
         },
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
-        },
+        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock" },
         {
           "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
         },
         {
           "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
         },
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
-        }
+        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy" }
       ],
       "notes": []
     },
@@ -5356,9 +4807,7 @@
     {
       "name": "delete",
       "steps": [
-        {
-          "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}"
-        }
+        { "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}" }
       ],
       "readLag": {
         "seconds": 0,
@@ -5408,11 +4857,7 @@
     },
     {
       "name": "list",
-      "steps": [
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets"
-        }
-      ],
+      "steps": [{ "call": "GET /accounts/{account_id}/r2/buckets" }],
       "notes": []
     }
   ],
@@ -5421,12 +4866,16 @@
       "code": "10000",
       "kind": "permission",
       "message": "Authentication error",
-      "status": 401,
       "proof": {
         "tests": [
           {
             "path": "tests/cloudflare/r2/bucket/auth.test.ts",
             "name": "calls with an invalid token are refused with 401 and code 10000, and the create makes no bucket",
+            "verifiedAt": "2026-11-29"
+          },
+          {
+            "path": "tests/cloudflare/r2/bucket/auth.test.ts",
+            "name": "$label on an account the token cannot access is refused with 403 and code 10000",
             "verifiedAt": "2026-11-29"
           }
         ]
@@ -5496,7 +4945,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
             "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5515,12 +4964,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
             "name": "a second create with the same input is refused with 10004",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
             "name": "PUT /{bucket_name} for an existing name is refused with 10004",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "contradicts": "https://developers.cloudflare.com/r2/api/error-codes/"
@@ -5532,7 +4981,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/already-exists.test.ts",
               "name": "a second create with different input is refused and leaves the bucket unchanged",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -5772,13 +5221,13 @@
         "tests": [
           {
             "path": "tests/cloudflare/r2/bucket/location.test.ts",
-            "name": "an uppercase hint is accepted; an unknown or empty hint is refused",
-            "verifiedAt": "2026-11-29"
+            "name": "an unknown or empty hint is refused",
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/location.test.ts",
             "name": "create accepts auto in lowercase only, and R2 chooses one of the regions",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -6004,7 +5453,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
             "name": "create refuses unknown jurisdictions and treats an empty one as default",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -6016,7 +5465,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -6029,10 +5478,7 @@
       "kind": "resource",
       "what": "buckets per account",
       "max": "100,000 by default; each bucket above that is billed",
-      "error": {
-        "code": "10009",
-        "kind": "quota"
-      },
+      "error": { "code": "10009", "kind": "quota" },
       "adjustable": true,
       "proof": {
         "source": "https://developers.cloudflare.com/r2/platform/limits/"
@@ -6058,10 +5504,7 @@
       "kind": "resource",
       "what": "lifecycle rules per bucket",
       "max": "1,000",
-      "error": {
-        "code": "10061",
-        "kind": "quota"
-      },
+      "error": { "code": "10061", "kind": "quota" },
       "proof": {
         "tests": [
           {
@@ -6077,10 +5520,7 @@
       "kind": "resource",
       "what": "lock rules per bucket",
       "max": "1,000",
-      "error": {
-        "code": "10068",
-        "kind": "quota"
-      },
+      "error": { "code": "10068", "kind": "quota" },
       "proof": {
         "tests": [
           {

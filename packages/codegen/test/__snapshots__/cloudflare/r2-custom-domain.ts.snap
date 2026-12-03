@@ -1,23 +1,28 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import {
-  resource,
-  ResourceNotFoundError,
-  withoutNulls,
-} from "@notation/resource";
-import { send, sendCreate } from "src/api/operation";
-import * as api from "src/api/r2/custom-domain";
+  errors,
+  createCustomDomain,
+  updateCustomDomain,
+  getCustomDomain,
+  deleteCustomDomain,
+  type CreateCustomDomainInput,
+  type UpdateCustomDomainInput,
+  type GetCustomDomainOutput,
+} from "@notation/blueprints/cloudflare/r2/custom-domain";
+import { send, sendCreate } from "src/api/send";
 import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
 
 export type R2CustomDomainKey = {
   AccountId: string;
-  Jurisdiction: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  Jurisdiction: "default" | "eu" | "us" | "fedramp";
   BucketName: string;
   Domain: string;
 };
 
 export type R2CustomDomainCreateParams = {
   AccountId: string;
-  Jurisdiction: "default" | "eu" | "us" | "fedramp" | "fedramp-high";
+  Jurisdiction: "default" | "eu" | "us" | "fedramp";
   BucketName: string;
   Domain: string;
   ZoneId: string;
@@ -71,19 +76,20 @@ const r2CustomDomainItems = {
     secondaryKey: true,
     value: v.string(),
   },
+  // TODO: A call without the `cf-r2-jurisdiction` header addresses the bucket
+  //   in the default jurisdiction. For a bucket in another jurisdiction, a call
+  //   without the header fails with code 10006.
   // TODO: Buckets of the same name in the default and the `eu` jurisdiction
   //   have separate lists of custom domains.
-  /**
-   * The jurisdiction of the bucket. It is sent in the `cf-r2-jurisdiction` header of every call.
-   *
-   * Default: `"default"`.
-   */
+  // TODO: The API model also lists `fedramp-high`. Cloudflare refuses that
+  //   value when a bucket is created, so no bucket has it.
+  /** The jurisdiction of the bucket. It is sent in the `cf-r2-jurisdiction` header of every call. */
   Jurisdiction: {
     propertyType: "param",
     presence: "required",
     immutable: true,
     secondaryKey: true,
-    value: v.picklist(["default", "eu", "us", "fedramp", "fedramp-high"]),
+    value: v.picklist(["default", "eu", "us", "fedramp"]),
   },
   // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
   //   call with 10006 not found.
@@ -106,14 +112,16 @@ const r2CustomDomainItems = {
   //   dot.
   // TODO: Cloudflare refuses with 10051 invalid input: a name outside the zone
   //   given by `zoneId`, including when `zoneId` is another zone of the account.
-  // TODO: Cloudflare refuses with 10001 unknown: a wildcard name such as
+  // TODO: Cloudflare refuses with 10001 invalid input: a wildcard name such as
   //   `*.example.com`.
   // TODO: A domain three labels below the zone, such as `a.b.c.example.com`, is
   //   accepted.
-  // TODO: The attach adds a DNS record for the domain to the zone.
-  // TODO: The domain is matched case-sensitively in the `{domain}` path
-  //   parameter. Because an attach refuses upper-case names, a program should
-  //   lower-case the domain before every call.
+  // TODO: The attach adds a DNS record for the domain to the zone. Within 30
+  //   seconds the name answers with A and AAAA records. Removing the domain
+  //   removes the record within 30 seconds, and so does deleting the bucket while
+  //   the domain is attached.
+  // TODO: The `{domain}` path parameter is matched case-sensitively. A program
+  //   should lower-case the domain before every call.
   /**
    * The host name at which the bucket's objects are served.
    *
@@ -132,7 +140,6 @@ const r2CustomDomainItems = {
   //   string.
   // TODO: when the cloudflare/zones/zone doesn't exist, Cloudflare refuses the
   //   call with 10057 invalid input.
-  // TODO: The zone must be in the same account as the bucket.
   /**
    * The zone that contains the domain.
    *
@@ -168,9 +175,19 @@ const r2CustomDomainItems = {
   },
   // TODO: Cloudflare refuses with 10040 invalid input: any other value, such as
   //   `"1.4"`, `"TLSv1.2"`, `1.2`, `""` or `null`.
-  // TODO: Once set, the value can't be removed. A PUT with `null` or `""` is
-  //   refused, and a PUT that leaves it out keeps it. The only way back to the
-  //   default is to remove the domain and attach it again.
+  // TODO: Once set, the value can't be removed. A PUT that leaves it out keeps
+  //   it. To go back to the default, remove the domain and attach it again.
+  // TODO: A set value makes the domain refuse a TLS handshake with a lower
+  //   version, with a protocol_version alert. A change took effect within 60
+  //   seconds of the PUT.
+  // TODO: The domain's value replaces the zone setting `min_tls_version`, also
+  //   when it is lower than the zone setting. With the zone setting at 1.2, a
+  //   domain with `minTLS` 1.0 accepted TLS 1.0 and 1.1. Other names in the zone
+  //   refused them with a protocol_version alert within 6 seconds of the zone
+  //   change. Until the edge serves the domain's own certificate, the edge
+  //   answers the name with the zone's certificate and uses the zone setting. For
+  //   a domain attached while the zone setting was 1.2, this lasted about 145
+  //   seconds, until the API reported the domain active.
   /**
    * The lowest TLS version that the domain accepts.
    *
@@ -185,11 +202,11 @@ const r2CustomDomainItems = {
   //   supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.
   // TODO: Cloudflare refuses with 10040 invalid input: a value that is not a
   //   list of strings, including `null`.
-  // TODO: Cloudflare refuses with 10001 unknown: an unknown name, or a TLS 1.3
-  //   name such as `TLS_AES_128_GCM_SHA256`.
+  // TODO: Cloudflare refuses with 10001 invalid input: an unknown name, or a
+  //   TLS 1.3 name such as `TLS_AES_128_GCM_SHA256`.
   // TODO: Cloudflare refuses when minTLS is 1.3 in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}
-  //   with 10001 unknown: any list that isn't empty.
+  //   with 10001 invalid input: any list that isn't empty.
   // TODO: Cloudflare refuses when minTLS is 1.3 in POST
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom with 10040
   //   invalid input: any list that isn't empty.
@@ -214,11 +231,10 @@ const r2CustomDomainItems = {
   // TODO: When the same domain is attached to a bucket in another jurisdiction,
   //   `ssl` and `ownership` of this attachment become `unknown`. It stays listed
   //   until it is removed.
-  // TODO: status.ssl: After an attach the value reaches `active` within 8
-  //   minutes, with only `initializing` and `pending` before it. The domain
-  //   serves the bucket's objects after `ssl` and `ownership` are `active`.
-  // TODO: status.ownership: After an attach the value reaches `active` within 8
-  //   minutes, with only `pending` before it.
+  // TODO: status.ssl: After an attach the value was only `initializing` or
+  //   `pending` before it became `active`, within 8 minutes.
+  // TODO: status.ownership: After an attach the value was only `pending` before
+  //   it became `active`. It became `active` no later than `ssl`.
   /** The progress of the domain's DNS record and certificate. */
   Status: {
     propertyType: "computed",
@@ -252,10 +268,10 @@ const r2CustomDomainItems = {
 
 const createRequest = (
   params: R2CustomDomainCreateParams,
-): api.CreateCustomDomainInput => ({
+): CreateCustomDomainInput => ({
   account_id: params.AccountId,
   bucket_name: params.BucketName,
-  jurisdiction: params.Jurisdiction,
+  "cf-r2-jurisdiction": params.Jurisdiction,
   domain: params.Domain,
   zoneId: params.ZoneId,
   enabled: params.Enabled,
@@ -266,10 +282,10 @@ const createRequest = (
 const updateRequest = (
   key: R2CustomDomainKey,
   params: R2CustomDomainUpdateParams,
-): api.UpdateCustomDomainInput => ({
+): UpdateCustomDomainInput => ({
   account_id: key.AccountId,
   bucket_name: key.BucketName,
-  jurisdiction: key.Jurisdiction,
+  "cf-r2-jurisdiction": key.Jurisdiction,
   domain: key.Domain,
   enabled: params.Enabled,
   minTLS: params.MinTLS,
@@ -279,24 +295,24 @@ const updateRequest = (
 const keyRequest = (key: R2CustomDomainKey) => ({
   account_id: key.AccountId,
   bucket_name: key.BucketName,
-  jurisdiction: key.Jurisdiction,
+  "cf-r2-jurisdiction": key.Jurisdiction,
   domain: key.Domain,
 });
 
-const readParams = (output: api.GetCustomDomainOutput) => ({
-  ZoneId: output.zoneId ?? undefined,
-  ZoneName: output.zoneName ?? undefined,
-  Enabled: output.enabled ?? undefined,
-  MinTLS: output.minTLS ?? undefined,
-  Ciphers: output.ciphers ?? undefined,
-  Status: output.status ? withoutNulls(output.status) : undefined,
+const readParams = (output: GetCustomDomainOutput) => ({
+  ZoneId: output.result?.zoneId,
+  ZoneName: output.result?.zoneName,
+  Enabled: output.result?.enabled,
+  MinTLS: output.result?.minTLS,
+  Ciphers: output.result?.ciphers,
+  Status: output.result?.status,
 });
 
 /**
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 1.1.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.2.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
@@ -304,12 +320,21 @@ export const R2CustomDomain = r2CustomDomain
     // TODO: when the resource exists, Cloudflare answers a create with the same
     //   input with "refused" and one with other input with "refused", with 10052
     //   already exists.
+    // TODO: sendCreate takes over the existing resource after an "already
+    //   exists" error. Give the error the action { message } to fail instead.
     create: async (params) => {
-      await sendCreate(api.createCustomDomain, createRequest(params));
+      await sendCreate(
+        () => createCustomDomain(createRequest(params)),
+        errors.createCustomDomain,
+      );
     },
 
     read: async (key) => {
-      const output = await send(api.getCustomDomain, keyRequest(key));
+      const output = await send(
+        () => getCustomDomain(keyRequest(key)),
+        errors.getCustomDomain,
+        { "not found": { value: undefined } },
+      );
       if (!output)
         throw new ResourceNotFoundError("R2CustomDomain was not found");
       return { ...key, ...readParams(output) };
@@ -318,14 +343,19 @@ export const R2CustomDomain = r2CustomDomain
     // TODO: make PUT
     //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}
     //   only when enabled, minTLS or ciphers change.
-    // TODO: `domain`, `zoneId` and `bucket_name` can't be changed. A change to
-    //   any of them is a remove and a new attach, which is accepted at once.
     update: async (key, _patch, params) => {
-      await send(api.updateCustomDomain, updateRequest(key, params));
+      await send(
+        () => updateCustomDomain(updateRequest(key, params)),
+        errors.updateCustomDomain,
+      );
     },
 
     delete: async (key) => {
-      await send(api.deleteCustomDomain, keyRequest(key));
+      await send(
+        () => deleteCustomDomain(keyRequest(key)),
+        errors.deleteCustomDomain,
+        { "not found": { value: undefined } },
+      );
     },
   })
   .requireDependencies<R2CustomDomainDependencies>()
