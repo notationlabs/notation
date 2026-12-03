@@ -11,9 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as v from "valibot";
-import { NodeDurableRuntime, runDurableWorkflow } from "@notation/core";
+import {
+  NodeDurableRuntime,
+  createNotationRouter,
+  runParams,
+} from "@notation/core";
 import { createPlan } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import {
   isResourceClass,
   resource,
@@ -272,16 +275,16 @@ function deploy(resources: BaseResource[], executionId: string) {
     deployment: { app: "shop", stage: "prod" },
     databasePath: path.join(directory, "workflows.db"),
   });
-  return runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, executionId) =>
-      durable.deploy(step, {
-        executionId,
-        resources,
-        state: runtime!.state,
-        driftDetection: false,
-        ...scope,
-      }),
+  return runtime!.run(
+    createNotationRouter({
+      resources,
+      state: runtime!.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+      params: runParams({ driftDetection: false }),
+    },
   );
 }
 

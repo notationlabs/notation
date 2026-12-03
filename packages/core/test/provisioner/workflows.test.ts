@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertSameOverrides,
+  assertSameRunOptions,
   deployApp,
   destroyApp,
   formatOverrides,
@@ -109,5 +110,36 @@ describe("assertSameOverrides", () => {
 
   it("formats no request as no flags", () => {
     expect(formatOverrides(undefined)).toBe("");
+  });
+});
+
+describe("assertSameRunOptions", () => {
+  it("allows a resume that passes the saved options or leaves them out", () => {
+    const saved = { driftDetection: false, maxOperationAttempts: 3 };
+    expect(() =>
+      assertSameRunOptions("e", saved, { driftDetection: false }),
+    ).not.toThrow();
+    expect(() => assertSameRunOptions("e", saved, {})).not.toThrow();
+  });
+
+  it("allows the default values for an execution that saved no options", () => {
+    expect(() =>
+      assertSameRunOptions("e", {}, { dryRun: false, driftDetection: true }),
+    ).not.toThrow();
+  });
+
+  it("refuses a resume with another option value", () => {
+    expect(() =>
+      assertSameRunOptions(
+        "e",
+        { driftDetection: false },
+        { driftDetection: true },
+      ),
+    ).toThrow(
+      "Execution e was started with driftDetection false, not true. Resume it with the same options.",
+    );
+    expect(() =>
+      assertSameRunOptions("e", {}, { maxOperationAttempts: 2 }),
+    ).toThrow("Execution e was started with maxOperationAttempts unset, not 2");
   });
 });

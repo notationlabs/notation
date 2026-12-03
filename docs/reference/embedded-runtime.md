@@ -4,7 +4,7 @@ Programmatic deployments, custom workflows, test harnesses, and state tools inte
 
 ## Database configuration
 
-`NodeDurableRuntime`, `withRuntime`, `runDurableWorkflow`, and `readExecutionDeployment` (`@notation/core`) resolve the SQLite database path in this order:
+`NodeDurableRuntime`, `withRuntime` and `readExecutionDeployment` (`@notation/core`) resolve the SQLite database path in this order:
 
 1. Explicit `databasePath` option (`":memory:"` for an ephemeral in-memory database).
 2. `process.env.NOTATION_DATABASE_PATH`.
@@ -178,71 +178,70 @@ export async function withRuntime<T>(
 
 ## Workflow routing
 
-Compose `durable.deploy` and `durable.destroy` (`@notation/reconciler/durable`) inside `@notation/durable` workflow handlers and bind them with `createWorkflowRouter` (`@notation/durable`):
+`createNotationRouter` (`@notation/core`) returns a router with the `deploy` and `destroy` workflows. `deployApp` and `destroyApp` use this router. The router takes only what the host gives it:
 
 ```ts [TypeScript]
-import { createWorkflowRouter, workflow } from "@notation/durable";
-import { NodeDurableRuntime, createResourceRegistry } from "@notation/core";
-import * as durable from "@notation/reconciler/durable";
+export type NotationRouterOptions = {
+  resources: BaseResource[];
+  state: DurableStateBackend;
+  registry?: ResourceRegistry;
+  emit?: ReconcilerEventEmitter;
+};
+
+export type RunOptions = {
+  dryRun?: boolean;
+  maxOperationAttempts?: number;
+};
+
+export type DeployRunOptions = RunOptions & {
+  driftDetection?: boolean;
+  overrides?: Overrides;
+};
+
+export function createNotationRouter(
+  opts: NotationRouterOptions,
+): NotationRouter;
+
+export function runParams(
+  options: DeployRunOptions,
+): Record<string, DurableValue>;
+```
+
+The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. `runParams` removes the options that are `undefined`, because params are saved as durable values. The runtime adds `deploymentId` to the params when it admits an execution. Each workflow throws if `deploymentId` is not the deployment of `state`.
+
+A host that resumes an execution must give the router the same resources.
+
+```ts [TypeScript]
+import { randomUUID } from "node:crypto";
+import {
+  NodeDurableRuntime,
+  createNotationRouter,
+  createResourceRegistry,
+  runParams,
+} from "@notation/core";
 
 const runtime = new NodeDurableRuntime({
   deployment: { app: "orders", stage: "prod" },
 });
 
-const router = createWorkflowRouter({
-  deploy: workflow(async function* (step, event) {
-    yield* durable.deploy(step, {
-      executionId: event.executionId,
-      resources,
-      state: runtime.state,
-      registry: createResourceRegistry(extraClasses),
-      app: "orders",
-      stage: "prod",
-    });
-  }),
-  destroy: workflow(async function* (step, event) {
-    yield* durable.destroy(step, {
-      executionId: event.executionId,
-      resources,
-      state: runtime.state,
-      registry: createResourceRegistry(extraClasses),
-    });
-  }),
+const router = createNotationRouter({
+  resources,
+  state: runtime.state,
+  registry: createResourceRegistry(extraClasses),
 });
 
 try {
   await runtime.run(router, {
     workflowId: "deploy",
-    executionId: crypto.randomUUID(),
+    executionId: randomUUID(),
+    params: runParams({ driftDetection: false }),
   });
 } finally {
   runtime.close();
 }
 ```
 
-### `runDurableWorkflow`
-
-`runDurableWorkflow` (`@notation/core`) wraps a single generator body with `workflow(...)`, `createWorkflowRouter`, `withRuntime`, and `runtime.run`:
-
-```ts [TypeScript]
-export async function runDurableWorkflow(
-  opts: {
-    deployment?: DeploymentIdentity;
-    workflowId: string;
-    runtime?: NodeDurableRuntime;
-    databasePath?: string;
-    executionId: string;
-    params?: Record<string, DurableValue>;
-    assertResumable?: (saved: Record<string, unknown>) => void;
-  },
-  body: (
-    step: DurableStep,
-    executionId: string,
-    runtime: NodeDurableRuntime,
-    params: Record<string, unknown>,
-  ) => AsyncGenerator<any, void, any>,
-): Promise<void>;
-```
+`assertSameRunOptions` (`@notation/core`) throws when a resume passes an option with another value than the saved one. An option that the resume does not pass is not checked. `deployApp` and `destroyApp` call it from `assertResumable`.
 
 ## Deployment holds
 

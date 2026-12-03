@@ -34,18 +34,18 @@ flowchart TD
 
 Packages layer upward from shared primitives to execution, compilation, and tooling:
 
-| Package | Purpose |
-| :--- | :--- |
-| `@notation/utils` | Secret scrubbing and low-level helpers with no workspace dependencies |
-| `@notation/resource` | Resource primitives, graph collection, refs, derived values, and naming |
-| `@notation/state` | `StateNode` schema, `StateBackend` interface, and concurrency conflict types |
-| `@notation/durable` | External durable workflow engine and SQLite execution runtime |
-| `@notation/reconciler` | Graph ordering, planning, credential resolution, and durable workflows |
-| `@notation/core` | Config loading, graph orchestration, `NodeDurableRuntime`, and provisioner workflows |
-| `@notation/build` | JSDoc marks, AST analysis, module classification, Rolldown plugins, and `Bundle` |
-| `@notation/std` | Standard file/zip resources, credential sources, and change tracking |
-| `@notation/dashboard` | Fastify and React UI streaming `StateBackend.values()` over SSE |
-| `@notation/cli` | `notation` CLI binary built on Commander, Rolldown, and Chokidar |
+| Package                | Purpose                                                                              |
+| :--------------------- | :----------------------------------------------------------------------------------- |
+| `@notation/utils`      | Secret scrubbing and low-level helpers with no workspace dependencies                |
+| `@notation/resource`   | Resource primitives, graph collection, refs, derived values, and naming              |
+| `@notation/state`      | `StateNode` schema, `StateBackend` interface, and concurrency conflict types         |
+| `@notation/durable`    | External durable workflow engine and SQLite execution runtime                        |
+| `@notation/reconciler` | Graph ordering, planning, credential resolution, and durable workflows               |
+| `@notation/core`       | Config loading, graph orchestration, `NodeDurableRuntime`, and provisioner workflows |
+| `@notation/build`      | JSDoc marks, AST analysis, module classification, Rolldown plugins, and `Bundle`     |
+| `@notation/std`        | Standard file/zip resources, credential sources, and change tracking                 |
+| `@notation/dashboard`  | Fastify and React UI streaming `StateBackend.values()` over SSE                      |
+| `@notation/cli`        | `notation` CLI binary built on Commander, Rolldown, and Chokidar                     |
 
 `@notation/durable` is pinned at `0.9.0` and used by `@notation/reconciler` and `@notation/core`. `@notation/reconciler` implements `createPlan` (see [Planner](./planner.md)) and exports `@notation/reconciler/durable` workflow generators (`durable.deploy`, `durable.destroy`). Provider packages (`@notation/aws`, `@notation/cloudflare`, `@notation/infisical`) sit above `@notation/resource` and `@notation/std`, with `@notation/aws` and `@notation/cloudflare` also depending on `@notation/core` and `@notation/build`.
 
@@ -89,9 +89,9 @@ Before planning or reconciling, `loadPlanProviderRegistry` and `loadStateProvide
 
 ### Durable reconciliation
 
-Planning runs `createPlan` directly inside `withRuntime`. In contrast, `deployApp` and `destroyApp` execute `durable.deploy` or `durable.destroy` through `runDurableWorkflow`:
+Planning runs `createPlan` directly inside `withRuntime`. In contrast, `deployApp` and `destroyApp` build the router from `createNotationRouter` (`packages/core/src/provisioner/router.ts`) and run its `deploy` or `destroy` workflow with `NodeDurableRuntime.run`. The router takes the resources, the state backend, the registry and the event emitter from the host. The options of a run (`dryRun`, `driftDetection`, `maxOperationAttempts` and `overrides`) are saved in the execution's params, so a resume reads them from the execution record:
 
-1. **Admission** – `NodeDurableRuntime.run` admits `opts.executionId` before starting `ExecutionDispatcher` (filtered strictly to `[opts.executionId]`). Resumed runs verify `assertSameOverrides`.
+1. **Admission** – `NodeDurableRuntime.run` admits `opts.executionId` before starting `ExecutionDispatcher` (filtered strictly to `[opts.executionId]`). Resumed runs verify `assertSameOverrides` and `assertSameRunOptions`. The workflow checks that the execution's `deploymentId` is the deployment of the router's state backend.
 2. **Pre-hold validation (`notation:validate`)** – `durable.deploy` checks `--replace` and `--credential` hashes. It validates statically known params before acquiring any lock.
 3. **Deployment hold (`withDeploymentHold`)** – Acquires the per-deployment lock and re-checks overrides (`notation:overrides`). Snapshots recorded outputs (`notation:recorded-outputs`) so `StateRef` lookups see a consistent baseline, then calls each source class's `prefetch` in the `notation:prefetch` step. The step runs in each delivery until it has once succeeded. A delivery that replays it calls `prefetch` at the first `read` or `loadCredential` that runs.
 4. **Topological reconciliation** – `orderDeployUnits(resources)` orders strongly connected components and dependency edges. Each unit runs `reconcileResource` or `reconcileCycle`, followed by `sweepOrphans`.
@@ -129,12 +129,12 @@ Re-running `claimSingleCopy` with the identical `url` is a no-op; any distinct m
 
 Other packages tolerate multiple installed copies by storing state or identity brands under `Symbol.for(...)` keys rather than private symbols or `instanceof` checks:
 
-| Key | Purpose |
-| :--- | :--- |
-| `Symbol.for("@notation/declaredIn")` | Attaches module provenance via `__notation_declaredIn` for `getDeclaredIn` |
-| `Symbol.for("@notation/resource/OutputRef")` | Brands `OutputRef`, `CredentialRef`, and `StateRef` instances across copies |
-| `Symbol.for("@notation/resource/Derived")` | Brands `Derived` computations created by `text`, `map`, and `all` |
-| `Symbol.for("@notation/utils/secret-values")` | Shares the process-wide secret-scrubbing set on `globalThis` |
+| Key                                           | Purpose                                                                     |
+| :-------------------------------------------- | :-------------------------------------------------------------------------- |
+| `Symbol.for("@notation/declaredIn")`          | Attaches module provenance via `__notation_declaredIn` for `getDeclaredIn`  |
+| `Symbol.for("@notation/resource/OutputRef")`  | Brands `OutputRef`, `CredentialRef`, and `StateRef` instances across copies |
+| `Symbol.for("@notation/resource/Derived")`    | Brands `Derived` computations created by `text`, `map`, and `all`           |
+| `Symbol.for("@notation/utils/secret-values")` | Shares the process-wide secret-scrubbing set on `globalThis`                |
 
 For per-collection provider state, `perCollection(key, create)` keys `activeCollection.stores` by string such as `"@notation/cloudflare/workers"`. Separate copies of a provider package share one store during graph evaluation.
 

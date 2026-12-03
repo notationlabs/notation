@@ -1,4 +1,3 @@
-import * as durable from "@notation/reconciler/durable";
 import {
   createLoggerReconcilerSubscriber,
   type ReconcilerEventEmitter,
@@ -6,14 +5,9 @@ import {
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
-import {
-  loadStateProviderRegistry,
-  mergeResourceRegistries,
-} from "../resource-registry";
-import {
-  runDurableWorkflow,
-  type NodeDurableRuntime,
-} from "../durable-runtime";
+import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
+import { createNotationRouter, runParams, type RunOptions } from "../router";
+import { assertSameRunOptions } from "./workflow.deploy";
 
 export type DestroyAppOptions = {
   deployment: Deployment;
@@ -41,23 +35,20 @@ export async function destroyApp({
     { app: deployment.app, stage: deployment.stage },
     { declarationChecks: false },
   );
-  await runDurableWorkflow(
-    { deployment, workflowId: "destroy", runtime, databasePath, executionId },
-    async function* (step, executionId, runtime) {
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        runtime.state,
-        graph.resources,
-        emit,
-      );
-      yield* durable.destroy(step, {
-        executionId,
-        resources: graph.resources,
-        state: runtime.state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
-        emit,
-        maxOperationAttempts,
-      });
-    },
-  );
+  const options: RunOptions = { maxOperationAttempts };
+  await withRuntime({ deployment, runtime, databasePath }, async (runtime) => {
+    const router = createNotationRouter({
+      resources: graph.resources,
+      state: runtime.state,
+      registry,
+      emit,
+    });
+    await runtime.run(router, {
+      workflowId: "destroy",
+      executionId,
+      params: runParams(options),
+      assertResumable: (saved) =>
+        assertSameRunOptions(executionId, saved, options),
+    });
+  });
 }

@@ -1,0 +1,5 @@
+---
+"@notation/core": minor
+---
+
+Add `createNotationRouter`, which returns one router with the `deploy` and `destroy` workflows. The router takes the resources, the state backend, the registry and the event emitter from the host, and does not depend on `NodeDurableRuntime`. `deployApp` and `destroyApp` use it. The options of a run (`dryRun`, `driftDetection`, `maxOperationAttempts` and `overrides`) are now saved with the execution, and a resume reads them from the execution record. A resume that passes another value for one of them fails. Remove `runDurableWorkflow`: run the router with `NodeDurableRuntime.run` instead.

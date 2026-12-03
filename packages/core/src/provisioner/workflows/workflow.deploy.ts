@@ -1,4 +1,3 @@
-import * as durable from "@notation/reconciler/durable";
 import {
   createLoggerReconcilerSubscriber,
   formatOverrides,
@@ -8,14 +7,12 @@ import {
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
+import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 import {
-  loadStateProviderRegistry,
-  mergeResourceRegistries,
-} from "../resource-registry";
-import {
-  runDurableWorkflow,
-  type NodeDurableRuntime,
-} from "../durable-runtime";
+  createNotationRouter,
+  runParams,
+  type DeployRunOptions,
+} from "../router";
 
 export type DeployAppOptions = {
   deployment: Deployment;
@@ -55,43 +52,33 @@ export async function deployApp({
   // scope deploy generates names in.
   const nameScope = { app: deployment.app, stage: deployment.stage };
   const graph = await getResourceGraph(deployment.entryPoint, nameScope);
-  await runDurableWorkflow(
-    {
-      deployment,
+  const options: DeployRunOptions = {
+    dryRun,
+    driftDetection,
+    maxOperationAttempts,
+    overrides,
+  };
+  await withRuntime({ deployment, runtime, databasePath }, async (runtime) => {
+    const router = createNotationRouter({
+      resources: graph.resources,
+      state: runtime.state,
+      registry,
+      emit,
+    });
+    await runtime.run(router, {
       workflowId: "deploy",
-      runtime,
-      databasePath,
       executionId,
-      params: overrides ? { overrides } : {},
-      assertResumable: (saved) =>
+      params: runParams(options),
+      assertResumable: (saved) => {
         assertSameOverrides(
           executionId,
           saved.overrides as Overrides | undefined,
           overrides,
-        ),
-    },
-    async function* (step, executionId, runtime, params) {
-      const providerRegistry = yield* loadStateProviderRegistry(
-        step,
-        runtime.state,
-        graph.resources,
-        emit,
-      );
-      yield* durable.deploy(step, {
-        executionId,
-        resources: graph.resources,
-        state: runtime.state,
-        registry: mergeResourceRegistries(providerRegistry, registry),
-        emit,
-        dryRun,
-        driftDetection,
-        maxOperationAttempts,
-        app: deployment.app,
-        stage: deployment.stage,
-        overrides: params.overrides as Overrides | undefined,
-      });
-    },
-  );
+        );
+        assertSameRunOptions(executionId, saved, options);
+      },
+    });
+  });
 }
 
 /**
@@ -110,5 +97,34 @@ export function assertSameOverrides(
     started
       ? `Execution ${executionId} was started with ${started}. Leave out --replace and --credential, or pass the same flags.`
       : `Execution ${executionId} was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.`,
+  );
+}
+
+/**
+ * Throws if a resume passes a run option that differs from the one that the
+ * execution started with. A resume runs with the saved options, so a
+ * different value would be ignored without this check. An option that the
+ * resume does not pass is not checked.
+ */
+export function assertSameRunOptions(
+  executionId: string,
+  saved: Record<string, unknown>,
+  given: Omit<DeployRunOptions, "overrides">,
+): void {
+  for (const [name, value] of Object.entries(given)) {
+    if (name === "overrides" || value === undefined) continue;
+    if (saved[name] === value) continue;
+    // An execution saved before run options were saved has none of them.
+    if (!(name in saved) && isDefault(name, value)) continue;
+    throw new Error(
+      `Execution ${executionId} was started with ${name} ${String(saved[name] ?? "unset")}, not ${String(value)}. Resume it with the same options.`,
+    );
+  }
+}
+
+function isDefault(name: string, value: unknown): boolean {
+  return (
+    (name === "dryRun" && value === false) ||
+    (name === "driftDetection" && value === true)
   );
 }

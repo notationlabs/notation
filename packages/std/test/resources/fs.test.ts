@@ -2,8 +2,11 @@ import crypto from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { NodeDurableRuntime, runDurableWorkflow } from "@notation/core";
-import * as durable from "@notation/reconciler/durable";
+import {
+  NodeDurableRuntime,
+  createNotationRouter,
+  runParams,
+} from "@notation/core";
 import type { BaseResource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { File, Zip } from "src/resources/fs";
@@ -29,17 +32,16 @@ function deploy(
   executionId: string,
   driftDetection: boolean,
 ) {
-  return runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, executionId) =>
-      durable.deploy(step, {
-        executionId,
-        resources,
-        state: runtime.state,
-        driftDetection,
-        app: "test",
-        stage: "test",
-      }),
+  return runtime.run(
+    createNotationRouter({
+      resources,
+      state: runtime.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+      params: runParams({ driftDetection }),
+    },
   );
 }
 
