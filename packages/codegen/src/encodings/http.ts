@@ -149,7 +149,7 @@ function headersFunction(
  * path prefix and the headers that every call shares go in shared.ts.
  */
 export function http(input: EncodingInput): PreparedEncoding {
-  const { blueprint, hasShared } = input;
+  const { blueprint } = input;
   const hasCalls = blueprint.calls.length > 0;
   const path = hasCalls ? sharedPath(blueprint) : undefined;
   const headers = hasCalls ? sharedHeaders(blueprint) : undefined;
@@ -158,10 +158,10 @@ export function http(input: EncodingInput): PreparedEncoding {
       ...(path ? [pathFunction(input, path)] : []),
       ...(headers ? [headersFunction(input, headers)] : []),
     ],
-    call: (call) =>
+    call: (call, available) =>
       httpCall(call, {
-        path: path && hasShared(path.name) ? path : undefined,
-        headers: headers && hasShared(headers.name) ? headers : undefined,
+        path: path && available.has(path.name) ? path : undefined,
+        headers: headers && available.has(headers.name) ? headers : undefined,
       }),
   };
 }
