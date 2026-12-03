@@ -1,6 +1,11 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { resource } from "@notation/resource";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import {
-  assertSameOverrides,
+  assertResumable,
   deployApp,
   destroyApp,
   formatOverrides,
@@ -47,7 +52,7 @@ it("destroyApp evaluates infra without declaration checks", async () => {
   });
 });
 
-describe("assertSameOverrides", () => {
+describe("assertResumable with overrides", () => {
   const saved = {
     replace: [
       { id: "role", instanceHash: "3c1f9a02" },
@@ -57,32 +62,48 @@ describe("assertSameOverrides", () => {
   };
 
   it("allows a resume that leaves out the flags, or passes the same ones in any order", () => {
-    expect(() => assertSameOverrides("e", saved, undefined)).not.toThrow();
+    expect(() => assertResumable("e", { overrides: saved }, {})).not.toThrow();
     expect(() =>
-      assertSameOverrides("e", saved, {
-        replace: [...saved.replace].reverse(),
-        overrideLossProtection: ["bucket"],
-      }),
+      assertResumable(
+        "e",
+        { overrides: saved },
+        {
+          overrides: {
+            replace: [...saved.replace].reverse(),
+            overrideLossProtection: ["bucket"],
+          },
+        },
+      ),
     ).not.toThrow();
   });
 
   it("accepts a resume that repeats a flag", () => {
     expect(() =>
-      assertSameOverrides("e", saved, {
-        replace: [...saved.replace, saved.replace[0]!],
-        overrideLossProtection: ["bucket", "bucket"],
-      }),
+      assertResumable(
+        "e",
+        { overrides: saved },
+        {
+          overrides: {
+            replace: [...saved.replace, saved.replace[0]!],
+            overrideLossProtection: ["bucket", "bucket"],
+          },
+        },
+      ),
     ).not.toThrow();
   });
 
   it("refuses a resume with other flags", () => {
     expect(() =>
-      assertSameOverrides("e", saved, { replace: [saved.replace[0]!] }),
+      assertResumable(
+        "e",
+        { overrides: saved },
+        { overrides: { replace: [saved.replace[0]!] } },
+      ),
     ).toThrow(
       "Execution e was started with --replace bucket@9e04b7d1 --replace role@3c1f9a02 --override-loss-protection bucket. Leave out --replace and --credential, or pass the same flags.",
     );
     expect(() =>
-      assertSameOverrides("e", undefined, { replace: [saved.replace[0]!] }),
+      assertResumable("e", {}, { overrides: { replace: [saved.replace[0]!] } }),
     ).toThrow(
       "Execution e was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.",
     );
@@ -91,15 +112,19 @@ describe("assertSameOverrides", () => {
   it("refuses a resume with another --credential", () => {
     const credential = { id: "app", name: "privateKey", variable: "KEY" };
     expect(() =>
-      assertSameOverrides(
+      assertResumable(
         "e",
         {
-          replace: [],
-          credential: [{ ...credential, instanceHash: "7b1e52c0" }],
+          overrides: {
+            replace: [],
+            credential: [{ ...credential, instanceHash: "7b1e52c0" }],
+          },
         },
         {
-          replace: [],
-          credential: [{ ...credential, instanceHash: "3c90a1f4" }],
+          overrides: {
+            replace: [],
+            credential: [{ ...credential, instanceHash: "3c90a1f4" }],
+          },
         },
       ),
     ).toThrow(
@@ -109,5 +134,81 @@ describe("assertSameOverrides", () => {
 
   it("formats no request as no flags", () => {
     expect(formatOverrides(undefined)).toBe("");
+  });
+});
+
+describe("assertResumable with run options", () => {
+  it("allows a resume that passes the saved options or leaves them out", () => {
+    const saved = { driftDetection: false, maxOperationAttempts: 3 };
+    expect(() =>
+      assertResumable("e", saved, { driftDetection: false }),
+    ).not.toThrow();
+    expect(() => assertResumable("e", saved, {})).not.toThrow();
+  });
+
+  it("refuses a resume with another option value", () => {
+    expect(() =>
+      assertResumable("e", { driftDetection: false }, { driftDetection: true }),
+    ).toThrow(
+      "Execution e was started with driftDetection false, not true. Resume it with the same options.",
+    );
+    expect(() => assertResumable("e", {}, { maxOperationAttempts: 2 })).toThrow(
+      "Execution e was started with maxOperationAttempts 30, not 2",
+    );
+  });
+
+  it("checks a resume against the defaults when the execution saved no options", () => {
+    expect(() =>
+      assertResumable("e", {}, { driftDetection: true, dryRun: false }),
+    ).not.toThrow();
+    expect(() => assertResumable("e", {}, { driftDetection: false })).toThrow(
+      "Execution e was started with driftDetection true, not false",
+    );
+  });
+});
+
+describe("deployApp run options", () => {
+  const Thing = resource({ type: "test/workflows/thing", provider: "test" })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => undefined,
+      delete: async () => undefined,
+    });
+
+  it("saves the default options, and checks a resume against them", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-options-"));
+    const databasePath = path.join(directory, "workflows.db");
+    getResourceGraph.mockResolvedValue({
+      resources: [new Thing("thing")],
+    } as never);
+    const deploy = (options: { driftDetection?: boolean; dryRun?: boolean }) =>
+      deployApp({
+        deployment,
+        executionId: "e",
+        databasePath,
+        emit: () => {},
+        ...options,
+      });
+
+    try {
+      await deploy({});
+      const runtime = new NodeDurableRuntime({ deployment, databasePath });
+      const record = await runtime.execution("e");
+      runtime.close();
+      expect(record?.params).toEqual({
+        dryRun: false,
+        driftDetection: true,
+        maxOperationAttempts: 30,
+        deploymentId: "orders-app:prod",
+      });
+
+      await expect(deploy({ driftDetection: true })).resolves.toBeUndefined();
+      await expect(deploy({ dryRun: false })).resolves.toBeUndefined();
+      await expect(deploy({ driftDetection: false })).rejects.toThrow(
+        "Execution e was started with driftDetection true, not false",
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

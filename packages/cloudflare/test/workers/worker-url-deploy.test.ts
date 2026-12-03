@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  runDurableWorkflow,
+  createNotationRouter,
   setConfigFile,
 } from "@notation/core";
 import {
@@ -13,7 +13,6 @@ import {
   instanceHash,
   type Overrides,
 } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import { collectResourceGraph, declaredIn } from "@notation/resource";
 import * as std from "@notation/std/resources";
 import * as cloudflare from "src/resources";
@@ -123,18 +122,18 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string, overrides?: Overrides) {
   const { resources } = await collectResourceGraph(infra, { scope });
-  await runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, id) =>
-      durable.deploy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        ...scope,
-        overrides,
-        emit: () => {},
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      emit: () => {},
+      state: runtime.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+      params: { overrides },
+    },
   );
 }
 

@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { NodeDurableRuntime } from "@notation/core";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
-import { createWorkflowRouter, workflow } from "@notation/durable";
 import { StaticSite } from "./static-site";
 
 const runtime = new NodeDurableRuntime({
@@ -25,15 +23,10 @@ const resources = [
   }),
 ];
 
-const deploy = workflow(async function* (step, event) {
-  yield* durable.deploy(step, {
-    executionId: event.executionId,
-    resources,
-    state: runtime.state,
-    app: "example",
-    stage: "dev",
-    registry: createResourceRegistry([StaticSite]),
-  });
+const router = createNotationRouter({
+  resources,
+  state: runtime.state,
+  registry: createResourceRegistry([StaticSite]),
 });
 
 // The resume handle for this run: rerunning with the same ID replays
@@ -42,7 +35,7 @@ const executionId = randomUUID();
 console.log(`Execution ID ${executionId}`);
 
 try {
-  await runtime.run(createWorkflowRouter({ deploy }), {
+  await runtime.run(router, {
     workflowId: "deploy",
     executionId,
   });

@@ -4,11 +4,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  runDurableWorkflow,
+  createNotationRouter,
   setConfigFile,
 } from "@notation/core";
 import { createPlan } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import { collectResourceGraph } from "@notation/resource";
 import { fs } from "@notation/std/resources";
 import { containers, workers } from "src/resources";
@@ -137,16 +136,15 @@ const collect = () =>
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, id) =>
-      durable.deploy(step, {
-        executionId: id,
-        resources,
-        state: runtime.state,
-        app: "shop",
-        stage: "dev",
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      state: runtime.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+    },
   );
 }
 

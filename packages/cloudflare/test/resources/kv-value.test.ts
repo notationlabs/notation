@@ -2,8 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NodeDurableRuntime, runDurableWorkflow } from "@notation/core";
-import * as durable from "@notation/reconciler/durable";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import {
   collectResourceGraph,
   ResourceCreationUnknownError,
@@ -402,16 +401,15 @@ describe("KVValue in a deploy", () => {
       },
       { scope: { app: "shop", stage: "dev" } },
     );
-    await runDurableWorkflow(
-      { workflowId: "deploy", runtime, executionId },
-      (step, id) =>
-        durable.deploy(step, {
-          executionId: id,
-          resources,
-          state: runtime.state,
-          app: "shop",
-          stage: "dev",
-        }),
+    await runtime.run(
+      createNotationRouter({
+        resources,
+        state: runtime.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+      },
     );
   }
 

@@ -41,4 +41,4 @@ Notation never writes plaintext secrets or minted credentials to state records o
 
 ## Programmatic runtime
 
-You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`) or run durable workflows programmatically in Node using `NodeDurableRuntime` and `createWorkflowRouter` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).
+You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`) or run durable workflows programmatically in Node using `NodeDurableRuntime` and `createNotationRouter` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).

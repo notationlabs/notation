@@ -66,7 +66,7 @@ export async function deploy(
 /**
  * Throws if a `--replace` or a `--credential` has no instance hash, with the
  * plan command that prints the deploy command with them.
- * Skipped on a resume, so that `assertSameOverrides` reports overrides that
+ * Skipped on a resume, so that `assertResumable` reports overrides that
  * differ from the saved one.
  */
 function assertHashesGiven(

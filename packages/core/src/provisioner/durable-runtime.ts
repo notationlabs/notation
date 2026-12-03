@@ -10,10 +10,7 @@ import {
   type WorkflowRouter,
 } from "@notation/durable/runtime";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
-import {
-  DurableStateBackend,
-  type DurableStep,
-} from "@notation/reconciler/durable";
+import { DurableStateBackend } from "@notation/reconciler/durable";
 import type { DurableValue } from "@notation/resource";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
@@ -22,11 +19,7 @@ import {
   resolveDeploymentId,
   type DeploymentIdentity,
 } from "src/config/deployment";
-import {
-  ExecutionAdmissionError,
-  createWorkflowRouter,
-  workflow,
-} from "@notation/durable";
+import { ExecutionAdmissionError } from "@notation/durable";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
@@ -279,37 +272,4 @@ export async function withRuntime<T>(
   } finally {
     if (!opts.runtime) runtime.close();
   }
-}
-
-/**
- * Wraps a reconciler generator as a single-workflow router and runs it to
- * completion on the deployment's runtime: one command, one workflow, one
- * execution.
- */
-export async function runDurableWorkflow(
-  opts: {
-    deployment?: DeploymentIdentity;
-    workflowId: string;
-    runtime?: NodeDurableRuntime;
-    databasePath?: string;
-    executionId: string;
-  } & Pick<RunWorkflowOptions, "params" | "assertResumable">,
-  body: (
-    step: DurableStep,
-    executionId: string,
-    runtime: NodeDurableRuntime,
-    params: Record<string, unknown>,
-  ) => AsyncGenerator<any, void, any>,
-): Promise<void> {
-  await withRuntime(opts, async (runtime) => {
-    const handler = workflow(async function* (step, event) {
-      yield* body(step, event.executionId, runtime, event.params ?? {});
-    });
-    await runtime.run(createWorkflowRouter({ [opts.workflowId]: handler }), {
-      workflowId: opts.workflowId,
-      executionId: opts.executionId,
-      params: opts.params,
-      assertResumable: opts.assertResumable,
-    });
-  });
 }

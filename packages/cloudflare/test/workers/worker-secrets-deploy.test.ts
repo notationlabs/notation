@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  runDurableWorkflow,
+  createNotationRouter,
   setConfigFile,
 } from "@notation/core";
 import {
@@ -13,7 +13,6 @@ import {
   createResourceRegistry,
   type ReconcilerEvent,
 } from "@notation/reconciler";
-import * as durable from "@notation/reconciler/durable";
 import {
   collectResourceGraph,
   declaredIn,
@@ -178,32 +177,33 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runDurableWorkflow(
-    { workflowId: "deploy", runtime, executionId },
-    (step, id) =>
-      durable.deploy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        ...scope,
-        emit: (event) => void events.push(event),
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      emit: (event) => void events.push(event),
+      state: runtime.state,
+    }),
+    {
+      workflowId: "deploy",
+      executionId,
+    },
   );
 }
 
 async function destroy(executionId: string) {
   const { resources } = await collect();
-  await runDurableWorkflow(
-    { workflowId: "destroy", runtime, executionId },
-    (step, id) =>
-      durable.destroy(step, {
-        executionId: id,
-        resources,
-        registry,
-        state: runtime.state,
-        emit: (event) => void events.push(event),
-      }),
+  await runtime.run(
+    createNotationRouter({
+      resources,
+      registry,
+      emit: (event) => void events.push(event),
+      state: runtime.state,
+    }),
+    {
+      workflowId: "destroy",
+      executionId,
+    },
   );
 }
 
