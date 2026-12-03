@@ -69,13 +69,15 @@ describe("the Cloudflare dialect", () => {
     );
   });
 
-  it("imports the runtime's query for a call with a query", () => {
+  it("imports query from @notation/resource for a call with a query", () => {
     const call = {
       name: "GET /x",
       sends: [{ path: "name", field: "name", in: "query" }],
     } as Partial<Call>;
 
-    expect(cloudflare.call(context(call)).runtimeImports).toEqual(["query"]);
+    expect(cloudflare.call(context(call)).imports).toEqual([
+      'import { query } from "@notation/resource";',
+    ]);
   });
 });
 

@@ -1,6 +1,10 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
-import { send, sendCreate, withoutNulls } from "src/api/operation";
+import {
+  resource,
+  ResourceNotFoundError,
+  withoutNulls,
+} from "@notation/resource";
+import { send, sendCreate } from "src/api/operation";
 import * as api from "src/api/r2/custom-domain";
 import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
 
