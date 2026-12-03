@@ -8,7 +8,7 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 ## Implementing a blueprint
 
 1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
-2. Run `node packages/codegen/src/cli.ts <blueprints repo>/blueprints/<id>.json`. It writes the resource module, the api module with the calls, and the service's shared module when the package lacks it. It never overwrites a file. It then typechecks the package. If the package has no runtime module, or the generator has no dialect for the package, add them first, as described in "Adding a provider".
+2. Run `node packages/codegen/src/cli.ts <blueprints repo>/blueprints/<id>.json`. It writes the resource module, the api module with the calls, and the service's shared module when the package lacks it. It never overwrites a file. It then typechecks the package. If the package has no runtime module or no dialect, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Change the error actions and messages in the api module where the default is wrong. The default treats a not-found error on a read or a delete as the resource being gone, and fails on every other error.
