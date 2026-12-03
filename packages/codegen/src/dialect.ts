@@ -48,6 +48,12 @@ export type Dialect = {
 export type DialectInput = {
   blueprint: Blueprint;
 
+  /** The TS type of a field's value in a request, such as `string`. */
+  fieldType(path: string): string;
+
+  /** Whether the call refuses a request without the field. */
+  requiredBy(path: string, call: string): boolean;
+
   /** False when the package's shared.ts exists and lacks the export. */
   hasShared(name: string): boolean;
 };
