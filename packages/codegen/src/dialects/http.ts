@@ -1,6 +1,11 @@
 import { isMapped, type Blueprint, type Call } from "../blueprint.ts";
 import { literal, lowerFirst, member, pascal } from "../code.ts";
-import type { CallCode, DialectInput, PreparedDialect } from "../dialect.ts";
+import type {
+  CallCode,
+  Dialect,
+  DialectInput,
+  PreparedDialect,
+} from "../dialect.ts";
 
 // Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
@@ -95,13 +100,28 @@ function sharedCode(
 }
 
 /**
- * Prepares HTTP calls: each call's name is its method and path. The path
- * prefix and the headers that every call shares go in shared.ts.
+ * A dialect for an HTTP API, whose calls are named by method and path. Give
+ * only what differs from the defaults: the runtime at `src/api/operation`,
+ * no nulls, no runtime params, and a response that `send` returns whole.
  */
-export function prepareHttp({
-  blueprint,
-  hasShared,
-}: DialectInput): PreparedDialect {
+export function httpDialect(
+  options: Pick<Dialect, "matcher"> &
+    Partial<
+      Pick<Dialect, "runtime" | "nulls" | "runtimeParams" | "responsePath">
+    >,
+): Dialect {
+  return {
+    runtime: "src/api/operation",
+    nulls: false,
+    runtimeParams: {},
+    responsePath: (_call, path) => path,
+    ...options,
+    prepare: prepareHttp,
+  };
+}
+
+// The path prefix and the headers that every call shares go in shared.ts.
+function prepareHttp({ blueprint, hasShared }: DialectInput): PreparedDialect {
   const path = sharedPath(blueprint);
   const headers = sharedHeaders(blueprint);
   return {
