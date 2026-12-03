@@ -1,0 +1,74 @@
+import { match, type BlueprintError } from "@notation/blueprints";
+import {
+  applyErrorAction,
+  createMayHaveApplied,
+  errorAction,
+  ResourceCreationUnknownError,
+  type ActionValue,
+  type ErrorActions,
+  type OnlyErrorActions,
+} from "@notation/resource";
+import { awsCallMayHaveTakenEffect } from "src/resources/utils/errors";
+
+/**
+ * Sends an AWS SDK command, such as
+ * `() => cloudWatchLogsClient().send(new DeleteLogGroupCommand(input))`.
+ * When the call fails with one of `errors`, the blueprint's errors of the
+ * call from `@notation/blueprints`, it applies the action for the error's
+ * code or kind from `actions`, or the default action of `errorAction`. It
+ * throws every other error unchanged. The service's client has already
+ * retried throttled and failed requests.
+ */
+export async function send<
+  T,
+  E extends BlueprintError,
+  A extends ErrorActions<E> = {},
+>(
+  call: () => Promise<T>,
+  errors: readonly E[],
+  actions?: OnlyErrorActions<E, A>,
+): Promise<T | ActionValue<A>> {
+  try {
+    return await call();
+  } catch (error) {
+    const known = match(errors, error);
+    if (!known) throw error;
+    return applyErrorAction(
+      errorAction(known, actions ?? {}, "other"),
+      error,
+    ) as ActionValue<A>;
+  }
+}
+
+/**
+ * `send` for a call that creates a resource. An `already exists` error takes
+ * over the existing resource by default. A create that may have made the
+ * resource fails with `ResourceCreationUnknownError`, so that deploy looks
+ * the resource up before it creates it again.
+ */
+export async function sendCreate<
+  T,
+  E extends BlueprintError,
+  A extends ErrorActions<E> = {},
+>(
+  call: () => Promise<T>,
+  errors: readonly E[],
+  actions?: OnlyErrorActions<E, A>,
+): Promise<T | ActionValue<A>> {
+  try {
+    return await call();
+  } catch (error) {
+    const known = match(errors, error);
+    if (awsCallMayHaveTakenEffect(error) && createMayHaveApplied(known)) {
+      throw new ResourceCreationUnknownError(
+        `AWS did not report whether the resource was created: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (!known) throw error;
+    return applyErrorAction(
+      errorAction(known, actions ?? {}, "create"),
+      error,
+    ) as ActionValue<A>;
+  }
+}

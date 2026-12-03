@@ -37,6 +37,15 @@ export type ErrorActions<E extends KnownError> = {
   readonly [K in E["kind"] | NonNullable<E["code"]>]?: ErrorAction;
 };
 
+/**
+ * `ErrorActions` that has no key other than a kind or a code of `E`, for the
+ * parameter of a provider's `send`, so that tsc refuses a misspelt kind.
+ */
+export type OnlyErrorActions<E extends KnownError, A> = A &
+  ErrorActions<E> & {
+    readonly [K in Exclude<keyof A, E["kind"] | NonNullable<E["code"]>>]: never;
+  };
+
 /** The type of the values that the `{ value }` actions return. */
 export type ActionValue<A> = {
   [K in keyof A]-?: A[K] extends { readonly value: infer V } ? V : never;

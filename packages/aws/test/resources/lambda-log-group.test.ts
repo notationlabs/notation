@@ -130,7 +130,7 @@ describe("LambdaLogGroup create", () => {
     vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(async () => {
       throw new sdk.ResourceAlreadyExistsException({
         message: "The specified log group already exists",
-        $metadata: {},
+        $metadata: { httpStatusCode: 400 },
       });
     });
 
@@ -176,5 +176,31 @@ describe("LambdaLogGroup read", () => {
     await expect(logGroup.read!(key)).rejects.toSatisfy(
       ResourceNotFoundError.is,
     );
+  });
+});
+
+describe("LambdaLogGroup delete", () => {
+  const key = { logGroupName: "/aws/lambda/app" };
+
+  it("deletes a log group that is gone without an error", async () => {
+    vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(async () => {
+      throw new sdk.ResourceNotFoundException({
+        message: "The specified log group does not exist.",
+        $metadata: { httpStatusCode: 400 },
+      });
+    });
+
+    await expect(logGroup.delete(key, {} as any)).resolves.toBeUndefined();
+  });
+
+  it("fails the delete of a log group with delete protection", async () => {
+    const error = new sdk.InvalidParameterException({
+      message:
+        "LogGroup has delete protection enabled. Disable delete protection before attempting to delete the resource.",
+      $metadata: { httpStatusCode: 400 },
+    });
+    vi.spyOn(cloudWatchLogsClient(), "send").mockRejectedValue(error);
+
+    await expect(logGroup.delete(key, {} as any)).rejects.toBe(error);
   });
 });

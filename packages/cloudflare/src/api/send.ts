@@ -8,17 +8,11 @@ import {
   ResourceOperationPendingError,
   type ActionValue,
   type ErrorActions,
-  type KnownError,
+  type OnlyErrorActions,
 } from "@notation/resource";
 import { apiToken, isRateLimited } from "src/api/client";
 
 export { accountId } from "src/api/client";
-
-/** The actions of a call, with no key that is not a kind or a code of `E`. */
-export type Actions<E extends KnownError, A> = A &
-  ErrorActions<E> & {
-    readonly [K in Exclude<keyof A, E["kind"] | NonNullable<E["code"]>>]: never;
-  };
 
 const RATE_LIMIT_RETRY_MS = 5_000;
 
@@ -36,7 +30,7 @@ export async function send<
 >(
   call: () => Promise<T>,
   errors: readonly E[],
-  actions?: Actions<E, A>,
+  actions?: OnlyErrorActions<E, A>,
 ): Promise<T | ActionValue<A>> {
   // The transport reads the same variable. This check fails with a message
   // that says which token deploy needs.
@@ -67,7 +61,7 @@ export async function sendCreate<
 >(
   call: () => Promise<T>,
   errors: readonly E[],
-  actions?: Actions<E, A>,
+  actions?: OnlyErrorActions<E, A>,
 ): Promise<T | ActionValue<A>> {
   apiToken();
   try {

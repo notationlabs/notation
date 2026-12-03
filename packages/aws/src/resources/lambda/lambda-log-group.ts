@@ -5,8 +5,9 @@ import {
   ResourceNotFoundError,
 } from "@notation/resource";
 import * as sdk from "@aws-sdk/client-cloudwatch-logs";
+import { errors } from "@notation/blueprints/aws/logs/log-group";
+import { send, sendCreate } from "src/api/send";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { LambdaFunctionInstance } from "../lambda";
 
@@ -48,30 +49,23 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
 
 export const LambdaLogGroup = lambdaLogGroupSchema
   .defineOperations({
-    create: awsCreate(
-      async (params) => {
-        const command = new sdk.CreateLogGroupCommand(params);
-        await cloudWatchLogsClient().send(command);
-        const retentionCommand = new sdk.PutRetentionPolicyCommand({
-          logGroupName: params.logGroupName,
-          retentionInDays: params.retentionInDays,
-        });
-        try {
-          await cloudWatchLogsClient().send(retentionCommand);
-        } catch (error) {
-          // The log group exists, so the outcome is unknown, not failed.
-          // Deploy then reads the log group and sets its retention.
-          throw new ResourceCreationUnknownError(
-            `The log group was created, but its retention policy was not set: ${error instanceof Error ? error.message : String(error)}`,
-            { cause: error },
-          );
-        }
-      },
-      {
-        alreadyExists: (error) =>
-          error instanceof sdk.ResourceAlreadyExistsException,
-      },
-    ),
+    create: async (params) => {
+      await sendCreate(
+        () =>
+          cloudWatchLogsClient().send(new sdk.CreateLogGroupCommand(params)),
+        errors.CreateLogGroup,
+      );
+      try {
+        await setRetention(params.logGroupName, params.retentionInDays);
+      } catch (error) {
+        // The log group exists, so the outcome is unknown, not failed.
+        // Deploy then reads the log group and sets its retention.
+        throw new ResourceCreationUnknownError(
+          `The log group was created, but its retention policy was not set: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+    },
     read: async (key) => {
       const logGroup = await describeLogGroup(key.logGroupName);
       if (!logGroup) {
@@ -90,35 +84,36 @@ export const LambdaLogGroup = lambdaLogGroupSchema
     update: async (key, patch, params) => {
       const { logGroupName } = key;
       if ("retentionInDays" in patch) {
-        await cloudWatchLogsClient().send(
-          new sdk.PutRetentionPolicyCommand({
-            logGroupName,
-            retentionInDays: params.retentionInDays,
-          }),
-        );
+        await setRetention(logGroupName, params.retentionInDays);
       }
       if ("kmsKeyId" in patch) {
-        if (params.kmsKeyId) {
-          await cloudWatchLogsClient().send(
-            new sdk.AssociateKmsKeyCommand({
-              logGroupName,
-              kmsKeyId: params.kmsKeyId,
-            }),
+        const { kmsKeyId } = params;
+        if (kmsKeyId) {
+          await send(
+            () =>
+              cloudWatchLogsClient().send(
+                new sdk.AssociateKmsKeyCommand({ logGroupName, kmsKeyId }),
+              ),
+            errors.AssociateKmsKey,
           );
         } else {
-          await cloudWatchLogsClient().send(
-            new sdk.DisassociateKmsKeyCommand({ logGroupName }),
+          await send(
+            () =>
+              cloudWatchLogsClient().send(
+                new sdk.DisassociateKmsKeyCommand({ logGroupName }),
+              ),
+            errors.DisassociateKmsKey,
           );
         }
       }
       if ("tags" in patch) await setTags(logGroupName, params.tags ?? {});
     },
     delete: async (key) => {
-      try {
-        await cloudWatchLogsClient().send(new sdk.DeleteLogGroupCommand(key));
-      } catch (error) {
-        if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
-      }
+      await send(
+        () => cloudWatchLogsClient().send(new sdk.DeleteLogGroupCommand(key)),
+        errors.DeleteLogGroup,
+        { "not found": { value: undefined } },
+      );
     },
   })
   .requireDependencies<LambdaLogGroupDependencies>()
@@ -129,11 +124,24 @@ export const LambdaLogGroup = lambdaLogGroupSchema
 async function describeLogGroup(
   logGroupName: string,
 ): Promise<sdk.LogGroup | undefined> {
-  const { logGroups } = await cloudWatchLogsClient().send(
-    new sdk.DescribeLogGroupsCommand({ logGroupNamePrefix: logGroupName }),
+  const { logGroups } = await send(
+    () =>
+      cloudWatchLogsClient().send(
+        new sdk.DescribeLogGroupsCommand({ logGroupNamePrefix: logGroupName }),
+      ),
+    errors.DescribeLogGroups,
   );
   return logGroups?.find((group) => group.logGroupName === logGroupName);
 }
+
+const setRetention = (logGroupName: string, retentionInDays: number) =>
+  send(
+    () =>
+      cloudWatchLogsClient().send(
+        new sdk.PutRetentionPolicyCommand({ logGroupName, retentionInDays }),
+      ),
+    errors.PutRetentionPolicy,
+  );
 
 /** Makes the log group's tags equal to `tags`. */
 async function setTags(
@@ -144,20 +152,32 @@ async function setTags(
   if (!logGroup) throw new ResourceNotFoundError("Log group was not found");
   // `arn` ends in ":*", which the tagging calls do not accept.
   const resourceArn = logGroup.logGroupArn ?? logGroup.arn!.replace(/:\*$/, "");
-  const current = await cloudWatchLogsClient().send(
-    new sdk.ListTagsForResourceCommand({ resourceArn }),
+  const current = await send(
+    () =>
+      cloudWatchLogsClient().send(
+        new sdk.ListTagsForResourceCommand({ resourceArn }),
+      ),
+    errors.ListTagsForResource,
   );
   const removed = Object.keys(current.tags ?? {}).filter(
     (name) => !(name in tags),
   );
   if (removed.length > 0) {
-    await cloudWatchLogsClient().send(
-      new sdk.UntagResourceCommand({ resourceArn, tagKeys: removed }),
+    await send(
+      () =>
+        cloudWatchLogsClient().send(
+          new sdk.UntagResourceCommand({ resourceArn, tagKeys: removed }),
+        ),
+      errors.UntagResource,
     );
   }
   if (Object.keys(tags).length > 0) {
-    await cloudWatchLogsClient().send(
-      new sdk.TagResourceCommand({ resourceArn, tags }),
+    await send(
+      () =>
+        cloudWatchLogsClient().send(
+          new sdk.TagResourceCommand({ resourceArn, tags }),
+        ),
+      errors.TagResource,
     );
   }
 }
