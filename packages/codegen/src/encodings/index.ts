@@ -8,6 +8,6 @@ export function encodingOf({ encoding }: DialectFacts): Encoding {
     case "http":
       return http;
     case "aws-sdk":
-      return (input) => awsSdk(encoding.services, input);
+      return (input) => awsSdk(encoding, input);
   }
 }
