@@ -4,37 +4,41 @@ import {
   CloudflareNetworkError,
 } from "@notation/blueprints/cloudflare/transport";
 import {
-  applyErrorAction,
+  actOnError,
   createMayHaveApplied,
-  errorAction,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
-  type ActionValue,
   type ErrorActions,
-  type OnlyErrorActions,
 } from "@notation/resource";
 import { apiToken, isRateLimited } from "src/api/client";
-
-export { accountId } from "src/api/client";
 
 const RATE_LIMIT_RETRY_MS = 5_000;
 
 /**
  * Makes a call of a blueprint's client, such as `getBucket` from
  * `@notation/blueprints/cloudflare/r2/bucket`. When the call fails with one
- * of `errors`, it applies the action for the error's code or kind from
- * `actions`, or the default action of `errorAction`. It throws every other
- * error unchanged.
+ * of `errors`, it acts on the error with `actOnError` and the action for the
+ * error's code or kind from `actions`. It throws every other error unchanged.
+ *
+ * It is only for the functions of `@notation/blueprints`. A call of the
+ * client in `src/api/client` throws errors that `match` never finds in
+ * `errors`, and a network failure of such a call doesn't count as a create
+ * that may have made the resource.
  */
-export async function send<
-  T,
-  E extends BlueprintError,
-  A extends ErrorActions<E> = {},
->(
+export function send<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
-  actions?: OnlyErrorActions<E, A>,
-): Promise<T | ActionValue<A>> {
+): Promise<T>;
+export function send<T, E extends BlueprintError>(
+  call: () => Promise<T>,
+  errors: readonly E[],
+  actions: NoInfer<ErrorActions<E>>,
+): Promise<T | undefined>;
+export async function send<T>(
+  call: () => Promise<T>,
+  errors: readonly BlueprintError[],
+  actions?: ErrorActions<BlueprintError>,
+): Promise<T | undefined> {
   // The transport reads the same variable. This check fails with a message
   // that says which token deploy needs.
   apiToken();
@@ -44,10 +48,7 @@ export async function send<
     throwIfRateLimited(error);
     const known = match(errors, error);
     if (!known) throw error;
-    return applyErrorAction(
-      errorAction(known, actions ?? {}, "other"),
-      error,
-    ) as ActionValue<A>;
+    return actOnError(known, error, actions, false);
   }
 }
 
@@ -59,15 +60,20 @@ export async function send<
  * it from the blueprint's `callMayHaveApplied` of the error, when the
  * blueprint gives one.
  */
-export async function sendCreate<
-  T,
-  E extends BlueprintError,
-  A extends ErrorActions<E> = {},
->(
+export function sendCreate<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
-  actions?: OnlyErrorActions<E, A>,
-): Promise<T | ActionValue<A>> {
+): Promise<T>;
+export function sendCreate<T, E extends BlueprintError>(
+  call: () => Promise<T>,
+  errors: readonly E[],
+  actions: NoInfer<ErrorActions<E>>,
+): Promise<T | undefined>;
+export async function sendCreate<T>(
+  call: () => Promise<T>,
+  errors: readonly BlueprintError[],
+  actions?: ErrorActions<BlueprintError>,
+): Promise<T | undefined> {
   apiToken();
   try {
     return await call();
@@ -81,10 +87,7 @@ export async function sendCreate<
       );
     }
     if (!known) throw error;
-    return applyErrorAction(
-      errorAction(known, actions ?? {}, "create"),
-      error,
-    ) as ActionValue<A>;
+    return actOnError(known, error, actions, true);
   }
 }
 

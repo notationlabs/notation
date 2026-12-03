@@ -223,7 +223,7 @@ const keyRequest = (key: R2CustomDomainKey) => ({
 const getDomain = async (key: R2CustomDomainKey) =>
   (
     await send(() => getCustomDomain(keyRequest(key)), errors.getCustomDomain, {
-      "not found": { value: undefined },
+      "not found": "return undefined",
     })
   )?.result;
 
@@ -339,10 +339,10 @@ export const R2CustomDomain = r2CustomDomain
         () => deleteCustomDomain(keyRequest(key)),
         errors.deleteCustomDomain,
         {
-          "not found": { value: undefined },
+          "not found": "return undefined",
           // The domain is attached to another bucket, so this bucket doesn't
           // have it. The delete leaves the other bucket's domain alone.
-          "10052": { value: undefined },
+          "10052": "return undefined",
         },
       );
     },

@@ -82,7 +82,7 @@ const getDomain = async (key: R2PublicAccessKey) =>
     await send(
       () => getManagedDomain(bucketRequest(key)),
       errors.getManagedDomain,
-      { "not found": { value: undefined } },
+      { "not found": "return undefined" },
     )
   )?.result;
 
@@ -135,7 +135,7 @@ export const R2PublicAccess = r2PublicAccessSchema
       await send(
         () => putManagedDomain({ ...bucketRequest(key), enabled: false }),
         errors.putManagedDomain,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
     },
   })

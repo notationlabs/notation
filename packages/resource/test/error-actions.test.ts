@@ -1,90 +1,71 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyErrorAction,
+  actOnError,
   createMayHaveApplied,
-  errorAction,
   ResourceAlreadyExistsError,
   ResourceOperationPendingError,
-  type ErrorAction,
 } from "src";
 
-describe("errorAction", () => {
-  const notFound = { kind: "not found", code: "10006" };
+describe("actOnError", () => {
+  const error = new Error("refused");
+  const notFound = { kind: "not found", code: "10006" } as const;
+  const thrownBy = (act: () => unknown) => {
+    try {
+      act();
+    } catch (thrown) {
+      return thrown;
+    }
+    throw new Error("actOnError returned");
+  };
 
   it("takes the action of the error's code over the action of its kind", () => {
-    const actions = {
-      "not found": { value: undefined },
-      "10006": { message: "Gone" },
-    };
+    const thrown = thrownBy(() =>
+      actOnError(
+        notFound,
+        error,
+        { "not found": "return undefined", "10006": { message: "Gone" } },
+        false,
+      ),
+    );
 
-    expect(errorAction(notFound, actions, "other")).toEqual({
-      message: "Gone",
-    });
+    expect(String(thrown)).toBe("Error: Gone");
+    expect((thrown as Error).cause).toBe(error);
   });
 
-  it("takes the action of the error's kind", () => {
+  it("returns undefined for a return undefined action of the error's kind", () => {
     expect(
-      errorAction(notFound, { "not found": { value: undefined } }, "other"),
-    ).toEqual({ value: undefined });
+      actOnError(notFound, error, { "not found": "return undefined" }, false),
+    ).toBeUndefined();
   });
 
-  it("fails an error without an action", () => {
-    expect(errorAction(notFound, {}, "other")).toBe("fail");
-    expect(errorAction({ kind: "invalid input" }, {}, "create")).toBe("fail");
+  it("throws the error unchanged without an action", () => {
+    expect(thrownBy(() => actOnError(notFound, error, undefined, false))).toBe(
+      error,
+    );
+    expect(
+      thrownBy(() => actOnError({ kind: "invalid input" }, error, {}, true)),
+    ).toBe(error);
   });
 
-  it("tries a retry error again after 10 seconds", () => {
-    expect(errorAction({ kind: "retry" }, {}, "other")).toEqual({
-      retryAfterSeconds: 10,
-    });
+  it("throws a throttled pending error for a retry error, to try again after 10 seconds", () => {
+    const thrown = thrownBy(() =>
+      actOnError({ kind: "retry" }, error, undefined, false),
+    );
+
+    expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
+    expect((thrown as ResourceOperationPendingError).retryAfterMs).toBe(10_000);
+    expect((thrown as ResourceOperationPendingError).throttled).toBe(true);
   });
 
   it("takes over the resource after an already-exists error of a create only", () => {
-    const exists = { kind: "already exists", code: "10004" };
+    const exists = { kind: "already exists", code: "10004" } as const;
 
-    expect(errorAction(exists, {}, "create")).toBe("alreadyExists");
-    expect(errorAction(exists, {}, "other")).toBe("fail");
-  });
-});
-
-describe("applyErrorAction", () => {
-  const error = new Error("refused");
-  const apply = (action: ErrorAction) => {
-    try {
-      return { value: applyErrorAction(action, error) };
-    } catch (thrown) {
-      return { thrown };
-    }
-  };
-
-  it("returns the value of a value action", () => {
-    expect(apply({ value: 1 })).toEqual({ value: 1 });
-  });
-
-  it("throws the error for a fail action", () => {
-    expect(apply("fail").thrown).toBe(error);
-  });
-
-  it("throws an already-exists error for an alreadyExists action", () => {
-    const { thrown } = apply("alreadyExists");
-
+    const thrown = thrownBy(() => actOnError(exists, error, undefined, true));
     expect(thrown).toBeInstanceOf(ResourceAlreadyExistsError);
     expect((thrown as Error).cause).toBe(error);
-  });
-
-  it("throws an error with the action's message", () => {
-    const { thrown } = apply({ message: "Explained" });
-
-    expect(String(thrown)).toBe("Error: Explained");
-    expect((thrown as Error).cause).toBe(error);
-  });
-
-  it("throws a throttled pending error with the delay for a retry action", () => {
-    const { thrown } = apply({ retryAfterSeconds: 60 });
-
-    expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
-    expect((thrown as ResourceOperationPendingError).retryAfterMs).toBe(60_000);
-    expect((thrown as ResourceOperationPendingError).throttled).toBe(true);
+    expect(thrownBy(() => actOnError(exists, error, undefined, false))).toBe(
+      error,
+    );
   });
 });
 

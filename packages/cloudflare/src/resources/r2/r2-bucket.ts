@@ -9,7 +9,8 @@ import {
   type BucketLocation,
   type BucketStorageClass,
 } from "@notation/blueprints/cloudflare/r2/bucket";
-import { accountId, send, sendCreate } from "src/api/send";
+import { accountId } from "src/api/client";
+import { send, sendCreate } from "src/api/send";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
@@ -155,7 +156,7 @@ const alreadyExists = (key: R2BucketKey) =>
 
 const getBucketOrUndefined = (key: R2BucketKey) =>
   send(() => getBucket(keyRequest(key)), errors.getBucket, {
-    "not found": { value: undefined },
+    "not found": "return undefined",
   });
 
 /**
@@ -218,7 +219,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
   // Cloudflare deletes only an empty bucket.
   delete: async (key) => {
     await send(() => deleteBucket(keyRequest(key)), errors.deleteBucket, {
-      "not found": { value: undefined },
+      "not found": "return undefined",
       "10008": {
         message: `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
       },

@@ -294,7 +294,7 @@ async function getRules(
   const output = await send(
     () => getBucketLifecycle(bucketRequest(key)),
     errors.getBucketLifecycle,
-    { "not found": { value: undefined } },
+    { "not found": "return undefined" },
   );
   return output?.result.rules;
 }

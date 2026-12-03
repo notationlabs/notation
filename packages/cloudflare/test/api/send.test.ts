@@ -72,7 +72,7 @@ describe("send", () => {
     answer(fail(404, 10006, "Missing."));
 
     await expect(
-      send(createThing, errors, { "not found": { value: undefined } }),
+      send(createThing, errors, { "not found": "return undefined" }),
     ).resolves.toBeUndefined();
   });
 
@@ -81,7 +81,7 @@ describe("send", () => {
 
     const error = await failure(
       send(createThing, errors, {
-        "not found": { value: undefined },
+        "not found": "return undefined",
         "10006": { message: "Explained" },
       }),
     );
@@ -137,7 +137,7 @@ describe("send", () => {
 
   it("refuses an action for a kind or code that the errors don't have", () => {
     // @ts-expect-error "gone" is not a kind or a code of the errors.
-    void send(async () => {}, errors, { gone: "fail" });
+    void send(async () => {}, errors, { gone: "return undefined" });
   });
 });
 

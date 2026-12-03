@@ -70,7 +70,7 @@ describe("send", () => {
     });
 
     await expect(
-      send(failWith(error), errors, { "not found": { value: undefined } }),
+      send(failWith(error), errors, { "not found": "return undefined" }),
     ).resolves.toBeUndefined();
   });
 

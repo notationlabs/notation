@@ -20,6 +20,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@notation/blueprints": "^0.1.0",
     "@notation/utils": "workspace:*",
     "deep-object-diff": "^1.1.9"
   }

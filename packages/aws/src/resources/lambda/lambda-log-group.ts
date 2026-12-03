@@ -112,7 +112,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       await send(
         () => cloudWatchLogsClient().send(new sdk.DeleteLogGroupCommand(key)),
         errors.DeleteLogGroup,
-        { "not found": { value: undefined } },
+        { "not found": "return undefined" },
       );
     },
   })
