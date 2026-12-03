@@ -1156,12 +1156,16 @@ function resourceModule(input: ResourceInput): string {
     ...new Set(input.runtimeGives.values()),
     "send",
     "sendCreate",
+  ];
+  const fromResource = [
+    "resource",
+    "ResourceNotFoundError",
     usesWithoutNulls ? "withoutNulls" : "",
   ].filter(Boolean);
 
   const imports = [
     `import * as v from "valibot";`,
-    `import { resource, ResourceNotFoundError } from "@notation/resource";`,
+    `import { ${fromResource.join(", ")} } from "@notation/resource";`,
     `import { ${runtime.join(", ")} } from "${dialect.runtime}";`,
     `import * as api from "${input.apiModule}";`,
     ...dependencies.map((dependency) =>

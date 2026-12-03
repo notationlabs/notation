@@ -1,4 +1,5 @@
 import {
+  definedStrings,
   findOperationError,
   handleOperationError,
   matchesText,
@@ -82,46 +83,6 @@ export function sendCreate<O extends Operation>(
   input: Parameters<O["path"]>[0],
 ): Promise<unknown> {
   return cloudflareCreate(() => send(operation, input))();
-}
-
-/** Returns `?name=value` for the defined values, or an empty string. */
-export function query(values: Record<string, unknown>): string {
-  const search = new URLSearchParams(definedStrings(values)).toString();
-  return search ? `?${search}` : "";
-}
-
-/**
- * Returns the value with every `null` inside it left out. Cloudflare returns
- * `null` for a member that has no value, and a resource leaves it out.
- */
-export function withoutNulls<T>(value: T): WithoutNulls<T> {
-  if (Array.isArray(value)) {
-    return value.map(withoutNulls) as WithoutNulls<T>;
-  }
-
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, member]) => member !== null)
-        .map(([name, member]) => [name, withoutNulls(member)]),
-    ) as WithoutNulls<T>;
-  }
-
-  return value as WithoutNulls<T>;
-}
-
-export type WithoutNulls<T> = T extends (infer I)[]
-  ? WithoutNulls<I>[]
-  : T extends object
-    ? { [K in keyof T]: WithoutNulls<Exclude<T[K], null>> }
-    : T;
-
-function definedStrings(values: Record<string, unknown>) {
-  return Object.fromEntries(
-    Object.entries(values)
-      .filter(([, value]) => value !== undefined && value !== null)
-      .map(([name, value]) => [name, String(value)]),
-  );
 }
 
 /**

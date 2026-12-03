@@ -206,7 +206,8 @@ export function httpCall({
 
   return {
     members,
-    imports: [],
-    runtimeImports: query.length > 0 ? ["query"] : [],
+    imports:
+      query.length > 0 ? [`import { query } from "@notation/resource";`] : [],
+    runtimeImports: [],
   };
 }

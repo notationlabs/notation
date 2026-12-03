@@ -8,7 +8,6 @@ import {
   matchError,
   send,
   sendCreate,
-  withoutNulls,
   type Operation,
   type OperationError,
 } from "src/api/operation";
@@ -170,13 +169,5 @@ describe("send", () => {
 
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
     expect(String(error)).toMatch(/Refused/);
-  });
-});
-
-describe("withoutNulls", () => {
-  it("leaves out null members, inside objects and lists", () => {
-    expect(
-      withoutNulls({ a: null, b: { c: null, d: 1 }, e: [{ f: null }] }),
-    ).toEqual({ b: { d: 1 }, e: [{}] });
   });
 });
