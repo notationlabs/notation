@@ -16,20 +16,18 @@ export type EncodingInput = {
 
   /** Whether the call refuses a request without the field. */
   requiredBy(path: string, call: string): boolean;
-
-  /**
-   * True when shared.ts will export the name: the draft writes shared.ts, or
-   * the package's shared.ts already exports it.
-   */
-  hasShared(name: string): boolean;
 };
 
 export type PreparedEncoding = {
   /** The functions of the service's shared.ts. */
   shared: SharedFunction[];
 
-  /** The members of the call's operation object, in order, after its name. */
-  call(call: Call): Member[];
+  /**
+   * The members of the call's operation object, in order, after its name.
+   * `available` holds the names that shared.ts exports: what the package's
+   * shared.ts exports, or what the draft writes in it.
+   */
+  call(call: Call, available: ReadonlySet<string>): Member[];
 };
 
 /** `export const name = (params) => returns;`, below a doc comment. */

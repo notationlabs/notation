@@ -20,15 +20,16 @@ function blueprintOf(calls: Call[], service = "CloudWatch Logs") {
 }
 
 const fields = {
-  hasShared: () => true,
   fieldType: () => "string",
   requiredBy: () => false,
 };
 
-// The members of a call, in a blueprint that has only that call.
+// The members of a call, in a blueprint that has only that call. shared.ts
+// exports every shared function.
 function callMembers(encoding: Encoding, call: Partial<Call>) {
   const full = { sends: [], returns: [], ...call } as Call;
-  return encoding({ blueprint: blueprintOf([full]), ...fields }).call(full);
+  const prepared = encoding({ blueprint: blueprintOf([full]), ...fields });
+  return prepared.call(full, new Set(prepared.shared.map((fn) => fn.name)));
 }
 
 // The TS of one member of the call's operation.
@@ -107,7 +108,6 @@ describe("the shared code of the HTTP encoding", () => {
       blueprint: blueprintOf(
         calls.map((call) => ({ sends: [], returns: [], ...call }) as Call),
       ),
-      hasShared: () => true,
       fieldType: (path) => (path === "count" ? "number" : '"a" | "b"'),
       requiredBy: () => false,
     }).shared;
@@ -154,7 +154,6 @@ describe("the shared code of the HTTP encoding", () => {
         { name: "GET /a", sends: [header], returns: [] } as unknown as Call,
         { name: "GET /b", sends: [header], returns: [] } as unknown as Call,
       ]),
-      hasShared: () => true,
       fieldType: () => "string",
       requiredBy: () => true,
     }).shared;
@@ -179,24 +178,22 @@ describe("the shared code of the HTTP encoding", () => {
     );
   });
 
-  it("sends a call's own headers when shared.ts doesn't export the shared headers", () => {
+  it("sends the shared headers only when shared.ts exports them", () => {
     const header = { path: "x-kind", field: "name", in: "header" } as const;
     const calls = [
       { name: "GET /a", sends: [header], returns: [] },
       { name: "GET /b", sends: [header], returns: [] },
     ] as unknown as Call[];
-    const prepared = http({
-      blueprint: blueprintOf(calls),
-      ...fields,
-      hasShared: (name) => name !== "headers",
-    });
-    const headers = prepared
-      .call(calls[0]!)
-      .find((member) => member.name === "headers")!;
+    const prepared = http({ blueprint: blueprintOf(calls), ...fields });
+    const headers = (available: string[]) => {
+      const found = prepared
+        .call(calls[0]!, new Set(available))
+        .find((member) => member.name === "headers")!;
+      return writeExpression(found.value, "GET /a");
+    };
 
-    expect(writeExpression(headers.value, "GET /a")).toBe(
-      '{ "x-kind": input.name }',
-    );
+    expect(headers(["headers"])).toBe("shared.headers(input.name)");
+    expect(headers([])).toBe('{ "x-kind": input.name }');
   });
 });
 

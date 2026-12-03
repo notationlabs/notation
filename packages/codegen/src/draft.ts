@@ -124,6 +124,12 @@ type Context = {
   prepared: PreparedEncoding;
   paths: DraftPaths;
 
+  /**
+   * What the package's shared.ts exports, or `undefined` when the package has
+   * no shared.ts, so the draft writes it.
+   */
+  existingShared: Set<string> | undefined;
+
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
 
@@ -216,10 +222,9 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     ...dependencies.todos,
   ];
 
-  const existingShared = options.existing(paths.shared);
-  const shared = sharedModule(context, existingShared);
+  const shared = sharedModule(context);
   const files = new Map<string, string>();
-  if (existingShared === undefined && shared.names.length > 0) {
+  if (context.existingShared === undefined && shared.names.length > 0) {
     files.set(paths.shared, shared.code);
   }
 
@@ -251,10 +256,8 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
   }
 
   const index = new FieldIndex(blueprint);
-  const exported = sharedExports(options.existing(paths.shared));
   const prepared = encodingOf(dialect)({
     blueprint,
-    hasShared: (name) => exported?.has(name) ?? true,
     fieldType: (path) => requestType(index, path, () => true),
     requiredBy: (path, call) => requiredBy(index.get(path), call),
   });
@@ -266,6 +269,7 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
     dialect,
     prepared,
     paths,
+    existingShared: sharedExports(options.existing(paths.shared)),
     name: resourceName(blueprint),
     identity: callList(blueprint.identity.key),
     operations: new Map(
@@ -277,7 +281,6 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
   };
 }
 
-// `undefined` when the package has no shared.ts, so the draft writes it.
 function sharedExports(code: string | undefined): Set<string> | undefined {
   if (code === undefined) return undefined;
   return new Set(
@@ -783,7 +786,7 @@ function errorCode(dialect: Dialect, code: string): string | number {
 
 // shared.ts holds the encoding's shared functions and the errors that any call
 // can return, so that each call doesn't repeat them.
-function sharedModule(context: Context, existing: string | undefined): Shared {
+function sharedModule(context: Context): Shared {
   const { index, dialect, prepared } = context;
   const parts: string[] = [];
   const names: string[] = [];
@@ -811,7 +814,7 @@ function sharedModule(context: Context, existing: string | undefined): Shared {
     code: `${parts.join("\n\n")}\n`,
     names,
     errors,
-    exported: sharedExports(existing) ?? new Set(names),
+    exported: context.existingShared ?? new Set(names),
   };
 }
 
@@ -1026,7 +1029,7 @@ function operationCode(
   shared: Shared,
 ): { code: string; imports: Import[]; usesShared: boolean } {
   const { call } = operation;
-  const callMembers = context.prepared.call(call);
+  const callMembers = context.prepared.call(call, shared.exported);
 
   const members = callMembers.map(({ name, value, ofInput }) => {
     const code = writeExpression(value, call.name);
