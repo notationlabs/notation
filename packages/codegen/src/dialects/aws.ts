@@ -2,13 +2,9 @@ import { isMapped } from "../blueprint.ts";
 import { literal, member } from "../code.ts";
 import type { CallContext, Dialect } from "../dialect.ts";
 
-// A call is named by its API operation, such as `CreateLogGroup`.
 const CALL = /^[A-Z][A-Za-z0-9]*$/;
 
-/**
- * The SDK package of each service, by the blueprint's service, and the
- * function of `src/resources/utils/aws-clients` that returns its client.
- */
+// The names don't follow from the service's name, so each service is listed.
 const SERVICES: Record<string, { sdkPackage: string; client: string }> = {
   "CloudWatch Logs": {
     sdkPackage: "@aws-sdk/client-cloudwatch-logs",
@@ -16,7 +12,6 @@ const SERVICES: Record<string, { sdkPackage: string; client: string }> = {
   },
 };
 
-// The SDK command of the call, made by the service's client.
 function call({ blueprint, call, inputType }: CallContext) {
   const service = SERVICES[blueprint.service];
   if (!service) {
@@ -54,10 +49,7 @@ function call({ blueprint, call, inputType }: CallContext) {
   };
 }
 
-/**
- * The AWS SDK: a call is an SDK command, and its output is the value. An
- * error is an exception, named by the blueprint's error code.
- */
+/** Drafts calls as AWS SDK commands, for packages/aws. */
 export const aws: Dialect = {
   runtime: "src/api/operation",
   nulls: false,

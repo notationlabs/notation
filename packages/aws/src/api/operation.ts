@@ -28,7 +28,6 @@ export type OperationError = GenericOperationError<ErrorMatcher>;
 export type Operation = {
   readonly name: string;
 
-  /** Returns the SDK client of the service. */
   readonly client: () => { send(command: any): Promise<unknown> };
 
   /** The SDK's command class, such as `CreateLogGroupCommand`. */
@@ -44,7 +43,6 @@ type ResultOf<O extends Operation> = O extends { readonly result: infer R }
   ? R
   : unknown;
 
-/** The members of an AWS SDK error that the matchers use. */
 type ServiceError = Error & { $metadata: { httpStatusCode: number } };
 
 /**

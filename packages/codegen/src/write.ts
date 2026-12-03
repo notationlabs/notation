@@ -4,9 +4,8 @@ import { loadBlueprint, type Blueprint } from "./blueprint.ts";
 import { draft, draftPaths, type Draft } from "./draft.ts";
 
 /**
- * Drafts the resource of the blueprint file into its package in `repoDir`.
- * Returns the files written and the files skipped because they exist, by
- * their path in the repo.
+ * Writes the blueprint's draft into its package, and skips the files that
+ * exist, so that hand edits survive. Returns the paths written and skipped.
  */
 export function writeDraft(blueprintFile: string, repoDir: string) {
   const blueprint = loadBlueprint(blueprintFile);
@@ -51,7 +50,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   return { packageDir, written, skipped };
 }
 
-// A blueprint's file is at `<blueprints dir>/<id>.json`.
+// Related blueprints are found by id in this directory.
 function blueprintsDirOf(file: string, blueprint: Blueprint): string {
   const resolved = path.resolve(file);
   const suffix = `${blueprint.id}.json`;

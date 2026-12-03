@@ -47,7 +47,7 @@ type ResultOf<O extends Operation> = O extends { readonly result: infer R }
   : unknown;
 
 /**
- * Calls the operation with main's client, which handles rate limits,
+ * Calls the operation with the package's client, which handles rate limits,
  * timeouts and network failures. A failed response that matches one of the
  * operation's errors gets that error's action.
  */

@@ -77,7 +77,6 @@ function serviceDir(blueprint: Blueprint): string {
   return idParts(blueprint)[1];
 }
 
-/** The dialect of the blueprint's provider package. */
 export function dialectOf(blueprint: Blueprint): Dialect {
   const { packageName } = draftPaths(blueprint);
   const dialect = dialects[packageName];
@@ -832,8 +831,6 @@ function defaultAction(
   return { code: `"fail"` };
 }
 
-// An operation of the api module: its name, the dialect's call, the read's
-// result type, and the errors.
 function operationCode(
   input: ApiInput,
   operation: DraftOperation,
@@ -1063,9 +1060,8 @@ function resourceModule(input: ResourceInput): string {
       `${read.call.name} sends no field of the key, so the request doesn't name the resource`,
     );
   }
-  // A read that sends the key as an entry of a list, such as
-  // `logGroupIdentifiers[0]`, asks for that resource only, so the first page
-  // holds it.
+  // A key sent as a list entry, such as `logGroupIdentifiers[0]`, asks for
+  // that resource only, so the first page holds it.
   const asksForKey = read.call.sends
     .filter(isMapped)
     .some(

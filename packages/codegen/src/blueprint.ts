@@ -23,7 +23,6 @@ export type {
   Unmapped,
 };
 
-/** Whether a path in a call's request or response maps to a field. */
 export function isMapped(entry: Mapping | Unmapped): entry is Mapping {
   return "field" in entry;
 }
@@ -37,17 +36,14 @@ export function callList(calls: Calls | null | undefined): string[] {
   return typeof calls === "string" ? [calls] : calls;
 }
 
-/** An error's id in a mapping: its code and kind, or status and kind. */
+/** The error's code, or status, and kind, such as `10052 already exists`. */
 export function errorId(error: ErrorRef & { status?: number }): string {
   return `${error.code ?? `status ${error.status}`} ${error.kind}`;
 }
 
 const TYPE = /^(?:(list|map)<(?:string, )?)?([a-z]+)>?$/;
 
-/**
- * The parts of a field's type: `list`, `map` or none, and the type of the
- * value or of each entry.
- */
+/** Splits a type such as `map<string, enum>` into `map` and `enum`. */
 export function parseType(type: string): {
   collection?: "list" | "map";
   item: string;
@@ -108,7 +104,7 @@ export class FieldIndex {
     return paths;
   }
 
-  /** The container of a field's own fields. */
+  /** Such as `lifecycle.rules[]` for `lifecycle.rules`. */
   container(path: string): string {
     return containerOf(path, this.get(path));
   }
@@ -142,16 +138,6 @@ function containerOf(path: string, field: Field): string {
   return parseType(field.type).collection ? `${path}[]` : path;
 }
 
-/** True if a path is the field at `root`, or a field inside it. */
-export function within(path: string, root: string): boolean {
-  return (
-    root === "" ||
-    path === root ||
-    path.startsWith(`${root}.`) ||
-    path.startsWith(`${root}[].`)
-  );
-}
-
 /** True if the call refuses a request that leaves out the field. */
 export function requiredBy(field: Field, call: string): boolean {
   return field.required?.some((entry) => entry.call === call) ?? false;
@@ -183,7 +169,10 @@ export class BlueprintEmitter {
     this.required = required;
   }
 
-  /** Returns an expression that validates the field's value. */
+  /**
+   * Returns valibot code that validates the field, such as
+   * `v.array(v.string())`.
+   */
   value(path: string): string {
     const field = this.index.get(path);
     const { collection, item } = parseType(field.type);

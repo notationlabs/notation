@@ -1,16 +1,13 @@
 import type { Dialect } from "../dialect.ts";
 import { httpCall, httpShared } from "./http.ts";
 
-/**
- * The Cloudflare API: a call is an HTTP request, and a response wraps its
- * value in an envelope's `result`. An error has a numeric code.
- */
+/** Drafts calls as HTTP requests, for packages/cloudflare. */
 export const cloudflare: Dialect = {
   runtime: "src/api/operation",
   nulls: true,
   runtimeParams: { account_id: "accountId" },
 
-  // The runtime returns the envelope's `result`.
+  // `send` returns the envelope's `result`.
   responsePath(call, path) {
     if (!path.startsWith("result.")) {
       throw new Error(

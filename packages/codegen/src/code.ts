@@ -1,12 +1,11 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
 import type { MessageMatcher } from "./dialect.ts";
 
-// The message that tells an error apart from the other errors. An error with
-// a code of its own needs no message. An error without a code is matched by
-// its message, or by its status alone when no other error without a code has
-// that status. An error without a message needs no message when the other
-// errors with its code all have one: their matchers then have more
-// constraints and win.
+/**
+ * Returns the message that tells the error apart from errors with the same
+ * code, or `undefined` when the code or status is enough. Throws when nothing
+ * tells it apart.
+ */
 export function messageMatcher(
   error: BlueprintError,
   errors: BlueprintError[],
@@ -32,6 +31,8 @@ export function messageMatcher(
         `The error ${errorId(error)} has neither a code of its own nor a message to match`,
       );
     }
+    // The other errors with this code have a message, so their matchers are
+    // more exact and win.
     return undefined;
   }
 
@@ -42,7 +43,7 @@ export function messageMatcher(
   };
 }
 
-// An input member is named by its field's path, with `_` for each dot.
+// Input types are flat: `status.ssl` becomes `status_ssl`.
 export function member(path: string): string {
   return path.replace(/\./g, "_");
 }
@@ -62,8 +63,7 @@ const KIND = { value: "a value", object: "an object", list: "a list" };
 
 const SEGMENT = /^([^[\]]+)((?:\[(?:0|[1-9]\d*)\])*)$/;
 
-// The members and list positions of a path, such as `a`, `0` and `b` for
-// `a[0].b`.
+// `a[0].b` gives `["a", 0, "b"]`.
 function pathSegments(path: string, owner: string): (string | number)[] {
   return path.split(".").flatMap((part) => {
     if (part.includes("[]")) {
@@ -97,9 +97,9 @@ function setChild(
 }
 
 /**
- * Builds an object literal from request paths and their expressions. A path
- * is members joined by dots, and `[n]` is the entry at position n of a list:
- * `a[0].b` gives `{ a: [{ b: ... }] }`. `owner` names the call in errors.
+ * Builds an object literal from `[expression, path]` entries: `a[0].b` gives
+ * `{ a: [{ b: expression }] }`. Throws when two paths conflict. `owner` names
+ * the call in the error.
  */
 export function literal(
   entries: (readonly [expression: string, path: string])[],
