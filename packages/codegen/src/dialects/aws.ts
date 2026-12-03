@@ -1,6 +1,7 @@
 import { isMapped, type Call } from "../blueprint.ts";
 import { member } from "../code.ts";
 import type { CallCode, Dialect } from "../dialect.ts";
+import { dialectDefaults } from "./defaults.ts";
 
 const CALL = /^[A-Z][A-Za-z0-9]*$/;
 
@@ -45,10 +46,7 @@ function sdkCommand(service: Service, call: Call): CallCode {
 
 /** Drafts calls as AWS SDK commands, for packages/aws. */
 export const aws: Dialect = {
-  runtime: "src/api/operation",
-  nulls: false,
-  runtimeParams: {},
-  responsePath: (_call, path) => path,
+  ...dialectDefaults,
 
   matcher(error, message) {
     return {

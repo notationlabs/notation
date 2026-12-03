@@ -53,6 +53,12 @@ describe("httpDialect", () => {
     expect(plain.runtimeParams).toEqual({});
   });
 
+  it("keeps a default when an option is undefined", () => {
+    const dialect = httpDialect({ matcher: () => ({}), nulls: undefined });
+
+    expect(dialect.nulls).toBe(false);
+  });
+
   it("reads a response member where the blueprint says it is", () => {
     expect(plain.responsePath({ name: "GET /x" } as Call, "id")).toBe("id");
   });
