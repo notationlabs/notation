@@ -20,7 +20,7 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 
 ## Adding a provider
 
-The provider package's runtime module, `src/api/send.ts`, exports `send` and `sendCreate`. Each takes a function that makes a call, the blueprint's errors of the call, and actions for some of the errors. It looks the error that the call threw up with `match` from `@notation/blueprints`, and acts on its kind with `errorAction` and `applyErrorAction` from `@notation/resource`. `sendCreate` also reports a create that may have made the resource as `ResourceCreationUnknownError`. The package owns the module and its tests.
+The provider package's runtime module, `src/api/send.ts`, exports `send` and `sendCreate`. Each takes a function that makes a call, the blueprint's errors of the call, and actions for some of the errors. It looks the error that the call threw up with `match` from `@notation/blueprints`, and acts on its kind with `errorAction` and `applyErrorAction` from `@notation/resource`. `sendCreate` also reports a create that may have made the resource as `ResourceCreationUnknownError`. It asks `createMayHaveApplied` from `@notation/resource`, which takes the `callMayHaveApplied` of the blueprint's error when the blueprint gives one. Otherwise the package decides from the error that the call threw: a network failure, a timeout or a server error may have reached the provider. The package owns the module and its tests.
 
 The runtime module can also export a function for a key field that the runtime gives, named after the field, such as `accountId` for `account_id`. The draft then takes the field from the function.
 
