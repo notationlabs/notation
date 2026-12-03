@@ -6,6 +6,7 @@ import {
   errors,
   getCustomDomain,
   updateCustomDomain,
+  type CustomDomainMinTLS,
   type GetCustomDomainOutput,
 } from "@notation/blueprints/cloudflare/r2/custom-domain";
 import { send, sendCreate } from "src/api/send";
@@ -22,13 +23,13 @@ export type R2CustomDomainKey = {
 export type R2CustomDomainCreateParams = R2CustomDomainKey & {
   ZoneId: string;
   Enabled: boolean;
-  MinTLS?: "1.0" | "1.1" | "1.2" | "1.3";
+  MinTLS?: CustomDomainMinTLS;
   Ciphers?: string[];
 };
 
 export type R2CustomDomainUpdateParams = {
   Enabled: boolean;
-  MinTLS?: "1.0" | "1.1" | "1.2" | "1.3";
+  MinTLS?: CustomDomainMinTLS;
   Ciphers?: string[];
 };
 
@@ -135,7 +136,12 @@ const r2CustomDomainItems = {
   MinTLS: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(["1.0", "1.1", "1.2", "1.3"]),
+    value: v.picklist([
+      "1.0",
+      "1.1",
+      "1.2",
+      "1.3",
+    ] satisfies CustomDomainMinTLS[]),
   },
   /**
    * The TLS 1.2 and earlier cipher suites that the domain allows, in
