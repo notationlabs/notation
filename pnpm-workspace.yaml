@@ -16,6 +16,10 @@ minimumReleaseAgeExclude:
   - '@notation/durable'
   - '@notation/blueprints-schema'
 overrides:
+  # @notation/blueprints is not published yet. This links the package in the
+  # blueprints repo, which must be cloned next to this repo and built with
+  # `pnpm --filter @notation/blueprints build`.
+  "@notation/blueprints": link:../../blueprints/blueprints
   lodash-es@<4.18.1: ^4.18.1
   js-yaml@3: ^3.15.2
   js-yaml@>=4 <4.3.2: ^4.3.2

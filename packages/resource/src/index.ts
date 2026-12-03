@@ -10,8 +10,7 @@ export * from "./declared-in";
 export * from "./value-validation";
 export * from "./credential";
 export * from "./credential-source";
-export * from "./operation-errors";
-export * from "./response-values";
+export * from "./error-actions";
 export {
   collectResourceGraph,
   evaluationEnded,
@@ -69,4 +68,3 @@ export {
   type ResolvedValues,
   type StateRef,
 } from "./output-ref";
-export * from "./operation-send";

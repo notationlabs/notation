@@ -1,12 +1,15 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import {
-  resource,
-  ResourceNotFoundError,
-  withoutNulls,
-} from "@notation/resource";
-import { send, sendCreate } from "src/api/operation";
-import { jurisdictionSchema, type Jurisdiction } from "src/api/r2";
-import * as api from "src/api/r2/custom-domain";
+  createCustomDomain,
+  deleteCustomDomain,
+  errors,
+  getCustomDomain,
+  updateCustomDomain,
+  type GetCustomDomainOutput,
+} from "@notation/blueprints/cloudflare/r2/custom-domain";
+import { send, sendCreate } from "src/api/send";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
 export type R2CustomDomainKey = {
@@ -212,9 +215,19 @@ function checkCiphers(params: R2CustomDomainUpdateParams) {
 const keyRequest = (key: R2CustomDomainKey) => ({
   account_id: key.AccountId,
   bucket_name: key.BucketName,
-  jurisdiction: key.Jurisdiction,
+  "cf-r2-jurisdiction": key.Jurisdiction,
   domain: key.Domain,
 });
+
+/** Returns `undefined` if the domain or the bucket doesn't exist. */
+const getDomain = async (key: R2CustomDomainKey) =>
+  (
+    await send(
+      () => getCustomDomain(keyRequest(key)),
+      errors.getCustomDomain,
+      { "not found": { value: undefined } },
+    )
+  )?.result;
 
 const ACTIVE_WITHIN_MS = 10 * 60 * 1000;
 const ACTIVE_RETRY_MS = 10 * 1000;
@@ -228,9 +241,9 @@ const ACTIVE_RETRY_MS = 10 * 1000;
 async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
   const deadline = Date.now() + ACTIVE_WITHIN_MS;
   while (Date.now() < deadline) {
-    let ssl: string | null | undefined;
+    let ssl: string | undefined;
     try {
-      ssl = (await send(api.getCustomDomain, keyRequest(key)))?.status?.ssl;
+      ssl = (await getDomain(key))?.status?.ssl;
     } catch {
       return;
     }
@@ -239,13 +252,13 @@ async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
   }
 }
 
-const readParams = (output: api.GetCustomDomainOutput) => ({
-  ZoneId: output.zoneId ?? undefined,
-  ZoneName: output.zoneName ?? undefined,
-  Enabled: output.enabled ?? undefined,
-  MinTLS: output.minTLS ?? undefined,
-  Ciphers: output.ciphers ?? undefined,
-  Status: output.status ? withoutNulls(output.status) : undefined,
+const readParams = (domain: GetCustomDomainOutput["result"]) => ({
+  ZoneId: domain.zoneId,
+  ZoneName: domain.zoneName,
+  Enabled: domain.enabled,
+  MinTLS: domain.minTLS,
+  Ciphers: domain.ciphers,
+  Status: domain.status,
 });
 
 /**
@@ -261,18 +274,40 @@ export const R2CustomDomain = r2CustomDomain
   .defineOperations({
     create: async (params) => {
       checkCiphers(params);
-      await sendCreate(api.createCustomDomain, {
-        ...keyRequest(params),
-        zoneId: params.ZoneId,
-        enabled: params.Enabled,
-        minTLS: params.MinTLS,
-        ciphers: params.Ciphers,
-      });
+      await sendCreate(
+        () =>
+          createCustomDomain({
+            ...keyRequest(params),
+            zoneId: params.ZoneId,
+            enabled: params.Enabled,
+            minTLS: params.MinTLS,
+            ciphers: params.Ciphers,
+          }),
+        errors.createCustomDomain,
+        {
+          "10051": {
+            message:
+              "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
+          },
+          // Taking the domain over could detach it from a bucket that
+          // notation doesn't manage.
+          "10052": {
+            message:
+              "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
+          },
+          // Cloudflare answers some invalid input with this internal error,
+          // and fails the same input on every attempt.
+          "10001": {
+            message:
+              "Cloudflare refused the custom domain with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support.",
+          },
+        },
+      );
       await waitUntilActive(params);
     },
 
     read: async (key) => {
-      const output = await send(api.getCustomDomain, keyRequest(key));
+      const output = await getDomain(key);
       if (!output) {
         throw new ResourceNotFoundError("R2 custom domain was not found");
       }
@@ -283,16 +318,35 @@ export const R2CustomDomain = r2CustomDomain
     // ciphers when `minTLS` is sent without them, so it sends every param.
     update: async (key, _patch, params) => {
       checkCiphers(params);
-      await send(api.updateCustomDomain, {
-        ...keyRequest(key),
-        enabled: params.Enabled,
-        minTLS: params.MinTLS,
-        ciphers: params.Ciphers ?? [],
-      });
+      await send(
+        () =>
+          updateCustomDomain({
+            ...keyRequest(key),
+            enabled: params.Enabled,
+            minTLS: params.MinTLS,
+            ciphers: params.Ciphers ?? [],
+          }),
+        errors.updateCustomDomain,
+        {
+          "10001": {
+            message:
+              "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
+          },
+        },
+      );
     },
 
     delete: async (key) => {
-      await send(api.deleteCustomDomain, keyRequest(key));
+      await send(
+        () => deleteCustomDomain(keyRequest(key)),
+        errors.deleteCustomDomain,
+        {
+          "not found": { value: undefined },
+          // The domain is attached to another bucket, so this bucket doesn't
+          // have it. The delete leaves the other bucket's domain alone.
+          "10052": { value: undefined },
+        },
+      );
     },
 
     rejectChange: (previous, desired, context) =>

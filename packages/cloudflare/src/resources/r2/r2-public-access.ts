@@ -1,13 +1,12 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { cloudflareCreate } from "src/api/client";
 import {
+  errors,
   getManagedDomain,
-  isNoSuchBucket,
-  jurisdictionSchema,
-  setManagedDomain,
-  type Jurisdiction,
-} from "src/api/r2";
+  putManagedDomain,
+} from "@notation/blueprints/cloudflare/r2/bucket";
+import { send, sendCreate } from "src/api/send";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
 type R2PublicAccessKey = {
@@ -71,6 +70,22 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
   },
 } as const);
 
+const bucketRequest = (key: R2PublicAccessKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+/** Returns `undefined` if the bucket doesn't exist. */
+const getDomain = async (key: R2PublicAccessKey) =>
+  (
+    await send(
+      () => getManagedDomain(bucketRequest(key)),
+      errors.getManagedDomain,
+      { "not found": { value: undefined } },
+    )
+  )?.result;
+
 const outputs = (domain: string) => ({
   Domain: domain,
   Url: `https://${domain}`,
@@ -89,35 +104,25 @@ export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
     // Check first, so access turned on elsewhere isn't taken as this
     // create's. Delete would turn it off. The check is outside
-    // `cloudflareCreate`: if it throws, nothing was written.
+    // `sendCreate`: if it throws, nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
-      const domain = await getManagedDomain(
-        AccountId,
-        BucketName,
-        Jurisdiction,
-      );
+      const domain = await getDomain(params);
       if (!domain) throw new Error(`${bucket} doesn't exist.`);
       if (domain.enabled) {
         throw new Error(
           `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
         );
       }
-      await cloudflareCreate(setManagedDomain)(
-        AccountId,
-        BucketName,
-        Jurisdiction,
-        true,
+      await sendCreate(
+        () => putManagedDomain({ ...bucketRequest(params), enabled: true }),
+        errors.putManagedDomain,
       );
     },
 
     read: async (key) => {
-      const domain = await getManagedDomain(
-        key.AccountId,
-        key.BucketName,
-        key.Jurisdiction,
-      );
+      const domain = await getDomain(key);
       if (!domain?.enabled) {
         throw new ResourceNotFoundError(
           "The bucket's r2.dev domain is not public",
@@ -127,16 +132,11 @@ export const R2PublicAccess = r2PublicAccessSchema
     },
 
     delete: async (key) => {
-      try {
-        await setManagedDomain(
-          key.AccountId,
-          key.BucketName,
-          key.Jurisdiction,
-          false,
-        );
-      } catch (error) {
-        if (!isNoSuchBucket(error)) throw error;
-      }
+      await send(
+        () => putManagedDomain({ ...bucketRequest(key), enabled: false }),
+        errors.putManagedDomain,
+        { "not found": { value: undefined } },
+      );
     },
   })
   .requireDependencies<R2PublicAccessDependencies>()

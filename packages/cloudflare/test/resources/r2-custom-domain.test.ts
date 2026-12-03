@@ -29,9 +29,21 @@ function mockFetch(respond: (call: Call) => Response) {
 const ok = (result: unknown = null) =>
   Response.json({ success: true, errors: [], result });
 
+// Cloudflare's messages, which the blueprint's errors match.
+const messages: Record<number, string> = {
+  10001: "We encountered an internal error. Please try again.",
+  10006: "The specified bucket does not exist.",
+  10052: "Domain already in use.",
+  10053: "Domain not found.",
+};
+
 const fail = (status: number, code: number) =>
   Response.json(
-    { success: false, errors: [{ code, message: "failed" }], result: null },
+    {
+      success: false,
+      errors: [{ code, message: messages[code] ?? "failed" }],
+      result: null,
+    },
     { status },
   );
 
@@ -208,15 +220,14 @@ describe("R2CustomDomain", () => {
     ]);
   });
 
-  it("reads the domain and its status, leaving out null members", async () => {
+  it("reads the domain and its status", async () => {
     mockFetch(() =>
       ok({
         domain: "cdn.example.com",
         enabled: true,
         zoneId: "zone",
         zoneName: "example.com",
-        minTLS: null,
-        status: { ssl: "pending", ownership: null },
+        status: { ssl: "pending", ownership: "active" },
       }),
     );
 
@@ -225,7 +236,7 @@ describe("R2CustomDomain", () => {
       ZoneId: "zone",
       ZoneName: "example.com",
       Enabled: true,
-      Status: { ssl: "pending" },
+      Status: { ssl: "pending", ownership: "active" },
     });
     expect(calls[0]!.url).toBe(`${CUSTOM_URL}/cdn.example.com`);
   });

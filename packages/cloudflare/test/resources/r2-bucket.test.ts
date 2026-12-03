@@ -3,6 +3,7 @@ import { createPlan } from "@notation/reconciler";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
 
@@ -85,7 +86,7 @@ describe("R2Bucket", () => {
     ]);
     expect(calls[1]!.body).toEqual({
       name: "app--dev--uploads",
-      locationHint: "weur",
+      locationHint: "WEUR",
       storageClass: "Standard",
     });
     expect(calls[1]!.headers["cf-r2-jurisdiction"]).toBe("default");
@@ -138,8 +139,41 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain(
-      "The specified bucket name is not valid. (10005)",
+    expect(error).toMatchObject({
+      code: "10005",
+      message: "The specified bucket name is not valid.",
+    });
+  });
+
+  it("tries a create again while Cloudflare blocks the name after a delete", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? noSuchBucket()
+        : fail(
+            409,
+            10073,
+            "Bucket was deleted at 2026-12-01T00:00:00Z; same-name recreation is blocked until 2026-12-01T00:01:00Z",
+          ),
+    );
+
+    await expect(bucket.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+  });
+
+  it("fails a create that Cloudflare refuses because the bucket exists", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? noSuchBucket()
+        : fail(
+            409,
+            10004,
+            "The bucket you tried to create already exists, and you own it.",
+          ),
+    );
+
+    await expect(bucket.create(params)).rejects.toThrow(
+      "A bucket named app--dev--uploads already exists in the default jurisdiction of the Cloudflare account acc.",
     );
   });
 
@@ -158,7 +192,7 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("failed with status 502");
+    expect(error).toMatchObject({ status: 502, message: "bad gateway" });
     expect(calls).toHaveLength(1);
   });
 
@@ -238,10 +272,10 @@ describe("R2Bucket", () => {
 
     const error = await bucket.read!(key).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceNotFoundError);
-    expect(error.message).toContain("No route for that URI (7003)");
-    await expect(bucket.delete(key, {} as any)).rejects.toThrow(
-      "No route for that URI (7003)",
-    );
+    expect(error).toMatchObject({ code: "7003", status: 404 });
+    await expect(bucket.delete(key, {} as any)).rejects.toMatchObject({
+      code: "7003",
+    });
   });
 
   it("sets the storage class in a header", async () => {
@@ -267,12 +301,19 @@ describe("R2Bucket", () => {
 
     await expect(
       bucket.update!(key, {} as any, params, params),
-    ).rejects.toThrow("The specified bucket does not exist. (10006)");
+    ).rejects.toMatchObject({
+      code: "10006",
+      message: "The specified bucket does not exist.",
+    });
   });
 
   it("says to delete the objects when the bucket is not empty", async () => {
     mockFetch(() =>
-      fail(409, undefined, "The bucket you tried to delete is not empty."),
+      fail(
+        409,
+        10008,
+        "The bucket you tried to delete (app--dev--uploads) is not empty (account acc).",
+      ),
     );
 
     await expect(bucket.delete(key, {} as any)).rejects.toThrow(

@@ -1,21 +1,34 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { accountId, cloudflareCreate } from "src/api/client";
-import { refuseReplace } from "src/resources/refuse-replace";
 import {
   createBucket,
   deleteBucket,
+  errors,
   getBucket,
-  isBucketNotEmpty,
-  isNoSuchBucket,
-  jurisdictionSchema,
-  locationHintSchema,
-  setBucketStorageClass,
-  storageClassSchema,
-  type Jurisdiction,
-  type LocationHint,
-  type StorageClass,
-} from "src/api/r2";
+  updateBucket,
+  type CreateBucketInput,
+} from "@notation/blueprints/cloudflare/r2/bucket";
+import { accountId, send, sendCreate } from "src/api/send";
+import { refuseReplace } from "src/resources/refuse-replace";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
+
+// Cloudflare also accepts "auto", which is the same as leaving the hint out.
+const locationHintSchema = v.picklist([
+  "apac",
+  "eeur",
+  "enam",
+  "weur",
+  "wnam",
+  "oc",
+] satisfies Lowercase<NonNullable<CreateBucketInput["locationHint"]>>[]);
+
+const storageClassSchema = v.picklist([
+  "Standard",
+  "InfrequentAccess",
+] satisfies CreateBucketInput["storageClass"][]);
+
+type LocationHint = v.InferOutput<typeof locationHintSchema>;
+type StorageClass = v.InferOutput<typeof storageClassSchema>;
 
 type R2BucketKey = {
   AccountId: string;
@@ -104,28 +117,47 @@ const r2BucketSchema = r2Bucket.defineSchema({
 const inAccount = (key: R2BucketKey) =>
   `the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
 
+const keyRequest = (key: R2BucketKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+const alreadyExists = (key: R2BucketKey) =>
+  `A bucket named ${key.BucketName} already exists in ${inAccount(key)}. Give the bucket another name, or delete the existing bucket and deploy again.`;
+
+const getBucketOrUndefined = (key: R2BucketKey) =>
+  send(() => getBucket(keyRequest(key)), errors.getBucket, {
+    "not found": { value: undefined },
+  });
+
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
-  // check is outside `cloudflareCreate`: if it throws, nothing was created.
+  // check is outside `sendCreate`: if it throws, nothing was created.
   create: async (params) => {
-    const { AccountId, BucketName, Jurisdiction } = params;
-    if (await getBucket(AccountId, BucketName, Jurisdiction)) {
-      throw new Error(
-        `A bucket named ${BucketName} already exists in ${inAccount(params)}. Give the bucket another name, or delete the existing bucket and deploy again.`,
-      );
+    if (await getBucketOrUndefined(params)) {
+      throw new Error(alreadyExists(params));
     }
-    await cloudflareCreate(createBucket)(AccountId, BucketName, Jurisdiction, {
-      locationHint: params.LocationHint,
-      storageClass: params.StorageClass,
-    });
+    await sendCreate(
+      () =>
+        createBucket({
+          account_id: params.AccountId,
+          "cf-r2-jurisdiction": params.Jurisdiction,
+          name: params.BucketName,
+          // The client types the regions in uppercase, as the API returns
+          // them. Create accepts them in either case.
+          locationHint: params.LocationHint?.toUpperCase() as
+            | Uppercase<LocationHint>
+            | undefined,
+          storageClass: params.StorageClass,
+        }),
+      errors.createBucket,
+      { "already exists": { message: alreadyExists(params) } },
+    );
   },
 
   read: async (key) => {
-    const bucket = await getBucket(
-      key.AccountId,
-      key.BucketName,
-      key.Jurisdiction,
-    );
+    const bucket = await getBucketOrUndefined(key);
     if (!bucket) {
       throw new ResourceNotFoundError("R2 bucket was not found");
     }
@@ -134,34 +166,32 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       BucketName: key.BucketName,
       Jurisdiction: key.Jurisdiction,
       // Cloudflare can leave out the storage class. The default is Standard.
-      StorageClass: bucket.storage_class ?? "Standard",
+      StorageClass: bucket.result.storage_class ?? "Standard",
     };
   },
 
   // StorageClass is the only param that an update can change, so the update
-  // always sends the PATCH.
+  // always sends the PATCH. Objects that the bucket has keep their storage
+  // class.
   update: async (key, _patch, params) => {
-    await setBucketStorageClass(
-      key.AccountId,
-      key.BucketName,
-      key.Jurisdiction,
-      params.StorageClass,
+    await send(
+      () =>
+        updateBucket({
+          ...keyRequest(key),
+          "cf-r2-storage-class": params.StorageClass,
+        }),
+      errors.updateBucket,
     );
   },
 
+  // Cloudflare deletes only an empty bucket.
   delete: async (key) => {
-    try {
-      await deleteBucket(key.AccountId, key.BucketName, key.Jurisdiction);
-    } catch (error) {
-      if (isNoSuchBucket(error)) return;
-      if (isBucketNotEmpty(error)) {
-        throw new Error(
-          `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
-          { cause: error },
-        );
-      }
-      throw error;
-    }
+    await send(() => deleteBucket(keyRequest(key)), errors.deleteBucket, {
+      "not found": { value: undefined },
+      "10008": {
+        message: `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
+      },
+    });
   },
 
   rejectChange: refuseReplace(

@@ -4,7 +4,15 @@
 
 ## API client
 
-All REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+
+The R2 resources call the clients that the blueprints repo generates, in `@notation/blueprints/cloudflare/r2/*`. Each generated function sends its call through the package's transport, `@notation/blueprints/cloudflare/transport`. The transport waits and calls again after a `429`, up to 5 tries, and throws a `CloudflareError` when the call fails. `send` and `sendCreate` in `packages/cloudflare/src/api/send.ts` make such a call. They look the error up in the blueprint's errors with `match`, and act on the error's kind:
+
+- A `retry` error throws `ResourceOperationPendingError`, so deploy tries the operation again.
+- An `already exists` error of `sendCreate` throws `ResourceAlreadyExistsError`, so deploy takes over the existing resource.
+- Every other error fails.
+
+A resource can give another action for an error's kind or code, such as `{ "not found": { value: undefined } }` for a read. `sendCreate` throws `ResourceCreationUnknownError` after a server error or a network failure, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`.
 
 ### Timeout handling
 
@@ -162,11 +170,11 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Request headers
 
-Every request in `packages/cloudflare/src/api/r2/index.ts` sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp"`). `setBucketStorageClass` updates `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
+Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp"`). `R2Bucket.update` calls `updateBucket`, which sets `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
 
 ### Location hint handling
 
-`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first, `delete` handles `NO_SUCH_BUCKET = 10006` and `409` `/is not empty/` (`isBucketNotEmpty`), and `rejectChange` uses `refuseReplace`.
+`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first, and sends the hint in uppercase, as the API returns it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 
