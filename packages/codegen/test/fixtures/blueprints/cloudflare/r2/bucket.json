@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
   "id": "cloudflare/r2/bucket",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "provider": "Cloudflare",
   "service": "R2",
   "name": "Bucket",
@@ -16,8 +16,8 @@
         "tests": [
           {
             "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-            "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-            "verifiedAt": "2026-11-29"
+            "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location, and has the default CORS, lifecycle, lock, r2.dev and Sippy settings",
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -73,7 +73,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "a create without a name is refused with 10040",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -104,7 +104,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "a name of 3 to 63 characters is accepted, and 2 or 64 is refused",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -122,12 +122,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "which characters and shapes a name may have",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "PUT /{bucket_name} applies the same name check",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -145,7 +145,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "which characters and shapes a name may have",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -163,7 +163,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "which characters and shapes a name may have",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -181,7 +181,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/name.test.ts",
                 "name": "which characters and shapes a name may have",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -208,7 +208,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
               "name": "a bucket created with only a name can be read at once",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -380,8 +380,8 @@
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-                "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-                "verifiedAt": "2026-11-29"
+                "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location, and has the default CORS, lifecycle, lock, r2.dev and Sippy settings",
+                "verifiedAt": "2026-12-03"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/reference/data-location/"
@@ -445,7 +445,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
               "name": "a bucket created with only a name can be read at once",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -464,7 +464,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
                 "name": "create refuses a storageClass outside Standard and InfrequentAccess",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -482,7 +482,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
                 "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -496,7 +496,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
                 "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -515,7 +515,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
                 "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -540,7 +540,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
                 "name": "a bucket created with only a name can be read at once",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -563,7 +563,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/cors.test.ts",
               "name": "DELETE removes the policy and succeeds again when there is none",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -583,7 +583,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                 "name": "DELETE removes the policy and succeeds again when there is none",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -611,7 +611,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                     "name": "PUT with an empty or missing rules list is refused and changes nothing",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -624,7 +624,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                   "name": "PUT replaces the whole set of rules",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -637,7 +637,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                   "name": "GET on a new bucket returns 10059",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -655,7 +655,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                     "name": "PUT with an empty or missing rules list is refused and changes nothing",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -672,7 +672,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                     "name": "PUT refuses a rule with %s",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -686,7 +686,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                     "name": "PUT stores rules as sent, in order, and omits unset properties",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -708,7 +708,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                       "name": "PUT stores rules as sent, in order, and omits unset properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -736,7 +736,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                         "name": "PUT refuses a rule with %s",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -765,7 +765,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -785,7 +785,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -802,7 +802,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -816,7 +816,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT accepts a rule with %s and GET returns it unchanged",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ],
                         "contradicts": "https://developers.cloudflare.com/r2/buckets/cors/"
@@ -846,7 +846,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -865,7 +865,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -882,7 +882,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                             "name": "PUT refuses a rule with %s",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -905,7 +905,7 @@
                         {
                           "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                           "name": "PUT stores rules as sent, in order, and omits unset properties",
-                          "verifiedAt": "2026-11-29"
+                          "verifiedAt": "2026-12-03"
                         }
                       ]
                     }
@@ -929,7 +929,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                       "name": "PUT stores rules as sent, in order, and omits unset properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -951,7 +951,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                       "name": "PUT stores rules as sent, in order, and omits unset properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -964,7 +964,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                         "name": "PUT accepts a rule with %s and GET returns it unchanged",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ],
                     "contradicts": "https://developers.cloudflare.com/r2/buckets/cors/"
@@ -992,7 +992,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                 "name": "DELETE on lifecycle has no route",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -1026,7 +1026,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                     "name": "PUT without rules is refused as malformed and leaves the rules unchanged",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -1039,7 +1039,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                   "name": "PUT replaces all rules, the next GET shows them, and dates are normalised to milliseconds UTC",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -1052,7 +1052,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                   "name": "PUT with an empty list removes every rule, and the default rule does not come back",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -1064,7 +1064,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                   "name": "a new bucket has one default rule that aborts multipart uploads after seven days",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ],
               "source": "https://developers.cloudflare.com/r2/buckets/object-lifecycles/"
@@ -1083,7 +1083,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                     "name": "two rules with the same id are refused",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -1102,7 +1102,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                     "name": "a rule without a transition is refused with 10061",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -1116,7 +1116,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                     "name": "GET returns rules sorted by id, not in the order sent",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -1128,12 +1128,12 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                     "name": "PUT replaces all rules, the next GET shows them, and dates are normalised to milliseconds UTC",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   },
                   {
                     "path": "tests/cloudflare/r2/bucket/lifecycle-transition-date.test.ts",
                     "name": "storage class transition dates are normalised to milliseconds UTC",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -1161,7 +1161,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                         "name": "a rule with %s is refused as malformed",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1175,22 +1175,22 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "an id with %s is accepted and returned as sent",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "ids that differ only in case are distinct, not duplicates",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "ids that differ only by a trailing space are distinct",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "composed and decomposed forms of the same character are distinct ids",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1210,7 +1210,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "an empty id is refused with 10061 and the rules are left unchanged",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1227,12 +1227,12 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "an id of 255 characters is accepted and one of 256 is refused",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                         "name": "the length limit counts UTF-16 code units, not bytes or code points",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1260,7 +1260,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                         "name": "a rule with %s is refused as malformed",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1289,7 +1289,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                         "name": "a rule with %s is refused as malformed",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1312,7 +1312,7 @@
                         {
                           "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                           "name": "a rule whose conditions have no prefix is accepted and stored without one",
-                          "verifiedAt": "2026-11-29"
+                          "verifiedAt": "2026-12-03"
                         }
                       ],
                       "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -1326,7 +1326,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle-empty-prefix.test.ts",
                             "name": "a rule whose prefix is an empty string is accepted and stored with the empty prefix",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1366,7 +1366,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                             "name": "a rule with %s is refused as malformed",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1395,7 +1395,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1414,7 +1414,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1438,7 +1438,7 @@
                             {
                               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                               "name": "a rule with %s is refused as malformed",
-                              "verifiedAt": "2026-11-29"
+                              "verifiedAt": "2026-12-03"
                             }
                           ]
                         }
@@ -1451,7 +1451,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "maxAge %d is accepted and stored as sent",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               },
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle-zero-age-delete.slow.test.ts",
@@ -1479,7 +1479,7 @@
                             {
                               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                               "name": "a rule with %s is refused as malformed",
-                              "verifiedAt": "2026-11-29"
+                              "verifiedAt": "2026-12-03"
                             }
                           ]
                         }
@@ -1498,7 +1498,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle-transition-date.test.ts",
                                 "name": "%s with date %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1540,7 +1540,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                             "name": "a rule with %s is refused as malformed",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1569,7 +1569,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1588,7 +1588,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1617,7 +1617,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1631,7 +1631,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle-max-age.test.ts",
                                 "name": "abortMultipartUploadsTransition maxAge %d is accepted and stored as sent",
-                                "verifiedAt": "2026-11-30"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1664,7 +1664,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-storage-class-transitions.test.ts",
                         "name": "an empty list next to a delete transition is accepted and GET returns the empty list",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1676,7 +1676,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-storage-class-transitions.test.ts",
                         "name": "an empty list as the only transition is accepted and stored",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1704,7 +1704,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                             "name": "a rule with %s is refused as malformed",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1733,7 +1733,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1752,7 +1752,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                                 "name": "a rule with %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1776,7 +1776,7 @@
                             {
                               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                               "name": "a rule with %s is refused as malformed",
-                              "verifiedAt": "2026-11-29"
+                              "verifiedAt": "2026-12-03"
                             }
                           ]
                         }
@@ -1789,7 +1789,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle-max-age.test.ts",
                                 "name": "storageClassTransitions maxAge %d is accepted and stored as sent",
-                                "verifiedAt": "2026-11-30"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1812,7 +1812,7 @@
                             {
                               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                               "name": "a rule with %s is refused as malformed",
-                              "verifiedAt": "2026-11-29"
+                              "verifiedAt": "2026-12-03"
                             }
                           ]
                         }
@@ -1831,7 +1831,7 @@
                               {
                                 "path": "tests/cloudflare/r2/bucket/lifecycle-transition-date.test.ts",
                                 "name": "%s with date %s is refused as malformed",
-                                "verifiedAt": "2026-11-29"
+                                "verifiedAt": "2026-12-03"
                               }
                             ]
                           }
@@ -1862,7 +1862,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                             "name": "a rule with %s is refused as malformed",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1881,7 +1881,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                             "name": "a rule with %s is refused as malformed",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -1904,17 +1904,17 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-storage-class-transitions.test.ts",
                         "name": "a rule with one storage class transition is accepted and stored as sent",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-storage-class-transitions.test.ts",
                         "name": "a rule with %s is refused as malformed and leaves the rules unchanged",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/lifecycle-storage-class-transitions.test.ts",
                         "name": "a rule with %d storage class transitions is refused as malformed",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -1941,7 +1941,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lock.test.ts",
               "name": "PUT replaces all rules, PUT [] clears them, and DELETE /lock removes them",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -1961,7 +1961,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                 "name": "PUT replaces all rules, PUT [] clears them, and DELETE /lock removes them",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -1996,7 +1996,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                     "name": "PUT refuses malformed rules with 10040",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2009,7 +2009,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                   "name": "PUT replaces all rules, PUT [] clears them, and DELETE /lock removes them",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2021,7 +2021,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                   "name": "a new bucket has no lock rules",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2034,7 +2034,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                     "name": "PUT accepts 1000 rules and refuses 1001",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2046,7 +2046,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                     "name": "PUT accepts two rules with the same id, and the last one sent is kept",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2058,19 +2058,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                     "name": "GET returns the rules sorted by id, with omitted prefix absent and dates in UTC ISO form",
-                    "verifiedAt": "2026-11-29"
-                  }
-                ]
-              }
-            },
-            {
-              "behaviour": "Delete of the bucket doesn't delete its lock rules. A bucket created later with the same name in the same jurisdiction has the old rules. A program that deletes a bucket and creates it again has to set the lock rules, or remove them, after the create.",
-              "proof": {
-                "tests": [
-                  {
-                    "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-                    "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2098,7 +2086,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                         "name": "PUT refuses malformed rules with 10040",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2127,7 +2115,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                         "name": "PUT refuses malformed rules with 10040",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2150,7 +2138,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                       "name": "GET returns the rules sorted by id, with omitted prefix absent and dates in UTC ISO form",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2163,7 +2151,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                         "name": "a lock rule blocks deleting a matching object, and so deleting the bucket",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2191,7 +2179,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                         "name": "PUT refuses malformed rules with 10040",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2220,7 +2208,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                             "name": "PUT refuses malformed rules with 10040",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -2239,7 +2227,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                             "name": "PUT refuses malformed rules with 10040",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -2263,7 +2251,7 @@
                         {
                           "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                           "name": "PUT refuses malformed rules with 10040",
-                          "verifiedAt": "2026-11-29"
+                          "verifiedAt": "2026-12-03"
                         }
                       ]
                     }
@@ -2281,7 +2269,7 @@
                           {
                             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                             "name": "PUT refuses malformed rules with 10040",
-                            "verifiedAt": "2026-11-29"
+                            "verifiedAt": "2026-12-03"
                           }
                         ]
                       }
@@ -2305,7 +2293,7 @@
                         {
                           "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                           "name": "PUT refuses malformed rules with 10040",
-                          "verifiedAt": "2026-11-29"
+                          "verifiedAt": "2026-12-03"
                         }
                       ]
                     }
@@ -2356,7 +2344,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                     "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2369,7 +2357,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                   "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2387,7 +2375,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                     "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2401,7 +2389,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                     "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2423,7 +2411,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                     "name": "the r2.dev domain of an eu bucket is read and changed with the eu header",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2444,8 +2432,8 @@
                 "tests": [
                   {
                     "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-                    "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-                    "verifiedAt": "2026-11-29"
+                    "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location, and has the default CORS, lifecycle, lock, r2.dev and Sippy settings",
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2457,7 +2445,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/managed-domain-idempotent.test.ts",
                     "name": "a PUT of the r2.dev domain state that is already set succeeds and keeps the same domain and bucketId",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2504,7 +2492,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                     "name": "local uploads are off by default and a PUT turns them on and off",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2517,7 +2505,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                   "name": "local uploads are off by default and a PUT turns them on and off",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2535,7 +2523,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                     "name": "local uploads are off by default and a PUT turns them on and off",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2553,7 +2541,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                     "name": "local uploads can't be set on an eu bucket but can be read",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ],
                 "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -2580,7 +2568,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "PUT replaces the source, and DELETE turns Sippy off so that R2 no longer fetches missing objects",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -2593,7 +2581,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/data-migration/sippy/"
@@ -2606,7 +2594,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT replaces the source, and DELETE turns Sippy off so that R2 no longer fetches missing objects",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/data-migration/sippy/"
@@ -2619,12 +2607,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT replaces the source, and DELETE turns Sippy off so that R2 no longer fetches missing objects",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -2637,7 +2625,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -2657,7 +2645,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                   "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2684,7 +2672,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                     "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -2697,7 +2685,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                   "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -2733,7 +2721,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2752,7 +2740,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2776,7 +2764,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2794,7 +2782,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2818,7 +2806,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2836,7 +2824,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2860,7 +2848,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2873,7 +2861,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT with an S3-compatible source stores the bucket URL as sent",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -2896,7 +2884,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2918,7 +2906,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2940,7 +2928,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2963,7 +2951,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -2981,7 +2969,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3004,7 +2992,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -3027,7 +3015,7 @@
                     {
                       "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                       "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                      "verifiedAt": "2026-11-29"
+                      "verifiedAt": "2026-12-03"
                     }
                   ]
                 }
@@ -3050,7 +3038,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ],
                     "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -3080,7 +3068,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3112,7 +3100,7 @@
                   {
                     "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                     "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                    "verifiedAt": "2026-11-29"
+                    "verifiedAt": "2026-12-03"
                   }
                 ]
               }
@@ -3125,7 +3113,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                   "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -3153,7 +3141,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3172,7 +3160,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3201,7 +3189,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3220,12 +3208,12 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses R2 credentials that can't write the bucket",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       },
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "Sippy on an eu bucket needs the jurisdiction header and a token for the eu bucket, not one for the default bucket of the same name",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3239,7 +3227,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ],
                     "source": "https://developers.cloudflare.com/r2/api/tokens/"
@@ -3268,7 +3256,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3287,7 +3275,7 @@
                       {
                         "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                         "name": "PUT refuses R2 credentials that can't write the bucket",
-                        "verifiedAt": "2026-11-29"
+                        "verifiedAt": "2026-12-03"
                       }
                     ]
                   }
@@ -3352,12 +3340,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
             "name": "a bucket created with only a name can be read at once",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
             "name": "a bucket created with InfrequentAccess reports it on create and GET",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/create/"
@@ -3401,7 +3389,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
             "name": "PUT by name with cf-r2-storage-class creates a bucket with that class",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -3448,7 +3436,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
               "name": "reads of a bucket that does not exist",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3459,7 +3447,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
             "name": "a bucket created with only a name can be read at once",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/get/"
@@ -3504,7 +3492,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
               "name": "PATCH on a bucket that does not exist is refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3515,7 +3503,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
             "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/edit/"
@@ -3551,7 +3539,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/delete.test.ts",
               "name": "deleting a bucket that doesn't exist, or was just deleted, returns 404 10006",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3562,7 +3550,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/delete.test.ts",
             "name": "deleting an empty bucket returns 200 with an empty result, and the bucket is gone at once",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/delete/"
@@ -3634,7 +3622,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
               "name": "reads of a bucket that does not exist",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3645,7 +3633,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/list.test.ts",
             "name": "per_page=2 returns 2 buckets and a cursor; the last page has no cursor",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/list/"
@@ -3659,12 +3647,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "per_page=2 returns 2 buckets and a cursor; the last page has no cursor",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "a cursor sent without name_contains lists the next buckets whether or not they match the filter",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -3676,12 +3664,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "per_page accepts 1000, 1001 and 1000000, and refuses 1000001",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "per_page=0 is accepted, returns no buckets, and its cursor skips the first bucket",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -3694,7 +3682,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "the SDK's list returns only the buckets, without result_info",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -3731,7 +3719,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/cors.test.ts",
               "name": "GET, PUT and DELETE on a missing bucket return 10006",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3742,7 +3730,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "PUT stores rules as sent, in order, and omits unset properties",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/cors/methods/update/"
@@ -3778,7 +3766,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/cors.test.ts",
               "name": "GET, PUT and DELETE on a missing bucket return 10006",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3789,7 +3777,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "PUT stores rules as sent, in order, and omits unset properties",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/cors/methods/get/"
@@ -3825,7 +3813,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/cors.test.ts",
               "name": "GET, PUT and DELETE on a missing bucket return 10006",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3836,7 +3824,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "DELETE removes the policy and succeeds again when there is none",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/cors/methods/delete/"
@@ -3873,7 +3861,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
               "name": "GET and PUT on a bucket that does not exist are refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3884,7 +3872,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "PUT replaces all rules, the next GET shows them, and dates are normalised to milliseconds UTC",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/lifecycle/methods/update/"
@@ -3920,7 +3908,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
               "name": "GET and PUT on a bucket that does not exist are refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3931,7 +3919,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "PUT replaces all rules, the next GET shows them, and dates are normalised to milliseconds UTC",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/lifecycle/methods/get/"
@@ -3972,7 +3960,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lock.test.ts",
               "name": "the lock endpoints return 404 with 10006 for a bucket that doesn't exist",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -3983,7 +3971,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
             "name": "GET returns the rules sorted by id, with omitted prefix absent and dates in UTC ISO form",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/locks/methods/update/"
@@ -4019,7 +4007,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lock.test.ts",
               "name": "the lock endpoints return 404 with 10006 for a bucket that doesn't exist",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4030,7 +4018,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
             "name": "GET returns the rules sorted by id, with omitted prefix absent and dates in UTC ISO form",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/locks/methods/get/"
@@ -4066,7 +4054,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/lock.test.ts",
               "name": "the lock endpoints return 404 with 10006 for a bucket that doesn't exist",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4077,7 +4065,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
             "name": "PUT replaces all rules, PUT [] clears them, and DELETE /lock removes them",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -4116,7 +4104,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
               "name": "the r2.dev domain of a bucket that doesn't exist is refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4127,7 +4115,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
             "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/domains/subresources/managed/methods/update/"
@@ -4140,7 +4128,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/managed-domain-idempotent.test.ts",
                 "name": "a PUT of the r2.dev domain state that is already set succeeds and keeps the same domain and bucketId",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -4178,7 +4166,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
               "name": "the r2.dev domain of a bucket that doesn't exist is refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4189,7 +4177,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
             "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/domains/subresources/managed/methods/list/"
@@ -4226,7 +4214,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
               "name": "local uploads of a bucket that doesn't exist are refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4237,7 +4225,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
             "name": "local uploads are off by default and a PUT turns them on and off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -4267,7 +4255,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
               "name": "local uploads of a bucket that doesn't exist are refused with 404",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4278,7 +4266,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
             "name": "local uploads are off by default and a PUT turns them on and off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -4372,7 +4360,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "GET and DELETE on a missing bucket return 10006, and PUT returns 10063",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4383,12 +4371,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT with an S3-compatible source stores the bucket URL as sent",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/sippy/methods/update/"
@@ -4401,7 +4389,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT refuses a request that leaves out a required property, and ignores unknown properties",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -4413,12 +4401,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT with an S3-compatible source stores the bucket URL as sent",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -4481,7 +4469,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "GET and DELETE on a missing bucket return 10006, and PUT returns 10063",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4492,17 +4480,17 @@
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT with an S3-compatible source stores the bucket URL as sent",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/sippy/methods/get/"
@@ -4542,7 +4530,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "GET and DELETE on a missing bucket return 10006, and PUT returns 10063",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4553,12 +4541,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "a new bucket has Sippy off, and DELETE succeeds when Sippy is off",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT replaces the source, and DELETE turns Sippy off so that R2 no longer fetches missing objects",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/sippy/methods/delete/"
@@ -4581,7 +4569,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/cors.test.ts",
                   "name": "GET, PUT and DELETE on a missing bucket return 10006",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4597,7 +4585,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                   "name": "GET and PUT on a bucket that does not exist are refused with 404",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4605,7 +4593,7 @@
         },
         {
           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-          "when": "always; with an empty list when no lock rules are set, to remove rules left by a deleted bucket of the same name",
+          "when": "lock rules are set",
           "after": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
@@ -4613,7 +4601,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                   "name": "the lock endpoints return 404 with 10006 for a bucket that doesn't exist",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4629,7 +4617,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
                   "name": "the r2.dev domain of a bucket that doesn't exist is refused with 404",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4645,7 +4633,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                   "name": "local uploads of a bucket that doesn't exist are refused with 404",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4661,7 +4649,7 @@
                 {
                   "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                   "name": "GET and DELETE on a missing bucket return 10006, and PUT returns 10063",
-                  "verifiedAt": "2026-11-29"
+                  "verifiedAt": "2026-12-03"
                 }
               ]
             }
@@ -4694,7 +4682,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
               "name": "a bucket created with only a name can be read at once",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4767,37 +4755,37 @@
             {
               "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
               "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/cors.test.ts",
               "name": "PUT stores rules as sent, in order, and omits unset properties",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
               "name": "PUT replaces all rules, the next GET shows them, and dates are normalised to milliseconds UTC",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/lock.test.ts",
               "name": "GET returns the rules sorted by id, with omitted prefix absent and dates in UTC ISO form",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/managed-domain.test.ts",
               "name": "the r2.dev domain of a bucket is off by default and a PUT turns it on and off",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
               "name": "local uploads are off by default and a PUT turns them on and off",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "PUT with an AWS source turns Sippy on, and a GET of an object that R2 lacks copies it from S3",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4816,20 +4804,20 @@
             {
               "path": "tests/cloudflare/r2/bucket/delete.test.ts",
               "name": "deleting an empty bucket returns 200 with an empty result, and the bucket is gone at once",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
       },
       "notes": [
         {
-          "behaviour": "Delete succeeds for an empty bucket that has CORS rules, lifecycle rules, lock rules, public access through r2.dev, or Sippy on. A bucket created later with the same name has the default CORS, lifecycle, r2.dev and Sippy settings.",
+          "behaviour": "Delete succeeds for an empty bucket that has CORS rules, lifecycle rules, lock rules, public access through r2.dev, or Sippy on. A bucket created later with the same name has the default CORS, lifecycle, lock, r2.dev and Sippy settings: the delete removes the lock rules too.",
           "proof": {
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-                "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-                "verifiedAt": "2026-11-29"
+                "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location, and has the default CORS, lifecycle, lock, r2.dev and Sippy settings",
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -4847,7 +4835,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/lock.test.ts",
                 "name": "a lock rule blocks deleting a matching object, and so deleting the bucket",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/buckets/bucket-locks/"
@@ -4871,12 +4859,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/auth.test.ts",
             "name": "calls with an invalid token are refused with 401 and code 10000, and the create makes no bucket",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/auth.test.ts",
             "name": "$label on an account the token cannot access is refused with 403 and code 10000",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -4887,7 +4875,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/auth.test.ts",
               "name": "calls with an invalid token are refused with 401 and code 10000, and the create makes no bucket",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4900,7 +4888,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/auth.test.ts",
                 "name": "$label on an account the token cannot access is refused with 403 and code 10000",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -4917,7 +4905,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/auth.test.ts",
             "name": "calls with no Authorization header are refused with 400 and code 9106, and the create makes no bucket",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -4928,7 +4916,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/auth.test.ts",
               "name": "calls with no Authorization header are refused with 400 and code 9106, and the create makes no bucket",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -4997,8 +4985,8 @@
         "tests": [
           {
             "path": "tests/cloudflare/r2/bucket/delete.test.ts",
-            "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location and lock rules, and has the default CORS, lifecycle, r2.dev and Sippy settings",
-            "verifiedAt": "2026-11-29"
+            "name": "a deleted name can be created again only after 60 seconds; the new bucket keeps the old location, and has the default CORS, lifecycle, lock, r2.dev and Sippy settings",
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5017,12 +5005,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/name.test.ts",
             "name": "a name of 3 to 63 characters is accepted, and 2 or 64 is refused",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/name.test.ts",
             "name": "PUT /{bucket_name} applies the same name check",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5056,7 +5044,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/create-read.test.ts",
             "name": "reads of a bucket that does not exist",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5073,7 +5061,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/delete.test.ts",
             "name": "deleting a bucket that holds an object is refused with 409 10008, and nothing is deleted",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
@@ -5085,7 +5073,7 @@
             {
               "path": "tests/cloudflare/r2/bucket/delete.test.ts",
               "name": "deleting a bucket that holds an object is refused with 409 10008, and nothing is deleted",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -5102,7 +5090,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "PUT with an empty or missing rules list is refused and changes nothing",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5118,7 +5106,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/list.test.ts",
             "name": "invalid query values are refused with 400",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5137,12 +5125,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/list.test.ts",
             "name": "invalid query values are refused with 400",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "PUT refuses a rule with %s",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -5154,12 +5142,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "invalid query values are refused with 400",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/list.test.ts",
                 "name": "per_page accepts 1000, 1001 and 1000000, and refuses 1000001",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -5177,7 +5165,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "PUT refuses a rule with %s",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5192,7 +5180,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/name.test.ts",
             "name": "a create without a name is refused with 10040",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -5204,7 +5192,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
                 "name": "a rule with %s is refused as malformed",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -5244,7 +5232,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/cors.test.ts",
             "name": "GET on a new bucket returns 10059",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5262,12 +5250,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "two rules with the same id are refused",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "a rule without a transition is refused with 10061",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -5279,7 +5267,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle-rule-id.test.ts",
                 "name": "an empty id is refused with 10061 and the rules are left unchanged",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -5299,7 +5287,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "1000 rules are accepted and 1001 are refused",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5315,7 +5303,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/storage-class.test.ts",
             "name": "PATCH changes the storage class, refuses bad headers, and sets the class of new objects",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5331,12 +5319,12 @@
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           },
           {
             "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
             "name": "PUT refuses R2 credentials that can't write the bucket",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -5347,12 +5335,12 @@
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             },
             {
               "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
               "name": "PUT refuses R2 credentials that can't write the bucket",
-              "verifiedAt": "2026-11-29"
+              "verifiedAt": "2026-12-03"
             }
           ]
         }
@@ -5365,12 +5353,12 @@
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT refuses source credentials that can't read the source, and keeps the current setting",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/sippy.test.ts",
                 "name": "PUT refuses R2 credentials that can't write the bucket",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -5388,7 +5376,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
             "name": "PUT accepts 1000 rules and refuses 1001",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       }
@@ -5424,7 +5412,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
             "name": "local uploads can't be set on an eu bucket but can be read",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ]
       },
@@ -5436,7 +5424,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/local-uploads.test.ts",
                 "name": "local uploads of a bucket that doesn't exist are refused with 404",
-                "verifiedAt": "2026-11-29"
+                "verifiedAt": "2026-12-03"
               }
             ]
           }
@@ -5510,7 +5498,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lifecycle.test.ts",
             "name": "1000 rules are accepted and 1001 are refused",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/r2/buckets/object-lifecycles/"
@@ -5526,7 +5514,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/lock.test.ts",
             "name": "PUT accepts 1000 rules and refuses 1001",
-            "verifiedAt": "2026-11-29"
+            "verifiedAt": "2026-12-03"
           }
         ],
         "source": "https://developers.cloudflare.com/r2/buckets/bucket-locks/"
