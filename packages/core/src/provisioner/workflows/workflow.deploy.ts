@@ -17,8 +17,11 @@ import {
 
 export type DeployAppOptions = {
   deployment: Deployment;
+  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
   driftDetection?: boolean;
+  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
   dryRun?: boolean;
+  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
   maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
@@ -59,27 +62,30 @@ export async function deployApp({
     maxOperationAttempts,
     overrides,
   };
-  await withRuntime({ deployment, runtime, databasePath }, async (runtime) => {
-    const router = createNotationRouter({
-      resources: graph.resources,
-      state: runtime.state,
-      registry,
-      emit,
-    });
-    await runtime.run(router, {
-      workflowId: "deploy",
-      executionId,
-      params: runParams(options),
-      assertResumable: (saved) => {
-        assertSameOverrides(
-          executionId,
-          saved.overrides as Overrides | undefined,
-          overrides,
-        );
-        assertSameRunOptions(executionId, saved, options);
-      },
-    });
-  });
+  await withRuntime(
+    { deployment, runtime, databasePath },
+    async (activeRuntime) => {
+      const router = createNotationRouter({
+        resources: graph.resources,
+        state: activeRuntime.state,
+        registry,
+        emit,
+      });
+      await activeRuntime.run(router, {
+        workflowId: "deploy",
+        executionId,
+        params: runParams(options),
+        assertResumable: (saved) => {
+          assertSameOverrides(
+            executionId,
+            saved.overrides as Overrides | undefined,
+            overrides,
+          );
+          assertSameRunOptions(executionId, saved, options);
+        },
+      });
+    },
+  );
 }
 
 /**

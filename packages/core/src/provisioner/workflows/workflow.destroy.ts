@@ -15,6 +15,7 @@ import {
 
 export type DestroyAppOptions = {
   deployment: Deployment;
+  /** Saved with a new execution. A resume uses the saved value, and fails if this one differs from it. */
   maxOperationAttempts?: number;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
@@ -40,19 +41,22 @@ export async function destroyApp({
     { declarationChecks: false },
   );
   const options: RunOptions = { maxOperationAttempts };
-  await withRuntime({ deployment, runtime, databasePath }, async (runtime) => {
-    const router = createNotationRouter({
-      resources: graph.resources,
-      state: runtime.state,
-      registry,
-      emit,
-    });
-    await runtime.run(router, {
-      workflowId: "destroy",
-      executionId,
-      params: runParams(options),
-      assertResumable: (saved) =>
-        assertSameRunOptions(executionId, saved, options),
-    });
-  });
+  await withRuntime(
+    { deployment, runtime, databasePath },
+    async (activeRuntime) => {
+      const router = createNotationRouter({
+        resources: graph.resources,
+        state: activeRuntime.state,
+        registry,
+        emit,
+      });
+      await activeRuntime.run(router, {
+        workflowId: "destroy",
+        executionId,
+        params: runParams(options),
+        assertResumable: (saved) =>
+          assertSameRunOptions(executionId, saved, options),
+      });
+    },
+  );
 }

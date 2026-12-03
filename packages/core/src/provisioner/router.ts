@@ -111,12 +111,14 @@ function assertDeployment(
   deploymentId: string | undefined,
   state: durable.DurableStateBackend,
 ) {
-  const deployment =
-    deploymentId === undefined ? undefined : parseDeploymentId(deploymentId);
-  if (!deployment || deploymentId !== state.deploymentId) {
+  if (deploymentId !== state.deploymentId) {
     throw new Error(
       `Execution belongs to deployment ${deploymentId}, but the router's state belongs to ${state.deploymentId}`,
     );
+  }
+  const deployment = parseDeploymentId(deploymentId);
+  if (!deployment) {
+    throw new Error(`Deployment ID ${deploymentId} is not valid`);
   }
   return deployment;
 }
