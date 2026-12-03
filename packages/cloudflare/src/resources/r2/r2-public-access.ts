@@ -94,9 +94,9 @@ const outputs = (domain: string) => ({
 /**
  * Lets anyone read the bucket's objects through its r2.dev domain. Delete
  * turns the access off. Create fails when the access is already on, so
- * access turned on elsewhere is never turned off by notation. Cloudflare rate-limits the r2.dev domain and means it
- * for development. Public requests can take up to 60 seconds to start to
- * succeed after the create.
+ * access turned on elsewhere is never turned off by notation. Cloudflare
+ * rate-limits the r2.dev domain and means it for development. Public
+ * requests can take up to 60 seconds to start to succeed after the create.
  *
  * Follows the blueprint `cloudflare/r2/bucket` at version 2.1.0.
  */

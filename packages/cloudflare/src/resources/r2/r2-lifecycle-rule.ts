@@ -17,7 +17,11 @@ type StoredCondition = NonNullable<
   StoredRule["deleteObjectsTransition"]
 >["condition"];
 
-type LifecycleRule = PutBucketLifecycleInput["rules"][number];
+type PutRule = PutBucketLifecycleInput["rules"][number];
+
+type PutCondition = NonNullable<
+  PutRule["deleteObjectsTransition"]
+>["condition"];
 
 // Cloudflare stores any whole number. A delete rule with an age of 0 or less
 // deletes objects in the same pass as one with an age of 1.
@@ -181,7 +185,7 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
   },
 } as const);
 
-function toApiCondition(condition: Condition): StoredCondition {
+function toApiCondition(condition: Condition): PutCondition {
   return condition.Type === "Age"
     ? { type: "Age", maxAge: condition.MaxAge }
     : { type: "Date", date: condition.Date };
@@ -208,7 +212,7 @@ function fromApiCondition(
   );
 }
 
-function toApiRule(id: string, params: R2LifecycleRuleParams): LifecycleRule {
+function toApiRule(id: string, params: R2LifecycleRuleParams): PutRule {
   return {
     id,
     enabled: params.Enabled,
@@ -308,7 +312,7 @@ async function rulesOf(key: R2LifecycleRuleKey): Promise<StoredRule[]> {
 }
 
 /** Replaces all of the bucket's lifecycle rules with `rules`. */
-const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
+const putRules = (key: R2LifecycleRuleKey, rules: PutRule[]) =>
   send(
     () => putBucketLifecycle({ ...bucketRequest(key), rules }),
     errors.putBucketLifecycle,
