@@ -17,20 +17,18 @@ import {
   type ErrorRef,
   type Field,
 } from "./blueprint.ts";
+import { kebab, lowerFirst, messageMatcher, pascal, wrap } from "./code.ts";
+import type { PreparedEncoding } from "./encoding.ts";
 import {
   arrowBody,
   importLines,
-  kebab,
+  importsOf,
   literal,
-  lowerFirst,
   member,
-  messageMatcher,
-  pascal,
   sharedCalls,
-  wrap,
   writeExpression,
-} from "./code.ts";
-import type { Import, PreparedEncoding } from "./encoding.ts";
+  type Import,
+} from "./expr.ts";
 import { encodingOf } from "./encodings/index.ts";
 import type { DialectFacts } from "./facts.ts";
 
@@ -1028,17 +1026,15 @@ function operationCode(
   shared: Shared,
 ): { code: string; imports: Import[]; usesShared: boolean } {
   const { call } = operation;
-  const callCode = context.prepared.call(call);
+  const callMembers = context.prepared.call(call);
 
-  const members = callCode.members.map(({ name, value, ofInput }) => {
+  const members = callMembers.map(({ name, value, ofInput }) => {
     const code = writeExpression(value, call.name);
     return ofInput
       ? `  ${name}: (input: ${operation.name}Input) => ${arrowBody(code)},`
       : `  ${name}: ${code},`;
   });
-  const usedShared = callCode.members.flatMap(({ value }) =>
-    sharedCalls(value),
-  );
+  const usedShared = callMembers.flatMap(({ value }) => sharedCalls(value));
   for (const name of usedShared) {
     if (!shared.exported.has(name)) {
       throw new Error(
@@ -1059,7 +1055,7 @@ function operationCode(
 
   return {
     code: `/** ${call.name} */\nexport const ${lowerFirst(operation.name)} = {\n${fields.join("\n")}\n} as const satisfies Operation;`,
-    imports: callCode.imports,
+    imports: callMembers.flatMap(({ value }) => importsOf(value)),
     usesShared: errors.usesShared || usedShared.length > 0,
   };
 }

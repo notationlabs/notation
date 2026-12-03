@@ -1,4 +1,5 @@
 import type { Blueprint, Call } from "./blueprint.ts";
+import type { Expression } from "./expr.ts";
 
 /**
  * Turns a blueprint's calls into members of the package's `Operation` type,
@@ -26,7 +27,9 @@ export type EncodingInput = {
 export type PreparedEncoding = {
   /** The functions of the service's shared.ts. */
   shared: SharedFunction[];
-  call(call: Call): CallCode;
+
+  /** The members of the call's operation object, in order, after its name. */
+  call(call: Call): Member[];
 };
 
 /** `export const name = (params) => returns;`, below a doc comment. */
@@ -37,43 +40,10 @@ export type SharedFunction = {
   returns: Expression;
 };
 
-export type CallCode = {
-  /** The members of the operation's object, in order, after its name. */
-  members: Member[];
-  imports: Import[];
-};
-
 export type Member = {
   name: string;
   value: Expression;
 
   /** The member is a function of the operation's input, named `input`. */
   ofInput?: true;
-};
-
-/**
- * A TS expression, as source code or as the data that draft.ts writes as one:
- * - `template`: a template literal. A `text` part is literal text.
- * - `object`: an object literal with flat keys, after the spread expressions.
- * - `request`: an object literal from request paths, such as `a[0].b`.
- * - `call`: a call of a function that is in scope.
- * - `shared`: a call of a function of shared.ts.
- */
-export type Expression =
-  | string
-  | { template: ({ text: string } | Expression)[] }
-  | { object: [key: string, value: Expression][]; spread?: Expression[] }
-  | { request: [value: Expression, path: string][] }
-  | { call: string; args: Expression[] }
-  | { shared: string; args: Expression[] };
-
-/**
- * `import { names, type types } from "from"`, or `import * as namespace from
- * "from"`.
- */
-export type Import = {
-  from: string;
-  names?: string[];
-  types?: string[];
-  namespace?: string;
 };

@@ -1,6 +1,6 @@
 import { isMapped, type Call } from "../blueprint.ts";
-import { member } from "../code.ts";
-import type { CallCode, EncodingInput, PreparedEncoding } from "../encoding.ts";
+import type { EncodingInput, Member, PreparedEncoding } from "../encoding.ts";
+import type { Expression } from "../expr.ts";
 import type { DialectFacts } from "../facts.ts";
 
 const CALL = /^[A-Z][A-Za-z0-9]*$/;
@@ -12,33 +12,39 @@ type Services = Extract<
 
 type Service = Services[string];
 
-function sdkCommand(service: Service, call: Call): CallCode {
+function sdkCommand(service: Service, call: Call): Member[] {
   if (!CALL.test(call.name)) {
     throw new Error(`${call.name} is not the name of an AWS API operation`);
   }
 
-  const entries: [string, string][] = [];
+  const entries: [Expression, string][] = [];
   for (const entry of call.sends.filter(isMapped)) {
     if (entry.in !== undefined) {
       throw new Error(
         `${call.name} sends ${entry.path} in the ${entry.in}, which an SDK command doesn't have`,
       );
     }
-    entries.push([`input.${member(entry.field)}`, entry.path]);
+    entries.push([{ input: entry.field }, entry.path]);
   }
 
-  const { sdkPackage, client } = service;
-  return {
-    members: [
-      { name: "client", value: client },
-      { name: "command", value: `sdk.${call.name}Command` },
-      { name: "input", value: { request: entries }, ofInput: true },
-    ],
-    imports: [
-      { from: sdkPackage, namespace: "sdk" },
-      { from: "src/resources/utils/aws-clients", names: [client] },
-    ],
-  };
+  return [
+    {
+      name: "client",
+      value: {
+        imported: service.client,
+        from: "src/resources/utils/aws-clients",
+      },
+    },
+    {
+      name: "command",
+      value: {
+        imported: `${call.name}Command`,
+        from: service.sdkPackage,
+        namespace: "sdk",
+      },
+    },
+    { name: "input", value: { request: entries }, ofInput: true },
+  ];
 }
 
 /** Drafts calls as AWS SDK commands of the given services. */

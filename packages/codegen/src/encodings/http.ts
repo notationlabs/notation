@@ -1,13 +1,12 @@
 import { isMapped, type Blueprint, type Call } from "../blueprint.ts";
-import { lowerFirst, member, pascal } from "../code.ts";
+import { lowerFirst, pascal } from "../code.ts";
 import type {
-  CallCode,
   EncodingInput,
-  Expression,
   Member,
   PreparedEncoding,
   SharedFunction,
 } from "../encoding.ts";
+import type { Expression } from "../expr.ts";
 
 // Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
@@ -26,24 +25,26 @@ type SharedHeaders = {
   entries: { header: string; field: string }[];
 };
 
-type TemplatePart = { text: string } | Expression;
-
-const input = (field: string) => `input.${member(field)}`;
+const input = (field: string): Expression => ({ input: field });
 const argName = (label: string) => lowerFirst(pascal(label));
+const arg = (label: string): Expression => ({ name: argName(label) });
 
 // Literal text, with each `{label}` replaced by the encoded `value(label)`.
 function pathParts(
   path: string,
   value: (label: string) => Expression,
-): TemplatePart[] {
-  const parts: TemplatePart[] = [];
+): Expression[] {
+  const parts: Expression[] = [];
   let at = 0;
   for (const match of path.matchAll(LABEL)) {
-    if (match.index > at) parts.push({ text: path.slice(at, match.index) });
-    parts.push({ call: "encodeURIComponent", args: [value(match[1]!)] });
+    if (match.index > at) parts.push({ literal: path.slice(at, match.index) });
+    parts.push({
+      call: { name: "encodeURIComponent" },
+      args: [value(match[1]!)],
+    });
     at = match.index + match[0].length;
   }
-  if (at < path.length) parts.push({ text: path.slice(at) });
+  if (at < path.length) parts.push({ literal: path.slice(at) });
   return parts;
 }
 
@@ -117,7 +118,7 @@ function pathFunction(input: EncodingInput, path: SharedPath): SharedFunction {
       name: argName(label),
       type: labelType(input, label),
     })),
-    returns: { template: pathParts(path.prefix, argName) },
+    returns: { template: pathParts(path.prefix, arg) },
   };
 }
 
@@ -138,10 +139,7 @@ function headersFunction(
       type: typeOf(entry.field),
     })),
     returns: {
-      object: headers.entries.map((entry) => [
-        entry.header,
-        argName(entry.field),
-      ]),
+      object: headers.entries.map((entry) => [entry.header, arg(entry.field)]),
     },
   };
 }
@@ -171,7 +169,7 @@ export function http(input: EncodingInput): PreparedEncoding {
 function httpCall(
   call: Call,
   shared: { path?: SharedPath; headers?: SharedHeaders },
-): CallCode {
+): Member[] {
   const [method, uri] = methodAndPath(call);
   const mapped = call.sends.filter(isMapped);
   const of = (part: string | undefined) =>
@@ -202,7 +200,7 @@ function httpCall(
     return input(field);
   };
 
-  const path: TemplatePart[] = [];
+  const path: Expression[] = [];
   let rest = uri;
   if (shared.path && rest.startsWith(shared.path.prefix)) {
     path.push({
@@ -216,7 +214,7 @@ function httpCall(
   const query = of("query");
   if (query.length > 0) {
     path.push({
-      call: "query",
+      call: { imported: "query", from: "@notation/resource" },
       args: [
         { object: query.map((entry) => [entry.path, input(entry.field)]) },
       ],
@@ -224,7 +222,7 @@ function httpCall(
   }
 
   const members: Member[] = [
-    { name: "method", value: JSON.stringify(method) },
+    { name: "method", value: { literal: method } },
     { name: "path", value: { template: path }, ofInput: true },
   ];
 
@@ -242,13 +240,7 @@ function httpCall(
     });
   }
 
-  return {
-    members,
-    imports:
-      query.length > 0
-        ? [{ from: "@notation/resource", names: ["query"] }]
-        : [],
-  };
+  return members;
 }
 
 // The call uses the shared headers when it sends each of them from the same
