@@ -30,10 +30,14 @@ import {
   wrap,
   writeExpression,
 } from "./code.ts";
-import type { Dialect, Import, PreparedDialect } from "./dialect.ts";
-import { dialects } from "./dialects/index.ts";
+import type { Import, PreparedEncoding } from "./encoding.ts";
+import { encodingOf } from "./encodings/index.ts";
+import type { DialectFacts } from "./facts.ts";
 
 export type DraftOptions = {
+  /** The facts of the provider package, from its `src/api/dialect.ts`. */
+  dialect: DialectFacts;
+
   /** The blueprints of the `related` list that the blueprints repo has, by id. */
   related: Map<string, Blueprint>;
 
@@ -80,14 +84,19 @@ function idParts(blueprint: Blueprint): [string, string, string] {
   return parts as [string, string, string];
 }
 
-function dialectOf(packageName: string): Dialect {
-  const dialect = dialects[packageName];
-  if (!dialect) {
-    throw new Error(
-      `The generator has no dialect for the package ${packageName}. Add one in packages/codegen/src/dialects.`,
-    );
-  }
-  return dialect;
+// The module that drafts import `send`, `sendCreate` and `Operation` from.
+const RUNTIME = "src/api/operation";
+
+/** The dialect facts, with a value for each optional fact that has a default. */
+type Dialect = DialectFacts &
+  Required<Pick<DialectFacts, "nulls" | "runtimeParams">>;
+
+function withDefaults(facts: DialectFacts): Dialect {
+  return {
+    ...facts,
+    nulls: facts.nulls ?? false,
+    runtimeParams: facts.runtimeParams ?? {},
+  };
 }
 
 function resourceName(blueprint: Blueprint): string {
@@ -114,7 +123,7 @@ type Context = {
   blueprint: Blueprint;
   index: FieldIndex;
   dialect: Dialect;
-  prepared: PreparedDialect;
+  prepared: PreparedEncoding;
   paths: DraftPaths;
 
   /** The resource's class name, such as `R2CustomDomain`. */
@@ -234,24 +243,24 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   return { packageName: paths.packageName, files };
 }
 
-// The dialect is prepared before anything else, so that a blueprint that it
-// can't draft fails with the dialect's reason.
+// The encoding is prepared before anything else, so that a blueprint that it
+// can't draft fails with the encoding's reason.
 function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
   const paths = draftPaths(blueprint);
-  const dialect = dialectOf(paths.packageName);
+  const dialect = withDefaults(options.dialect);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
   }
 
   const index = new FieldIndex(blueprint);
   const exported = sharedExports(options.existing(paths.shared));
-  const prepared = dialect.prepare({
+  const prepared = encodingOf(dialect)({
     blueprint,
     hasShared: (name) => exported?.has(name) ?? true,
     fieldType: (path) => requestType(index, path, () => true),
     requiredBy: (path, call) => requiredBy(index.get(path), call),
   });
-  checkPackage(paths, dialect, options);
+  checkPackage(paths, options);
 
   return {
     blueprint,
@@ -280,14 +289,10 @@ function sharedExports(code: string | undefined): Set<string> | undefined {
   );
 }
 
-function checkPackage(
-  paths: DraftPaths,
-  dialect: Dialect,
-  options: DraftOptions,
-) {
-  if (options.existing(`${dialect.runtime}.ts`) === undefined) {
+function checkPackage(paths: DraftPaths, options: DraftOptions) {
+  if (options.existing(`${RUNTIME}.ts`) === undefined) {
     throw new Error(
-      `The package has no ${dialect.runtime}.ts, which the draft imports send and sendCreate from`,
+      `The package has no ${RUNTIME}.ts, which the draft imports send and sendCreate from`,
     );
   }
 
@@ -686,11 +691,24 @@ type ReadShape = {
   members: { path: string; field: string }[];
 };
 
+// Maps a blueprint response path to its path in what `send` returns, such as
+// `result.id` to `id`.
+function responsePath(dialect: Dialect, call: Call, path: string): string {
+  const { result } = dialect;
+  if (result === undefined) return path;
+  if (!path.startsWith(`${result}.`)) {
+    throw new Error(
+      `${call.name} returns ${path}, which is outside ${result}, the member of the response that send returns`,
+    );
+  }
+  return path.slice(result.length + 1);
+}
+
 // When every member that the read returns is in the entries of one list, the
 // resource is an entry of the list.
 function readShape(dialect: Dialect, call: Call): ReadShape {
   const members = call.returns.filter(isMapped).map((entry) => ({
-    path: dialect.responsePath(call, entry.path),
+    path: responsePath(dialect, call, entry.path),
     field: entry.field,
   }));
   const lists = new Set(
@@ -741,15 +759,31 @@ type Shared = {
   exported: Set<string>;
 };
 
+// The runtime's `ErrorMatcher` for the error, such as `{ code: 10052 }`.
 function matcherOf(
   dialect: Dialect,
   error: BlueprintError,
   errors: BlueprintError[],
-) {
-  return dialect.matcher(error, messageMatcher(error, errors));
+): Record<string, unknown> {
+  const message = messageMatcher(error, errors);
+  return {
+    ...(error.code !== undefined && { code: errorCode(dialect, error.code) }),
+    ...(error.status !== undefined && { status: error.status }),
+    ...(message !== undefined && { message }),
+  };
 }
 
-// shared.ts holds the dialect's shared functions and the errors that any call
+function errorCode(dialect: Dialect, code: string): string | number {
+  if (dialect.errorCode === "string") return code;
+  if (!/^\d+$/.test(code)) {
+    throw new Error(
+      `The error code ${code} is not a number, and the package's ErrorMatcher takes a number as its code`,
+    );
+  }
+  return Number(code);
+}
+
+// shared.ts holds the encoding's shared functions and the errors that any call
 // can return, so that each call doesn't repeat them.
 function sharedModule(context: Context, existing: string | undefined): Shared {
   const { index, dialect, prepared } = context;
@@ -810,7 +844,7 @@ function apiModule(
   );
   const imports: Import[] = [
     ...drafted.flatMap((code) => code.imports),
-    { from: context.dialect.runtime, types: ["Operation"] },
+    { from: RUNTIME, types: ["Operation"] },
   ];
   if (drafted.some((code) => code.usesShared)) {
     imports.push({ from: "./shared", namespace: "shared" });
@@ -1123,7 +1157,7 @@ function resourceImports(
       ],
     },
     {
-      from: context.dialect.runtime,
+      from: RUNTIME,
       names: [...new Set(input.runtimeGives.values()), "send", "sendCreate"],
     },
     { from: context.paths.api.replace(/\.ts$/, ""), namespace: "api" },
