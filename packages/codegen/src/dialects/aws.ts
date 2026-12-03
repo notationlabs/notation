@@ -32,15 +32,15 @@ function sdkCommand(service: Service, call: Call, inputType: string): CallCode {
   const { sdkPackage, client } = service;
   return {
     members: [
-      `  client: ${client},`,
-      `  command: sdk.${call.name}Command,`,
-      `  input: (input: ${inputType}) => (${literal(entries, call.name)}),`,
+      ["client", client],
+      ["command", `sdk.${call.name}Command`],
+      ["input", `(input: ${inputType}) => (${literal(entries, call.name)})`],
     ],
     imports: [
-      `import * as sdk from "${sdkPackage}";`,
-      `import { ${client} } from "src/resources/utils/aws-clients";`,
+      { from: sdkPackage, namespace: "sdk" },
+      { from: "src/resources/utils/aws-clients", names: [client] },
     ],
-    runtimeImports: [],
+    shared: [],
   };
 }
 

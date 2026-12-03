@@ -61,12 +61,13 @@ export type PreparedDialect = {
 };
 
 export type CallCode = {
-  /** Lines of the operation's object literal, such as `  method: "GET",`. */
-  members: string[];
+  /** The operation's members, in order, as a name and a TS expression. */
+  members: [name: string, expression: string][];
+  imports: Import[];
 
-  /** Such as `import * as sdk from "@aws-sdk/client-cloudwatch-logs";`. */
-  imports: string[];
-
-  /** Names to import from the runtime, such as `query`. */
-  runtimeImports: string[];
+  /** The exports of shared.ts that the members use. */
+  shared: string[];
 };
+
+/** `import { ...names } from "from"`, or `import * as namespace from "from"`. */
+export type Import = { from: string; names?: string[]; namespace?: string };

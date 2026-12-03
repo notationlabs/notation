@@ -136,9 +136,11 @@ function httpCall(
     return field;
   };
 
+  const usesShared: string[] = [];
   let rest = uri;
   let start = "";
   if (shared.path && rest.startsWith(shared.path.prefix)) {
+    usesShared.push(shared.path.name);
     const args = shared.path.labels.map((label) => input(fieldOf(label)));
     start = `\${shared.${shared.path.name}(${args.join(", ")})}`;
     rest = rest.slice(shared.path.prefix.length);
@@ -169,6 +171,7 @@ function httpCall(
       ),
     )
   ) {
+    usesShared.push(headers.name);
     headerParts.push(
       `...shared.${headers.name}(${headers.entries.map((entry) => input(entry.field)).join(", ")})`,
     );
@@ -200,23 +203,34 @@ function httpCall(
     (entry) => [input(entry.field), entry.path] as const,
   );
 
-  const members = [
-    `  method: "${method}",`,
-    `  path: (input: ${inputType}) => ${path},`,
-    headerParts.length === 1 && headerParts[0]!.startsWith("...")
-      ? `  headers: (input: ${inputType}) => ${headerParts[0]!.slice(3)},`
-      : headerParts.length > 0
-        ? `  headers: (input: ${inputType}) => ({ ${headerParts.join(", ")} }),`
-        : "",
-    body.length > 0
-      ? `  body: (input: ${inputType}) => (${literal(body, call.name)}),`
-      : "",
-  ].filter(Boolean);
+  const members: [string, string][] = [
+    ["method", JSON.stringify(method)],
+    ["path", `(input: ${inputType}) => ${path}`],
+  ];
+  if (headerParts.length === 1 && headerParts[0]!.startsWith("...")) {
+    members.push([
+      "headers",
+      `(input: ${inputType}) => ${headerParts[0]!.slice(3)}`,
+    ]);
+  } else if (headerParts.length > 0) {
+    members.push([
+      "headers",
+      `(input: ${inputType}) => ({ ${headerParts.join(", ")} })`,
+    ]);
+  }
+  if (body.length > 0) {
+    members.push([
+      "body",
+      `(input: ${inputType}) => (${literal(body, call.name)})`,
+    ]);
+  }
 
   return {
     members,
     imports:
-      query.length > 0 ? [`import { query } from "@notation/resource";`] : [],
-    runtimeImports: [],
+      query.length > 0
+        ? [{ from: "@notation/resource", names: ["query"] }]
+        : [],
+    shared: usesShared,
   };
 }
