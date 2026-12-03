@@ -1,5 +1,5 @@
 import type { Dialect } from "../dialect.ts";
-import { httpCall, httpShared } from "./http.ts";
+import { prepareHttp } from "./http.ts";
 
 /** Drafts calls as HTTP requests, for packages/cloudflare. */
 export const cloudflare: Dialect = {
@@ -25,6 +25,5 @@ export const cloudflare: Dialect = {
     };
   },
 
-  shared: httpShared,
-  call: httpCall,
+  prepare: prepareHttp,
 };

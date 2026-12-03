@@ -26,7 +26,7 @@ import {
   pascal,
   wrap,
 } from "./code.ts";
-import type { Dialect } from "./dialect.ts";
+import type { Dialect, PreparedDialect } from "./dialect.ts";
 import { dialects } from "./dialects/index.ts";
 
 export type DraftOptions = {
@@ -434,15 +434,21 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
 
   // 7. Code and errors that every call uses go in shared.ts. An existing
   // shared.ts is left alone.
-  const shared = sharedModule(index, dialect);
   const existingShared = options.existing(paths.shared);
-  const sharedNames = new Set(
+  const existingNames =
     existingShared === undefined
-      ? shared.names
-      : [...existingShared.matchAll(/export (?:const|function) (\w+)/g)].map(
-          (match) => match[1]!,
-        ),
-  );
+      ? undefined
+      : new Set(
+          [...existingShared.matchAll(/export (?:const|function) (\w+)/g)].map(
+            (match) => match[1]!,
+          ),
+        );
+  const prepared = dialect.prepare({
+    blueprint,
+    hasShared: (name) => existingNames?.has(name) ?? true,
+  });
+  const shared = sharedModule(index, dialect, prepared.shared);
+  const sharedNames = existingNames ?? new Set(shared.names);
 
   if (existingShared === undefined && shared.names.length > 0) {
     files.set(paths.shared, shared.code);
@@ -459,6 +465,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       blueprint,
       index,
       dialect,
+      prepared,
       operations: ordered,
       read,
       shape,
@@ -646,11 +653,15 @@ function matcherOf(
 
 // The parts that every call of the blueprint shares: the dialect's code and
 // the errors that every call can return.
-function sharedModule(index: FieldIndex, dialect: Dialect): Shared {
+function sharedModule(
+  index: FieldIndex,
+  dialect: Dialect,
+  dialectShared: Map<string, string>,
+): Shared {
   const out: Shared = { code: "", names: [], errors: new Map() };
   const parts: string[] = [];
 
-  for (const [name, code] of dialect.shared(index)) {
+  for (const [name, code] of dialectShared) {
     parts.push(code);
     out.names.push(name);
   }
@@ -673,6 +684,7 @@ type ApiInput = {
   blueprint: Blueprint;
   index: FieldIndex;
   dialect: Dialect;
+  prepared: PreparedDialect;
   operations: DraftOperation[];
   read: DraftOperation;
   shape: ReadShape;
@@ -836,16 +848,10 @@ function operationCode(
   imports: Set<string>,
   runtimeImports: Set<string>,
 ): string {
-  const { blueprint, index, dialect, shared, sharedNames } = input;
+  const { blueprint, index, dialect, prepared, shared, sharedNames } = input;
   const { call } = operation;
 
-  const callCode = dialect.call({
-    blueprint,
-    index,
-    call,
-    inputType: `${operation.name}Input`,
-    sharedNames,
-  });
+  const callCode = prepared.call(call, `${operation.name}Input`);
   for (const line of callCode.imports) imports.add(line);
   for (const name of callCode.runtimeImports) runtimeImports.add(name);
 

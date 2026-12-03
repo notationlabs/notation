@@ -1,9 +1,4 @@
-import type {
-  Blueprint,
-  BlueprintError,
-  Call,
-  FieldIndex,
-} from "./blueprint.ts";
+import type { Blueprint, BlueprintError, Call } from "./blueprint.ts";
 
 /** A message to match exactly, or a regex in `matches`. */
 export type MessageMatcher = string | { matches: string };
@@ -43,23 +38,26 @@ export type Dialect = {
     message: MessageMatcher | undefined,
   ): Record<string, unknown>;
 
-  /** Code for the service's shared.ts, by the name that it exports. */
-  shared(index: FieldIndex): Map<string, string>;
-
-  /** The operation's members that say how to send its call. */
-  call(context: CallContext): CallCode;
+  /**
+   * Reads what the dialect needs from the blueprint, once. Throws when the
+   * dialect can't draft the blueprint.
+   */
+  prepare(input: DialectInput): PreparedDialect;
 };
 
-export type CallContext = {
+export type DialectInput = {
   blueprint: Blueprint;
-  index: FieldIndex;
-  call: Call;
 
-  /** Such as `CreateCustomDomainInput`. */
-  inputType: string;
+  /** False when the package's shared.ts exists and lacks the export. */
+  hasShared(name: string): boolean;
+};
 
-  /** The names that the service's shared.ts exports. */
-  sharedNames: Set<string>;
+export type PreparedDialect = {
+  /** Code for the service's shared.ts, by the name that it exports. */
+  shared: Map<string, string>;
+
+  /** Such as `CreateCustomDomainInput` for `inputType`. */
+  call(call: Call, inputType: string): CallCode;
 };
 
 export type CallCode = {
