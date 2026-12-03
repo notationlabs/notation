@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { ResourceNotFoundException } from "@aws-sdk/client-cloudwatch-logs";
 import {
+  ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "@notation/resource";
@@ -133,8 +135,31 @@ describe("send", () => {
     expect((error as ResourceOperationPendingError).retryAfterMs).toBe(10_000);
   });
 
-  it("throws an error that isn't an AWS error unchanged", async () => {
-    const network = Object.assign(new Error("reset"), { code: "ECONNRESET" });
+  it("matches an error of the SDK's own exception class", async () => {
+    const read = operation(
+      [
+        {
+          tag: "ResourceNotFoundException not found",
+          matchers: [{ name: "ResourceNotFoundException", status: 400 }],
+          action: { value: undefined },
+        },
+      ],
+      failWith(
+        new ResourceNotFoundException({
+          message: "The specified log group does not exist.",
+          $metadata: { httpStatusCode: 400 },
+        }),
+      ),
+    );
+
+    expect(await send(read, { thingName: "a" })).toBeUndefined();
+  });
+
+  it("throws a network error unchanged, also with the metadata that the retry middleware adds", async () => {
+    const network = Object.assign(new Error("reset"), {
+      code: "ECONNRESET",
+      $metadata: { attempts: 3, totalRetryDelay: 600 },
+    });
     const create = operation(
       [
         {
@@ -151,6 +176,35 @@ describe("send", () => {
 });
 
 describe("sendCreate", () => {
+  it("reports a network error as unknown", async () => {
+    const network = Object.assign(new Error("reset"), {
+      code: "ECONNRESET",
+      $metadata: { attempts: 3 },
+    });
+    const create = operation([], failWith(network));
+
+    await expect(sendCreate(create, { thingName: "a" })).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+  });
+
+  it("throws an already-exists error for an alreadyExists action", async () => {
+    const create = operation(
+      [
+        {
+          tag: "ResourceAlreadyExistsException already exists",
+          matchers: [{ name: "ResourceAlreadyExistsException" }],
+          action: "alreadyExists",
+        },
+      ],
+      failWith(serviceError("ResourceAlreadyExistsException", 400)),
+    );
+
+    await expect(sendCreate(create, { thingName: "a" })).rejects.toBeInstanceOf(
+      ResourceAlreadyExistsError,
+    );
+  });
+
   it("reports a server error as unknown", async () => {
     const create = operation(
       [

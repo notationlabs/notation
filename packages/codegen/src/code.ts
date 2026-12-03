@@ -1,19 +1,33 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
 import type { MessageMatcher } from "./dialect.ts";
 
-// The message that tells an error apart from the other errors with its code.
-// An error without a message needs no message when the other errors with its
-// code all have one: their matchers then have more constraints and win.
+// The message that tells an error apart from the other errors. An error with
+// a code of its own needs no message. An error without a code is matched by
+// its message, or by its status alone when no other error without a code has
+// that status. An error without a message needs no message when the other
+// errors with its code all have one: their matchers then have more
+// constraints and win.
 export function messageMatcher(
   error: BlueprintError,
   errors: BlueprintError[],
 ): MessageMatcher | undefined {
-  const same = errors.filter((other) => other.code === error.code);
-  if (error.code !== undefined && same.length === 1) return undefined;
+  if (error.code === undefined && !error.message) {
+    const sameStatus = errors.filter(
+      (other) => other.code === undefined && other.status === error.status,
+    );
+    if (error.status === undefined || sameStatus.length > 1) {
+      throw new Error(
+        `The error ${errorId(error)} has no code or message, and no status of its own`,
+      );
+    }
+    return undefined;
+  }
+
+  const sameCode = errors.filter((other) => other.code === error.code);
+  if (error.code !== undefined && sameCode.length === 1) return undefined;
 
   if (!error.message) {
-    const withoutMessage = same.filter((other) => !other.message).length;
-    if (error.code === undefined || withoutMessage > 1) {
+    if (sameCode.filter((other) => !other.message).length > 1) {
       throw new Error(
         `The error ${errorId(error)} has neither a code of its own nor a message to match`,
       );

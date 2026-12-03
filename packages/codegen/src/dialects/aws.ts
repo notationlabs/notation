@@ -1,12 +1,30 @@
 import { isMapped } from "../blueprint.ts";
-import { literal, lowerFirst, member } from "../code.ts";
+import { literal, member } from "../code.ts";
 import type { CallContext, Dialect } from "../dialect.ts";
 
 // A call is named by its API operation, such as `CreateLogGroup`.
 const CALL = /^[A-Z][A-Za-z0-9]*$/;
 
+/**
+ * The SDK package of each service, by the blueprint's service, and the
+ * function of `src/resources/utils/aws-clients` that returns its client.
+ */
+const SERVICES: Record<string, { sdkPackage: string; client: string }> = {
+  "CloudWatch Logs": {
+    sdkPackage: "@aws-sdk/client-cloudwatch-logs",
+    client: "cloudWatchLogsClient",
+  },
+};
+
 // The SDK command of the call, made by the service's client.
 function call({ blueprint, call, inputType }: CallContext) {
+  const service = SERVICES[blueprint.service];
+  if (!service) {
+    throw new Error(
+      `The AWS dialect doesn't know the SDK package of ${blueprint.service}. Add it to SERVICES in packages/codegen/src/dialects/aws.ts, and add its client to packages/aws/src/resources/utils/aws-clients.ts.`,
+    );
+  }
+
   if (!CALL.test(call.name)) {
     throw new Error(`${call.name} is not the name of an AWS API operation`);
   }
@@ -27,13 +45,7 @@ function call({ blueprint, call, inputType }: CallContext) {
     entries.push([`input.${member(entry.field)}`, entry.path] as const);
   }
 
-  // The SDK package and the client are named after the service, such as
-  // `@aws-sdk/client-cloudwatch-logs` and `cloudWatchLogsClient` for
-  // CloudWatch Logs.
-  const words = blueprint.service.split(/\s+/);
-  const sdkPackage = `@aws-sdk/client-${words.join("-").toLowerCase()}`;
-  const client = `${lowerFirst(words.join(""))}Client`;
-
+  const { sdkPackage, client } = service;
   return {
     members: [
       `  client: ${client},`,

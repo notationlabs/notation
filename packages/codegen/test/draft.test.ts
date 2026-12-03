@@ -247,6 +247,45 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
   });
 });
 
+describe("the default error actions", () => {
+  it("fails an already-exists error on create, with a TODO", () => {
+    const api = draft(logGroup, options()).files.get(
+      "src/api/logs/log-group.ts",
+    )!;
+
+    expect(api).toMatch(
+      /TODO: fail, or use "alreadyExists".*\n.*tag: "ResourceAlreadyExistsException already exists"/,
+    );
+  });
+
+  it("fails a server error, since the runtime throws it without its action", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    blueprint.errors.find(
+      (error) => error.code === "ServiceUnavailableException",
+    )!.status = 503;
+    const api = draft(blueprint, options()).files.get(
+      "src/api/logs/log-group.ts",
+    )!;
+
+    expect(api).toContain(
+      '{ ...shared.retryServiceUnavailableException, action: "fail", },',
+    );
+  });
+
+  it("matches an error without a code or message by its status", () => {
+    const blueprint: Blueprint = structuredClone(customDomain);
+    blueprint.errors.push({
+      kind: "retry",
+      status: 429,
+    } as Blueprint["errors"][number]);
+    const shared = draft(blueprint, options()).files.get(
+      "src/api/r2/shared.ts",
+    )!;
+
+    expect(shared).toContain('matchers: [{"status":429}]');
+  });
+});
+
 describe("an update whose steps don't change a param", () => {
   it("is left out, with a TODO", () => {
     const blueprint: Blueprint = structuredClone(logGroup);

@@ -6,7 +6,10 @@ import {
   type OperationError as GenericOperationError,
   type TextMatcher,
 } from "@notation/resource";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  awsCallMayHaveTakenEffect,
+  awsCreate,
+} from "src/resources/utils/errors";
 
 /**
  * A rule that identifies an AWS error. `name` is the exception's name, such
@@ -42,7 +45,7 @@ type ResultOf<O extends Operation> = O extends { readonly result: infer R }
   : unknown;
 
 /** The members of an AWS SDK error that the matchers use. */
-type ServiceError = Error & { $metadata?: { httpStatusCode?: number } };
+type ServiceError = Error & { $metadata: { httpStatusCode: number } };
 
 /**
  * Sends the operation's command with the service's client, which retries
@@ -58,11 +61,10 @@ export async function send<O extends Operation>(
     return (await operation.client().send(command)) as ResultOf<O>;
   } catch (error) {
     if (!isServiceError(error)) throw error;
-    const status = error.$metadata?.httpStatusCode ?? 0;
     return handleOperationError(
       matchError(operation.errors, error),
       error,
-      status >= 500,
+      awsCallMayHaveTakenEffect(error),
     ) as ActionValue<O["errors"]>;
   }
 }
@@ -83,7 +85,7 @@ export function matchError(
   errors: readonly OperationError[],
   error: ServiceError,
 ): OperationError | undefined {
-  const status = error.$metadata?.httpStatusCode;
+  const status = error.$metadata.httpStatusCode;
   return findOperationError(
     errors,
     (matcher) =>
@@ -94,7 +96,11 @@ export function matchError(
   );
 }
 
-// An AWS SDK error has `$metadata`. A network error or a timeout doesn't.
+// An error that the service answered with has the response's status. The
+// SDK's retry middleware also adds `$metadata` to a network error or a
+// timeout, but without a status.
 function isServiceError(error: unknown): error is ServiceError {
-  return error instanceof Error && "$metadata" in error;
+  if (!(error instanceof Error) || !("$metadata" in error)) return false;
+  const metadata = error.$metadata as { httpStatusCode?: unknown } | undefined;
+  return typeof metadata?.httpStatusCode === "number";
 }

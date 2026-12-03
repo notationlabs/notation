@@ -771,6 +771,8 @@ function topResponseType(
 
 // The action of an error, from its kind. A not-found error on a read or a
 // delete means that the resource is gone, and every other error fails.
+// Whether deploy takes over a resource that exists is a choice for each
+// resource, so an already-exists error fails with a TODO.
 function defaultAction(
   blueprint: Blueprint,
   index: FieldIndex,
@@ -788,6 +790,26 @@ function defaultAction(
       code: `{ retryAfterSeconds: ${reuse.seconds} }`,
       comment: `The identifier can be used again ${reuse.seconds} seconds after a delete.`,
     };
+  }
+
+  const exists = blueprint.operations.find((other) => other.name === "create")
+    ?.whenExists?.error;
+  if (
+    operation.lifecycle === "create" &&
+    (error.kind === "already exists" ||
+      (exists && refId(index, exists) === errorId(error)))
+  ) {
+    return {
+      code: `"fail"`,
+      comment:
+        'TODO: fail, or use "alreadyExists" so that deploy takes over the existing resource.',
+    };
+  }
+
+  // The runtime throws a server error without its action, since the call may
+  // have taken effect.
+  if ((error.status ?? 0) >= 500 && error.callMayHaveApplied?.value !== false) {
+    return { code: `"fail"` };
   }
 
   if (error.kind === "retry") {

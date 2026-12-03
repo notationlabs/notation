@@ -1,4 +1,7 @@
-import { ResourceOperationPendingError } from "./resource-operation";
+import {
+  ResourceAlreadyExistsError,
+  ResourceOperationPendingError,
+} from "./resource-operation";
 
 /** Exact text, or text that includes a substring or matches a regex. */
 export type TextMatcher =
@@ -7,6 +10,8 @@ export type TextMatcher =
 /**
  * What a provider's `send` does when a failed call matches the error:
  * - `"fail"` throws the provider's error.
+ * - `"alreadyExists"` throws `ResourceAlreadyExistsError`, so that deploy
+ *   takes over the existing resource. Use it on a create only.
  * - `{ message }` throws an error with this message.
  * - `{ value }` returns the value.
  * - `{ retryAfterSeconds }` throws `ResourceOperationPendingError`, so that
@@ -14,6 +19,7 @@ export type TextMatcher =
  */
 export type ErrorAction =
   | "fail"
+  | "alreadyExists"
   | { readonly message: string }
   | { readonly value: unknown }
   | { readonly retryAfterSeconds: number };
@@ -106,6 +112,9 @@ export function handleOperationError<Matcher>(
     // A new error, so that the create wrapper doesn't see a server error.
     if (match.notApplied) throw new Error(error.message, { cause: error });
     throw error;
+  }
+  if (action === "alreadyExists") {
+    throw new ResourceAlreadyExistsError(error.message, { cause: error });
   }
   if ("value" in action) return action.value;
   if ("retryAfterSeconds" in action) {

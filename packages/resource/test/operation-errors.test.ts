@@ -3,6 +3,7 @@ import {
   findOperationError,
   handleOperationError,
   matchesText,
+  ResourceAlreadyExistsError,
   ResourceOperationPendingError,
   type OperationError,
 } from "src";
@@ -109,6 +110,13 @@ describe("handleOperationError", () => {
 
   it("throws the error for a fail action", () => {
     expect(handle("fail").thrown).toBe(error);
+  });
+
+  it("throws an already-exists error for an alreadyExists action", () => {
+    const { thrown } = handle("alreadyExists");
+
+    expect(thrown).toBeInstanceOf(ResourceAlreadyExistsError);
+    expect((thrown as Error).cause).toBe(error);
   });
 
   it("throws an error with the action's message", () => {
