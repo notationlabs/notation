@@ -1,12 +1,27 @@
-/** Returns `?name=value` for the values that are set, or `""` when none are. */
+/**
+ * Returns `?name=value` for the values that are set, or `""` when none are.
+ * Encodes as `URLSearchParams` does, so that a request's bytes don't depend on
+ * the runtime.
+ */
 export function query(values: Record<string, unknown>): string {
   const search = Object.entries(definedStrings(values))
-    .map(
-      ([name, value]) =>
-        `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
-    )
+    .map(([name, value]) => `${formEncode(name)}=${formEncode(value)}`)
     .join("&");
   return search ? `?${search}` : "";
+}
+
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+// `encodeURIComponent` leaves `!'()~` as they are and sends a space as
+// `%20`. A form encodes them, and sends a space as `+`.
+function formEncode(text: string): string {
+  return encodeURIComponent(text.replace(LONE_SURROGATE, "\uFFFD"))
+    .replace(
+      /[!'()~]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
+    .replace(/%20/g, "+");
 }
 
 /** Returns the values that are set, as strings. */
