@@ -9,6 +9,7 @@ import type {
   PreparedDialect,
   SharedFunction,
 } from "../dialect.ts";
+import { dialectDefaults } from "./defaults.ts";
 
 // Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
@@ -154,18 +155,13 @@ type HttpOptions = Pick<Dialect, "matcher"> &
 
 /**
  * A dialect for an HTTP API, whose calls are named by method and path. Give
- * only what differs from the defaults: the runtime at `src/api/operation`,
- * no nulls, no runtime params, and a response that `send` returns whole.
+ * only what differs from `dialectDefaults`.
  */
 export function httpDialect(options: HttpOptions): Dialect {
-  return {
-    runtime: "src/api/operation",
-    nulls: false,
-    runtimeParams: {},
-    responsePath: (_call, path) => path,
-    ...options,
-    prepare: prepareHttp,
-  };
+  const given = Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined),
+  ) as HttpOptions;
+  return { ...dialectDefaults, ...given, prepare: prepareHttp };
 }
 
 // The path prefix and the headers that every call shares go in shared.ts.
