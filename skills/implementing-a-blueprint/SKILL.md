@@ -20,12 +20,14 @@ The blueprints live in the blueprints repo. A blueprint is a reference: it holds
 
 ## Adding a provider
 
-The generator writes the same resource module for every provider. Two parts depend on the provider:
+The generator writes the same resource module for every provider. These parts depend on the provider:
 
 - The provider package's runtime module, `src/api/operation.ts`, sends the calls. It exports `send`, `sendCreate` and the `Operation` type that the api modules use. It uses the error matching and the error actions of `@notation/resource`. The package owns the module and its tests. `packages/cloudflare/src/api/operation.ts` sends HTTP requests, and `packages/aws/src/api/operation.ts` sends SDK commands.
-- The generator's dialect for the package, in `packages/codegen/src/dialects`, writes the code that the runtime takes: how a call is made, where the value of a response is, how an error is matched, and which params the runtime knows. Add the dialect to `packages/codegen/src/dialects/index.ts`.
+- The package's dialect, `src/api/dialect.ts`, describes the package to the generator as data: the encoding of a call, the type of an error code, whether the provider returns `null`, which params the runtime knows, and where the value of a response is. The type `DialectFactsOf` from `@notation/codegen/facts` lets tsc in the package check the dialect against the runtime module. The generator reads nothing else about the provider.
 
-Test a new dialect with a blueprint of the provider in `packages/codegen/test`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
+The generator has one encoding for each kind of `Operation` type, in `packages/codegen/src/encodings`: `http` for HTTP requests, and `aws-sdk` for AWS SDK commands. A provider whose calls fit neither needs a new encoding, and a runtime module with a matching `Operation` type.
+
+Test a new provider with a blueprint of the provider in `packages/codegen/test`, and with a copy of its dialect in `packages/codegen/test/fixtures/dialects.ts`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
 
 ## Bringing a resource up to date with its blueprint
 

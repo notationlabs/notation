@@ -1,5 +1,8 @@
 import { type BlueprintError, propertyKey, errorId } from "./blueprint.ts";
-import type { Expression, Import, MessageMatcher } from "./dialect.ts";
+import type { Expression, Import } from "./encoding.ts";
+
+/** A message to match exactly, or a regex in `matches`. */
+export type MessageMatcher = string | { matches: string };
 
 /**
  * Returns the message that tells the error apart from errors with the same

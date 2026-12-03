@@ -6,7 +6,8 @@ import { format } from "prettier";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBlueprint, type Blueprint } from "../src/blueprint.ts";
 import { draft, type DraftOptions } from "../src/draft.ts";
-import { writeDraft } from "../src/write.ts";
+import { loadDialect, writeDraft } from "../src/write.ts";
+import { aws, cloudflare } from "./fixtures/dialects.ts";
 
 const fixtures = fileURLToPath(
   new URL("fixtures/blueprints/", import.meta.url),
@@ -18,9 +19,13 @@ const customDomain = loadBlueprint(
 const logGroup = loadBlueprint(`${fixtures}aws/logs/log-group.json`);
 
 // A package with the runtime module, and the files given.
-function options(files: Record<string, string> = {}): DraftOptions {
+function options(
+  files: Record<string, string> = {},
+  dialect = cloudflare,
+): DraftOptions {
   const all: Record<string, string> = { "src/api/operation.ts": "", ...files };
   return {
+    dialect,
     related: new Map([[bucket.id, bucket]]),
     existing: (file) => all[file],
   };
@@ -128,7 +133,24 @@ describe("a shared error with a code that isn't a number", () => {
     blueprint.errors.find((error) => !error.calls)!.code = "BucketNotFound";
 
     expect(() => draft(blueprint, options())).toThrow(
-      "The Cloudflare error code BucketNotFound is not a number",
+      "The error code BucketNotFound is not a number, and the package's ErrorMatcher takes a number as its code",
+    );
+  });
+});
+
+describe("a read that returns a member outside the member that send returns", () => {
+  it("refuses to draft", () => {
+    const blueprint: Blueprint = structuredClone(customDomain);
+    const read = blueprint.operations.find(
+      (operation) => operation.name === "read",
+    )!;
+    const call = blueprint.calls.find(
+      (call) => call.name === read.steps[0]!.call,
+    )!;
+    call.returns.find((entry) => "field" in entry)!.path = "errors";
+
+    expect(() => draft(blueprint, options())).toThrow(
+      `${call.name} returns errors, which is outside result, the member of the response that send returns`,
     );
   });
 });
@@ -137,14 +159,14 @@ describe("a blueprint without calls", () => {
   it("refuses to draft", () => {
     const blueprint: Blueprint = { ...structuredClone(logGroup), calls: [] };
 
-    expect(() => draft(blueprint, options())).toThrow(
+    expect(() => draft(blueprint, options({}, aws))).toThrow(
       "The blueprint aws/logs/log-group has no calls",
     );
   });
 });
 
-describe("a blueprint that the dialect can't draft", () => {
-  it("fails with the dialect's reason before anything else", () => {
+describe("a blueprint that the encoding can't draft", () => {
+  it("fails with the encoding's reason before anything else", () => {
     const blueprint: Blueprint = {
       ...structuredClone(logGroup),
       service: "Simple Queue Service",
@@ -152,9 +174,9 @@ describe("a blueprint that the dialect can't draft", () => {
     };
 
     expect(() =>
-      draft(blueprint, { ...options(), existing: () => undefined }),
+      draft(blueprint, { ...options({}, aws), existing: () => undefined }),
     ).toThrow(
-      "The AWS dialect doesn't know the SDK package of Simple Queue Service",
+      "The package's dialect has no SDK package for Simple Queue Service. Add it to services in src/api/dialect.ts",
     );
   });
 });
@@ -162,19 +184,13 @@ describe("a blueprint that the dialect can't draft", () => {
 describe("a package without the runtime module", () => {
   it("refuses to draft, since the draft imports send and sendCreate from it", () => {
     expect(() =>
-      draft(customDomain, { related: new Map(), existing: () => undefined }),
+      draft(customDomain, {
+        dialect: cloudflare,
+        related: new Map(),
+        existing: () => undefined,
+      }),
     ).toThrow(
       "The package has no src/api/operation.ts, which the draft imports send and sendCreate from",
-    );
-  });
-});
-
-describe("a blueprint of a package without a dialect", () => {
-  it("refuses to draft", () => {
-    const blueprint: Blueprint = { ...bucket, id: "gcp/storage/bucket" };
-
-    expect(() => draft(blueprint, options())).toThrow(
-      "The generator has no dialect for the package gcp. Add one in packages/codegen/src/dialects.",
     );
   });
 });
@@ -218,7 +234,7 @@ describe("draft of the R2 bucket blueprint", () => {
 });
 
 describe("draft of the CloudWatch Logs log group blueprint", () => {
-  const files = draft(logGroup, options()).files;
+  const files = draft(logGroup, options({}, aws)).files;
   const api = files.get("src/api/logs/log-group.ts")!;
   const resource = files.get(
     "src/resources/logs/cloud-watch-logs-log-group.ts",
@@ -295,7 +311,7 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
       (call) => call.name === "DescribeLogGroups",
     )!;
     read.sends = read.sends.filter((entry) => !("field" in entry));
-    const resource = draft(blueprint, options()).files.get(
+    const resource = draft(blueprint, options({}, aws)).files.get(
       "src/resources/logs/cloud-watch-logs-log-group.ts",
     )!;
 
@@ -336,7 +352,7 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
 
 describe("the default error actions", () => {
   it("fails an already-exists error on create, with a TODO", () => {
-    const api = draft(logGroup, options()).files.get(
+    const api = draft(logGroup, options({}, aws)).files.get(
       "src/api/logs/log-group.ts",
     )!;
 
@@ -350,7 +366,7 @@ describe("the default error actions", () => {
     blueprint.errors.find(
       (error) => error.code === "ServiceUnavailableException",
     )!.status = 503;
-    const api = draft(blueprint, options()).files.get(
+    const api = draft(blueprint, options({}, aws)).files.get(
       "src/api/logs/log-group.ts",
     )!;
 
@@ -382,7 +398,7 @@ describe("an update whose steps don't change a param", () => {
     update.steps = [
       { call: "DisassociateKmsKey", when: "kmsKeyId is removed" },
     ];
-    const resource = draft(blueprint, options()).files.get(
+    const resource = draft(blueprint, options({}, aws)).files.get(
       "src/resources/logs/cloud-watch-logs-log-group.ts",
     )!;
 
@@ -406,6 +422,10 @@ describe("writeDraft", () => {
     fs.writeFileSync(
       path.join(repo, "packages/cloudflare/src/api/operation.ts"),
       "",
+    );
+    fs.writeFileSync(
+      path.join(repo, "packages/cloudflare/src/api/dialect.ts"),
+      `export const dialect = ${JSON.stringify(cloudflare)};`,
     );
   });
 
@@ -441,6 +461,21 @@ describe("writeDraft", () => {
 
     expect(() => writeDraft(moved, repo)).toThrow(
       /is not at a path that ends in cloudflare\/r2\/custom-domain.json/,
+    );
+  });
+});
+
+describe("loadDialect", () => {
+  const packages = fileURLToPath(new URL("../../", import.meta.url));
+
+  it("reads the facts of each provider package, which the test fixtures copy", () => {
+    expect(loadDialect(path.join(packages, "cloudflare"))).toEqual(cloudflare);
+    expect(loadDialect(path.join(packages, "aws"))).toEqual(aws);
+  });
+
+  it("refuses a package without src/api/dialect.ts", () => {
+    expect(() => loadDialect(path.join(packages, "codegen"))).toThrow(
+      /has no src\/api\/dialect.ts, which tells the generator how to draft into the package/,
     );
   });
 });

@@ -2,14 +2,12 @@ import { isMapped, type Blueprint, type Call } from "../blueprint.ts";
 import { lowerFirst, member, pascal } from "../code.ts";
 import type {
   CallCode,
-  Dialect,
-  DialectInput,
+  EncodingInput,
   Expression,
   Member,
-  PreparedDialect,
+  PreparedEncoding,
   SharedFunction,
-} from "../dialect.ts";
-import { dialectDefaults } from "./defaults.ts";
+} from "../encoding.ts";
 
 // Such as `GET /accounts/{account_id}/r2/buckets`.
 const CALL = /^(GET|PUT|POST|PATCH|DELETE) (\/\S*)$/;
@@ -95,7 +93,7 @@ function sharedHeaders(blueprint: Blueprint): SharedHeaders | undefined {
 
 // A label gets one parameter, so every call must map it to a field of one
 // type.
-function labelType(input: DialectInput, label: string): string {
+function labelType(input: EncodingInput, label: string): string {
   const fields = new Map<string, string>();
   for (const call of input.blueprint.calls) {
     const field = call.sends
@@ -111,7 +109,7 @@ function labelType(input: DialectInput, label: string): string {
   return [...fields.keys()][0] ?? "string";
 }
 
-function pathFunction(input: DialectInput, path: SharedPath): SharedFunction {
+function pathFunction(input: EncodingInput, path: SharedPath): SharedFunction {
   return {
     name: path.name,
     doc: `\`${path.prefix}\``,
@@ -124,7 +122,7 @@ function pathFunction(input: DialectInput, path: SharedPath): SharedFunction {
 }
 
 function headersFunction(
-  input: DialectInput,
+  input: EncodingInput,
   headers: SharedHeaders,
 ): SharedFunction {
   const { blueprint, fieldType, requiredBy } = input;
@@ -148,24 +146,11 @@ function headersFunction(
   };
 }
 
-type HttpOptions = Pick<Dialect, "matcher"> &
-  Partial<
-    Pick<Dialect, "runtime" | "nulls" | "runtimeParams" | "responsePath">
-  >;
-
 /**
- * A dialect for an HTTP API, whose calls are named by method and path. Give
- * only what differs from `dialectDefaults`.
+ * Drafts calls as HTTP requests, whose calls are named by method and path. The
+ * path prefix and the headers that every call shares go in shared.ts.
  */
-export function httpDialect(options: HttpOptions): Dialect {
-  const given = Object.fromEntries(
-    Object.entries(options).filter(([, value]) => value !== undefined),
-  ) as HttpOptions;
-  return { ...dialectDefaults, ...given, prepare: prepareHttp };
-}
-
-// The path prefix and the headers that every call shares go in shared.ts.
-function prepareHttp(input: DialectInput): PreparedDialect {
+export function http(input: EncodingInput): PreparedEncoding {
   const { blueprint, hasShared } = input;
   const hasCalls = blueprint.calls.length > 0;
   const path = hasCalls ? sharedPath(blueprint) : undefined;

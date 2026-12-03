@@ -8,7 +8,8 @@
     "notation-codegen": "./src/cli.ts"
   },
   "exports": {
-    ".": "./src/draft.ts"
+    ".": "./src/draft.ts",
+    "./facts": "./src/facts.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

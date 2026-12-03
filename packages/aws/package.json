@@ -45,6 +45,7 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
+    "@notation/codegen": "workspace:*",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*"
   }
