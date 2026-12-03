@@ -93,8 +93,8 @@ function resourceName(blueprint: Blueprint): string {
   return `${blueprint.service.replace(/\W+/g, "")}${blueprint.name}`;
 }
 
-// A field called `name` or `id` is named after the resource, such as
-// `BucketName`, so that it reads well in another resource's config.
+// `name` becomes `BucketName`, so that it reads well in another resource's
+// config.
 function paramName(blueprint: Blueprint, fieldName: string): string {
   if (fieldName === "name" || fieldName === "id") {
     return `${blueprint.name}${pascal(fieldName)}`;
@@ -145,8 +145,8 @@ const VERBS: Record<Lifecycle, string> = {
 
 type BlueprintOperation = Blueprint["operations"][number];
 
-// An operation that makes the call of one step. The other steps, and the
-// condition of the step, become TODOs.
+// The draft makes one call for each operation, and leaves the other calls as
+// TODOs.
 function draftOperation(
   blueprint: Blueprint,
   index: FieldIndex,
@@ -196,8 +196,120 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const paths = draftPaths(blueprint);
   const dialect = dialectOf(blueprint);
   const name = resourceName(blueprint);
-  const files = new Map<string, string>();
+  checkPackage(blueprint, dialect, options);
 
+  const create = requiredOperation(blueprint, index, "create");
+  const read = requiredOperation(blueprint, index, "read");
+  const remove = requiredOperation(blueprint, index, "delete");
+  const configurable = configurableFields(index, create.call);
+
+  const resourceTodos: string[] = [];
+  const update = updateOperation(blueprint, index, configurable, resourceTodos);
+  const keys = keyParams(blueprint, index);
+  for (const note of blueprint.identity.notes) {
+    resourceTodos.push(note.behaviour);
+  }
+  const params = [
+    ...keys,
+    ...otherParams(blueprint, index, create, update, resourceTodos),
+  ];
+  for (const param of params) {
+    param.todos.push(...unchecked(index, param.path));
+  }
+
+  const shape = readShape(dialect, read.call);
+  const readMembers = readMembersOf(index, shape, read, params);
+  const dependencies = dependenciesOf(
+    blueprint,
+    options,
+    params,
+    resourceTodos,
+  );
+  const runtimeGives = runtimeParamsOf(dialect, params, dependencies);
+
+  const files = new Map<string, string>();
+  const { prepared, shared, sharedNames } = prepareShared(
+    index,
+    dialect,
+    options.existing(paths.shared),
+  );
+  if (shared.written) files.set(paths.shared, shared.code);
+
+  const operations = [create, update, read, remove].filter(
+    (operation): operation is DraftOperation => operation !== undefined,
+  );
+  files.set(
+    paths.api,
+    apiModule({
+      blueprint,
+      index,
+      dialect,
+      prepared,
+      operations,
+      read,
+      shape,
+      shared,
+      sharedNames,
+    }),
+  );
+  files.set(
+    paths.resource,
+    resourceModule({
+      blueprint,
+      index,
+      dialect,
+      name,
+      params,
+      paramOf: (path) => params.find((param) => param.path === path),
+      operations: { create, read, update, delete: remove },
+      readMembers,
+      shape,
+      dependencies,
+      runtimeGives,
+      resourceTodos,
+      apiModule: paths.api.replace(/\.ts$/, ""),
+    }),
+  );
+
+  return { packageName: paths.packageName, files };
+}
+
+// An existing shared.ts is left alone, and calls use only what it exports.
+function prepareShared(
+  index: FieldIndex,
+  dialect: Dialect,
+  existing: string | undefined,
+) {
+  const existingNames =
+    existing === undefined
+      ? undefined
+      : new Set(
+          [...existing.matchAll(/export (?:const|function) (\w+)/g)].map(
+            (match) => match[1]!,
+          ),
+        );
+  const prepared = dialect.prepare({
+    blueprint: index.blueprint,
+    hasShared: (name) => existingNames?.has(name) ?? true,
+    fieldType: (path) => requestType(index, path, () => true),
+    requiredBy: (path, call) => requiredBy(index.get(path), call),
+  });
+  const module = sharedModule(index, dialect, prepared.shared);
+  return {
+    prepared,
+    shared: {
+      ...module,
+      written: existing === undefined && module.names.length > 0,
+    },
+    sharedNames: existingNames ?? new Set(module.names),
+  };
+}
+
+function checkPackage(
+  blueprint: Blueprint,
+  dialect: Dialect,
+  options: DraftOptions,
+) {
   if (options.existing(`${dialect.runtime}.ts`) === undefined) {
     throw new Error(
       `The package has no ${dialect.runtime}.ts, which the draft imports send and sendCreate from`,
@@ -212,75 +324,96 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       `The package has ${serviceFile}, and the draft writes its api modules into the folder src/api/${serviceDir(blueprint)}/. Move ${serviceFile} to src/api/${serviceDir(blueprint)}/index.ts first. Its imports then stay the same.`,
     );
   }
+}
 
-  // 1. Each operation makes one call: its first step without a `when`. The
-  // other steps become TODOs.
-  const blueprintOperation = (lifecycle: Lifecycle) =>
-    blueprint.operations.find(
-      (operation): operation is BlueprintOperation & { name: Lifecycle } =>
-        operation.name === lifecycle,
-    );
-  const mainStep = (lifecycle: "create" | "read" | "delete") => {
-    const operation = blueprintOperation(lifecycle);
-    if (!operation) {
-      throw new Error(`The blueprint has no ${lifecycle} operation`);
-    }
-    const unconditional = operation.steps.findIndex((step) => !step.when);
-    return draftOperation(
-      blueprint,
-      index,
-      operation,
-      unconditional === -1 ? 0 : unconditional,
-    );
-  };
+function blueprintOperation(blueprint: Blueprint, lifecycle: Lifecycle) {
+  return blueprint.operations.find(
+    (operation): operation is BlueprintOperation & { name: Lifecycle } =>
+      operation.name === lifecycle,
+  );
+}
 
-  const create = mainStep("create");
-  const read = mainStep("read");
-  const remove = mainStep("delete");
+function unconditionalStep(operation: BlueprintOperation): number {
+  return Math.max(
+    0,
+    operation.steps.findIndex((step) => !step.when),
+  );
+}
 
-  const sends = (call: Call, path: string) =>
-    call.sends.some((entry) => isMapped(entry) && entry.field === path);
-
-  const resourceTodos: string[] = [];
-  const identity = callList(blueprint.identity.key);
-
-  // A field is a param when the create call sends it.
-  const isParam = (path: string) =>
-    identity.includes(path) ||
-    (index.children("").includes(path) &&
-      index.get(path).role !== "output" &&
-      sends(create.call, path));
-
-  // When every update step has a `when`, use the first that changes a param
-  // and sends only the key and params, since the update has nothing else.
-  let update: DraftOperation | undefined;
-  const updateOperation = blueprintOperation("update");
-  if (updateOperation) {
-    let main = updateOperation.steps.findIndex((step) => !step.when);
-    if (main === -1) {
-      main = updateOperation.steps.findIndex((step) => {
-        const fields = index
-          .call(step.call)
-          .sends.filter(isMapped)
-          .map((entry) => entry.field);
-        return (
-          fields.every(isParam) &&
-          fields.some((field) => !identity.includes(field))
-        );
-      });
-    }
-
-    if (main === -1) {
-      resourceTodos.push(
-        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${updateOperation.steps.map((step) => step.call).join(", ")}`,
-      );
-    } else {
-      update = draftOperation(blueprint, index, updateOperation, main);
-    }
+function requiredOperation(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  lifecycle: "create" | "read" | "delete",
+): DraftOperation {
+  const operation = blueprintOperation(blueprint, lifecycle);
+  if (!operation) {
+    throw new Error(`The blueprint has no ${lifecycle} operation`);
   }
+  return draftOperation(
+    blueprint,
+    index,
+    operation,
+    unconditionalStep(operation),
+  );
+}
 
-  // 2. The identity key's fields become the keys. The last is the primary key.
-  const params: Param[] = identity.map((path, i) => ({
+function sentFields(call: Call): string[] {
+  return call.sends.filter(isMapped).map((entry) => entry.field);
+}
+
+// A field can be in the config only if the create call sends it.
+function configurableFields(index: FieldIndex, create: Call): Set<string> {
+  const sent = new Set(sentFields(create));
+  return new Set([
+    ...callList(index.blueprint.identity.key),
+    ...index
+      .children("")
+      .filter((path) => index.get(path).role !== "output" && sent.has(path)),
+  ]);
+}
+
+// The update can build a request only from the key and the config.
+function updateStep(
+  index: FieldIndex,
+  operation: BlueprintOperation,
+  configurable: Set<string>,
+): number | undefined {
+  const unconditional = operation.steps.findIndex((step) => !step.when);
+  if (unconditional !== -1) return unconditional;
+
+  const identity = callList(index.blueprint.identity.key);
+  const buildable = operation.steps.findIndex((step) => {
+    const fields = sentFields(index.call(step.call));
+    return (
+      fields.every((field) => configurable.has(field)) &&
+      fields.some((field) => !identity.includes(field))
+    );
+  });
+  return buildable === -1 ? undefined : buildable;
+}
+
+function updateOperation(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  configurable: Set<string>,
+  resourceTodos: string[],
+): DraftOperation | undefined {
+  const operation = blueprintOperation(blueprint, "update");
+  if (!operation) return undefined;
+
+  const step = updateStep(index, operation, configurable);
+  if (step === undefined) {
+    resourceTodos.push(
+      `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${operation.steps.map((step) => step.call).join(", ")}`,
+    );
+    return undefined;
+  }
+  return draftOperation(blueprint, index, operation, step);
+}
+
+function keyParams(blueprint: Blueprint, index: FieldIndex): Param[] {
+  const identity = callList(blueprint.identity.key);
+  return identity.map((path, i) => ({
     name: paramName(blueprint, index.get(path).name),
     path,
     field: index.get(path),
@@ -290,13 +423,19 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     immutable: true,
     todos: [],
   }));
+}
 
-  for (const note of blueprint.identity.notes) {
-    resourceTodos.push(note.behaviour);
-  }
+function otherParams(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  create: DraftOperation,
+  update: DraftOperation | undefined,
+  resourceTodos: string[],
+): Param[] {
+  const identity = callList(blueprint.identity.key);
+  const sent = new Set(sentFields(create.call));
+  const params: Param[] = [];
 
-  // 3. The other top-level fields become params, or computed values when
-  // they are outputs. A field that create doesn't send becomes a TODO.
   for (const path of index.children("")) {
     if (identity.includes(path)) continue;
     const field = index.get(path);
@@ -315,7 +454,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       continue;
     }
 
-    if (!sends(create.call, path)) {
+    if (!sent.has(path)) {
       const calls = [
         ...callList(field.createCall),
         ...callList(field.changeCall),
@@ -355,17 +494,17 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     });
   }
 
-  const paramOf = (path: string) => params.find((param) => param.path === path);
+  return params;
+}
 
-  // 4. Rules that the schema can't check become TODOs.
-  for (const param of params) {
-    param.todos.push(...unchecked(index, param.path));
-  }
-
-  // 5. Find each value in the read's response. An object can come back as
-  // separate members, such as `status.ssl` for `status`.
-  const shape = readShape(dialect, read.call);
-  const readMembers = new Map<string, string>();
+// The path of each param's value in the read's response, by param name.
+function readMembersOf(
+  index: FieldIndex,
+  shape: ReadShape,
+  read: DraftOperation,
+  params: Param[],
+): Map<string, string> {
+  const out = new Map<string, string>();
   for (const param of params) {
     if (param.role) continue;
     if (param.field.sensitive) continue;
@@ -374,14 +513,22 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       ? returned.path
       : objectReturned(index, shape, param.path);
     if (at) {
-      readMembers.set(param.name, at);
+      out.set(param.name, at);
     } else {
       param.todos.push(`${read.call.name} doesn't return it`);
     }
   }
+  return out;
+}
 
-  // 6. Each related resource that the package has becomes a dependency,
-  // which gives the keys that refer to it.
+// A dependency on a related resource gives the keys that refer to it, so the
+// user doesn't copy them.
+function dependenciesOf(
+  blueprint: Blueprint,
+  options: DraftOptions,
+  params: Param[],
+  resourceTodos: string[],
+): Dependency[] {
   const dependencies: Dependency[] = [];
   for (const related of blueprint.related) {
     const other = options.related.get(related.id);
@@ -420,86 +567,28 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       blocksDelete,
     });
   }
+  return dependencies;
+}
 
+// A param that a dependency gives doesn't come from the runtime.
+function runtimeParamsOf(
+  dialect: Dialect,
+  params: Param[],
+  dependencies: Dependency[],
+): Map<string, string> {
   const given = new Set(
     dependencies.flatMap((dependency) => [...dependency.gives.keys()]),
   );
-
-  // Params that the runtime knows, such as Cloudflare's account ID.
-  const runtimeGives = new Map(
+  return new Map(
     params
       .filter((param) => !given.has(param.name))
       .filter((param) => Object.hasOwn(dialect.runtimeParams, param.field.name))
       .map((param) => [param.name, dialect.runtimeParams[param.field.name]!]),
   );
-
-  // 7. Code and errors that every call uses go in shared.ts. An existing
-  // shared.ts is left alone.
-  const existingShared = options.existing(paths.shared);
-  const existingNames =
-    existingShared === undefined
-      ? undefined
-      : new Set(
-          [...existingShared.matchAll(/export (?:const|function) (\w+)/g)].map(
-            (match) => match[1]!,
-          ),
-        );
-  const prepared = dialect.prepare({
-    blueprint,
-    hasShared: (name) => existingNames?.has(name) ?? true,
-    fieldType: (path) => requestType(index, path, () => true),
-    requiredBy: (path, call) => requiredBy(index.get(path), call),
-  });
-  const shared = sharedModule(index, dialect, prepared.shared);
-  const sharedNames = existingNames ?? new Set(shared.names);
-
-  if (existingShared === undefined && shared.names.length > 0) {
-    files.set(paths.shared, shared.code);
-  }
-
-  // 8. Write the api module and the resource module.
-  const ordered = [create, update, read, remove].filter(
-    (operation): operation is DraftOperation => operation !== undefined,
-  );
-
-  files.set(
-    paths.api,
-    apiModule({
-      blueprint,
-      index,
-      dialect,
-      prepared,
-      operations: ordered,
-      read,
-      shape,
-      shared,
-      sharedNames,
-    }),
-  );
-  files.set(
-    paths.resource,
-    resourceModule({
-      blueprint,
-      index,
-      dialect,
-      name,
-      params,
-      paramOf,
-      operations: { create, read, update, delete: remove },
-      readMembers,
-      shape,
-      dependencies,
-      runtimeGives,
-      resourceTodos,
-      apiModule: paths.api.replace(/\.ts$/, ""),
-    }),
-  );
-
-  return { packageName: paths.packageName, files };
 }
 
-// The facts of a field and the fields inside it that the schema doesn't
-// check, as TODOs.
+// Rules of the field, and of the fields inside it, that the schema can't
+// check.
 function unchecked(index: FieldIndex, path: string): string[] {
   const out: string[] = [];
   const paths = [
@@ -572,8 +661,7 @@ function unchecked(index: FieldIndex, path: string): string[] {
   return out;
 }
 
-// The id of the error that a reference names. A reference without a code is
-// found by its kind and message.
+// A reference without a code is found by its kind and message.
 function refId(index: FieldIndex, ref: ErrorRef): string {
   if (ref.code !== undefined) return errorId(ref);
   const error = index.blueprint.errors.find(
@@ -594,8 +682,8 @@ type ReadShape = {
   members: { path: string; field: string }[];
 };
 
-// The shape of the read's result. When every member that the read returns
-// is in the entries of one list, the resource is an entry of the list.
+// When every member that the read returns is in the entries of one list, the
+// resource is an entry of the list.
 function readShape(dialect: Dialect, call: Call): ReadShape {
   const members = call.returns.filter(isMapped).map((entry) => ({
     path: dialect.responsePath(call, entry.path),
@@ -618,8 +706,8 @@ function readShape(dialect: Dialect, call: Call): ReadShape {
   };
 }
 
-// The path of an object field that the read returns field by field, such as
-// `status` for `status.ssl` and `status.ownership`.
+// A read can return an object's fields one by one: `status.ssl` and
+// `status.ownership` give `status`.
 function objectReturned(
   index: FieldIndex,
   shape: ReadShape,
@@ -654,8 +742,8 @@ function matcherOf(
   return dialect.matcher(error, messageMatcher(error, errors));
 }
 
-// The parts that every call of the blueprint shares: the dialect's code and
-// the errors that every call can return.
+// The errors that every call can return go here too, so that each call
+// doesn't repeat them.
 function sharedModule(
   index: FieldIndex,
   dialect: Dialect,
@@ -695,8 +783,6 @@ type ApiInput = {
   sharedNames: Set<string>;
 };
 
-// The api module: each operation's input type, the read's output type, and
-// each operation's call and errors.
 function apiModule(input: ApiInput): string {
   const { index, dialect, operations, read, shape } = input;
   const parts: string[] = [];
@@ -722,8 +808,7 @@ function apiModule(input: ApiInput): string {
     );
   }
 
-  // The members of the resource that the read returns. A member inside an
-  // object is typed as a member of the object.
+  // A member inside an object is typed as a member of the object.
   const nullable = dialect.nulls ? " | null" : "";
   const resourceMembers = shape.members
     .filter((entry) => !entry.path.includes("["))
@@ -760,8 +845,7 @@ function apiModule(input: ApiInput): string {
   return `${[importLines(imports).join("\n"), ...parts].join("\n\n")}\n`;
 }
 
-// The type of the top-level member of the resource that holds the member at
-// `path`, such as `status` for `status.ssl`.
+// The type of `status` for `status.ssl`.
 function topResponseType(
   index: FieldIndex,
   dialect: Dialect,
@@ -782,10 +866,8 @@ function topResponseType(
   return `{ ${members.join(" ")} }`;
 }
 
-// The action of an error, from its kind. A not-found error on a read or a
-// delete means that the resource is gone, and every other error fails.
-// Whether deploy takes over a resource that exists is a choice for each
-// resource, so an already-exists error fails with a TODO.
+// Taking over a resource that already exists is a choice for each resource,
+// so an already-exists error fails with a TODO.
 function defaultAction(
   blueprint: Blueprint,
   index: FieldIndex,
@@ -851,8 +933,7 @@ function operationCode(
 
   const callCode = prepared.call(call, `${operation.name}Input`);
 
-  // The errors, each with the default action of its kind. The runtime takes
-  // the first of two errors with the same matcher.
+  // The runtime takes the first of two errors with the same matcher.
   const errors = index.errorsOf(call.name);
   const seen = new Map<string, string>();
   let usesSharedErrors = false;
@@ -940,6 +1021,91 @@ function todoLines(todos: string[], indent: string): string {
     .join("");
 }
 
+// Each input member is built from the key or the config. A call that sends
+// anything else can't be built.
+function requestEntries(
+  operation: DraftOperation,
+  paramOf: (path: string) => Param | undefined,
+  source: (param: Param) => string | undefined,
+): (readonly [string, string])[] {
+  const entries: (readonly [string, string])[] = [];
+  const seen = new Set<string>();
+  for (const entry of operation.call.sends.filter(isMapped)) {
+    if (seen.has(entry.field)) continue;
+    seen.add(entry.field);
+    const param = paramOf(entry.field);
+    const expression = param && source(param);
+    if (!expression) {
+      throw new Error(
+        `${operation.call.name} sends ${entry.field}, which the request can't set`,
+      );
+    }
+    entries.push([expression, member(entry.field)] as const);
+  }
+  return entries;
+}
+
+function readTodos(
+  read: DraftOperation,
+  keys: Param[],
+  sendsKey: boolean,
+): string[] {
+  const todos: string[] = [];
+  if (!sendsKey) {
+    todos.push(
+      `${read.call.name} sends no field of the key, so the request doesn't name the resource`,
+    );
+  }
+
+  // A key sent as a list entry, such as `logGroupIdentifiers[0]`, asks for
+  // that resource only, so the first page holds it.
+  const asksForKey = read.call.sends
+    .filter(isMapped)
+    .some(
+      (entry) =>
+        /\[\d+\]$/.test(entry.path) &&
+        keys.some((param) => param.path === entry.field),
+    );
+  if (read.call.pages && !asksForKey) {
+    todos.push(
+      `${read.call.name} returns its result in pages, and the draft reads only the first page`,
+    );
+  }
+  return todos;
+}
+
+// A resource that is an entry of a list is found by the members of its key
+// that the entry has.
+function readBody(
+  name: string,
+  read: DraftOperation,
+  keys: Param[],
+  shape: ReadShape,
+): string {
+  if (!shape.list) {
+    return `      if (!output) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(output) };`;
+  }
+
+  const conditions = keys
+    .map((param) => {
+      const returned = shape.members.find(
+        (entry) => entry.field === param.path,
+      );
+      return returned && `entry.${returned.path} === key.${param.name}`;
+    })
+    .filter(Boolean);
+  if (conditions.length === 0) {
+    read.todos.push(
+      `find the resource's entry, since the entries of ${shape.list} have no field of the key`,
+    );
+  }
+  const lookup =
+    conditions.length > 0
+      ? `find((entry) => ${conditions.join(" && ")})`
+      : "at(0)";
+  return `      const entry = output?.${shape.list}?.${lookup};\n      if (!entry) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(entry) };`;
+}
+
 function resourceModule(input: ResourceInput): string {
   const { blueprint, index, dialect, name, params, operations, dependencies } =
     input;
@@ -948,8 +1114,8 @@ function resourceModule(input: ResourceInput): string {
   const { create, read, update } = operations;
   const remove = operations.delete;
 
-  // 1. The schema. An output inside an input object is left out, since the
-  // request would send it.
+  // An output inside an input object is left out, since the request would
+  // send it.
   const excluded = (path: string) => {
     const field = index.get(path);
     if (field.role !== "output") return false;
@@ -981,8 +1147,7 @@ function resourceModule(input: ResourceInput): string {
     input.resourceTodos.push(line);
   }
 
-  // 2. The param types. An object's type comes from its validator, so the two
-  // can't disagree.
+  // An object's type comes from its validator, so the two can't disagree.
   const typeOf = (param: Param) => {
     const { item } = parseType(param.field.type);
     return item === "object"
@@ -1003,27 +1168,10 @@ function resourceModule(input: ResourceInput): string {
   const mutable = inputs.filter((param) => !param.immutable);
   const computed = params.filter((param) => param.propertyType === "computed");
 
-  // 3. Build each call's input from the key and params.
   const entriesOf = (
     operation: DraftOperation,
     source: (param: Param) => string | undefined,
-  ) => {
-    const entries: (readonly [string, string])[] = [];
-    const seen = new Set<string>();
-    for (const entry of operation.call.sends.filter(isMapped)) {
-      if (seen.has(entry.field)) continue;
-      seen.add(entry.field);
-      const param = input.paramOf(entry.field);
-      const expression = param && source(param);
-      if (!expression) {
-        throw new Error(
-          `${operation.call.name} sends ${entry.field}, which the request can't set`,
-        );
-      }
-      entries.push([expression, member(entry.field)] as const);
-    }
-    return entries;
-  };
+  ) => requestEntries(operation, input.paramOf, source);
 
   const fromKey = (param: Param) =>
     param.role ? `key.${param.name}` : undefined;
@@ -1053,7 +1201,6 @@ function resourceModule(input: ResourceInput): string {
   const api = (operation: DraftOperation) =>
     `api.${lowerFirst(operation.name)}`;
 
-  // 4. Turn the read's response into params, without nulls.
   const readEntries = params
     .filter((param) => input.readMembers.has(param.name))
     .map((param) => {
@@ -1064,59 +1211,14 @@ function resourceModule(input: ResourceInput): string {
         : `  ${param.name}: ${at} ?? undefined,`;
     });
 
-  if (keyEntries.length === 0) {
-    read.todos.push(
-      `${read.call.name} sends no field of the key, so the request doesn't name the resource`,
-    );
-  }
-  // A key sent as a list entry, such as `logGroupIdentifiers[0]`, asks for
-  // that resource only, so the first page holds it.
-  const asksForKey = read.call.sends
-    .filter(isMapped)
-    .some(
-      (entry) =>
-        /\[\d+\]$/.test(entry.path) &&
-        keys.some((param) => param.path === entry.field),
-    );
-  if (read.call.pages && !asksForKey) {
-    read.todos.push(
-      `${read.call.name} returns its result in pages, and the draft reads only the first page`,
-    );
-  }
-
-  // A resource that is an entry of a list is found by the members of its key
-  // that the entry has.
+  read.todos.push(...readTodos(read, keys, keyEntries.length > 0));
   const { shape } = input;
-  let readCode: string;
-  if (shape.list) {
-    const conditions = keys
-      .map((param) => {
-        const returned = shape.members.find(
-          (entry) => entry.field === param.path,
-        );
-        return returned && `entry.${returned.path} === key.${param.name}`;
-      })
-      .filter(Boolean);
-    if (conditions.length === 0) {
-      read.todos.push(
-        `find the resource's entry, since the entries of ${shape.list} have no field of the key`,
-      );
-    }
-    const lookup =
-      conditions.length > 0
-        ? `find((entry) => ${conditions.join(" && ")})`
-        : "at(0)";
-    readCode = `      const entry = output?.${shape.list}?.${lookup};\n      if (!entry) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(entry) };`;
-  } else {
-    readCode = `      if (!output) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(output) };`;
-  }
+  const readCode = readBody(name, read, keys, shape);
 
   const usesWithoutNulls = readEntries.some((entry) =>
     entry.includes("withoutNulls("),
   );
 
-  // 5. The create, read, update and delete, and the params that come from
-  // dependencies and the runtime.
   const body = [
     `${todoLines(create.todos, "    ")}    create: async (params) => {\n      await sendCreate(${api(create)}, createRequest(params));\n    },`,
     `${todoLines(read.todos, "    ")}    read: async (key) => {\n      const output = await send(${api(read)}, ${sameKey ? "keyRequest" : "readRequest"}(key));\n${readCode}\n    },`,
