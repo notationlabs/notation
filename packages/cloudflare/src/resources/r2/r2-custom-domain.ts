@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import {
   createCustomDomain,
   deleteCustomDomain,
@@ -7,6 +11,8 @@ import {
   getCustomDomain,
   updateCustomDomain,
   type CustomDomainMinTLS,
+  type CustomDomainStatusOwnership,
+  type CustomDomainStatusSsl,
   type GetCustomDomainOutput,
 } from "@notation/blueprints/cloudflare/r2/custom-domain";
 import { send, sendCreate } from "src/api/send";
@@ -136,12 +142,9 @@ const r2CustomDomainItems = {
   MinTLS: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist([
-      "1.0",
-      "1.1",
-      "1.2",
-      "1.3",
-    ] satisfies CustomDomainMinTLS[]),
+    value: v.picklist(
+      everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]),
+    ),
   },
   /**
    * The TLS 1.2 and earlier cipher suites that the domain allows, in
@@ -185,25 +188,29 @@ const r2CustomDomainItems = {
     value: v.object({
       /** The state of the domain's certificate. */
       ssl: v.optional(
-        v.picklist([
-          "initializing",
-          "pending",
-          "active",
-          "deactivated",
-          "error",
-          "unknown",
-        ]),
+        v.picklist(
+          everyValue<CustomDomainStatusSsl>()([
+            "initializing",
+            "pending",
+            "active",
+            "deactivated",
+            "error",
+            "unknown",
+          ]),
+        ),
       ),
       /** The state of the domain's host name. */
       ownership: v.optional(
-        v.picklist([
-          "pending",
-          "active",
-          "deactivated",
-          "blocked",
-          "error",
-          "unknown",
-        ]),
+        v.picklist(
+          everyValue<CustomDomainStatusOwnership>()([
+            "pending",
+            "active",
+            "deactivated",
+            "blocked",
+            "error",
+            "unknown",
+          ]),
+        ),
       ),
     }),
   },

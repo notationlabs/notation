@@ -174,6 +174,24 @@ describe("LambdaLogGroup create", () => {
     );
   });
 
+  it("reports a throttled call after the log group was created as unknown, not as pending", async () => {
+    vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(
+      async (command: unknown) => {
+        if (command instanceof sdk.PutRetentionPolicyCommand) {
+          throw Object.assign(new Error("Rate exceeded"), {
+            name: "ThrottlingException",
+            $metadata: { httpStatusCode: 400 },
+          });
+        }
+        return {};
+      },
+    );
+
+    await expect(logGroup.create(params)).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
+    );
+  });
+
   it("reports a log group that already exists as ResourceAlreadyExistsError", async () => {
     vi.spyOn(cloudWatchLogsClient(), "send").mockImplementation(async () => {
       throw new sdk.ResourceAlreadyExistsException({

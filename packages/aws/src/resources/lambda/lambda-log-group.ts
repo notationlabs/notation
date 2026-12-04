@@ -1,7 +1,8 @@
 import * as v from "valibot";
 import {
+  afterCreate,
+  everyValue,
   resource,
-  ResourceCreationUnknownError,
   ResourceNotFoundError,
 } from "@notation/resource";
 import * as sdk from "@aws-sdk/client-cloudwatch-logs";
@@ -52,10 +53,12 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
   retentionInDays: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist([
-      1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827,
-      2192, 2557, 2922, 3288, 3653,
-    ] satisfies LogGroupRetentionInDays[]),
+    value: v.picklist(
+      everyValue<LogGroupRetentionInDays>()([
+        1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096,
+        1827, 2192, 2557, 2922, 3288, 3653,
+      ]),
+    ),
   },
 } as const);
 
@@ -67,17 +70,9 @@ export const LambdaLogGroup = lambdaLogGroupSchema
           cloudWatchLogsClient().send(new sdk.CreateLogGroupCommand(params)),
         errors.CreateLogGroup,
       );
-      if (params.retentionInDays === undefined) return;
-      try {
-        await setRetention(params.logGroupName, params.retentionInDays);
-      } catch (error) {
-        // The log group exists, so the outcome is unknown, not failed.
-        // Deploy then reads the log group and sets its retention.
-        throw new ResourceCreationUnknownError(
-          `The log group was created, but its retention policy was not set: ${error instanceof Error ? error.message : String(error)}`,
-          { cause: error },
-        );
-      }
+      const { logGroupName, retentionInDays } = params;
+      if (retentionInDays === undefined) return;
+      await afterCreate(() => setRetention(logGroupName, retentionInDays));
     },
     read: async (key) => {
       const logGroup = await describeLogGroup(key.logGroupName);

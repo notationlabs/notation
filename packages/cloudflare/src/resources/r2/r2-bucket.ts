@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import {
   createBucket,
   deleteBucket,
@@ -14,14 +18,14 @@ import { send, sendCreate } from "src/api/send";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
-const REGIONS = [
+const REGIONS = everyValue<Exclude<BucketLocation, "auto">>()([
   "APAC",
   "EEUR",
   "ENAM",
   "WEUR",
   "WNAM",
   "OC",
-] as const satisfies readonly BucketLocation[];
+]);
 
 type Region = (typeof REGIONS)[number];
 type LocationHint = Region | Lowercase<Region> | "auto";
@@ -41,10 +45,9 @@ const locationHintSchema = v.custom<LocationHint>(
   `Invalid location hint: expected one of ${REGIONS.join(", ")} in uppercase or lowercase, or auto`,
 );
 
-const storageClassSchema = v.picklist([
-  "Standard",
-  "InfrequentAccess",
-] satisfies BucketStorageClass[]);
+const storageClassSchema = v.picklist(
+  everyValue<BucketStorageClass>()(["Standard", "InfrequentAccess"]),
+);
 
 type StorageClass = v.InferOutput<typeof storageClassSchema>;
 
