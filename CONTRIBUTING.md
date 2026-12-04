@@ -14,42 +14,6 @@ the commands, or `pok <command> --help` for one of them.
 | `pok typecheck`     | Type-check every package                                    |
 | `pok format`        | Format the repository                                       |
 
-## The blueprints repo
-
-The R2 resources and `LambdaLogGroup` use the clients that the blueprints repo
-generates, from the package `@notation/blueprints`. The package is not
-published yet, so the overrides in `pnpm-workspace.yaml` link it, and
-`@notation/blueprints-schema`, from a clone of the blueprints repo:
-
-```
-"@notation/blueprints": link:../../blueprints/blueprints
-"@notation/blueprints-schema": link:../../blueprints/schema
-```
-
-A `link:` path is relative to the notation checkout. These paths go up two
-directories, so they assume a notation checkout in a worktree directory, next
-to the blueprints clone:
-
-```
-notation.dev/
-  blueprints/               the clone of the blueprints repo
-  worktrees/
-    <worktree>/             a worktree of the notation repo
-```
-
-A primary clone of the notation repo at `notation.dev/notation` is one
-directory up from the blueprints clone, not two. There, change both overrides
-to `link:../blueprints/blueprints` and `link:../blueprints/schema`, and don't
-commit the change.
-
-Build the package in the blueprints clone, then install in the notation
-checkout:
-
-```
-pnpm --filter @notation/blueprints build
-pnpm install
-```
-
 ## Tests
 
 The tests of a provider mirror its source. Each resource or construct has two
