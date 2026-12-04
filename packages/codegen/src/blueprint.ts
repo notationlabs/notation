@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { hasValueType, valueTypeName } from "@notation/blueprints/naming";
 import type {
   Blueprint,
   Call,
@@ -126,7 +127,7 @@ export class FieldIndex {
    * blueprint gives the field no values.
    */
   valueType(path: string): string | undefined {
-    if (!this.get(path).values?.length) return undefined;
+    if (!hasValueType(this.get(path))) return undefined;
     return valueTypeName(this.blueprint.name, path);
   }
 
@@ -142,23 +143,6 @@ export class FieldIndex {
       (error) => !error.calls || error.calls.includes(call),
     );
   }
-}
-
-// The same rule as `valueTypeName` of the client generator, in
-// `cli/lib/writers/client-types.ts` of the blueprints repo. A path whose first
-// word is the resource's name, such as `logGroupClass` in `LogGroup`, doesn't
-// get the name twice. A path that only starts with the same letters, such as
-// `bucketing` in `Bucket`, or that is the resource's name, does.
-export function valueTypeName(resource: string, path: string): string {
-  const name = path
-    .replace(/\[\]/g, "")
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1))
-    .join("");
-  const next = name.charAt(resource.length);
-  const firstWord = name.startsWith(resource) && /[A-Z0-9]/.test(next);
-  return firstWord ? name : `${resource}${name}`;
 }
 
 function containerOf(path: string, field: Field): string {

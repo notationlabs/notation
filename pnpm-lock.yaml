@@ -400,6 +400,9 @@ importers:
 
   packages/codegen:
     dependencies:
+      '@notation/blueprints':
+        specifier: link:../../../../blueprints/blueprints
+        version: link:../../../../blueprints/blueprints
       '@notation/blueprints-schema':
         specifier: link:../../../../blueprints/schema
         version: link:../../../../blueprints/schema

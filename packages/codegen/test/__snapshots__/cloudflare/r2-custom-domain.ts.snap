@@ -333,7 +333,7 @@ const readParams = (output: GetCustomDomainOutput) => ({
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.2.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.3.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
