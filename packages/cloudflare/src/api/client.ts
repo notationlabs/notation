@@ -69,11 +69,11 @@ export function accountId(): string {
   return id;
 }
 
-function apiToken(): string {
+export function apiToken(): string {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!token) {
     throw new Error(
-      "Set CLOUDFLARE_API_TOKEN to an API token with the Workers Scripts: Edit permission for the account.",
+      "Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a worker or Workers R2 Storage: Edit for an R2 bucket.",
     );
   }
   return token;
@@ -89,8 +89,11 @@ type Envelope<T> = {
 // speed".
 const THROTTLED = 971;
 
-// Cloudflare can report a rate limit with another status than 429, even 200.
-function isRateLimited(errors: CloudflareErrorItem[]): boolean {
+/**
+ * Whether the errors of an answer report a rate limit. Cloudflare can report
+ * one with another status than 429, even 200.
+ */
+export function isRateLimited(errors: readonly CloudflareErrorItem[]): boolean {
   return errors.some(
     (error) =>
       error.code === THROTTLED ||

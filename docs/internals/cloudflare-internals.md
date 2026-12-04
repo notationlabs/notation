@@ -4,7 +4,17 @@
 
 ## API client
 
-All REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+
+The R2 resources call the clients that the blueprints repo generates, in `@notation/blueprints/cloudflare/r2/*`. Each generated function sends its call through the package's transport, `@notation/blueprints/cloudflare/transport`. The transport waits and calls again after a `429`, up to 5 tries, and throws a `CloudflareError` when Cloudflare answers with an error. It throws a `CloudflareNetworkError` when a request fails before Cloudflare answers, and a `CloudflareTimeoutError`, which is also a `CloudflareNetworkError`, when a request has no answer after 120 seconds. Notation passes the transport no `signal`, because an operation gets no signal from deploy. `send` and `sendCreate` in `packages/cloudflare/src/api/send.ts` make such a call. They look the error up in the blueprint's errors with `match`, and act on the error's kind:
+
+- A `retry` error throws `ResourceOperationPendingError`, so deploy tries the operation again.
+- An `already exists` error of `sendCreate` throws `ResourceAlreadyExistsError`, so deploy takes over the existing resource.
+- Every other error fails. A `CloudflareError` fails as the cause of an error whose message names the method, the path that the request was sent to, the status and Cloudflare's code, such as `Cloudflare API GET /accounts/123/r2/buckets/photos failed with status 403 and code 10000: Authentication error`, because the message of a `CloudflareError` is only Cloudflare's message. The path is the `path` of the `CloudflareError`, so the message says which bucket or domain failed.
+
+The `ResourceOperationPendingError` of a `retry` error and the `ResourceAlreadyExistsError` of an `already exists` error have the same message, with the `CloudflareError` as their cause.
+
+A resource can give another action for an error's kind or code. The action `"return undefined"` returns undefined in place of the answer, such as `{ "not found": "return undefined" }` for a read. The action `{ message }` fails with the message. The result of `send` and `sendCreate` can be undefined only when an action is `"return undefined"`. `sendCreate` throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint gives the error a `callMayHaveApplied`, that value decides. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareTimeoutError`, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`. `send` and `sendCreate` are only for the functions of `@notation/blueprints`. An error of `cloudflare()` never matches a blueprint's error, and `sendCreate` doesn't count its network failure as a create that may have made the resource. A create that makes calls after the call that creates the resource makes them inside `afterCreate` from `@notation/resource`. It turns every error of those calls into `ResourceCreationUnknownError`, because the resource exists. Without it, a `retry` error of such a call would tell deploy that the create made nothing.
 
 ### Timeout handling
 
@@ -162,11 +172,11 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Request headers
 
-Every request in `packages/cloudflare/src/api/r2.ts` sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp" | "fedramp-high"`). `setBucketStorageClass` updates `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
+Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp"`). `R2Bucket.update` calls `updateBucket`, which sets `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
 
 ### Location hint handling
 
-`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first, `delete` handles `NO_SUCH_BUCKET = 10006` and `409` `/is not empty/` (`isBucketNotEmpty`), and `rejectChange` uses `refuseReplace`.
+`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 

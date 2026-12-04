@@ -1,0 +1,380 @@
+import * as v from "valibot";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
+import {
+  createCustomDomain,
+  deleteCustomDomain,
+  errors,
+  getCustomDomain,
+  updateCustomDomain,
+  type CustomDomainMinTLS,
+  type CustomDomainStatusOwnership,
+  type CustomDomainStatusSsl,
+  type GetCustomDomainOutput,
+} from "@notation/blueprints/cloudflare/r2/custom-domain";
+import { send, sendCreate } from "src/api/send";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
+import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
+
+export type R2CustomDomainKey = {
+  AccountId: string;
+  Jurisdiction: Jurisdiction;
+  BucketName: string;
+  Domain: string;
+};
+
+export type R2CustomDomainCreateParams = R2CustomDomainKey & {
+  ZoneId: string;
+  Enabled: boolean;
+  MinTLS?: CustomDomainMinTLS;
+  Ciphers?: string[];
+};
+
+export type R2CustomDomainUpdateParams = {
+  Enabled: boolean;
+  MinTLS?: CustomDomainMinTLS;
+  Ciphers?: string[];
+};
+
+export type R2CustomDomainReadResult = {
+  ZoneName?: string;
+  Status?: v.InferOutput<(typeof r2CustomDomainItems)["Status"]["value"]>;
+};
+
+export type R2CustomDomainSchema = {
+  Key: R2CustomDomainKey;
+  CreateParams: R2CustomDomainCreateParams;
+  UpdateParams: R2CustomDomainUpdateParams;
+  ReadResult: R2CustomDomainReadResult;
+};
+
+export type R2CustomDomainDependencies = {
+  bucket: R2BucketInstance;
+};
+
+const r2CustomDomain = resource<R2CustomDomainSchema>({
+  type: "cloudflare/r2/R2CustomDomain",
+  provider: "@notation/cloudflare/resources",
+  // Deleting the bucket detaches its custom domains, and a bucket created
+  // again under the same name has none.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const hostName =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+// The read returns cipher names in upper case and without duplicates, so the
+// config must give them that way to match the read.
+const cipherName = /^[A-Z0-9-]+$/;
+
+const r2CustomDomainItems = {
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: jurisdictionSchema,
+  },
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * The host name at which the bucket's objects are served, such as
+   * `cdn.example.com`. It must be in the zone given by `ZoneId`. The attach
+   * adds a DNS record for it to the zone, and the delete removes the record.
+   */
+  Domain: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        hostName,
+        "A custom domain must be a lower-case host name such as cdn.example.com, without a wildcard or a trailing dot.",
+      ),
+    ),
+  },
+  /** The ID of the zone that contains the domain, in the bucket's account. */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The name of the zone that contains the domain. */
+  ZoneName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Whether the bucket's objects are served at the domain. A request to a
+   * disabled domain gets status 401. A change can take up to two minutes to
+   * take effect.
+   */
+  Enabled: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  /**
+   * The lowest TLS version that the domain accepts. Without it, the domain
+   * accepts TLS 1.0 and later. The zone's minimum TLS version doesn't apply
+   * to the domain, also when it is higher. Cloudflare can't remove MinTLS
+   * once it is set, so deploy fails when it is removed from the config.
+   */
+  MinTLS: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(
+      everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]),
+    ),
+  },
+  /**
+   * The TLS 1.2 and earlier cipher suites that the domain allows, in
+   * BoringSSL format and upper case, such as `ECDHE-RSA-AES128-GCM-SHA256`.
+   * Leave it out to allow Cloudflare's default suites. It can't be set when
+   * `MinTLS` is `"1.3"`.
+   */
+  Ciphers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(
+      v.array(
+        v.pipe(
+          v.string(),
+          v.regex(
+            cipherName,
+            "A cipher name must be an upper-case BoringSSL name of a TLS 1.2 or earlier suite, such as ECDHE-RSA-AES128-GCM-SHA256.",
+          ),
+        ),
+      ),
+      v.minLength(
+        1,
+        "Leave Ciphers out to allow Cloudflare's default cipher suites.",
+      ),
+      v.check(
+        (names) => new Set(names).size === names.length,
+        "Ciphers lists a cipher name more than once.",
+      ),
+    ),
+  },
+  /**
+   * The progress of the domain's host name and certificate. The deploy waits
+   * up to 10 minutes for `ssl` to become `active`, which takes up to 8
+   * minutes after the attach. The domain serves the bucket's objects after
+   * that. `ssl` and `ownership` become `unknown` when the same domain is
+   * attached to a bucket in another jurisdiction.
+   */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The state of the domain's certificate. */
+      ssl: v.optional(
+        v.picklist(
+          everyValue<CustomDomainStatusSsl>()([
+            "initializing",
+            "pending",
+            "active",
+            "deactivated",
+            "error",
+            "unknown",
+          ]),
+        ),
+      ),
+      /** The state of the domain's host name. */
+      ownership: v.optional(
+        v.picklist(
+          everyValue<CustomDomainStatusOwnership>()([
+            "pending",
+            "active",
+            "deactivated",
+            "blocked",
+            "error",
+            "unknown",
+          ]),
+        ),
+      ),
+    }),
+  },
+} as const;
+
+// Cloudflare refuses ciphers with TLS 1.3. On update it answers with an
+// internal error, so this check fails first with a clear message.
+function checkCiphers(params: R2CustomDomainUpdateParams) {
+  if (params.MinTLS === "1.3" && params.Ciphers) {
+    throw new Error(
+      "A custom domain with MinTLS 1.3 can't set Ciphers, because TLS 1.3 cipher suites can't be configured. Leave Ciphers out, or set MinTLS to 1.2 or lower.",
+    );
+  }
+}
+
+const keyRequest = (key: R2CustomDomainKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  domain: key.Domain,
+});
+
+/** Returns `undefined` if the domain or the bucket doesn't exist. */
+const getDomain = async (key: R2CustomDomainKey) =>
+  (
+    await send(() => getCustomDomain(keyRequest(key)), errors.getCustomDomain, {
+      "not found": "return undefined",
+    })
+  )?.result;
+
+const ACTIVE_WITHIN_MS = 10 * 60 * 1000;
+const ACTIVE_RETRY_MS = 10 * 1000;
+
+/**
+ * Waits until the domain's certificate is active, which takes up to 8 minutes
+ * after the attach. The domain serves the bucket's objects after that. On a
+ * read error, on a state that doesn't become active by itself, or after 10
+ * minutes, it returns, and the `Status` output shows the state.
+ */
+async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
+  const deadline = Date.now() + ACTIVE_WITHIN_MS;
+  while (Date.now() < deadline) {
+    let ssl: string | undefined;
+    try {
+      ssl = (await getDomain(key))?.status?.ssl;
+    } catch {
+      return;
+    }
+    if (ssl !== "initializing" && ssl !== "pending") return;
+    await new Promise((resolve) => setTimeout(resolve, ACTIVE_RETRY_MS));
+  }
+}
+
+const readParams = (domain: GetCustomDomainOutput["result"]) => ({
+  ZoneId: domain.zoneId,
+  ZoneName: domain.zoneName,
+  Enabled: domain.enabled,
+  MinTLS: domain.minTLS,
+  Ciphers: domain.ciphers,
+  Status: domain.status,
+});
+
+/**
+ * A host name in one of the account's zones that serves the objects of one R2
+ * bucket. Create fails when the domain is already attached to a bucket in the
+ * same jurisdiction, so notation never detaches a domain that was attached
+ * outside notation.
+ *
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.3.0.
+ */
+export const R2CustomDomain = r2CustomDomain
+  .defineSchema(r2CustomDomainItems)
+  .defineOperations({
+    create: async (params) => {
+      checkCiphers(params);
+      await sendCreate(
+        () =>
+          createCustomDomain({
+            ...keyRequest(params),
+            zoneId: params.ZoneId,
+            enabled: params.Enabled,
+            minTLS: params.MinTLS,
+            ciphers: params.Ciphers,
+          }),
+        errors.createCustomDomain,
+        {
+          "10051": {
+            message:
+              "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
+          },
+          // Taking the domain over could detach it from a bucket that
+          // notation doesn't manage.
+          "10052": {
+            message:
+              "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
+          },
+          // Cloudflare answers some invalid input with this internal error,
+          // and fails the same input on every attempt.
+          "10001": {
+            message:
+              "Cloudflare refused the custom domain with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support.",
+          },
+        },
+      );
+      await waitUntilActive(params);
+    },
+
+    read: async (key) => {
+      const output = await getDomain(key);
+      if (!output) {
+        throw new ResourceNotFoundError("R2 custom domain was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // The PUT sets `enabled` to true when it is left out, and removes the
+    // ciphers when `minTLS` is sent without them, so the update sends every
+    // param.
+    update: async (key, _patch, params) => {
+      checkCiphers(params);
+      await send(
+        () =>
+          updateCustomDomain({
+            ...keyRequest(key),
+            enabled: params.Enabled,
+            minTLS: params.MinTLS,
+            ciphers: params.Ciphers ?? [],
+          }),
+        errors.updateCustomDomain,
+        {
+          "10001": {
+            message:
+              "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
+          },
+        },
+      );
+    },
+
+    delete: async (key) => {
+      await send(
+        () => deleteCustomDomain(keyRequest(key)),
+        errors.deleteCustomDomain,
+        {
+          "not found": "return undefined",
+          // The domain is attached to another bucket, so this bucket doesn't
+          // have it. The delete leaves the other bucket's domain alone.
+          "10052": "return undefined",
+        },
+      );
+    },
+
+    rejectChange: (previous, desired, context) =>
+      previous.MinTLS !== undefined &&
+      desired !== undefined &&
+      desired.MinTLS === undefined &&
+      !context.replace
+        ? `Cloudflare can't remove MinTLS from the custom domain ${desired.Domain}. Set MinTLS back to ${previous.MinTLS}, or set it to another version. "1.0" allows every TLS version.`
+        : undefined,
+  })
+  .requireDependencies<R2CustomDomainDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2CustomDomainInstance = InstanceType<typeof R2CustomDomain>;

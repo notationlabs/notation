@@ -1,0 +1,456 @@
+import * as v from "valibot";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
+import {
+  errors,
+  type LogGroupClass,
+  type LogGroupDataProtectionStatus,
+  type LogGroupInheritedProperties,
+} from "@notation/blueprints/aws/logs/log-group";
+import * as sdk from "@aws-sdk/client-cloudwatch-logs";
+import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import { send, sendCreate } from "src/api/send";
+
+export type CloudWatchLogsLogGroupKey = {
+  LogGroupName: string;
+};
+
+export type CloudWatchLogsLogGroupCreateParams = {
+  LogGroupName: string;
+  LogGroupClass?: LogGroupClass;
+  KmsKeyId?: string;
+  Tags?: Record<string, string>;
+  DeletionProtectionEnabled?: boolean;
+};
+
+export type CloudWatchLogsLogGroupUpdateParams = {
+  KmsKeyId?: string;
+};
+
+export type CloudWatchLogsLogGroupReadResult = {
+  RetentionPolicyName?: string;
+  DataProtectionStatus?: LogGroupDataProtectionStatus;
+  Arn?: string;
+  LogGroupArn?: string;
+  CreationTime?: number;
+  StoredBytes?: number;
+  MetricFilterCount?: number;
+  InheritedProperties?: Array<LogGroupInheritedProperties>;
+};
+
+export type CloudWatchLogsLogGroupSchema = {
+  Key: CloudWatchLogsLogGroupKey;
+  CreateParams: CloudWatchLogsLogGroupCreateParams;
+  UpdateParams: CloudWatchLogsLogGroupUpdateParams;
+  ReadResult: CloudWatchLogsLogGroupReadResult;
+};
+
+// TODO: A name is unique within one account and Region. The account and Region
+//   come from the credentials and the endpoint, not from the request.
+// TODO: Names are case-sensitive. `/x/Abc` and `/x/abc` are two log groups.
+// TODO: The calls address the log group in three ways. DeleteLogGroup, the
+//   retention calls and the KMS calls take `logGroupName`. The calls with
+//   `logGroupIdentifier` take the name or `logGroupArn`. The tag calls and the
+//   resource policy calls take only `logGroupArn`, in `resourceArn`.
+// TODO: Calls refuse `arn`, the form of the ARN that ends in `:*`. The tag
+//   calls and PutResourcePolicy return `ValidationException` with the message
+//   `Invalid resourceArn`. DescribeLogGroups and PutLogGroupDeletionProtection
+//   return `InvalidParameterException` with a message about the regular
+//   expression of the identifier.
+// TODO: A log group created with the name of a deleted log group has the same
+//   `logGroupArn` and a new `creationTime`.
+// TODO: retentionInDays is not a param, since CreateLogGroup doesn't send it.
+//   It is set by PutRetentionPolicy.
+// TODO: bearerTokenAuthenticationEnabled is not a param, since CreateLogGroup
+//   doesn't send it. It is set by PutBearerTokenAuthentication.
+// TODO: dataProtectionPolicy is not a param, since CreateLogGroup doesn't send
+//   it.
+// TODO: indexPolicy is not a param, since CreateLogGroup doesn't send it.
+// TODO: transformer is not a param, since CreateLogGroup doesn't send it.
+// TODO: resourcePolicy is not a param, since CreateLogGroup doesn't send it.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const cloudWatchLogsLogGroup = resource<CloudWatchLogsLogGroupSchema>({
+  type: "aws/logs/CloudWatchLogsLogGroup",
+  provider: "@notation/aws/resources",
+});
+
+const cloudWatchLogsLogGroupItems = {
+  // TODO: check: 1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It
+  //   can't start with `aws/` in any letter case.
+  // TODO: AWS refuses with InvalidParameterException invalid input: more than
+  //   512 characters.
+  // TODO: AWS refuses with InvalidParameterException invalid input: a character
+  //   other than a-z, A-Z, 0-9, _, -, /, . and #, such as a space, : or *.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: a name that starts with `aws/` in any letter case, such as `AWS/x`.
+  //   `/aws/x` and `awsx` are accepted.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: an empty string.
+  // TODO: The two errors in the message for an empty name come in either order.
+  /**
+   * The log group's name.
+   *
+   * Constraint: 1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It can't start with `aws/` in any letter case.
+   */
+  LogGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses with InvalidParameterException invalid input: any other
+  //   value.
+  // TODO: A `DELIVERY` log group is only for Lambda logs that are delivered to
+  //   Amazon S3 or Amazon Data Firehose. It doesn't support CloudWatch Logs
+  //   Insights queries.
+  /**
+   * The log group's class, which sets its features and its price.
+   *
+   * Default: `STANDARD`.
+   */
+  LogGroupClass: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(
+      everyValue<LogGroupClass>()([
+        "STANDARD",
+        "INFREQUENT_ACCESS",
+        "ESSENTIALS",
+        "DELIVERY",
+      ]),
+    ),
+  },
+  // TODO: check: The ARN of a symmetric KMS key whose key policy allows the
+  //   `logs.{region}.amazonaws.com` service principal to use it. Up to 256
+  //   characters.
+  // TODO: AWS refuses with AccessDeniedException invalid input: the ARN of a
+  //   key whose key policy doesn't allow CloudWatch Logs to use it.
+  // TODO: AWS refuses with InvalidParameterException invalid input: a key ID or
+  //   an alias name instead of an ARN.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: the ARN of an asymmetric key, also one with the key usage
+  //   ENCRYPT_DECRYPT.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: the ARN of a key that is pending deletion.
+  // TODO: when the aws/kms/key doesn't exist, AWS refuses the call with
+  //   AccessDeniedException invalid input.
+  // TODO: After DisassociateKmsKey, the events that were encrypted with the key
+  //   stay encrypted with it, so CloudWatch Logs still needs permission to use
+  //   the key to read them.
+  // TODO: A new key can take up to 5 minutes to take effect for new log events.
+  //   DescribeLogGroups shows the change at once.
+  // TODO: DescribeLogGroups returns the ARN exactly as it was sent.
+  /**
+   * The ARN of the KMS key that encrypts the log events that are ingested after the key is set.
+   *
+   * Constraint: The ARN of a symmetric KMS key whose key policy allows the `logs.{region}.amazonaws.com` service principal to use it. Up to 256 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: check: 1 to 50 entries. Keys are 1 to 128 characters and values are 0
+  //   to 256 characters, of letters, spaces, digits and _ . : / = + - @. Keys
+  //   can't start with `aws:`.
+  // TODO: AWS refuses in CreateLogGroup, TagResource with
+  //   InvalidParameterException invalid input: an empty map.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: more than 50 entries in the request.
+  // TODO: AWS refuses in CreateLogGroup, TagResource with
+  //   InvalidParameterException invalid input: a key of more than 128 characters.
+  // TODO: AWS refuses in TagResource with InvalidParameterException invalid
+  //   input: a value of more than 256 characters.
+  // TODO: AWS refuses in CreateLogGroup, TagResource with
+  //   InvalidParameterException invalid input: a key that starts with `aws:`.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: TagResource overwrites the value of a key that the log group already
+  //   has.
+  // TODO: DescribeLogGroups doesn't return it.
+  /**
+   * The log group's tags.
+   *
+   * Constraint: 1 to 50 entries. Keys are 1 to 128 characters and values are 0 to 256 characters, of letters, spaces, digits and _ . : / = + - @. Keys can't start with `aws:`.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /**
+   * The name of the account-level retention policy that sets the log group's retention.
+   *
+   * Default: the read leaves it out.
+   */
+  RetentionPolicyName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by PutLogGroupDeletionProtection,
+  //   which the update doesn't make.
+  /**
+   * Whether DeleteLogGroup is refused.
+   *
+   * Default: `false`.
+   */
+  DeletionProtectionEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: The value is `ACTIVATED` after PutDataProtectionPolicy and `DELETED`
+  //   after DeleteDataProtectionPolicy. After a delete, it isn't omitted again.
+  /**
+   * Whether the log group has a data protection policy, or had one.
+   *
+   * Default: the read leaves it out.
+   */
+  DataProtectionStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(
+      everyValue<LogGroupDataProtectionStatus>()([
+        "ACTIVATED",
+        "DELETED",
+        "ARCHIVED",
+        "DISABLED",
+      ]),
+    ),
+  },
+  // TODO: The value is `logGroupArn` followed by `:*`.
+  /** The log group's ARN followed by `:*`, for use in IAM policies. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The log group's ARN, `arn:{partition}:logs:{region}:{account_id}:log-group:{logGroupName}`. */
+  LogGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the log group was created, in milliseconds since the Unix epoch. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * The number of bytes of log events that the log group stores. Events that have expired aren't counted.
+   *
+   * Default: `0`.
+   */
+  StoredBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * The number of metric filters on the log group.
+   *
+   * Default: `0`.
+   */
+  MetricFilterCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * The account-level settings that apply to the log group.
+   *
+   * Default: the read leaves it out.
+   */
+  InheritedProperties: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.picklist(
+        everyValue<LogGroupInheritedProperties>()(["ACCOUNT_DATA_PROTECTION"]),
+      ),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudWatchLogsLogGroupCreateParams,
+): sdk.CreateLogGroupCommandInput => ({
+  logGroupName: params.LogGroupName,
+  logGroupClass: params.LogGroupClass,
+  kmsKeyId: params.KmsKeyId,
+  tags: params.Tags,
+  deletionProtectionEnabled: params.DeletionProtectionEnabled,
+});
+
+const updateRequest = (
+  key: CloudWatchLogsLogGroupKey,
+  params: CloudWatchLogsLogGroupUpdateParams,
+): sdk.AssociateKmsKeyCommandInput => ({
+  logGroupName: key.LogGroupName,
+  kmsKeyId: params.KmsKeyId,
+});
+
+const readRequest = (key: CloudWatchLogsLogGroupKey) => ({
+  logGroupIdentifiers: [key.LogGroupName],
+});
+
+const deleteRequest = (key: CloudWatchLogsLogGroupKey) => ({
+  logGroupName: key.LogGroupName,
+});
+
+const readParams = (
+  output: NonNullable<sdk.DescribeLogGroupsCommandOutput["logGroups"]>[number],
+) => ({
+  LogGroupClass: output.logGroupClass,
+  KmsKeyId: output.kmsKeyId,
+  RetentionPolicyName: output.retentionPolicyName,
+  DeletionProtectionEnabled: output.deletionProtectionEnabled,
+  DataProtectionStatus: output.dataProtectionStatus,
+  Arn: output.arn,
+  LogGroupArn: output.logGroupArn,
+  CreationTime: output.creationTime,
+  StoredBytes: output.storedBytes,
+  MetricFilterCount: output.metricFilterCount,
+  InheritedProperties: output.inheritedProperties,
+});
+
+/**
+ * A named group of log streams in one account and Region, with the retention,
+ * encryption, access and data protection settings that apply to its log events.
+ *
+ * Follows the blueprint `aws/logs/log-group` at version 1.3.0.
+ */
+export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
+  .defineSchema(cloudWatchLogsLogGroupItems)
+  .defineOperations({
+    // TODO: after CreateLogGroup, make PutRetentionPolicy when retentionInDays
+    //   is set.
+    // TODO: after CreateLogGroup, make PutBearerTokenAuthentication when
+    //   bearerTokenAuthenticationEnabled is true.
+    // TODO: after CreateLogGroup, make PutDataProtectionPolicy when a data
+    //   protection policy is set.
+    // TODO: after CreateLogGroup, make PutIndexPolicy when a field index policy
+    //   is set.
+    // TODO: after CreateLogGroup, make PutTransformer when a transformer is
+    //   set.
+    // TODO: after CreateLogGroup, make PutResourcePolicy when a resource policy
+    //   is set.
+    // TODO: make the calls after CreateLogGroup inside afterCreate from
+    //   @notation/resource. The resource exists by then, so afterCreate reports
+    //   an error of those calls as ResourceCreationUnknownError, and deploy reads
+    //   the resource.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceAlreadyExistsException already exists.
+    // TODO: sendCreate takes over the existing resource after an "already
+    //   exists" error. Give the error the action { message } to fail instead.
+    create: async (params) => {
+      await sendCreate(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.CreateLogGroupCommand(createRequest(params)),
+          ),
+        errors.CreateLogGroup,
+      );
+    },
+
+    // TODO: after DescribeLogGroups, make ListTagsForResource.
+    // TODO: after DescribeLogGroups, make GetDataProtectionPolicy.
+    // TODO: after DescribeLogGroups, make DescribeIndexPolicies.
+    // TODO: after DescribeLogGroups, make GetTransformer when logGroupClass is
+    //   STANDARD.
+    // TODO: after DescribeLogGroups, make DescribeResourcePolicies.
+    // TODO: DescribeLogGroups sends the name in `logGroupNamePrefix` or in
+    //   `logGroupIdentifiers`. With the prefix, the response can include other
+    //   log groups whose names start with the name, so the program keeps the
+    //   entry whose `logGroupName` equals the name.
+    read: async (key) => {
+      const output = await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.DescribeLogGroupsCommand(readRequest(key)),
+          ),
+        errors.DescribeLogGroups,
+        { "not found": "return undefined" },
+      );
+      const entry = output?.logGroups?.find(
+        (entry) => entry.logGroupName === key.LogGroupName,
+      );
+      if (!entry)
+        throw new ResourceNotFoundError("CloudWatchLogsLogGroup was not found");
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make AssociateKmsKey only when kmsKeyId is set or changed.
+    // TODO: before AssociateKmsKey, make PutRetentionPolicy when
+    //   retentionInDays is set or changed.
+    // TODO: before AssociateKmsKey, make DeleteRetentionPolicy when
+    //   retentionInDays is removed.
+    // TODO: after AssociateKmsKey, make DisassociateKmsKey when kmsKeyId is
+    //   removed.
+    // TODO: after AssociateKmsKey, make TagResource when tags are added or
+    //   their values change.
+    // TODO: after AssociateKmsKey, make UntagResource when tags are removed.
+    // TODO: after AssociateKmsKey, make PutLogGroupDeletionProtection when
+    //   deletionProtectionEnabled changes.
+    // TODO: after AssociateKmsKey, make PutBearerTokenAuthentication when
+    //   bearerTokenAuthenticationEnabled changes.
+    // TODO: after AssociateKmsKey, make PutDataProtectionPolicy when the data
+    //   protection policy is set or changed.
+    // TODO: after AssociateKmsKey, make DeleteDataProtectionPolicy when the
+    //   data protection policy is removed.
+    // TODO: after AssociateKmsKey, make PutIndexPolicy when the field index
+    //   policy is set or changed.
+    // TODO: after AssociateKmsKey, make DeleteIndexPolicy when the field index
+    //   policy is removed.
+    // TODO: after AssociateKmsKey, make PutTransformer when the transformer is
+    //   set or changed.
+    // TODO: after AssociateKmsKey, make DeleteTransformer when the transformer
+    //   is removed.
+    // TODO: after AssociateKmsKey, make PutResourcePolicy when the resource
+    //   policy is set or changed; a change sends the revisionId from the read.
+    // TODO: after AssociateKmsKey, make DeleteResourcePolicy when the resource
+    //   policy is removed; with the revisionId from the read.
+    update: async (key, _patch, params) => {
+      await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.AssociateKmsKeyCommand(updateRequest(key, params)),
+          ),
+        errors.AssociateKmsKey,
+      );
+    },
+
+    // TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when
+    //   deletionProtectionEnabled is true; with false.
+    // TODO: DeleteLogGroup deletes the log group's log events, tags, retention,
+    //   resource policy and transformer with it.
+    delete: async (key) => {
+      await send(
+        () =>
+          cloudWatchLogsClient().send(
+            new sdk.DeleteLogGroupCommand(deleteRequest(key)),
+          ),
+        errors.DeleteLogGroup,
+        { "not found": "return undefined" },
+      );
+    },
+  });
+
+export type CloudWatchLogsLogGroupInstance = InstanceType<
+  typeof CloudWatchLogsLogGroup
+>;

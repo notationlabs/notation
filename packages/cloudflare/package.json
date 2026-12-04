@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@cloudflare/workers-types": "5.20261012.1",
+    "@notation/blueprints": "^0.1.0",
     "@notation/build": "workspace:*",
     "@notation/core": "workspace:*",
     "@notation/resource": "workspace:*",
@@ -40,6 +41,7 @@
   "devDependencies": {
     "@aws-sdk/client-ecr": "^3.1168.0",
     "@notation/cli": "workspace:*",
+    "@notation/codegen": "workspace:*",
     "@notation/reconciler": "workspace:*",
     "@notation/test-utils": "workspace:*"
   }

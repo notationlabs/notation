@@ -32,12 +32,13 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
 `pok test e2e` deploys to real Cloudflare and AWS accounts. It reads these
 variables from the environment:
 
-| Variable                                                   | Used by                                                    |
-| ---------------------------------------------------------- | ---------------------------------------------------------- |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`            | The Cloudflare tests                                       |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | The AWS tests, and the Cloudflare `ContainerRegistry` test |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`           | The Cloudflare `ContainerRegistry` test                    |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`       | The Cloudflare `ContainerRegistry` test                    |
+| Variable                                                               | Used by                                                                                              |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`                        | The Cloudflare tests                                                                                 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`             | The AWS tests, and the Cloudflare `ContainerRegistry` test                                           |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`                       | The Cloudflare `ContainerRegistry` test                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`                   | The Cloudflare `ContainerRegistry` test                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` | The Cloudflare `R2CustomDomain` test. A zone in the test account. The test attaches a name under it. |
 
 A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 

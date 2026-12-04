@@ -359,6 +359,8 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 
 Each `LambdaGroup` also provisions a `LambdaRolePolicyAttachment` (`AWSLambdaBasicExecutionRole`) and a `LambdaLogGroup` (`/aws/lambda/<FunctionName>`, `retentionInDays: 30`).
 
+`LambdaLogGroup` accepts as `retentionInDays` only the values in the CloudWatch Logs log group blueprint: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 and 3653. A deploy reads each log group from AWS. When a log group has a retention that isn't in this list, such as a value that AWS added after the blueprint, the read fails, and the deploy fails without changing the log group. The error says `The read of <id> (aws/lambda/LambdaLogGroup) returned an invalid retentionInDays`. To deploy again, set the log group's retention to a value in the list, or remove its retention, with the AWS console, `aws logs put-retention-policy` or `aws logs delete-retention-policy`. Notation follows the blueprint, so it accepts a new value only after the blueprint lists it.
+
 ### Trigger builders
 
 `@notation/aws/lambda` exports three trigger builders and an infra mapping helper:
