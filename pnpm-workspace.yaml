@@ -18,8 +18,9 @@ minimumReleaseAgeExclude:
 overrides:
   # @notation/blueprints is not published yet, and the published
   # @notation/blueprints-schema has no function names. These link the packages
-  # in the blueprints repo, which must be cloned next to this repo, with
-  # @notation/blueprints built by `pnpm --filter @notation/blueprints build`.
+  # in a clone of the blueprints repo two directories up from this checkout,
+  # with @notation/blueprints built. CONTRIBUTING.md gives the layout, and the
+  # paths for a checkout one directory down from the clone.
   "@notation/blueprints": link:../../blueprints/blueprints
   "@notation/blueprints-schema": link:../../blueprints/schema
   lodash-es@<4.18.1: ^4.18.1
