@@ -25,7 +25,8 @@ const RATE_LIMIT_RETRY_MS = 5_000;
  * of `errors`, it acts on the error with `actOnError` and the action for the
  * error's code or kind from `actions`. It throws every other error unchanged,
  * except that a `CloudflareError` is thrown as the cause of an error whose
- * message names the call, the status and the code.
+ * message names the method, the path, the status and the code. A pending
+ * error or a takeover of a `CloudflareError` has the same message.
  *
  * The result can be undefined only when an action is `"return undefined"`.
  *
@@ -105,7 +106,10 @@ async function run<T>(
     }
     if (!known) throw withContext(error);
     try {
-      return actOnError(known, error, actions, options);
+      return actOnError(known, error, actions, {
+        ...options,
+        message: describe(error),
+      });
     } catch (thrown) {
       throw thrown === error ? withContext(error) : thrown;
     }
@@ -121,9 +125,15 @@ function withContext(error: unknown): unknown {
 function describe(error: unknown): string {
   if (error instanceof CloudflareError) {
     const code = error.code === undefined ? "" : ` and code ${error.code}`;
-    return `Cloudflare API ${error.call} failed with status ${error.status}${code}: ${error.message}`;
+    return `Cloudflare API ${request(error)} failed with status ${error.status}${code}: ${error.message}`;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+// The method and the path that the request was sent to, such as
+// `GET /accounts/123/r2/buckets/photos`. The call's name has the method first.
+function request(error: CloudflareError): string {
+  return `${error.call.slice(0, error.call.indexOf(" "))} ${error.path}`;
 }
 
 // The transport waits and calls again after a 429, and throws the 429 after
@@ -132,7 +142,7 @@ function throwIfRateLimited(error: unknown) {
   if (!(error instanceof CloudflareError)) return;
   if (error.status === 429 || isRateLimited(errorsOf(error.body))) {
     throw new ResourceOperationPendingError(
-      `Cloudflare API ${error.call} is rate limited`,
+      `Cloudflare API ${request(error)} is rate limited`,
       { retryAfterMs: RATE_LIMIT_RETRY_MS, throttled: true, cause: error },
     );
   }

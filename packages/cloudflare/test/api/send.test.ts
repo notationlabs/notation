@@ -13,10 +13,13 @@ import {
   CloudflareNetworkError,
   CloudflareTimeoutError,
 } from "@notation/blueprints/cloudflare/transport";
+import type { BlueprintError, ErrorKind } from "@notation/blueprints";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
+  type KnownError,
+  type KnownErrorKind,
 } from "@notation/resource";
 import { send, sendCreate } from "src/api/send";
 
@@ -98,13 +101,13 @@ describe("send", () => {
     expect(String(error)).toBe("Error: Explained");
   });
 
-  it("throws an error that the blueprint doesn't list with the call, the status and the code", async () => {
+  it("throws an error that the blueprint doesn't list with the method, the path, the status and the code", async () => {
     answer(fail(400, 7, "Other."));
 
     const error = await failure(send(createThing, errors));
 
     expect(String(error)).toBe(
-      "Error: Cloudflare API POST /accounts/{id}/things failed with status 400 and code 7: Other.",
+      "Error: Cloudflare API POST /accounts/acc/things failed with status 400 and code 7: Other.",
     );
     expect((error as Error).cause).toBeInstanceOf(CloudflareError);
     expect((error as Error).cause).toMatchObject({ code: "7", status: 400 });
@@ -125,6 +128,10 @@ describe("send", () => {
 
     expect(error).toBeInstanceOf(ResourceOperationPendingError);
     expect((error as ResourceOperationPendingError).retryAfterMs).toBe(10_000);
+    expect((error as Error).message).toBe(
+      "Cloudflare API POST /accounts/acc/things failed with status 409 and code 10073: Blocked.",
+    );
+    expect((error as Error).cause).toBeInstanceOf(CloudflareError);
   });
 
   it("fails an already-exists error of a call that is not a create", async () => {
@@ -145,6 +152,9 @@ describe("send", () => {
 
     expect(error).toBeInstanceOf(ResourceOperationPendingError);
     expect((error as ResourceOperationPendingError).throttled).toBe(true);
+    expect((error as Error).message).toBe(
+      "Cloudflare API POST /accounts/acc/things is rate limited",
+    );
   });
 
   it("asks for the API token before the call", async () => {
@@ -283,5 +293,12 @@ describe("sendCreate", () => {
 
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
     expect(String(error)).toBe("Error: Refused");
+  });
+});
+
+describe("the errors of a blueprint", () => {
+  it("are the errors that actOnError takes, with the same kinds", () => {
+    expectTypeOf<BlueprintError>().toExtend<KnownError>();
+    expectTypeOf<ErrorKind>().toEqualTypeOf<KnownErrorKind>();
   });
 });
