@@ -175,7 +175,7 @@ describe("R2Bucket", () => {
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
     expect(error.message).toBe(
-      "Cloudflare API POST /accounts/{account_id}/r2/buckets failed with status 400 and code 10005: The specified bucket name is not valid.",
+      "Cloudflare API POST /accounts/acc/r2/buckets failed with status 400 and code 10005: The specified bucket name is not valid.",
     );
     expect(error.cause).toMatchObject({ code: "10005" });
   });
