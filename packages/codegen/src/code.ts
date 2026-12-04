@@ -46,19 +46,20 @@ export function wrap(text: string, width: number): string[] {
   return out;
 }
 
-type Tree = Map<string, Tree | string>;
+type Tree = { kind: "object" | "list"; members: Map<string, Tree | string> };
 
 /**
  * Builds an object literal from `[expression, path]` entries: `a[0].b` gives
- * `{ a: [{ b: expression }] }`. An object whose keys are all positions is
- * written as a list. Throws for a path with `[]`. `owner` names the call in
- * the error.
+ * `{ a: [{ b: expression }] }`. Throws for a path with `[]`, for a list whose
+ * positions aren't 0 to its length less one, for a name that is both a value
+ * and an object or a list, and for a path with two expressions. `owner` names
+ * the call in the errors.
  */
 export function literal(
   entries: (readonly [expression: string, path: string])[],
   owner = "The request",
 ): string {
-  const root: Tree = new Map();
+  const root: Tree = { kind: "object", members: new Map() };
 
   for (const [expression, path] of entries) {
     if (path.includes("[]")) {
@@ -66,36 +67,74 @@ export function literal(
         `${owner} sends ${path}, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]`,
       );
     }
-    const keys = path.split(/\.|\[(\d+)\]/).filter(Boolean);
-    const last = keys.pop()!;
+    const keys = [...path.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map((match) =>
+      match[2] === undefined
+        ? { name: match[1]!, kind: "object" as const }
+        : { name: match[2], kind: "list" as const },
+    );
+    const prefix = (end: number) =>
+      keys
+        .slice(0, end)
+        .map((key) => (key.kind === "list" ? `[${key.name}]` : `.${key.name}`))
+        .join("")
+        .replace(/^\./, "");
     let node = root;
-    for (const key of keys) {
-      let child = node.get(key);
-      if (!(child instanceof Map)) {
-        child = new Map();
-        node.set(key, child);
+    keys.forEach((key, i) => {
+      const at = prefix(i + 1);
+      if (node !== root && node.members.size === 0) node.kind = key.kind;
+      if (node.kind !== key.kind) {
+        throw new Error(
+          `${owner} sends ${path}, which gives ${prefix(i) || "the request"} both names and positions`,
+        );
       }
-      node = child;
-    }
-    node.set(last, expression);
+      const child = node.members.get(key.name);
+      if (i === keys.length - 1) {
+        if (typeof child === "object") {
+          throw new Error(
+            `${owner} sends ${path} as a value, and also values inside it`,
+          );
+        }
+        if (child !== undefined && child !== expression) {
+          throw new Error(`${owner} sends two values at ${path}`);
+        }
+        node.members.set(key.name, expression);
+        return;
+      }
+      if (typeof child === "string") {
+        throw new Error(
+          `${owner} sends ${at} as a value, and also ${path} inside it`,
+        );
+      }
+      const next = child ?? { kind: "object" as const, members: new Map() };
+      node.members.set(key.name, next);
+      node = next;
+    });
   }
 
-  const print = (node: Tree | string, root = false): string => {
+  const print = (node: Tree | string, path: string): string => {
     if (typeof node === "string") return node;
-    const keys = [...node.keys()];
-    if (!root && keys.every((key) => /^\d+$/.test(key))) {
-      const items = keys
-        .sort((a, b) => Number(a) - Number(b))
-        .map((key) => print(node.get(key)!));
+    if (node.kind === "list") {
+      const positions = [...node.members.keys()]
+        .map(Number)
+        .sort((a, b) => a - b);
+      if (positions.some((position, i) => position !== i)) {
+        throw new Error(
+          `${owner} sends ${positions.length === 1 ? "the position" : "the positions"} ${positions.join(", ")} of ${path}, but a list must have each position from 0`,
+        );
+      }
+      const items = positions.map((position) =>
+        print(node.members.get(String(position))!, `${path}[${position}]`),
+      );
       return `[${items.join(", ")}]`;
     }
-    const members = [...node].map(
-      ([key, value]) => `${propertyKey(key)}: ${print(value)},`,
+    const members = [...node.members].map(
+      ([key, value]) =>
+        `${propertyKey(key)}: ${print(value, path ? `${path}.${key}` : key)},`,
     );
     return `{ ${members.join(" ")} }`;
   };
 
-  return print(root, true);
+  return print(root, "");
 }
 
 /**

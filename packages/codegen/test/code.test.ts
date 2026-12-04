@@ -30,6 +30,80 @@ describe("literal", () => {
     ).toBe("{ Filters: [{ Values: [input.name], Kind: input.kind, }], }");
   });
 
+  it("sends a path that two places send once", () => {
+    expect(
+      literal([
+        ["input.zone", "zone_id"],
+        ["input.zone", "zone_id"],
+      ]),
+    ).toBe("{ zone_id: input.zone, }");
+  });
+
+  it("refuses a list without each position from 0", () => {
+    expect(() =>
+      literal(
+        [
+          ["input.a", "names[0]"],
+          ["input.c", "names[2]"],
+        ],
+        "Describe",
+      ),
+    ).toThrow(
+      "Describe sends the positions 0, 2 of names, but a list must have each position from 0",
+    );
+    expect(() => literal([["input.b", "names[1]"]])).toThrow(
+      "sends the position 1 of names",
+    );
+  });
+
+  it("refuses a name that is both a value and an object", () => {
+    expect(() =>
+      literal(
+        [
+          ["input.a", "x"],
+          ["input.b", "x.b"],
+        ],
+        "Describe",
+      ),
+    ).toThrow("Describe sends x as a value, and also x.b inside it");
+    expect(() =>
+      literal(
+        [
+          ["input.b", "x.b"],
+          ["input.a", "x"],
+        ],
+        "Describe",
+      ),
+    ).toThrow("Describe sends x as a value, and also values inside it");
+  });
+
+  it("refuses a value that has both names and positions", () => {
+    expect(() =>
+      literal(
+        [
+          ["input.a", "x[0]"],
+          ["input.b", "x.b"],
+        ],
+        "Describe",
+      ),
+    ).toThrow("Describe sends x.b, which gives x both names and positions");
+    expect(() => literal([["input.a", "[0]"]], "Describe")).toThrow(
+      "Describe sends [0], which gives the request both names and positions",
+    );
+  });
+
+  it("refuses two values at one path", () => {
+    expect(() =>
+      literal(
+        [
+          ["input.a", "x"],
+          ["input.b", "x"],
+        ],
+        "Describe",
+      ),
+    ).toThrow("Describe sends two values at x");
+  });
+
   it("refuses [], which means every entry of a list", () => {
     expect(() => literal([["input.a", "names[]"]], "Describe")).toThrow(
       "Describe sends names[], but [] means every entry of a list",
