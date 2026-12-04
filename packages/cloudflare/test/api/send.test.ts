@@ -1,6 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from "vitest";
 import {
   call,
+  CloudflareError,
   CloudflareNetworkError,
   CloudflareTimeoutError,
 } from "@notation/blueprints/cloudflare/transport";
@@ -89,12 +98,24 @@ describe("send", () => {
     expect(String(error)).toBe("Error: Explained");
   });
 
-  it("throws an error that the blueprint doesn't list unchanged", async () => {
+  it("throws an error that the blueprint doesn't list with the call, the status and the code", async () => {
     answer(fail(400, 7, "Other."));
 
     const error = await failure(send(createThing, errors));
 
-    expect(error).toMatchObject({ code: "7", status: 400 });
+    expect(String(error)).toBe(
+      "Error: Cloudflare API POST /accounts/{id}/things failed with status 400 and code 7: Other.",
+    );
+    expect((error as Error).cause).toBeInstanceOf(CloudflareError);
+    expect((error as Error).cause).toMatchObject({ code: "7", status: 400 });
+  });
+
+  it("throws an error that isn't from Cloudflare unchanged", async () => {
+    const thrown = new TypeError("not a fetch failure");
+
+    expect(await failure(send(() => Promise.reject(thrown), errors))).toBe(
+      thrown,
+    );
   });
 
   it("throws a pending error after a retry error", async () => {
@@ -111,7 +132,8 @@ describe("send", () => {
 
     const error = await failure(send(createThing, errors));
 
-    expect(error).toMatchObject({ code: "10004" });
+    expect((error as Error).message).toMatch(/status 409 and code 10004: /);
+    expect((error as Error).cause).toMatchObject({ code: "10004" });
   });
 
   it("throws a throttled pending error when Cloudflare reports a rate limit", async () => {
@@ -133,6 +155,21 @@ describe("send", () => {
       /Set CLOUDFLARE_API_TOKEN/,
     );
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("can return undefined only when an action is return undefined", () => {
+    const answer = async () => 1;
+
+    expectTypeOf(send(answer, errors)).toEqualTypeOf<Promise<number>>();
+    expectTypeOf(
+      send(answer, errors, { "10001": { message: "Refused" } }),
+    ).toEqualTypeOf<Promise<number>>();
+    expectTypeOf(
+      send(answer, errors, { "not found": "return undefined" }),
+    ).toEqualTypeOf<Promise<number | undefined>>();
+    expectTypeOf(
+      sendCreate(answer, errors, { "already exists": { message: "Exists" } }),
+    ).toEqualTypeOf<Promise<number>>();
   });
 
   it("refuses an action for a kind or code that the errors don't have", () => {
@@ -223,7 +260,10 @@ describe("sendCreate", () => {
     const error = await failure(sendCreate(createThing, errors));
 
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error).toMatchObject({ code: "10002", status: 500 });
+    expect((error as Error).cause).toMatchObject({
+      code: "10002",
+      status: 500,
+    });
   });
 
   it("reports an error that the blueprint says may have changed the resource as unknown", async () => {

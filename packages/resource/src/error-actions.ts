@@ -1,6 +1,7 @@
 import type { BlueprintError } from "@notation/blueprints";
 import {
   ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "./resource-operation";
 
@@ -12,7 +13,9 @@ import {
  * - `{ message }` throws an error with this message. The call's error is its
  *   cause.
  */
-export type ErrorAction = "return undefined" | { readonly message: string };
+export type ErrorAction = "return undefined" | MessageAction;
+
+export type MessageAction = { readonly message: string };
 
 // An entry without a code has no `code` member, so `E["code"]` can't be read
 // from a union with such an entry.
@@ -23,10 +26,14 @@ type CodeOf<E> = E extends { readonly code: infer C extends string }
 /**
  * Actions by the kind or the code of the blueprint's error, such as
  * `{ "not found": "return undefined" }`. The action of an error's code wins
- * over the action of its kind.
+ * over the action of its kind. `A` limits the actions, such as to
+ * `MessageAction` for actions that never return undefined.
  */
-export type ErrorActions<E extends BlueprintError> = {
-  readonly [K in E["kind"] | CodeOf<E>]?: ErrorAction;
+export type ErrorActions<
+  E extends BlueprintError,
+  A extends ErrorAction = ErrorAction,
+> = {
+  readonly [K in E["kind"] | CodeOf<E>]?: A;
 };
 
 const RETRY_AFTER_MS = 10_000;
@@ -46,7 +53,10 @@ export function actOnError(
   known: BlueprintError,
   error: unknown,
   actions: Readonly<Partial<Record<string, ErrorAction>>> | undefined,
-  create: boolean,
+  options: {
+    /** Whether the call that threw `error` creates the resource. */
+    readonly create: boolean;
+  },
 ): undefined {
   const action =
     (known.code !== undefined ? actions?.[known.code] : undefined) ??
@@ -62,10 +72,30 @@ export function actOnError(
       cause: error,
     });
   }
-  if (known.kind === "already exists" && create) {
+  if (known.kind === "already exists" && options.create) {
     throw new ResourceAlreadyExistsError(message, { cause: error });
   }
   throw error;
+}
+
+/**
+ * Makes calls that a create makes after the call that created the resource,
+ * such as a call that sets the retention of a log group. Any error of `fn`
+ * becomes `ResourceCreationUnknownError`, because the resource exists. Deploy
+ * then reads the resource and updates it to match the config. Without it, a
+ * `retry` error of such a call would throw `ResourceOperationPendingError`,
+ * which tells deploy that the create made nothing.
+ */
+export async function afterCreate<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (ResourceCreationUnknownError.is(error)) throw error;
+    throw new ResourceCreationUnknownError(
+      `The resource was created, but a call after the create failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
   type ErrorActions,
+  type MessageAction,
 } from "@notation/resource";
 import { apiToken, isRateLimited } from "src/api/client";
 
@@ -18,7 +19,11 @@ const RATE_LIMIT_RETRY_MS = 5_000;
  * Makes a call of a blueprint's client, such as `getBucket` from
  * `@notation/blueprints/cloudflare/r2/bucket`. When the call fails with one
  * of `errors`, it acts on the error with `actOnError` and the action for the
- * error's code or kind from `actions`. It throws every other error unchanged.
+ * error's code or kind from `actions`. It throws every other error unchanged,
+ * except that a `CloudflareError` is thrown as the cause of an error whose
+ * message names the call, the status and the code.
+ *
+ * The result can be undefined only when an action is `"return undefined"`.
  *
  * It is only for the functions of `@notation/blueprints`. A call of the
  * client in `src/api/client` throws errors that `match` never finds in
@@ -28,28 +33,19 @@ const RATE_LIMIT_RETRY_MS = 5_000;
 export function send<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
+  actions?: NoInfer<ErrorActions<E, MessageAction>>,
 ): Promise<T>;
 export function send<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
   actions: NoInfer<ErrorActions<E>>,
 ): Promise<T | undefined>;
-export async function send<T>(
+export function send<T>(
   call: () => Promise<T>,
   errors: readonly BlueprintError[],
   actions?: ErrorActions<BlueprintError>,
 ): Promise<T | undefined> {
-  // The transport reads the same variable. This check fails with a message
-  // that says which token deploy needs.
-  apiToken();
-  try {
-    return await call();
-  } catch (error) {
-    throwIfRateLimited(error);
-    const known = match(errors, error);
-    if (!known) throw error;
-    return actOnError(known, error, actions, false);
-  }
+  return run(call, errors, actions, { create: false });
 }
 
 /**
@@ -59,36 +55,71 @@ export async function send<T>(
  * the resource up before it creates it again. `createMayHaveApplied` decides
  * it from the blueprint's `callMayHaveApplied` of the error, when the
  * blueprint gives one.
+ *
+ * Make the calls that follow the create, such as one that sets a setting of
+ * the new resource, inside `afterCreate` from `@notation/resource`. A
+ * `retry` error of such a call would otherwise tell deploy that the create
+ * made nothing.
  */
 export function sendCreate<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
+  actions?: NoInfer<ErrorActions<E, MessageAction>>,
 ): Promise<T>;
 export function sendCreate<T, E extends BlueprintError>(
   call: () => Promise<T>,
   errors: readonly E[],
   actions: NoInfer<ErrorActions<E>>,
 ): Promise<T | undefined>;
-export async function sendCreate<T>(
+export function sendCreate<T>(
   call: () => Promise<T>,
   errors: readonly BlueprintError[],
   actions?: ErrorActions<BlueprintError>,
 ): Promise<T | undefined> {
+  return run(call, errors, actions, { create: true });
+}
+
+async function run<T>(
+  call: () => Promise<T>,
+  errors: readonly BlueprintError[],
+  actions: ErrorActions<BlueprintError> | undefined,
+  options: { create: boolean },
+): Promise<T | undefined> {
+  // The transport reads the same variable. This check fails with a message
+  // that says which token deploy needs.
   apiToken();
   try {
     return await call();
   } catch (error) {
     throwIfRateLimited(error);
     const known = match(errors, error);
-    if (createMayHaveApplied(known, outcomeUnknown(error))) {
+    if (options.create && createMayHaveApplied(known, outcomeUnknown(error))) {
       throw new ResourceCreationUnknownError(
-        `Cloudflare did not report whether the resource was created: ${error instanceof Error ? error.message : String(error)}`,
+        `Cloudflare did not report whether the resource was created: ${describe(error)}`,
         { cause: error },
       );
     }
-    if (!known) throw error;
-    return actOnError(known, error, actions, true);
+    if (!known) throw withContext(error);
+    try {
+      return actOnError(known, error, actions, options);
+    } catch (thrown) {
+      throw thrown === error ? withContext(error) : thrown;
+    }
   }
+}
+
+// A CloudflareError's message is Cloudflare's message only.
+function withContext(error: unknown): unknown {
+  if (!(error instanceof CloudflareError)) return error;
+  return new Error(describe(error), { cause: error });
+}
+
+function describe(error: unknown): string {
+  if (error instanceof CloudflareError) {
+    const code = error.code === undefined ? "" : ` and code ${error.code}`;
+    return `Cloudflare API ${error.call} failed with status ${error.status}${code}: ${error.message}`;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 // The transport waits and calls again after a 429, and throws the 429 after

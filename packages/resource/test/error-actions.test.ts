@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   actOnError,
+  afterCreate,
   createMayHaveApplied,
   ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "src";
 
@@ -24,7 +26,7 @@ describe("actOnError", () => {
         notFound,
         error,
         { "not found": "return undefined", "10006": { message: "Gone" } },
-        false,
+        { create: false },
       ),
     );
 
@@ -34,22 +36,29 @@ describe("actOnError", () => {
 
   it("returns undefined for a return undefined action of the error's kind", () => {
     expect(
-      actOnError(notFound, error, { "not found": "return undefined" }, false),
+      actOnError(
+        notFound,
+        error,
+        { "not found": "return undefined" },
+        { create: false },
+      ),
     ).toBeUndefined();
   });
 
   it("throws the error unchanged without an action", () => {
-    expect(thrownBy(() => actOnError(notFound, error, undefined, false))).toBe(
-      error,
-    );
     expect(
-      thrownBy(() => actOnError({ kind: "invalid input" }, error, {}, true)),
+      thrownBy(() => actOnError(notFound, error, undefined, { create: false })),
+    ).toBe(error);
+    expect(
+      thrownBy(() =>
+        actOnError({ kind: "invalid input" }, error, {}, { create: true }),
+      ),
     ).toBe(error);
   });
 
   it("throws a throttled pending error for a retry error, to try again after 10 seconds", () => {
     const thrown = thrownBy(() =>
-      actOnError({ kind: "retry" }, error, undefined, false),
+      actOnError({ kind: "retry" }, error, undefined, { create: false }),
     );
 
     expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
@@ -60,12 +69,14 @@ describe("actOnError", () => {
   it("takes over the resource after an already-exists error of a create only", () => {
     const exists = { kind: "already exists", code: "10004" } as const;
 
-    const thrown = thrownBy(() => actOnError(exists, error, undefined, true));
+    const thrown = thrownBy(() =>
+      actOnError(exists, error, undefined, { create: true }),
+    );
     expect(thrown).toBeInstanceOf(ResourceAlreadyExistsError);
     expect((thrown as Error).cause).toBe(error);
-    expect(thrownBy(() => actOnError(exists, error, undefined, false))).toBe(
-      error,
-    );
+    expect(
+      thrownBy(() => actOnError(exists, error, undefined, { create: false })),
+    ).toBe(error);
   });
 });
 
@@ -99,5 +110,35 @@ describe("createMayHaveApplied", () => {
         false,
       ),
     ).toBe(true);
+  });
+});
+
+describe("afterCreate", () => {
+  it("returns what the calls return", async () => {
+    expect(await afterCreate(async () => 1)).toBe(1);
+  });
+
+  it("makes an error of the calls, also a pending error, an unknown create", async () => {
+    const pending = new ResourceOperationPendingError("throttled", {
+      retryAfterMs: 1,
+    });
+    const thrown = await afterCreate(() => Promise.reject(pending)).catch(
+      (error: unknown) => error,
+    );
+
+    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((thrown as Error).message).toBe(
+      "The resource was created, but a call after the create failed: throttled",
+    );
+    expect((thrown as Error).cause).toBe(pending);
+  });
+
+  it("throws an unknown create of the calls unchanged", async () => {
+    const unknown = new ResourceCreationUnknownError("unknown");
+    const thrown = await afterCreate(() => Promise.reject(unknown)).catch(
+      (error: unknown) => error,
+    );
+
+    expect(thrown).toBe(unknown);
   });
 });

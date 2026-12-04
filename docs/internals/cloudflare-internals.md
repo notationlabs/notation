@@ -10,9 +10,9 @@ The R2 resources call the clients that the blueprints repo generates, in `@notat
 
 - A `retry` error throws `ResourceOperationPendingError`, so deploy tries the operation again.
 - An `already exists` error of `sendCreate` throws `ResourceAlreadyExistsError`, so deploy takes over the existing resource.
-- Every other error fails.
+- Every other error fails. A `CloudflareError` fails as the cause of an error whose message names the call, the status and Cloudflare's code, such as `Cloudflare API GET /accounts/{account_id}/r2/buckets/{bucket_name} failed with status 403 and code 10000: Authentication error`, because the message of a `CloudflareError` is only Cloudflare's message.
 
-A resource can give another action for an error's kind or code. The action `"return undefined"` returns undefined in place of the answer, such as `{ "not found": "return undefined" }` for a read. The action `{ message }` fails with the message. `sendCreate` throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint gives the error a `callMayHaveApplied`, that value decides. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareTimeoutError`, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`. `send` and `sendCreate` are only for the functions of `@notation/blueprints`. An error of `cloudflare()` never matches a blueprint's error, and `sendCreate` doesn't count its network failure as a create that may have made the resource.
+A resource can give another action for an error's kind or code. The action `"return undefined"` returns undefined in place of the answer, such as `{ "not found": "return undefined" }` for a read. The action `{ message }` fails with the message. The result of `send` and `sendCreate` can be undefined only when an action is `"return undefined"`. `sendCreate` throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint gives the error a `callMayHaveApplied`, that value decides. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareTimeoutError`, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`. `send` and `sendCreate` are only for the functions of `@notation/blueprints`. An error of `cloudflare()` never matches a blueprint's error, and `sendCreate` doesn't count its network failure as a create that may have made the resource. A create that makes calls after the call that creates the resource makes them inside `afterCreate` from `@notation/resource`. It turns every error of those calls into `ResourceCreationUnknownError`, because the resource exists. Without it, a `retry` error of such a call would tell deploy that the create made nothing.
 
 ### Timeout handling
 
@@ -53,18 +53,20 @@ const metadata = {
   compatibility_flags: upload.compatibilityFlags,
   bindings: upload.bindings,
   keep_bindings: ["secret_text"],
-  ...(Object.keys(upload.exports).length > 0 ? { exports: upload.exports } : {}),
+  ...(Object.keys(upload.exports).length > 0
+    ? { exports: upload.exports }
+    : {}),
   ...(upload.containers.length > 0 ? { containers: upload.containers } : {}),
 };
 ```
 
 `WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) synchronizes secrets incrementally:
 
-| Phase | Behavior |
-| :--- | :--- |
-| Initial upload | `WorkerScript.create` sends all `Secrets` |
-| Incremental update | `WorkerScript.update` sends only changed `secret_text` bindings |
-| Removal | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
+| Phase               | Behavior                                                                          |
+| :------------------ | :-------------------------------------------------------------------------------- |
+| Initial upload      | `WorkerScript.create` sends all `Secrets`                                         |
+| Incremental update  | `WorkerScript.update` sends only changed `secret_text` bindings                   |
+| Removal             | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
 | Propagation polling | `waitUntilSecretsListed` polls `GET .../secrets` every `250` ms up to `15_000` ms |
 
 During incremental updates, the reconciler passes `undefined` for unchanged credential versions. `waitUntilSecretsListed` treats `WORKER_NOT_FOUND = 10007` as empty while a new script propagates.
@@ -101,21 +103,21 @@ Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScript
 
 `durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the upload `exports` map:
 
-| State | Export entry |
-| :--- | :--- |
-| Active hosted class | `{ type: "durable-object", storage: "sqlite" }` |
-| Renamed class | `{ type: "durable-object", state: "renamed", renamed_to }` |
-| Deleted class | `{ type: "durable-object", state: "deleted" }` |
-| Transferred out | Omitted when listed in `BoundDurableObjects` |
+| State               | Export entry                                               |
+| :------------------ | :--------------------------------------------------------- |
+| Active hosted class | `{ type: "durable-object", storage: "sqlite" }`            |
+| Renamed class       | `{ type: "durable-object", state: "renamed", renamed_to }` |
+| Deleted class       | `{ type: "durable-object", state: "deleted" }`             |
+| Transferred out     | Omitted when listed in `BoundDurableObjects`               |
 
 A class is marked renamed when its `id` stays the same under a new `className`. Transferred-out classes are omitted because the destination host's deploy already transferred them.
 
 `rejectNamespaceLoss` (`rejectChange`) blocks unsafe namespace changes:
 
-| Change | Rejection rule |
-| :--- | :--- |
-| Protected deletion | Blocks deleting any protected namespace |
-| Identity changes | Blocks changing `id` or reusing a previously hosted `className` |
+| Change             | Rejection rule                                                         |
+| :----------------- | :--------------------------------------------------------------------- |
+| Protected deletion | Blocks deleting any protected namespace                                |
+| Identity changes   | Blocks changing `id` or reusing a previously hosted `className`        |
 | Combined mutations | Blocks combining a host transfer with a rename or delete in one deploy |
 
 Namespace protection (`protect`) defaults to `true` and is tracked via `UnprotectedDurableObjects`.
@@ -124,11 +126,11 @@ Namespace protection (`protect`) defaults to `true` and is tracked via `Unprotec
 
 A transfer runs when a Worker hosts a namespace (`DurableObjectNamespaces`) previously hosted by another Worker in state (`DurableObjectTransferSources`). Before transferring, `findTransfers` runs three checks:
 
-| Check | Requirement |
-| :--- | :--- |
-| Destination exists | Destination Worker already exists |
-| Source recorded | Source Worker has a state record matching `workerNames(binder.id)` |
-| SQLite storage | Every namespace on the source Worker has `use_sqlite === true` |
+| Check              | Requirement                                                        |
+| :----------------- | :----------------------------------------------------------------- |
+| Destination exists | Destination Worker already exists                                  |
+| Source recorded    | Source Worker has a state record matching `workerNames(binder.id)` |
+| SQLite storage     | Every namespace on the source Worker has `use_sqlite === true`     |
 
 Checking the source state record prevents silent data loss, and `listAccountNamespaces` queries `GET .../workers/durable_objects/namespaces` (`per_page=1000`, up to `100` pages, excluding `dispatch_namespace` and `preview`) to verify SQLite storage.
 
@@ -148,11 +150,11 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` coordinates eventual consistency across `create` and `update`:
 
-| Phase | Behavior |
-| :--- | :--- |
-| Pre-write check | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
-| Propagation retry | Retries code `10013` as `ResourceOperationPendingError` |
-| Read-after-write polling | Reads back `getKVValue` until `stored === text` |
+| Phase                    | Behavior                                                                          |
+| :----------------------- | :-------------------------------------------------------------------------------- |
+| Pre-write check          | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
+| Propagation retry        | Retries code `10013` as `ResourceOperationPendingError`                           |
+| Read-after-write polling | Reads back `getKVValue` until `stored === text`                                   |
 
 The pre-write check avoids overwriting an existing key, and `putKVValue` sends a `Blob` part in `FormData` so `\n` is not normalized to `\r\n`. Both propagation retries (`NAMESPACE_NOT_FOUND = 10013`) and `confirmWrite` (`WRITE_CHECK_INTERVAL_MS = 2_000`, spanning ~60 seconds across the engine's 30-attempt default) set `retryAfterMs: 2_000` and preserve `callbackContext: { Written: true }` so retries skip `PUT`.
 

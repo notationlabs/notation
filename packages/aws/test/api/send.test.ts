@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ResourceAlreadyExistsException,
   ResourceNotFoundException,
@@ -122,6 +122,20 @@ describe("send", () => {
     });
 
     expect(await failure(send(failWith(error), errors))).toBe(error);
+  });
+});
+
+describe("the result of send", () => {
+  it("can be undefined only when an action is return undefined", () => {
+    const answer = async () => 1;
+
+    expectTypeOf(send(answer, errors)).toEqualTypeOf<Promise<number>>();
+    expectTypeOf(
+      send(answer, errors, { refused: { message: "Refused" } }),
+    ).toEqualTypeOf<Promise<number>>();
+    expectTypeOf(
+      send(answer, errors, { "not found": "return undefined" }),
+    ).toEqualTypeOf<Promise<number | undefined>>();
   });
 });
 

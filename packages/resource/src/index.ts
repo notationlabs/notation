@@ -11,6 +11,7 @@ export * from "./value-validation";
 export * from "./credential";
 export * from "./credential-source";
 export * from "./error-actions";
+export * from "./every-value";
 export {
   collectResourceGraph,
   evaluationEnded,
