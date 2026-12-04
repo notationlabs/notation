@@ -78,6 +78,42 @@ describe("actOnError", () => {
       thrownBy(() => actOnError(exists, error, undefined, { create: false })),
     ).toBe(error);
   });
+
+  it("gives a pending error and a takeover the message of the options", () => {
+    const retry = thrownBy(() =>
+      actOnError({ kind: "retry" }, error, undefined, {
+        create: false,
+        message: "POST /things failed: refused",
+      }),
+    );
+    const exists = thrownBy(() =>
+      actOnError({ kind: "already exists" }, error, undefined, {
+        create: true,
+        message: "POST /things failed: refused",
+      }),
+    );
+
+    expect((retry as Error).message).toBe("POST /things failed: refused");
+    expect((retry as Error).cause).toBe(error);
+    expect((exists as Error).message).toBe("POST /things failed: refused");
+  });
+
+  it("finds no action for a code that is the name of a member of Object.prototype", () => {
+    for (const code of ["toString", "constructor", "hasOwnProperty"]) {
+      expect(
+        thrownBy(() =>
+          actOnError(
+            { kind: "invalid input", code },
+            error,
+            {},
+            {
+              create: false,
+            },
+          ),
+        ),
+      ).toBe(error);
+    }
+  });
 });
 
 describe("createMayHaveApplied", () => {

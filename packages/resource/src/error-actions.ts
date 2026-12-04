@@ -1,9 +1,40 @@
-import type { BlueprintError } from "@notation/blueprints";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
 } from "./resource-operation";
+
+/**
+ * The kinds of error that a blueprint gives. They are the `ErrorKind` of
+ * `@notation/blueprints`. The provider packages test that the two stay the
+ * same.
+ */
+export type KnownErrorKind =
+  | "refused"
+  | "not found"
+  | "already exists"
+  | "retry"
+  | "quota"
+  | "invalid input"
+  | "permission"
+  | "unknown";
+
+/**
+ * An error that a blueprint lists for a call, such as an entry of `errors`
+ * of a client in `@notation/blueprints`. A `BlueprintError` of that package
+ * is a `KnownError`.
+ */
+export interface KnownError {
+  readonly kind: KnownErrorKind;
+  /** The provider's code. Absent when the blueprint shows no code. */
+  readonly code?: string;
+  /**
+   * Whether a call that returned the error can have changed the resource:
+   * `true` when it can, `false` when it changed nothing. Absent when the
+   * blueprint doesn't say.
+   */
+  readonly callMayHaveApplied?: boolean;
+}
 
 /**
  * What a provider's `send` does when a call fails with an error that the
@@ -30,7 +61,7 @@ type CodeOf<E> = E extends { readonly code: infer C extends string }
  * `MessageAction` for actions that never return undefined.
  */
 export type ErrorActions<
-  E extends BlueprintError,
+  E extends KnownError,
   A extends ErrorAction = ErrorAction,
 > = {
   readonly [K in E["kind"] | CodeOf<E>]?: A;
@@ -50,21 +81,28 @@ const RETRY_AFTER_MS = 10_000;
  * - every other error is thrown unchanged.
  */
 export function actOnError(
-  known: BlueprintError,
+  known: KnownError,
   error: unknown,
   actions: Readonly<Partial<Record<string, ErrorAction>>> | undefined,
   options: {
     /** Whether the call that threw `error` creates the resource. */
     readonly create: boolean;
+    /**
+     * The message of the error that is thrown for a `retry` or an
+     * `already exists` error without an action, such as one that names the
+     * call. `error`'s message by default.
+     */
+    readonly message?: string;
   },
 ): undefined {
   const action =
-    (known.code !== undefined ? actions?.[known.code] : undefined) ??
-    actions?.[known.kind];
+    (known.code !== undefined ? actionOf(actions, known.code) : undefined) ??
+    actionOf(actions, known.kind);
   if (action === "return undefined") return undefined;
   if (action) throw new Error(action.message, { cause: error });
 
-  const message = error instanceof Error ? error.message : String(error);
+  const message =
+    options.message ?? (error instanceof Error ? error.message : String(error));
   if (known.kind === "retry") {
     throw new ResourceOperationPendingError(message, {
       retryAfterMs: RETRY_AFTER_MS,
@@ -76,6 +114,15 @@ export function actOnError(
     throw new ResourceAlreadyExistsError(message, { cause: error });
   }
   throw error;
+}
+
+// An action is read only from the object's own keys, so that a code or a kind
+// such as `toString` doesn't find a member of Object.prototype.
+function actionOf(
+  actions: Readonly<Partial<Record<string, ErrorAction>>> | undefined,
+  key: string,
+): ErrorAction | undefined {
+  return actions && Object.hasOwn(actions, key) ? actions[key] : undefined;
 }
 
 /**
@@ -106,7 +153,7 @@ export async function afterCreate<T>(fn: () => Promise<T>): Promise<T> {
  * or `unknown`. An error of another kind says that the provider refused the call.
  */
 export function createMayHaveApplied(
-  known: BlueprintError | undefined,
+  known: KnownError | undefined,
   /**
    * True when the error that the call threw doesn't tell whether the call
    * changed something: a network failure, a timeout or a server error. The

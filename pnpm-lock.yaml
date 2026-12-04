@@ -568,9 +568,6 @@ importers:
 
   packages/resource:
     dependencies:
-      '@notation/blueprints':
-        specifier: link:../../../../blueprints/blueprints
-        version: link:../../../../blueprints/blueprints
       '@notation/utils':
         specifier: workspace:*
         version: link:../utils

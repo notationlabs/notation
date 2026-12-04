@@ -3,10 +3,13 @@ import {
   ResourceAlreadyExistsException,
   ResourceNotFoundException,
 } from "@aws-sdk/client-cloudwatch-logs";
+import type { BlueprintError, ErrorKind } from "@notation/blueprints";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
+  type KnownError,
+  type KnownErrorKind,
 } from "@notation/resource";
 import { send, sendCreate } from "src/api/send";
 
@@ -179,5 +182,12 @@ describe("sendCreate", () => {
     const error = serviceError("InvalidParameterException", 400, "Invalid");
 
     expect(await failure(sendCreate(failWith(error), errors))).toBe(error);
+  });
+});
+
+describe("the errors of a blueprint", () => {
+  it("are the errors that actOnError takes, with the same kinds", () => {
+    expectTypeOf<BlueprintError>().toExtend<KnownError>();
+    expectTypeOf<ErrorKind>().toEqualTypeOf<KnownErrorKind>();
   });
 });
