@@ -54,12 +54,12 @@ export function send<T>(
 }
 
 /**
- * `send` for a call that creates a resource. An `already exists` error takes
- * over the existing resource by default. A create that may have made the
- * resource fails with `ResourceCreationUnknownError`, so that deploy looks
- * the resource up before it creates it again. `createMayHaveApplied` decides
- * it from the blueprint's `callMayHaveApplied` of the error, when the
- * blueprint gives one.
+ * `send` for a call that creates a resource. By default, an `already exists`
+ * error takes over the existing resource. When the create may have made the
+ * resource, it fails with `ResourceCreationUnknownError`, so that deploy looks
+ * the resource up before it creates it again. When the blueprint gives the
+ * error a `callMayHaveApplied`, that value decides whether the create may
+ * have made the resource.
  *
  * Make the calls that follow the create, such as one that sets a setting of
  * the new resource, inside `afterCreate` from `@notation/resource`. A
@@ -116,7 +116,8 @@ async function run<T>(
   }
 }
 
-// A CloudflareError's message is Cloudflare's message only.
+// The message of a CloudflareError is only Cloudflare's message, so the new
+// error adds the method, the path, the status and the code.
 function withContext(error: unknown): unknown {
   if (!(error instanceof CloudflareError)) return error;
   return new Error(describe(error), { cause: error });
@@ -148,8 +149,9 @@ function throwIfRateLimited(error: unknown) {
   }
 }
 
-// The body of a CloudflareError is the answer as Cloudflare sent it, which is
-// usually an envelope with `errors`. Each part of it is checked.
+// The body of a CloudflareError is the response as Cloudflare sent it. It is
+// usually an envelope with `errors`, but it isn't typed, so each level is
+// checked before it is read.
 function errorsOf(body: unknown): CloudflareErrorItem[] {
   if (typeof body !== "object" || body === null) return [];
   const { errors } = body as { errors?: unknown };

@@ -179,8 +179,8 @@ const r2CustomDomainItems = {
    * The progress of the domain's host name and certificate. The deploy waits
    * up to 10 minutes for `ssl` to become `active`, which takes up to 8
    * minutes after the attach. The domain serves the bucket's objects after
-   * that. They become `unknown` when the same domain is attached to a bucket
-   * in another jurisdiction.
+   * that. `ssl` and `ownership` become `unknown` when the same domain is
+   * attached to a bucket in another jurisdiction.
    */
   Status: {
     propertyType: "computed",
@@ -216,7 +216,8 @@ const r2CustomDomainItems = {
   },
 } as const;
 
-// Cloudflare refuses ciphers with TLS 1.3, with an internal error on update.
+// Cloudflare refuses ciphers with TLS 1.3. On update it answers with an
+// internal error, so this check fails first with a clear message.
 function checkCiphers(params: R2CustomDomainUpdateParams) {
   if (params.MinTLS === "1.3" && params.Ciphers) {
     throw new Error(
@@ -275,8 +276,8 @@ const readParams = (domain: GetCustomDomainOutput["result"]) => ({
 /**
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket. Create fails when the domain is already attached to a bucket in the
- * same jurisdiction, so a domain attached outside notation is never detached
- * by it.
+ * same jurisdiction, so notation never detaches a domain that was attached
+ * outside notation.
  *
  * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.3.0.
  */
@@ -326,7 +327,8 @@ export const R2CustomDomain = r2CustomDomain
     },
 
     // The PUT sets `enabled` to true when it is left out, and removes the
-    // ciphers when `minTLS` is sent without them, so it sends every param.
+    // ciphers when `minTLS` is sent without them, so the update sends every
+    // param.
     update: async (key, _patch, params) => {
       checkCiphers(params);
       await send(

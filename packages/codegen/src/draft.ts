@@ -96,8 +96,8 @@ function resourceName(blueprint: Blueprint): string {
   return `${blueprint.service.replace(/\W+/g, "")}${blueprint.name}`;
 }
 
-// `name` becomes `BucketName`, so that it reads well in another resource's
-// config.
+// A field `name` or `id` gets the blueprint's name in front, such as
+// `BucketName`, so that it reads well in another resource's config.
 function paramName(blueprint: Blueprint, fieldName: string): string {
   if (fieldName === "name" || fieldName === "id") {
     return `${blueprint.name}${pascal(fieldName)}`;
@@ -125,7 +125,7 @@ type Context = {
   operations: Map<Lifecycle, BlueprintOperation>;
 };
 
-/** The context of the parts that make the calls that the draft uses. */
+/** `Context` with the writer of the blueprint's calls. */
 type CallContext = Context & { client: ClientWriter };
 
 type DraftOperation = {
@@ -283,11 +283,12 @@ type ClientWriter = {
 };
 
 // The client of a blueprint is generated at its id in @notation/blueprints. It
-// has a function for each REST call, and the errors of every call. `used` are
-// the calls that the draft makes.
+// has a function for each REST call, and the errors of every call. A call
+// without a function is made with the AWS SDK.
 function clientWriter(
   blueprint: Blueprint,
   aws: AwsSdk | undefined,
+  // The calls that the draft makes.
   used: Call[],
 ): ClientWriter {
   const module = `@notation/blueprints/${blueprint.id}`;
@@ -549,8 +550,9 @@ function configParam(
   };
 }
 
-// Keys come from the key, not from the read, and a read doesn't return a
-// sensitive value.
+// Finds where the read's response holds each param. A key param is skipped,
+// because its value comes from the key. A sensitive param is skipped, because
+// the read doesn't return it.
 function findReadValues(
   index: FieldIndex,
   shape: ReadShape,
@@ -772,9 +774,9 @@ function inOrder(operations: Operations): DraftOperation[] {
   ].filter((operation): operation is DraftOperation => operation !== undefined);
 }
 
-// `sendCreate` takes over a resource that already exists, `send` and
-// `sendCreate` try a retry error again, and both fail every other error,
-// unless the call gives the error's kind or code another action.
+// Returns the actions that the drafted call gives to `send` or `sendCreate`.
+// Without an action, `sendCreate` takes over a resource that already exists,
+// both functions try a `retry` error again, and both throw every other error.
 function callActions(
   context: Context,
   operation: DraftOperation,
@@ -891,12 +893,11 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   return `${code.join("\n\n")}\n`;
 }
 
-// `valueTypes` are the client's types of a field's values that the module
-// names.
 function resourceImports(
   context: CallContext,
   input: ResourceInput,
   types: string[],
+  // The client's types of field values that the module names.
   valueTypes: Set<string>,
 ): string[] {
   const blocks = input.dependencies.filter(

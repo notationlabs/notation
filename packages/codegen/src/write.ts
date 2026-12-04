@@ -90,7 +90,8 @@ export function findAwsSdk(packageDir: string, blueprint: Blueprint): AwsSdk {
   return { sdkPackage, client, clientModule: CLIENT_MODULE };
 }
 
-// Related blueprints are found by id in this directory.
+// Returns the directory that the blueprint's id is relative to. A related
+// blueprint is at its id in this directory.
 function blueprintsDirOf(file: string, blueprint: Blueprint): string {
   const resolved = path.resolve(file);
   const suffix = `${blueprint.id}.json`;

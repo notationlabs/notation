@@ -150,7 +150,7 @@ export async function afterCreate<T>(fn: () => Promise<T>): Promise<T> {
  * blueprint gives the error a `callMayHaveApplied`, that value is the answer.
  * Otherwise the create may have made the resource when `outcomeUnknown` is
  * true and the blueprint doesn't list the error or gives it the kind `retry`
- * or `unknown`. An error of another kind says that the provider refused the call.
+ * or `unknown`. An error of another kind means that the provider refused the call.
  */
 export function createMayHaveApplied(
   known: KnownError | undefined,

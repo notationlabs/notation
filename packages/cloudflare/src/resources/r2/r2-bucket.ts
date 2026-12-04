@@ -210,7 +210,6 @@ export const R2Bucket = r2BucketSchema.defineOperations({
     );
   },
 
-  // Cloudflare deletes only an empty bucket.
   delete: async (key) => {
     await send(() => deleteBucket(keyRequest(key)), errors.deleteBucket, {
       "not found": "return undefined",

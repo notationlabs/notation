@@ -195,8 +195,9 @@ function fromApiDate(date: string): string {
   return date.endsWith(MIDNIGHT) ? date.slice(0, 10) : date;
 }
 
-// The read returns the member of the condition's type, as the PUT sent it.
-// A condition without it can't be written as a param.
+// The read returns `maxAge` for an `Age` condition and `date` for a `Date`
+// condition, because the PUT sends them. The client types both as optional.
+// A condition without its member can't be written as a param, so it throws.
 function fromApiCondition(
   condition: StoredCondition,
   key: R2LifecycleRuleKey,

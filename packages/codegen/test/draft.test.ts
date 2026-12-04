@@ -24,7 +24,7 @@ const aws: AwsSdk = {
   clientModule: "src/resources/utils/aws-clients",
 };
 
-// A package with the runtime module, and the files given.
+// Options for a package that has `src/api/send.ts` and the given files.
 function options(files: Record<string, string> = {}): DraftOptions {
   const all: Record<string, string> = { "src/api/send.ts": "", ...files };
   return {

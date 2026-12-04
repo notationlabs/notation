@@ -11,11 +11,11 @@ import { awsCallMayHaveTakenEffect } from "src/resources/utils/errors";
 /**
  * Sends an AWS SDK command, such as
  * `() => cloudWatchLogsClient().send(new DeleteLogGroupCommand(input))`.
- * When the call fails with one of `errors`, the blueprint's errors of the
- * call from `@notation/blueprints`, it acts on the error with `actOnError`
- * and the action for the error's code or kind from `actions`. It throws every
- * other error unchanged. The service's client has already retried throttled
- * and failed requests.
+ * `errors` are the errors that the blueprint in `@notation/blueprints` lists
+ * for the call. When the call fails with one of them, `send` calls
+ * `actOnError` with the action for the error's code or kind from `actions`.
+ * Every other error is thrown unchanged. The service's client has already
+ * retried throttled and failed requests.
  *
  * The result can be undefined only when an action is `"return undefined"`.
  */
@@ -38,12 +38,12 @@ export function send<T>(
 }
 
 /**
- * `send` for a call that creates a resource. An `already exists` error takes
- * over the existing resource by default. A create that may have made the
- * resource fails with `ResourceCreationUnknownError`, so that deploy looks
- * the resource up before it creates it again. `createMayHaveApplied` decides
- * it from the blueprint's `callMayHaveApplied` of the error, when the
- * blueprint gives one.
+ * `send` for a call that creates a resource. By default, an `already exists`
+ * error takes over the existing resource. When the create may have made the
+ * resource, it fails with `ResourceCreationUnknownError`, so that deploy looks
+ * the resource up before it creates it again. When the blueprint gives the
+ * error a `callMayHaveApplied`, that value decides whether the create may
+ * have made the resource.
  *
  * Make the calls that follow the create, such as one that sets a setting of
  * the new resource, inside `afterCreate` from `@notation/resource`. A

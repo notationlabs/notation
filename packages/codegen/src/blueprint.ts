@@ -175,7 +175,7 @@ export class BlueprintEmitter {
   constructor(
     index: FieldIndex,
     excluded: (path: string) => boolean,
-    /** Whether the value's request refuses to leave out the field. */
+    /** Whether the request that sends the value must send the field. */
     required: (path: string) => boolean,
   ) {
     this.index = index;
@@ -200,10 +200,10 @@ export class BlueprintEmitter {
     return entry;
   }
 
-  // An object whose fields are required when a sibling enum has some value
-  // becomes a variant on that enum, with a case per value.
-  // An output object can hold output fields. An input object can't, since
-  // a request would send them.
+  // When members of the object are required for some values of a sibling
+  // enum, the validator is a `v.variant` on that enum, with a case for each
+  // value. An output object can have output fields. An input object can't,
+  // because a request would send them.
   private object(container: string, output: boolean): string {
     const members = this.index
       .children(container)
@@ -245,8 +245,9 @@ export class BlueprintEmitter {
     return `v.variant(${JSON.stringify(this.index.get(discriminator).name)}, [\n${cases.join(",\n")},\n])`;
   }
 
-  // The sibling enum that every `requiredWhen` in the object is on, if the
-  // validator can check them all. Each other condition is reported.
+  // Returns the sibling enum that every `requiredWhen` in the object depends
+  // on, when a `v.variant` can check all of them. Otherwise it adds each
+  // condition to `report` and returns undefined.
   private discriminator(container: string, members: string[]) {
     const conditions = members
       .map((path) => ({ path, when: this.index.get(path).requiredWhen }))

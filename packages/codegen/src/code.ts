@@ -52,11 +52,11 @@ type Tree = { kind: "object" | "list"; members: Map<string, Tree | string> };
  * Builds an object literal from `[expression, path]` entries: `a[0].b` gives
  * `{ a: [{ b: expression }] }`. Throws for a path with `[]`, for a list whose
  * positions aren't 0 to its length less one, for a name that is both a value
- * and an object or a list, and for a path with two expressions. `owner` names
- * the call in the errors.
+ * and an object or a list, and for a path with two expressions.
  */
 export function literal(
   entries: (readonly [expression: string, path: string])[],
+  /** The name of the call at the start of an error's message. */
   owner = "The request",
 ): string {
   const root: Tree = { kind: "object", members: new Map() };

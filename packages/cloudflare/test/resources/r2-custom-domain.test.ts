@@ -29,7 +29,8 @@ function mockFetch(respond: (call: Call) => Response) {
 const ok = (result: unknown = null) =>
   Response.json({ success: true, errors: [], result });
 
-// Cloudflare's messages, which the blueprint's errors match.
+// The messages that Cloudflare sends with each code. The blueprint's errors
+// are matched by these messages.
 const messages: Record<number, string> = {
   10001: "We encountered an internal error. Please try again.",
   10006: "The specified bucket does not exist.",
