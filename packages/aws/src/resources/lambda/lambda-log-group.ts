@@ -48,7 +48,9 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
   },
   /**
    * The number of days that the log group keeps its events. Without it, the
-   * events never expire.
+   * events never expire. Only the values in the log group blueprint are
+   * accepted. When the log group in AWS has another value, the read fails
+   * and deploy fails until the retention in AWS is set to a listed value.
    */
   retentionInDays: {
     propertyType: "param",
