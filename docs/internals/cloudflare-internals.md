@@ -55,20 +55,18 @@ const metadata = {
   compatibility_flags: upload.compatibilityFlags,
   bindings: upload.bindings,
   keep_bindings: ["secret_text"],
-  ...(Object.keys(upload.exports).length > 0
-    ? { exports: upload.exports }
-    : {}),
+  ...(Object.keys(upload.exports).length > 0 ? { exports: upload.exports } : {}),
   ...(upload.containers.length > 0 ? { containers: upload.containers } : {}),
 };
 ```
 
 `WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) synchronizes secrets incrementally:
 
-| Phase               | Behavior                                                                          |
-| :------------------ | :-------------------------------------------------------------------------------- |
-| Initial upload      | `WorkerScript.create` sends all `Secrets`                                         |
-| Incremental update  | `WorkerScript.update` sends only changed `secret_text` bindings                   |
-| Removal             | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
+| Phase | Behavior |
+| :--- | :--- |
+| Initial upload | `WorkerScript.create` sends all `Secrets` |
+| Incremental update | `WorkerScript.update` sends only changed `secret_text` bindings |
+| Removal | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
 | Propagation polling | `waitUntilSecretsListed` polls `GET .../secrets` every `250` ms up to `15_000` ms |
 
 During incremental updates, the reconciler passes `undefined` for unchanged credential versions. `waitUntilSecretsListed` treats `WORKER_NOT_FOUND = 10007` as empty while a new script propagates.
@@ -105,21 +103,21 @@ Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScript
 
 `durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the upload `exports` map:
 
-| State               | Export entry                                               |
-| :------------------ | :--------------------------------------------------------- |
-| Active hosted class | `{ type: "durable-object", storage: "sqlite" }`            |
-| Renamed class       | `{ type: "durable-object", state: "renamed", renamed_to }` |
-| Deleted class       | `{ type: "durable-object", state: "deleted" }`             |
-| Transferred out     | Omitted when listed in `BoundDurableObjects`               |
+| State | Export entry |
+| :--- | :--- |
+| Active hosted class | `{ type: "durable-object", storage: "sqlite" }` |
+| Renamed class | `{ type: "durable-object", state: "renamed", renamed_to }` |
+| Deleted class | `{ type: "durable-object", state: "deleted" }` |
+| Transferred out | Omitted when listed in `BoundDurableObjects` |
 
 A class is marked renamed when its `id` stays the same under a new `className`. Transferred-out classes are omitted because the destination host's deploy already transferred them.
 
 `rejectNamespaceLoss` (`rejectChange`) blocks unsafe namespace changes:
 
-| Change             | Rejection rule                                                         |
-| :----------------- | :--------------------------------------------------------------------- |
-| Protected deletion | Blocks deleting any protected namespace                                |
-| Identity changes   | Blocks changing `id` or reusing a previously hosted `className`        |
+| Change | Rejection rule |
+| :--- | :--- |
+| Protected deletion | Blocks deleting any protected namespace |
+| Identity changes | Blocks changing `id` or reusing a previously hosted `className` |
 | Combined mutations | Blocks combining a host transfer with a rename or delete in one deploy |
 
 Namespace protection (`protect`) defaults to `true` and is tracked via `UnprotectedDurableObjects`.
@@ -128,11 +126,11 @@ Namespace protection (`protect`) defaults to `true` and is tracked via `Unprotec
 
 A transfer runs when a Worker hosts a namespace (`DurableObjectNamespaces`) previously hosted by another Worker in state (`DurableObjectTransferSources`). Before transferring, `findTransfers` runs three checks:
 
-| Check              | Requirement                                                        |
-| :----------------- | :----------------------------------------------------------------- |
-| Destination exists | Destination Worker already exists                                  |
-| Source recorded    | Source Worker has a state record matching `workerNames(binder.id)` |
-| SQLite storage     | Every namespace on the source Worker has `use_sqlite === true`     |
+| Check | Requirement |
+| :--- | :--- |
+| Destination exists | Destination Worker already exists |
+| Source recorded | Source Worker has a state record matching `workerNames(binder.id)` |
+| SQLite storage | Every namespace on the source Worker has `use_sqlite === true` |
 
 Checking the source state record prevents silent data loss, and `listAccountNamespaces` queries `GET .../workers/durable_objects/namespaces` (`per_page=1000`, up to `100` pages, excluding `dispatch_namespace` and `preview`) to verify SQLite storage.
 
@@ -152,11 +150,11 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` coordinates eventual consistency across `create` and `update`:
 
-| Phase                    | Behavior                                                                          |
-| :----------------------- | :-------------------------------------------------------------------------------- |
-| Pre-write check          | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
-| Propagation retry        | Retries code `10013` as `ResourceOperationPendingError`                           |
-| Read-after-write polling | Reads back `getKVValue` until `stored === text`                                   |
+| Phase | Behavior |
+| :--- | :--- |
+| Pre-write check | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
+| Propagation retry | Retries code `10013` as `ResourceOperationPendingError` |
+| Read-after-write polling | Reads back `getKVValue` until `stored === text` |
 
 The pre-write check avoids overwriting an existing key, and `putKVValue` sends a `Blob` part in `FormData` so `\n` is not normalized to `\r\n`. Both propagation retries (`NAMESPACE_NOT_FOUND = 10013`) and `confirmWrite` (`WRITE_CHECK_INTERVAL_MS = 2_000`, spanning ~60 seconds across the engine's 30-attempt default) set `retryAfterMs: 2_000` and preserve `callbackContext: { Written: true }` so retries skip `PUT`.
 
