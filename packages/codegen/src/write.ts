@@ -5,8 +5,9 @@ import { loadBlueprint, type Blueprint } from "./blueprint.ts";
 import { draft, draftPaths, type AwsSdk, type Draft } from "./draft.ts";
 
 /**
- * Writes the blueprint's draft into its package, and skips the files that
- * exist, so that hand edits survive. Returns the paths written and skipped.
+ * Writes the blueprint's draft into its package, unless the resource module
+ * exists, so that hand edits survive. Returns the module's path from the
+ * repo, and whether it was written.
  */
 export function writeDraft(blueprintFile: string, repoDir: string) {
   const blueprint = loadBlueprint(blueprintFile);
@@ -38,21 +39,12 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
     },
   });
 
-  const written: string[] = [];
-  const skipped: string[] = [];
-  for (const [file, code] of result.files) {
-    const full = path.join(packageDir, file);
-    const relative = path.relative(repoDir, full);
-    if (fs.existsSync(full)) {
-      skipped.push(relative);
-      continue;
-    }
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, code);
-    written.push(relative);
-  }
-
-  return { packageDir, written, skipped };
+  const full = path.join(packageDir, result.path);
+  const file = path.relative(repoDir, full);
+  if (fs.existsSync(full)) return { packageDir, file, written: false };
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, result.code);
+  return { packageDir, file, written: true };
 }
 
 const CLIENT_MODULE = "src/resources/utils/aws-clients";

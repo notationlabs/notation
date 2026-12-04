@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import {
   errors,
   createCustomDomain,
@@ -9,31 +13,35 @@ import {
   type CreateCustomDomainInput,
   type UpdateCustomDomainInput,
   type GetCustomDomainOutput,
+  type CustomDomainJurisdiction,
+  type CustomDomainMinTLS,
+  type CustomDomainStatusSsl,
+  type CustomDomainStatusOwnership,
 } from "@notation/blueprints/cloudflare/r2/custom-domain";
 import { send, sendCreate } from "src/api/send";
 import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
 
 export type R2CustomDomainKey = {
   AccountId: string;
-  Jurisdiction: "default" | "eu" | "us" | "fedramp";
+  Jurisdiction: CustomDomainJurisdiction;
   BucketName: string;
   Domain: string;
 };
 
 export type R2CustomDomainCreateParams = {
   AccountId: string;
-  Jurisdiction: "default" | "eu" | "us" | "fedramp";
+  Jurisdiction: CustomDomainJurisdiction;
   BucketName: string;
   Domain: string;
   ZoneId: string;
   Enabled: boolean;
-  MinTLS?: "1.0" | "1.1" | "1.2" | "1.3";
+  MinTLS?: CustomDomainMinTLS;
   Ciphers?: Array<string>;
 };
 
 export type R2CustomDomainUpdateParams = {
   Enabled: boolean;
-  MinTLS?: "1.0" | "1.1" | "1.2" | "1.3";
+  MinTLS?: CustomDomainMinTLS;
   Ciphers?: Array<string>;
 };
 
@@ -89,7 +97,14 @@ const r2CustomDomainItems = {
     presence: "required",
     immutable: true,
     secondaryKey: true,
-    value: v.picklist(["default", "eu", "us", "fedramp"]),
+    value: v.picklist(
+      everyValue<CustomDomainJurisdiction>()([
+        "default",
+        "eu",
+        "us",
+        "fedramp",
+      ]),
+    ),
   },
   // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
   //   call with 10006 not found.
@@ -196,7 +211,9 @@ const r2CustomDomainItems = {
   MinTLS: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(["1.0", "1.1", "1.2", "1.3"]),
+    value: v.picklist(
+      everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]),
+    ),
   },
   // TODO: check: Names of TLS 1.2 and earlier cipher suites that Cloudflare
   //   supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.
@@ -242,25 +259,29 @@ const r2CustomDomainItems = {
     value: v.object({
       /** The state of the domain's certificate. */
       ssl: v.optional(
-        v.picklist([
-          "initializing",
-          "pending",
-          "active",
-          "deactivated",
-          "error",
-          "unknown",
-        ]),
+        v.picklist(
+          everyValue<CustomDomainStatusSsl>()([
+            "initializing",
+            "pending",
+            "active",
+            "deactivated",
+            "error",
+            "unknown",
+          ]),
+        ),
       ),
       /** The state of the domain's hostname. */
       ownership: v.optional(
-        v.picklist([
-          "pending",
-          "active",
-          "deactivated",
-          "blocked",
-          "error",
-          "unknown",
-        ]),
+        v.picklist(
+          everyValue<CustomDomainStatusOwnership>()([
+            "pending",
+            "active",
+            "deactivated",
+            "blocked",
+            "error",
+            "unknown",
+          ]),
+        ),
       ),
     }),
   },

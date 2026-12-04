@@ -57,8 +57,11 @@ export type Draft = {
   /** The provider package's directory in `packages`, such as `cloudflare`. */
   packageName: string;
 
-  /** The code of each file to write, by its path in the package. */
-  files: Map<string, string>;
+  /** The resource module's path in the package. */
+  path: string;
+
+  /** The resource module's code. */
+  code: string;
 };
 
 type DraftPaths = ReturnType<typeof draftPaths>;
@@ -113,7 +116,6 @@ type Context = {
   blueprint: Blueprint;
   index: FieldIndex;
   paths: DraftPaths;
-  client: ClientWriter;
 
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
@@ -122,6 +124,9 @@ type Context = {
   identity: string[];
   operations: Map<Lifecycle, BlueprintOperation>;
 };
+
+/** The context of the parts that make the calls that the draft uses. */
+type CallContext = Context & { client: ClientWriter };
 
 type DraftOperation = {
   lifecycle: Lifecycle;
@@ -213,20 +218,24 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   ];
 
   const operations = { create, read, update: update.value, delete: remove };
-  const files = new Map<string, string>();
-  files.set(
-    paths.resource,
-    resourceModule(context, {
+  const client = clientWriter(
+    blueprint,
+    options.aws,
+    inOrder(operations).map((operation) => operation.call),
+  );
+  const code = resourceModule(
+    { ...context, client },
+    {
       params: paramsToWrite,
       operations,
       readValues: readValues.at,
       shape,
       dependencies: dependencies.value,
       resourceTodos,
-    }),
+    },
   );
 
-  return { packageName: paths.packageName, files };
+  return { packageName: paths.packageName, path: paths.resource, code };
 }
 
 function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
@@ -245,7 +254,6 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
     blueprint,
     index: new FieldIndex(blueprint),
     paths,
-    client: clientWriter(blueprint, options.aws),
     name: resourceName(blueprint),
     identity: callList(blueprint.identity.key),
     operations: new Map(
@@ -259,6 +267,9 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
 
 /** How the resource module makes the blueprint's calls. */
 type ClientWriter = {
+  /** The module of the blueprint's client in `@notation/blueprints`. */
+  module: string;
+
   /** The imports of the calls, and of the types that the module names. */
   imports(calls: Call[], types: string[]): Import[];
 
@@ -272,20 +283,23 @@ type ClientWriter = {
 };
 
 // The client of a blueprint is generated at its id in @notation/blueprints. It
-// has a function for each REST call, and the errors of every call.
+// has a function for each REST call, and the errors of every call. `used` are
+// the calls that the draft makes.
 function clientWriter(
   blueprint: Blueprint,
   aws: AwsSdk | undefined,
+  used: Call[],
 ): ClientWriter {
   const module = `@notation/blueprints/${blueprint.id}`;
   const errors = (call: Call) =>
     `errors${propertyAccess(call.function ?? call.name)}`;
 
-  if (blueprint.calls.every((call) => call.function !== undefined)) {
+  if (used.every((call) => call.function !== undefined)) {
     const name = (call: Call) => call.function!;
     const type = (call: Call, suffix: string) =>
       `${name(call).charAt(0).toUpperCase()}${name(call).slice(1)}${suffix}`;
     return {
+      module,
       imports: (calls, types) => [
         { from: module, names: ["errors", ...calls.map(name)], types },
       ],
@@ -297,7 +311,7 @@ function clientWriter(
   }
 
   if (blueprint.provider !== "AWS") {
-    const call = blueprint.calls.find((call) => call.function === undefined)!;
+    const call = used.find((call) => call.function === undefined)!;
     throw new Error(
       `The call ${call.name} has no function in the blueprint, and the draft makes a call without one only with the AWS SDK`,
     );
@@ -308,6 +322,7 @@ function clientWriter(
     );
   }
   return {
+    module,
     imports: () => [
       { from: module, names: ["errors"] },
       { from: aws.sdkPackage, namespace: "sdk" },
@@ -340,6 +355,11 @@ function draftOperation(
       `${i < main ? "before" : "after"} ${step.call}, make ${other.call}${other.when ? ` when ${other.when}` : ""}`,
     );
   });
+  if (operation.name === "create" && main < operation.steps.length - 1) {
+    todos.push(
+      `make the calls after ${step.call} inside afterCreate from @notation/resource. The resource exists by then, so afterCreate reports an error of those calls as ResourceCreationUnknownError, and deploy reads the resource`,
+    );
+  }
 
   if (operation.whenExists) {
     const { sameInput, otherInput, error } = operation.whenExists;
@@ -813,13 +833,14 @@ function todoLines(todos: string[], indent: string): string {
     .join("");
 }
 
-function resourceModule(context: Context, input: ResourceInput): string {
+function resourceModule(context: CallContext, input: ResourceInput): string {
   const { blueprint, name } = context;
   const { params, operations, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
   const itemsName = `${lowerFirst(name)}Items`;
 
-  const schema = schemaItems(context, params, operations.create);
+  const valueTypes = new Set<string>();
+  const schema = schemaItems(context, params, operations.create, valueTypes);
   const requests = requestBuilders(context, params, operations);
   const read = readParams(
     context,
@@ -839,6 +860,7 @@ function resourceModule(context: Context, input: ResourceInput): string {
   const summary = wrap(blueprint.summary, 77)
     .map((line) => ` * ${line}`)
     .join("\n");
+  const types = paramTypes(context, itemsName, params, valueTypes);
   const body = operationBodies(
     context,
     operations,
@@ -848,8 +870,13 @@ function resourceModule(context: Context, input: ResourceInput): string {
   );
 
   const code = [
-    resourceImports(context, input, [...requests.types, read.type]).join("\n"),
-    ...paramTypes(context, itemsName, params),
+    resourceImports(
+      context,
+      input,
+      [...requests.types, read.type],
+      valueTypes,
+    ).join("\n"),
+    ...types,
     dependencies.length > 0
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
       : "",
@@ -864,10 +891,13 @@ function resourceModule(context: Context, input: ResourceInput): string {
   return `${code.join("\n\n")}\n`;
 }
 
+// `valueTypes` are the client's types of a field's values that the module
+// names.
 function resourceImports(
-  context: Context,
+  context: CallContext,
   input: ResourceInput,
   types: string[],
+  valueTypes: Set<string>,
 ): string[] {
   const blocks = input.dependencies.filter(
     (dependency) => dependency.blocksDelete,
@@ -876,12 +906,19 @@ function resourceImports(
     { from: "valibot", namespace: "v" },
     {
       from: "@notation/resource",
-      names: ["resource", "ResourceNotFoundError"],
+      names: [
+        ...(valueTypes.size > 0 ? ["everyValue"] : []),
+        "resource",
+        "ResourceNotFoundError",
+      ],
     },
     ...context.client.imports(
       inOrder(input.operations).map((operation) => operation.call),
       types,
     ),
+    ...(valueTypes.size > 0
+      ? [{ from: context.client.module, types: [...valueTypes] }]
+      : []),
     {
       from: RUNTIME,
       names: ["send", "sendCreate"],
@@ -900,6 +937,7 @@ function schemaItems(
   context: Context,
   params: Param[],
   create: DraftOperation,
+  valueTypes: Set<string>,
 ): { items: string[]; todos: string[] } {
   const { index } = context;
   const excluded = (path: string) => {
@@ -928,16 +966,22 @@ function schemaItems(
     return `${todoLines(param.todos, "  ")}${jsDocOf(param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
   });
 
+  for (const type of emitter.valueTypes) valueTypes.add(type);
   return { items, todos: emitter.report };
 }
 
 // An object's type comes from its validator, so the two can't disagree.
-function paramTypes(context: Context, itemsName: string, params: Param[]) {
+function paramTypes(
+  context: Context,
+  itemsName: string,
+  params: Param[],
+  valueTypes: Set<string>,
+) {
   const { index, name } = context;
   const typeOf = (param: Param) =>
     parseType(param.field.type).item === "object"
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
-      : requestType(index, param.path, () => true);
+      : requestType(index, param.path, () => true, valueTypes);
   const members = (list: Param[], allRequired = false) =>
     list
       .map(
@@ -998,7 +1042,7 @@ function updateSource(update: DraftOperation) {
 
 // The read and the delete share one builder when they send the same key.
 function requestBuilders(
-  context: Context,
+  context: CallContext,
   params: Param[],
   operations: Operations,
 ): { code: string[]; types: string[]; sameKey: boolean; keySent: boolean } {
@@ -1039,7 +1083,7 @@ function requestBuilders(
 }
 
 function readParams(
-  context: Context,
+  context: CallContext,
   read: DraftOperation,
   params: Param[],
   readValues: Map<string, string>,
@@ -1137,7 +1181,7 @@ function readLookup(
 }
 
 function operationBodies(
-  context: Context,
+  context: CallContext,
   operations: Operations,
   sameKey: boolean,
   readTodos: string[],

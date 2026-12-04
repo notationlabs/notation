@@ -120,6 +120,16 @@ export class FieldIndex {
     return out;
   }
 
+  /**
+   * The name of the type of the field's values in the blueprint's client,
+   * such as `CustomDomainMinTLS` for `minTLS`, or `undefined` when the
+   * blueprint gives the field no values.
+   */
+  valueType(path: string): string | undefined {
+    if (!this.get(path).values?.length) return undefined;
+    return valueTypeName(this.blueprint.name, path);
+  }
+
   call(name: string): Call {
     const call = this.blueprint.calls.find((c) => c.name === name);
     if (!call) throw new Error(`The blueprint has no call ${name}`);
@@ -132,6 +142,23 @@ export class FieldIndex {
       (error) => !error.calls || error.calls.includes(call),
     );
   }
+}
+
+// The same rule as `valueTypeName` of the client generator, in
+// `cli/lib/writers/client-types.ts` of the blueprints repo. A path whose first
+// word is the resource's name, such as `logGroupClass` in `LogGroup`, doesn't
+// get the name twice. A path that only starts with the same letters, such as
+// `bucketing` in `Bucket`, or that is the resource's name, does.
+export function valueTypeName(resource: string, path: string): string {
+  const name = path
+    .replace(/\[\]/g, "")
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join("");
+  const next = name.charAt(resource.length);
+  const firstWord = name.startsWith(resource) && /[A-Z0-9]/.test(next);
+  return firstWord ? name : `${resource}${name}`;
 }
 
 function containerOf(path: string, field: Field): string {
@@ -153,6 +180,9 @@ export class BlueprintEmitter {
 
   /** The sensitive fields inside the values emitted so far. */
   readonly sensitive: string[] = [];
+
+  /** The client's value types that the values emitted so far name. */
+  readonly valueTypes = new Set<string>();
 
   private readonly index: FieldIndex;
   private readonly excluded: (path: string) => boolean;
@@ -179,7 +209,7 @@ export class BlueprintEmitter {
     const entry =
       item === "object"
         ? this.object(this.index.container(path), field.role === "output")
-        : scalar(item, field.values, path);
+        : this.scalar(path, item);
 
     if (collection === "list") return `v.array(${entry})`;
     if (collection === "map") return `v.record(v.string(), ${entry})`;
@@ -261,6 +291,21 @@ export class BlueprintEmitter {
     return undefined;
   }
 
+  // A blueprint's `values` are the values that the provider accepts, so a
+  // field with values is checked against them.
+  private scalar(path: string, item: string): string {
+    const values = this.index.get(path).values;
+    const type = this.index.valueType(path);
+    if (type) {
+      this.valueTypes.add(type);
+      const literals = NUMBERS.has(item)
+        ? values!.map((value) => String(Number(value)))
+        : values!.map((value) => JSON.stringify(value));
+      return `v.picklist(everyValue<${type}>()([${literals.join(", ")}]))`;
+    }
+    return scalar(item, path);
+  }
+
   private member(path: string, required: boolean): string {
     const field = this.index.get(path);
     const value = this.value(path);
@@ -268,12 +313,13 @@ export class BlueprintEmitter {
   }
 }
 
-// A blueprint's `values` are the values that the provider accepts, so a
-// string with values is checked like an enum.
-function scalar(type: string, values: string[] | undefined, path: string) {
+// The blueprint types whose values the client types as numbers.
+const NUMBERS = new Set(["integer", "long", "double", "float", "number"]);
+
+// The validator of a field without values.
+function scalar(type: string, path: string) {
   switch (type) {
     case "string":
-      return values?.length ? picklist(values) : "v.string()";
     case "binary":
       return "v.string()";
     case "integer":
@@ -282,27 +328,23 @@ function scalar(type: string, values: string[] | undefined, path: string) {
     case "boolean":
       return "v.boolean()";
     case "enum":
-      if (!values?.length) throw new Error(`The enum ${path} has no values`);
-      return picklist(values);
+      throw new Error(`The enum ${path} has no values`);
     default:
       throw new Error(`No validator for the type ${type} of ${path}`);
   }
 }
 
-function picklist(values: string[]) {
-  return values.length === 1
-    ? `v.literal(${JSON.stringify(values[0])})`
-    : `v.picklist(${JSON.stringify(values)})`;
-}
-
 /**
  * An inline TS type for a field's value in a request. A member of an object
- * is optional unless `required` says the request needs it.
+ * is optional unless `required` says the request needs it. A field with
+ * values has the client's type of its values, which is added to
+ * `valueTypes`.
  */
 export function requestType(
   index: FieldIndex,
   path: string,
   required: (path: string) => boolean,
+  valueTypes: Set<string>,
 ): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
@@ -315,11 +357,13 @@ export function requestType(
       .map((member) => {
         const name = propertyKey(index.get(member).name);
         const optional = required(member) ? "" : "?";
-        return `${name}${optional}: ${requestType(index, member, required)};`;
+        return `${name}${optional}: ${requestType(index, member, required, valueTypes)};`;
       });
     entry = `{ ${members.join(" ")} }`;
   } else {
-    entry = scalarType(field);
+    const type = index.valueType(path);
+    if (type) valueTypes.add(type);
+    entry = type ?? scalarType(field);
   }
 
   if (collection === "list") return `Array<${entry}>`;
@@ -329,10 +373,7 @@ export function requestType(
 
 function scalarType(field: Field): string {
   const { item } = parseType(field.type);
-  if ((item === "enum" || item === "string") && field.values?.length) {
-    return field.values.map((value) => JSON.stringify(value)).join(" | ");
-  }
-  if (item === "integer" || item === "long") return "number";
+  if (NUMBERS.has(item)) return "number";
   if (item === "boolean") return "boolean";
   return "string";
 }

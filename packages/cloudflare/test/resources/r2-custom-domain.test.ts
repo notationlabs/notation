@@ -18,7 +18,7 @@ function mockFetch(respond: (call: Call) => Response) {
     const call = {
       method: init?.method ?? "GET",
       url: String(url),
-      headers: { ...(init?.headers as Record<string, string>) },
+      headers: Object.fromEntries(new Headers(init?.headers)),
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);

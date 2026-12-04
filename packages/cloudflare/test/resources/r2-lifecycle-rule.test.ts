@@ -18,7 +18,7 @@ function mockResponses(responses: Response[]) {
     calls.push({
       method: init?.method ?? "GET",
       url: String(url),
-      headers: { ...(init?.headers as Record<string, string>) },
+      headers: Object.fromEntries(new Headers(init?.headers)),
       body: init?.body === undefined ? undefined : JSON.parse(init.body as any),
     });
     return responses.shift()!;

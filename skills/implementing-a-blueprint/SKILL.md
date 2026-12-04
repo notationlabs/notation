@@ -26,12 +26,12 @@ The provider package's runtime module, `src/api/send.ts`, exports `send` and `se
 
 The draft takes a key field from a dependency that gives it. It leaves every other key field except the primary key to config, with a `TODO: derive <Field>`. Derive such a field in `deriveParams` when the provider package already knows it, such as the Cloudflare account from `accountId()` in `src/api/client`.
 
-The draft makes a call in one of two ways:
+The draft makes the calls of the create, read, update and delete operations in one of two ways:
 
-- A call with a `function` in the blueprint is a call of a REST API. The draft calls the function of the blueprint's client, such as `getCustomDomain` from `@notation/blueprints/cloudflare/r2/custom-domain`. The client's function sends the call through the provider's transport in the blueprints repo.
+- When each of these calls has a `function` in the blueprint, they are calls of a REST API. The draft calls the function of the blueprint's client, such as `getCustomDomain` from `@notation/blueprints/cloudflare/r2/custom-domain`. The client's function sends the call through the provider's transport in the blueprints repo.
 - A call of AWS is an AWS SDK command. The draft sends it with the service's client from `src/resources/utils/aws-clients`. The CLI finds the SDK package among the package's dependencies: the one with a command for each call of the blueprint.
 
-A provider that has neither needs a transport in the blueprints repo, and a `function` for each of its calls in the blueprints.
+A provider that has neither needs a transport in the blueprints repo, and a `function` for each call that a resource makes.
 
 Test a new provider with a blueprint of the provider in `packages/codegen/test`. Run the CLI on the blueprint, and check that the draft typechecks in the package.
 

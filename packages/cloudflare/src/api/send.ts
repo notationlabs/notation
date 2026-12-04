@@ -11,7 +11,11 @@ import {
   type ErrorActions,
   type MessageAction,
 } from "@notation/resource";
-import { apiToken, isRateLimited } from "src/api/client";
+import {
+  apiToken,
+  isRateLimited,
+  type CloudflareErrorItem,
+} from "src/api/client";
 
 const RATE_LIMIT_RETRY_MS = 5_000;
 
@@ -126,14 +130,26 @@ function describe(error: unknown): string {
 // its last try. Deploy then waits and tries the operation again.
 function throwIfRateLimited(error: unknown) {
   if (!(error instanceof CloudflareError)) return;
-  const { body } = error;
-  const errors = typeof body === "object" && body !== null ? body.errors : [];
-  if (error.status === 429 || isRateLimited(errors ?? [])) {
+  if (error.status === 429 || isRateLimited(errorsOf(error.body))) {
     throw new ResourceOperationPendingError(
       `Cloudflare API ${error.call} is rate limited`,
       { retryAfterMs: RATE_LIMIT_RETRY_MS, throttled: true, cause: error },
     );
   }
+}
+
+// The body of a CloudflareError is the answer as Cloudflare sent it, which is
+// usually an envelope with `errors`. Each part of it is checked.
+function errorsOf(body: unknown): CloudflareErrorItem[] {
+  if (typeof body !== "object" || body === null) return [];
+  const { errors } = body as { errors?: unknown };
+  if (!Array.isArray(errors)) return [];
+  return errors.filter(
+    (entry): entry is CloudflareErrorItem =>
+      typeof entry === "object" &&
+      entry !== null &&
+      typeof entry.message === "string",
+  );
 }
 
 // A CloudflareNetworkError, which includes a CloudflareTimeoutError, is a

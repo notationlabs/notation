@@ -1,6 +1,15 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
-import { errors } from "@notation/blueprints/aws/logs/log-group";
+import {
+  everyValue,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
+import {
+  errors,
+  type LogGroupClass,
+  type LogGroupDataProtectionStatus,
+  type LogGroupInheritedProperties,
+} from "@notation/blueprints/aws/logs/log-group";
 import * as sdk from "@aws-sdk/client-cloudwatch-logs";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
 import { send, sendCreate } from "src/api/send";
@@ -11,7 +20,7 @@ export type CloudWatchLogsLogGroupKey = {
 
 export type CloudWatchLogsLogGroupCreateParams = {
   LogGroupName: string;
-  LogGroupClass?: "STANDARD" | "INFREQUENT_ACCESS" | "ESSENTIALS" | "DELIVERY";
+  LogGroupClass?: LogGroupClass;
   KmsKeyId?: string;
   Tags?: Record<string, string>;
   DeletionProtectionEnabled?: boolean;
@@ -23,13 +32,13 @@ export type CloudWatchLogsLogGroupUpdateParams = {
 
 export type CloudWatchLogsLogGroupReadResult = {
   RetentionPolicyName?: string;
-  DataProtectionStatus?: "ACTIVATED" | "DELETED" | "ARCHIVED" | "DISABLED";
+  DataProtectionStatus?: LogGroupDataProtectionStatus;
   Arn?: string;
   LogGroupArn?: string;
   CreationTime?: number;
   StoredBytes?: number;
   MetricFilterCount?: number;
-  InheritedProperties?: Array<"ACCOUNT_DATA_PROTECTION">;
+  InheritedProperties?: Array<LogGroupInheritedProperties>;
 };
 
 export type CloudWatchLogsLogGroupSchema = {
@@ -107,12 +116,14 @@ const cloudWatchLogsLogGroupItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
-    value: v.picklist([
-      "STANDARD",
-      "INFREQUENT_ACCESS",
-      "ESSENTIALS",
-      "DELIVERY",
-    ]),
+    value: v.picklist(
+      everyValue<LogGroupClass>()([
+        "STANDARD",
+        "INFREQUENT_ACCESS",
+        "ESSENTIALS",
+        "DELIVERY",
+      ]),
+    ),
   },
   // TODO: check: The ARN of a symmetric KMS key whose key policy allows the
   //   `logs.{region}.amazonaws.com` service principal to use it. Up to 256
@@ -211,7 +222,14 @@ const cloudWatchLogsLogGroupItems = {
   DataProtectionStatus: {
     propertyType: "computed",
     presence: "optional",
-    value: v.picklist(["ACTIVATED", "DELETED", "ARCHIVED", "DISABLED"]),
+    value: v.picklist(
+      everyValue<LogGroupDataProtectionStatus>()([
+        "ACTIVATED",
+        "DELETED",
+        "ARCHIVED",
+        "DISABLED",
+      ]),
+    ),
   },
   // TODO: The value is `logGroupArn` followed by `:*`.
   /** The log group's ARN followed by `:*`, for use in IAM policies. */
@@ -260,7 +278,11 @@ const cloudWatchLogsLogGroupItems = {
   InheritedProperties: {
     propertyType: "computed",
     presence: "optional",
-    value: v.array(v.literal("ACCOUNT_DATA_PROTECTION")),
+    value: v.array(
+      v.picklist(
+        everyValue<LogGroupInheritedProperties>()(["ACCOUNT_DATA_PROTECTION"]),
+      ),
+    ),
   },
 } as const;
 
@@ -327,6 +349,10 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   set.
     // TODO: after CreateLogGroup, make PutResourcePolicy when a resource policy
     //   is set.
+    // TODO: make the calls after CreateLogGroup inside afterCreate from
+    //   @notation/resource. The resource exists by then, so afterCreate reports
+    //   an error of those calls as ResourceCreationUnknownError, and deploy reads
+    //   the resource.
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceAlreadyExistsException already exists.
