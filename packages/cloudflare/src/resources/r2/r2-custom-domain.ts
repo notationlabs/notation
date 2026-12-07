@@ -8,6 +8,7 @@ import {
 } from "@notation/blueprints-cloudflare/r2/custom-domain";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -195,9 +196,7 @@ function checkCiphers(params: R2CustomDomainUpdateParams) {
 }
 
 const keyRequest = (key: R2CustomDomainKey) => ({
-  account_id: key.AccountId,
-  bucket_name: key.BucketName,
-  "cf-r2-jurisdiction": key.Jurisdiction,
+  ...bucketRequest(key),
   domain: key.Domain,
 });
 

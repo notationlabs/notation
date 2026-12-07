@@ -9,6 +9,7 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { refuseReplace } from "src/resources/refuse-replace";
+import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
 type Region = Exclude<BucketLocation, "auto">;
@@ -126,18 +127,12 @@ const r2BucketSchema = r2Bucket.defineSchema({
 const inAccount = (key: R2BucketKey) =>
   `the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
 
-const keyRequest = (key: R2BucketKey) => ({
-  account_id: key.AccountId,
-  bucket_name: key.BucketName,
-  "cf-r2-jurisdiction": key.Jurisdiction,
-});
-
 const alreadyExists = (key: R2BucketKey) =>
   `A bucket named ${key.BucketName} already exists in ${inAccount(key)}. Give the bucket another name, or delete the existing bucket and deploy again.`;
 
 async function getBucketOrUndefined(key: R2BucketKey) {
   try {
-    return await r2.getBucket(keyRequest(key));
+    return await r2.getBucket(bucketRequest(key));
   } catch (error) {
     if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
     return mapToStandardError(error);
@@ -197,7 +192,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
   update: async (key, _patch, params) => {
     try {
       await r2.updateBucket({
-        ...keyRequest(key),
+        ...bucketRequest(key),
         "cf-r2-storage-class": params.StorageClass,
       });
     } catch (error) {
@@ -207,7 +202,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
 
   delete: async (key) => {
     try {
-      await r2.deleteBucket(keyRequest(key));
+      await r2.deleteBucket(bucketRequest(key));
     } catch (error) {
       const known = matchError(error, r2.deleteBucket);
       if (known?.kind === "not found") return;

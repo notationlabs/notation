@@ -53,7 +53,7 @@ Each R2 resource handles its errors in its own `try`/`catch`. A `catch` first ha
 
 ```ts [packages/cloudflare/src/resources/r2/r2-bucket.ts]
 try {
-  return await r2.getBucket(keyRequest(key));
+  return await r2.getBucket(bucketRequest(key));
 } catch (error) {
   if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
   return mapToStandardError(error);

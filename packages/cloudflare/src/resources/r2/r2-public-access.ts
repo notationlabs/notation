@@ -3,6 +3,7 @@ import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-cloudflare";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -66,12 +67,6 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
     value: v.string(),
   },
 } as const);
-
-const bucketRequest = (key: R2PublicAccessKey) => ({
-  account_id: key.AccountId,
-  bucket_name: key.BucketName,
-  "cf-r2-jurisdiction": key.Jurisdiction,
-});
 
 /** Returns `undefined` if the bucket doesn't exist. */
 async function getDomain(key: R2PublicAccessKey) {

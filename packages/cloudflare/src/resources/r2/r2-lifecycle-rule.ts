@@ -7,6 +7,7 @@ import type {
 } from "@notation/blueprints-cloudflare/r2";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -281,12 +282,6 @@ function checkHasTransition(
     );
   }
 }
-
-const bucketRequest = (key: R2LifecycleRuleKey) => ({
-  account_id: key.AccountId,
-  bucket_name: key.BucketName,
-  "cf-r2-jurisdiction": key.Jurisdiction,
-});
 
 /**
  * Returns the bucket's lifecycle rules, or `undefined` if the bucket doesn't
