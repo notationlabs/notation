@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBlueprint, type Blueprint } from "../src/blueprint.ts";
-import { draft, type AwsSdk, type DraftOptions } from "../src/draft.ts";
-import { findAwsSdk, writeDraft } from "../src/write.ts";
+import { draft, type DraftOptions } from "../src/draft.ts";
+import { writeDraft } from "../src/write.ts";
 
 const fixtures = fileURLToPath(
   new URL("fixtures/blueprints/", import.meta.url),
@@ -16,19 +16,28 @@ const bucket = loadBlueprint(`${fixtures}cloudflare/r2/bucket.json`);
 const customDomain = loadBlueprint(
   `${fixtures}cloudflare/r2/custom-domain.json`,
 );
-const logGroup = loadBlueprint(`${fixtures}aws/logs/log-group.json`);
+const logGroup = loadBlueprint(`${fixtures}aws/cloudwatch-logs/log-group.json`);
 
-const aws: AwsSdk = {
-  sdkPackage: "@aws-sdk/client-cloudwatch-logs",
-  client: "cloudWatchLogsClient",
-  clientModule: "src/resources/utils/aws-clients",
+// The modules of the provider packages that every draft reads: the error
+// mappers, and the modules that export the services' clients, as the
+// packages have them.
+const packageFiles: Record<string, string> = {
+  "src/api/errors.ts": "",
+  "src/api/r2.ts": fs.readFileSync(
+    path.join(packages, "cloudflare/src/api/r2.ts"),
+    "utf8",
+  ),
+  "src/resources/utils/errors.ts": "",
+  "src/resources/utils/aws-clients.ts": fs.readFileSync(
+    path.join(packages, "aws/src/resources/utils/aws-clients.ts"),
+    "utf8",
+  ),
 };
 
-// Options for a package that has `src/api/send.ts` and the given files.
-function options(files: Record<string, string> = {}): DraftOptions {
-  const all: Record<string, string> = { "src/api/send.ts": "", ...files };
+// Options for a package that has `packageFiles` and the given files.
+function options(files: Record<string, string | undefined> = {}): DraftOptions {
+  const all = { ...packageFiles, ...files };
   return {
-    aws,
     related: new Map([[bucket.id, bucket]]),
     existing: (file) => all[file],
   };
@@ -50,42 +59,57 @@ describe("draft of the R2 custom domain blueprint", () => {
     );
   });
 
-  it("makes each call with the function of the blueprint's client, and looks its errors up in the client", () => {
+  it("makes each call with the method of the package's client of the service", () => {
+    expect(resource).toContain('import { r2 } from "src/api/r2";');
     expect(resource).toContain(
-      'from "@notation/blueprints/cloudflare/r2/custom-domain";',
-    );
-    expect(resource).toContain(
-      "await sendCreate(() => createCustomDomain(createRequest(params)), errors.createCustomDomain);",
+      "await r2.createCustomDomain(createRequest(params));",
     );
   });
 
-  it("builds each request in the shape of the function's input", () => {
+  it("throws the errors that the create doesn't handle with mapToStandardCreateError", () => {
+    expect(resource).toContain(
+      'import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";',
+    );
+    expect(resource).toMatch(
+      /createCustomDomain\(createRequest\(params\)\);\n\s+\} catch \(error\) \{\n\s+mapToStandardCreateError\(error\);/,
+    );
+  });
+
+  it("builds each request in the shape of the method's input", () => {
     expect(resource).toContain('"cf-r2-jurisdiction": params.Jurisdiction,');
     expect(resource).toContain("): CreateCustomDomainInput => ({");
+    expect(resource).toMatch(
+      /import type \{[^}]*CreateCustomDomainInput[^}]*\} from "@notation\/blueprints-cloudflare\/r2";/,
+    );
   });
 
   it("reads a domain that the read doesn't find as not found", () => {
     expect(resource).toContain(
-      'errors.getCustomDomain, { "not found": "return undefined" });',
+      'import { matchError } from "@notation/blueprints-cloudflare";',
     );
+    expect(resource).toContain(
+      "const known = matchError(error, r2.getCustomDomain);",
+    );
+    expect(resource).toContain(
+      'if (known?.kind !== "not found") mapToStandardError(error, { known });',
+    );
+  });
+
+  it("reads the result that the method returns, without Cloudflare's envelope", () => {
     expect(resource).toContain(
       "const readParams = (output: GetCustomDomainOutput) => ({",
     );
-    expect(resource).toContain("ZoneName: output.result?.zoneName,");
+    expect(resource).toContain("ZoneName: output.zoneName,");
   });
 
-  it("names the client's type of a field's values, and checks that the picklist has every value", () => {
-    expect(resource).toContain(
-      'import { everyValue, resource, ResourceNotFoundError } from "@notation/resource";',
-    );
+  it("names the type of a field's values, and checks the field against the blueprint's values", () => {
     expect(resource).toMatch(
-      /import \{[^}]*type CustomDomainMinTLS[^}]*\} from "@notation\/blueprints\/cloudflare\/r2\/custom-domain";/,
+      /import \{\s*values,[^}]*type CustomDomainMinTLS[^}]*\} from "@notation\/blueprints-cloudflare\/r2\/custom-domain";/,
     );
     expect(resource).toContain("MinTLS?: CustomDomainMinTLS;");
-    expect(resource).toContain(
-      'v.picklist(everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]))',
-    );
-    expect(resource).toContain("everyValue<CustomDomainStatusSsl>()");
+    expect(resource).toContain("v.picklist(values.minTLS)");
+    expect(resource).toContain('v.picklist(values["status.ssl"])');
+    expect(resource).not.toContain("everyValue");
   });
 
   it("takes the bucket's keys from a bucket dependency, and blocks the bucket's delete", () => {
@@ -116,9 +140,9 @@ describe("draft of the R2 custom domain blueprint", () => {
 describe("draft of the R2 bucket blueprint", () => {
   const resource = draft(bucket, options()).code;
 
-  it("says that sendCreate takes over a bucket that exists", () => {
+  it("says that deploy takes over a bucket that exists", () => {
     expect(resource).toMatch(
-      /TODO: sendCreate takes over the existing resource after an "already\s+\/\/\s+exists" error/,
+      /TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an\s+\/\/\s+"already exists" error, and deploy takes the existing resource over\./,
     );
   });
 
@@ -136,7 +160,7 @@ describe("draft of the R2 bucket blueprint", () => {
       "TODO: make PATCH /accounts/{account_id}/r2/buckets/{bucket_name} only",
     );
     expect(resource).toContain(
-      "() => updateBucket(updateRequest(key, params))",
+      "await r2.updateBucket(updateRequest(key, params));",
     );
   });
 });
@@ -145,7 +169,9 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
   const { path: modulePath, code: resource } = draft(logGroup, options());
 
   it("writes the resource module", async () => {
-    expect(modulePath).toBe("src/resources/logs/cloud-watch-logs-log-group.ts");
+    expect(modulePath).toBe(
+      "src/resources/cloudwatch-logs/cloud-watch-logs-log-group.ts",
+    );
     await expect(await formatted(resource)).toMatchFileSnapshot(
       "__snapshots__/aws/cloud-watch-logs-log-group.ts.snap",
     );
@@ -155,26 +181,34 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
     expect(resource).toContain("LogGroupClass?: LogGroupClass;");
   });
 
-  it("says to make the calls after the create's call inside afterCreate", () => {
+  it("says to make the calls after the create's call in a try that throws mapToCreatedError", () => {
     expect(resource).toMatch(
-      /TODO: make the calls after CreateLogGroup inside afterCreate from\s+\/\/\s+@notation\/resource\./,
+      /TODO: make the calls after CreateLogGroup in a try whose catch throws\s+\/\/\s+mapToCreatedError\(error\)\./,
     );
   });
 
-  it("makes each call with the SDK command of the service's client", () => {
-    expect(resource).toContain(
-      'import * as sdk from "@aws-sdk/client-cloudwatch-logs";',
-    );
+  it("makes each call with the method of the package's client of the service", () => {
     expect(resource).toContain(
       'import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";',
     );
+    expect(resource).toContain(
+      "await cloudWatchLogsClient().createLogGroup(createRequest(params));",
+    );
+    expect(resource).toContain("): CreateLogGroupInput => ({");
+    expect(resource).not.toContain("@aws-sdk");
+    expect(resource).not.toContain("sdk.");
+  });
+
+  it("imports matchError and the methods' types from the service's package, and the values from the blueprint's module", () => {
     expect(resource).toMatch(
-      /import \{ errors, [^}]*\} from "@notation\/blueprints\/aws\/logs\/log-group";/,
+      /import \{\s*matchError,[^}]*type CreateLogGroupInput,[^}]*\} from "@notation\/blueprints-aws-cloudwatch-logs";/,
+    );
+    expect(resource).toMatch(
+      /import \{\s*values,[^}]*\} from "@notation\/blueprints-aws-cloudwatch-logs\/log-group";/,
     );
     expect(resource).toContain(
-      "() => cloudWatchLogsClient().send(new sdk.CreateLogGroupCommand(createRequest(params))), errors.CreateLogGroup",
+      'import { mapToStandardCreateError, mapToStandardError } from "src/resources/utils/errors";',
     );
-    expect(resource).toContain("): sdk.CreateLogGroupCommandInput => ({");
   });
 
   it("finds the log group's entry in the list that the read returns, by its key", () => {
@@ -182,7 +216,13 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
       "const entry = output?.logGroups?.find((entry) => entry.logGroupName === key.LogGroupName);",
     );
     expect(resource).toContain(
-      'const readParams = (output: NonNullable<sdk.DescribeLogGroupsCommandOutput["logGroups"]>[number])',
+      'const readParams = (output: NonNullable<DescribeLogGroupsOutput["logGroups"]>[number])',
+    );
+  });
+
+  it("leaves out of the read's request a filter that the key doesn't give", () => {
+    expect(resource).toMatch(
+      /const readRequest = \(key: CloudWatchLogsLogGroupKey\) => \(\{ logGroupIdentifiers: \[key\.LogGroupName\], \}\);/,
     );
   });
 
@@ -212,19 +252,20 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
 
   it("deletes a log group that is gone without an error", () => {
     expect(resource).toContain(
-      'errors.DeleteLogGroup, { "not found": "return undefined" });',
+      "const known = matchError(error, cloudWatchLogsClient().deleteLogGroup);",
     );
+    expect(resource).toContain('if (known?.kind === "not found") return;');
   });
 
   it("makes the step without a condition, after the steps with one", () => {
-    expect(resource).toContain("new sdk.DeleteLogGroupCommand(");
+    expect(resource).toContain("await cloudWatchLogsClient().deleteLogGroup(");
     expect(resource).toMatch(
       /TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when/,
     );
   });
 
   it("makes the update's first step that changes a param", () => {
-    expect(resource).toContain("new sdk.AssociateKmsKeyCommand(");
+    expect(resource).toContain("await cloudWatchLogsClient().associateKmsKey(");
     expect(resource).toContain(
       "TODO: make AssociateKmsKey only when kmsKeyId is set or changed.",
     );
@@ -260,7 +301,7 @@ describe("a blueprint without calls", () => {
     const blueprint: Blueprint = { ...structuredClone(logGroup), calls: [] };
 
     expect(() => draft(blueprint, options())).toThrow(
-      "The blueprint aws/logs/log-group has no calls",
+      "The blueprint aws/cloudwatch-logs/log-group has no calls",
     );
   });
 });
@@ -276,46 +317,36 @@ describe("a blueprint of another provider than AWS with a call without a functio
     const blueprint = withoutFunction("createCustomDomain");
 
     expect(() => draft(blueprint, options())).toThrow(
-      `The call ${blueprint.calls[0]!.name} has no function in the blueprint`,
+      `The call ${blueprint.calls[0]!.name} has no function in the blueprint, so the client of R2 has no method for it`,
     );
   });
 
   it("drafts when the draft doesn't make the call", () => {
     const { code } = draft(withoutFunction("listCustomDomains"), options());
 
-    expect(code).toContain("() => getCustomDomain(keyRequest(key))");
+    expect(code).toContain("await r2.getCustomDomain(keyRequest(key));");
   });
 });
 
-describe("an AWS blueprint without its SDK", () => {
+describe("a package without a client of the service", () => {
   it("refuses to draft", () => {
-    expect(() => draft(logGroup, { ...options(), aws: undefined })).toThrow(
-      "The draft of aws/logs/log-group needs the AWS SDK package of CloudWatch Logs",
-    );
-  });
-});
-
-describe("a package without the runtime module", () => {
-  it("refuses to draft, since the draft imports send and sendCreate from it", () => {
     expect(() =>
-      draft(customDomain, { related: new Map(), existing: () => undefined }),
+      draft(
+        logGroup,
+        options({ "src/resources/utils/aws-clients.ts": undefined }),
+      ),
     ).toThrow(
-      "The package has no src/api/send.ts, which the draft imports send and sendCreate from",
+      "src/resources/utils/aws-clients.ts exports no client of CloudWatchLogs",
     );
   });
 });
 
-describe("findAwsSdk", () => {
-  it("finds the SDK package with the blueprint's commands, and the client module's function for its client", () => {
-    expect(findAwsSdk(path.join(packages, "aws"), logGroup)).toEqual(aws);
-  });
-
-  it("refuses a blueprint whose commands no SDK dependency has", () => {
-    const blueprint: Blueprint = structuredClone(logGroup);
-    blueprint.calls[0]!.name = "CreateQueue";
-
-    expect(() => findAwsSdk(path.join(packages, "aws"), blueprint)).toThrow(
-      /No @aws-sdk\/client-\* dependency of .* has the commands of aws\/logs\/log-group/,
+describe("a package without the error mappers", () => {
+  it("refuses to draft, since the draft imports the mappers from it", () => {
+    expect(() =>
+      draft(customDomain, options({ "src/api/errors.ts": undefined })),
+    ).toThrow(
+      "The package has no src/api/errors.ts, which the draft imports mapToStandardError, mapToStandardCreateError and mapToCreatedError from",
     );
   });
 });
@@ -329,10 +360,12 @@ describe("writeDraft", () => {
       recursive: true,
     });
     fs.mkdirSync(path.join(repo, "packages/cloudflare/src/api"));
-    fs.writeFileSync(
-      path.join(repo, "packages/cloudflare/src/api/send.ts"),
-      "",
-    );
+    for (const file of ["src/api/errors.ts", "src/api/r2.ts"]) {
+      fs.writeFileSync(
+        path.join(repo, "packages/cloudflare", file),
+        packageFiles[file]!,
+      );
+    }
   });
 
   afterEach(() => {

@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
-  "id": "aws/logs/log-group",
-  "version": "1.3.0",
+  "id": "aws/cloudwatch-logs/log-group",
+  "version": "2.0.1",
   "provider": "AWS",
   "service": "CloudWatch Logs",
   "name": "LogGroup",
@@ -14,9 +14,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/delete.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
             "name": "a deleted name can be created again at once, and the new group has none of the old retention or tags",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       }
@@ -33,9 +33,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/name.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
               "name": "names are case-sensitive: /x/Abc and /x/abc exist as two log groups",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -45,19 +45,19 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
               "name": "PutLogGroupDeletionProtection accepts the name and the logGroupArn, and the change shows in DescribeLogGroups at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "tags given to CreateLogGroup are listed by ListTagsForResource on logGroupArn and are not in DescribeLogGroups",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "a first resource policy is created with no name or expectedRevisionId, gets revisionId 1, and reads back with a normalised document",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ],
           "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
@@ -68,24 +68,24 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "ListTagsForResource, TagResource and UntagResource refuse the arn that ends in :*",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "a resource policy cannot be attached by the log group arn ending in :*, only by logGroupArn",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/identifiers.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
               "name": "DescribeLogGroups logGroupIdentifiers refuses the arn that ends in :*",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
               "name": "PutLogGroupDeletionProtection refuses the arn that ends in :*",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -95,21 +95,16 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/delete.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
               "name": "a deleted name can be created again at once, and the new group has none of the old retention or tags",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       }
     ]
   },
-  "related": [
-    {
-      "id": "aws/kms/key",
-      "name": "Key"
-    }
-  ],
+  "related": [{ "id": "aws/kms/key", "name": "Key" }],
   "fields": [
     {
       "name": "logGroupName",
@@ -127,11 +122,95 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a create without logGroupName is sent by the SDK and refused by the service",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
+          }
+        },
+        {
+          "call": "DeleteLogGroup",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutRetentionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "DeleteRetentionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutLogGroupDeletionProtection",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutBearerTokenAuthentication",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutDataProtectionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "GetDataProtectionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "DeleteDataProtectionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutIndexPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "DescribeIndexPolicies",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "DeleteIndexPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "PutTransformer",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "GetTransformer",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "DeleteTransformer",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
           }
         }
       ],
@@ -150,9 +229,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a name of 512 characters is accepted, and 513 is refused",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -167,9 +246,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a name may contain a-z A-Z 0-9 _ - / . #, and a space, colon or * is refused by the service",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -185,15 +264,15 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a name starting with aws/ is refused in any letter case, while /aws/ and aws without a slash are accepted",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
         },
         {
-          "input": "an empty string",
+          "input": "an empty string, in a response that lists the length error first",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -203,9 +282,27 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "an empty name is refused by the service with a length and a pattern error",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        },
+        {
+          "input": "an empty string, in a response that lists the pattern error first",
+          "calls": ["CreateLogGroup"],
+          "error": {
+            "code": "InvalidParameterException",
+            "kind": "invalid input",
+            "message": "2 validation errors detected: Value at 'logGroupName' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_/#A-Za-z0-9]+; Value at 'logGroupName' failed to satisfy constraint: Member must have length greater than or equal to 1"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
+                "name": "an empty name is refused by the service with a length and a pattern error",
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -213,14 +310,14 @@
       ],
       "notes": [
         {
-          "behaviour": "The two errors in the message for an empty name come in either order.",
+          "behaviour": "The service lists the two errors for an empty name in either order, so each order has an entry in `refuses`.",
           "path": "refuses",
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "an empty name is refused by the service with a length and a pattern error",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -241,9 +338,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -259,9 +356,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
                 "name": "CreateLogGroup refuses an unknown class and creates no group",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -281,6 +378,14 @@
       "description": "The ARN of the KMS key that encrypts the log events that are ingested after the key is set.",
       "type": "string",
       "role": "input",
+      "required": [
+        {
+          "call": "AssociateKmsKey",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "constraint": "The ARN of a symmetric KMS key whose key policy allows the `logs.{region}.amazonaws.com` service principal to use it. Up to 256 characters.",
       "references": {
         "resource": "aws/kms/key",
@@ -295,14 +400,14 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with the same AccessDeniedException, and no group is created, when the key ARN does not exist",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "associate refuses a key CloudWatch Logs can't use, a missing key and a key ID, and keeps the old key",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html"
@@ -323,9 +428,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "associate, replace and disassociate of a KMS key each show in the next DescribeLogGroups",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -336,9 +441,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -354,14 +459,14 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with AccessDeniedException, and no group is created, when the key policy does not allow CloudWatch Logs",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "associate refuses a key CloudWatch Logs can't use, a missing key and a key ID, and keeps the old key",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -376,19 +481,19 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with InvalidParameterException, and no group is created, when kmsKeyId is a bare key ID",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with InvalidParameterException, and no group is created, when kmsKeyId is an alias name",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "associate refuses a key CloudWatch Logs can't use, a missing key and a key ID, and keeps the old key",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -404,9 +509,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with InvalidParameterException, and no group is created, when the key is asymmetric",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -422,9 +527,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "create is refused with InvalidParameterException, and no group is created, when the key is pending deletion",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -442,9 +547,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "associate, replace and disassociate of a KMS key each show in the next DescribeLogGroups",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DisassociateKmsKey.html"
@@ -455,9 +560,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
                 "name": "a log group created with the ARN of a key that allows CloudWatch Logs reads back the same key ARN",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -469,6 +574,14 @@
       "description": "The log group's tags.",
       "type": "map<string, string>",
       "role": "input",
+      "required": [
+        {
+          "call": "TagResource",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "constraint": "1 to 50 entries. Keys are 1 to 128 characters and values are 0 to 256 characters, of letters, spaces, digits and _ . : / = + - @. Keys can't start with `aws:`.",
       "createCall": "CreateLogGroup",
       "changeCall": ["TagResource", "UntagResource"],
@@ -477,9 +590,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "TagResource adds new keys and overwrites existing ones, keeps keys not in the request, and is listed at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -490,9 +603,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/delete.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
               "name": "a deleted name can be created again at once, and the new group has none of the old retention or tags",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -509,9 +622,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "CreateLogGroup and TagResource refuse an empty tags map",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -527,9 +640,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "CreateLogGroup refuses 51 tags and creates no group",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -545,9 +658,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "tag keys may have up to 128 characters and values up to 256, and a value may be empty",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -563,9 +676,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "tag keys may have up to 128 characters and values up to 256, and a value may be empty",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -581,9 +694,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "tag keys beginning with aws: are refused by CreateLogGroup and TagResource",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -595,9 +708,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "TagResource adds new keys and overwrites existing ones, keeps keys not in the request, and is listed at once",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -633,15 +746,23 @@
         "3653"
       ],
       "role": "input",
+      "required": [
+        {
+          "call": "PutRetentionPolicy",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "acceptedWhen": {
         "field": "logGroupClass",
         "not": ["DELIVERY"],
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -653,9 +774,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/retention.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
               "name": "DeleteRetentionPolicy removes retentionInDays from DescribeLogGroups at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -667,14 +788,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -690,9 +811,28 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/retention.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
                 "name": "retentionInDays accepts the 22 listed values, shown at once, and refuses 0, 2, -1 and 3654",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        },
+        {
+          "input": "any value, and its removal",
+          "when": { "field": "logGroupClass", "is": ["DELIVERY"] },
+          "calls": ["PutRetentionPolicy", "DeleteRetentionPolicy"],
+          "error": {
+            "code": "ValidationException",
+            "kind": "refused",
+            "message": "This operation is not supported for Delivery log class"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
+                "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -704,9 +844,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
                 "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html"
@@ -723,9 +863,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/retention.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
                 "name": "an account retention policy that selects the group does not change its retentionInDays or set retentionPolicyName at once",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutAccountPolicy.html"
@@ -750,9 +890,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -764,6 +904,14 @@
       "description": "Whether DeleteLogGroup is refused.",
       "type": "boolean",
       "role": "input",
+      "required": [
+        {
+          "call": "PutLogGroupDeletionProtection",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "createCall": "CreateLogGroup",
       "changeCall": "PutLogGroupDeletionProtection",
       "readCall": "DescribeLogGroups",
@@ -772,9 +920,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -786,19 +934,48 @@
       "description": "Whether callers can send log events to the log group with a bearer token.",
       "type": "boolean",
       "role": "input",
+      "required": [
+        {
+          "call": "PutBearerTokenAuthentication",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "acceptedWhen": {
         "field": "logGroupClass",
         "not": ["DELIVERY"],
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       },
+      "refuses": [
+        {
+          "input": "any value",
+          "when": { "field": "logGroupClass", "is": ["DELIVERY"] },
+          "calls": ["PutBearerTokenAuthentication"],
+          "error": {
+            "code": "ValidationException",
+            "kind": "refused",
+            "message": "This operation is not supported for Delivery log class"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
+                "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        }
+      ],
       "changeCall": "PutBearerTokenAuthentication",
       "readCall": "DescribeLogGroups",
       "default": {
@@ -806,9 +983,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -826,14 +1003,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "INFREQUENT_ACCESS and ESSENTIALS groups refuse PutIndexPolicy and accept data protection, bearer token authentication and deletion protection",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -844,6 +1021,14 @@
           "description": "The policy, as a JSON string.",
           "type": "string",
           "role": "input",
+          "required": [
+            {
+              "call": "PutDataProtectionPolicy",
+              "proof": {
+                "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+              }
+            }
+          ],
           "constraint": "A JSON data protection policy with a `Version`, one statement with an `Audit` operation and one with a `Deidentify` operation, which name the same data identifiers.",
           "changeCall": "PutDataProtectionPolicy",
           "unsetCall": "DeleteDataProtectionPolicy",
@@ -852,9 +1037,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                   "name": "delete removes the data protection policy, leaves dataProtectionStatus DELETED, and a second delete succeeds",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -865,9 +1050,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                   "name": "get on a log group that never had a data protection policy returns an empty response",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -883,9 +1068,32 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                     "name": "put of a data protection policy without a Version is refused with InvalidParameterException and sets no policy",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
+                  }
+                ]
+              }
+            },
+            {
+              "input": "its removal from a log group that has never had a data protection policy. On a log group whose policy was deleted, the call succeeds.",
+              "calls": ["DeleteDataProtectionPolicy"],
+              "error": {
+                "code": "ResourceNotFoundException",
+                "kind": "refused",
+                "message": "In DeleteDataProtectionPolicyInternalImpl request, there is no related DataProtectionPolicy with policyKey {account_id}:{log_group_name}."
+              },
+              "proof": {
+                "tests": [
+                  {
+                    "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
+                    "name": "delete on a log group that never had a data protection policy is refused with ResourceNotFoundException",
+                    "verifiedAt": "2026-12-07"
+                  },
+                  {
+                    "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
+                    "name": "delete removes the data protection policy, leaves dataProtectionStatus DELETED, and a second delete succeeds",
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -897,9 +1105,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                     "name": "a data protection policy reads back byte-for-byte as sent and the group's dataProtectionStatus becomes ACTIVATED",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -915,9 +1123,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                     "name": "a second put replaces the whole data protection policy document",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -953,9 +1161,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
               "name": "a data protection policy reads back byte-for-byte as sent and the group's dataProtectionStatus becomes ACTIVATED",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -966,14 +1174,14 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                 "name": "a data protection policy reads back byte-for-byte as sent and the group's dataProtectionStatus becomes ACTIVATED",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                 "name": "delete removes the data protection policy, leaves dataProtectionStatus DELETED, and a second delete succeeds",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -991,14 +1199,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "INFREQUENT_ACCESS and ESSENTIALS groups refuse PutIndexPolicy and accept data protection, bearer token authentication and deletion protection",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -1009,6 +1217,14 @@
           "description": "The policy, as a JSON string, such as `{\"Fields\":[\"requestId\"]}`.",
           "type": "string",
           "role": "input",
+          "required": [
+            {
+              "call": "PutIndexPolicy",
+              "proof": {
+                "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+              }
+            }
+          ],
           "constraint": "1 to 51,200 characters of JSON. Each field name has up to 100 characters.",
           "changeCall": "PutIndexPolicy",
           "unsetCall": "DeleteIndexPolicy",
@@ -1017,9 +1233,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                   "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -1031,9 +1247,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                   "name": "describe of field index policies on a log group with none returns an empty list",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -1049,9 +1265,27 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                     "name": "put of a field index policy that isn't JSON, or whose Fields is not a list, is refused with InvalidParameterException",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
+                  }
+                ]
+              }
+            },
+            {
+              "input": "its removal from a log group that has no field index policy, including one whose policy was deleted",
+              "calls": ["DeleteIndexPolicy"],
+              "error": {
+                "code": "ResourceNotFoundException",
+                "kind": "refused",
+                "message": "Specified resource does not exist!"
+              },
+              "proof": {
+                "tests": [
+                  {
+                    "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
+                    "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -1063,9 +1297,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                     "name": "a field index policy reads back by group name with the document as sent, source LOG_GROUP, and the group ARN as identifier",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -1093,9 +1327,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                     "name": "a field index policy reads back by group name with the document as sent, source LOG_GROUP, and the group ARN as identifier",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -1123,9 +1357,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "INFREQUENT_ACCESS, ESSENTIALS and DELIVERY groups refuse PutTransformer, GetTransformer and DeleteTransformer with ValidationException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ],
           "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutTransformer.html"
@@ -1210,9 +1444,9 @@
                         "proof": {
                           "tests": [
                             {
-                              "path": "tests/aws/logs/log-group/transformer.test.ts",
+                              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                               "name": "a transformer reads back at once by name or ARN, with its processors in order, overwriteIfExists filled in, and the group name as logGroupIdentifier",
-                              "verifiedAt": "2026-11-30"
+                              "verifiedAt": "2026-12-07"
                             }
                           ]
                         }
@@ -1298,9 +1532,9 @@
                         "proof": {
                           "tests": [
                             {
-                              "path": "tests/aws/logs/log-group/transformer.test.ts",
+                              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                               "name": "GetTransformer returns overwriteIfExists and flatten as false when the put leaves them out",
-                              "verifiedAt": "2026-11-30"
+                              "verifiedAt": "2026-12-07"
                             }
                           ]
                         }
@@ -1553,9 +1787,9 @@
                       "proof": {
                         "tests": [
                           {
-                            "path": "tests/aws/logs/log-group/transformer.test.ts",
+                            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                             "name": "put refuses a processor with no type, a processor with two types, and a grok pattern that isn't defined",
-                            "verifiedAt": "2026-11-30"
+                            "verifiedAt": "2026-12-07"
                           }
                         ]
                       }
@@ -1642,9 +1876,9 @@
                     "proof": {
                       "tests": [
                         {
-                          "path": "tests/aws/logs/log-group/transformer.test.ts",
+                          "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                           "name": "GetTransformer returns overwriteIfExists and flatten as false when the put leaves them out",
-                          "verifiedAt": "2026-11-30"
+                          "verifiedAt": "2026-12-07"
                         }
                       ]
                     }
@@ -1766,9 +2000,9 @@
                         "proof": {
                           "tests": [
                             {
-                              "path": "tests/aws/logs/log-group/transformer.test.ts",
+                              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                               "name": "GetTransformer returns overwriteIfExists and flatten as false when the put leaves them out",
-                              "verifiedAt": "2026-11-30"
+                              "verifiedAt": "2026-12-07"
                             }
                           ]
                         }
@@ -1913,9 +2147,9 @@
                     "proof": {
                       "tests": [
                         {
-                          "path": "tests/aws/logs/log-group/transformer.test.ts",
+                          "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                           "name": "GetTransformer returns overwriteIfExists and flatten as false when the put leaves them out",
-                          "verifiedAt": "2026-11-30"
+                          "verifiedAt": "2026-12-07"
                         }
                       ]
                     }
@@ -2155,9 +2389,9 @@
                         "proof": {
                           "tests": [
                             {
-                              "path": "tests/aws/logs/log-group/transformer.test.ts",
+                              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                               "name": "GetTransformer returns overwriteIfExists and flatten as false when the put leaves them out",
-                              "verifiedAt": "2026-11-30"
+                              "verifiedAt": "2026-12-07"
                             }
                           ]
                         }
@@ -2464,9 +2698,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "a second put, by ARN, replaces the whole processor list, keeps creationTime and changes lastModifiedTime",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2477,9 +2711,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2491,9 +2725,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "get on a log group with no transformer returns an empty transformerConfig and no other members",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2509,9 +2743,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put accepts 20 processors, refuses 0 and 21 with InvalidParameterException, and a refused put leaves the transformer unchanged",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2526,9 +2760,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put accepts 20 processors, refuses 0 and 21 with InvalidParameterException, and a refused put leaves the transformer unchanged",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2543,9 +2777,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a config that doesn't begin with a parser, a vended-log parser that isn't first, and two vended-log parsers",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2560,9 +2794,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a config that doesn't begin with a parser, a vended-log parser that isn't first, and two vended-log parsers",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2577,9 +2811,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a config that doesn't begin with a parser, a vended-log parser that isn't first, and two vended-log parsers",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2594,9 +2828,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a second addKeys or copyValue processor, and accepts six parsers and two grok processors",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2611,9 +2845,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a processor with no type, a processor with two types, and a grok pattern that isn't defined",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2628,9 +2862,27 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a processor with no type, a processor with two types, and a grok pattern that isn't defined",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
+                  }
+                ]
+              }
+            },
+            {
+              "input": "its removal from a log group that has no transformer, including one whose transformer was deleted",
+              "calls": ["DeleteTransformer"],
+              "error": {
+                "code": "ResourceNotFoundException",
+                "kind": "refused",
+                "message": "Transformer does not exist on log group '{log_group_name}'"
+              },
+              "proof": {
+                "tests": [
+                  {
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
+                    "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2642,14 +2894,14 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "a transformer reads back at once by name or ARN, with its processors in order, overwriteIfExists filled in, and the group name as logGroupIdentifier",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   },
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a second addKeys or copyValue processor, and accepts six parsers and two grok processors",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2659,9 +2911,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "put refuses a second addKeys or copyValue processor, and accepts six parsers and two grok processors",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ],
                 "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch-Logs-Transformation-Create.html"
@@ -2680,9 +2932,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "get on a log group with no transformer returns an empty transformerConfig and no other members",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2693,14 +2945,14 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "a second put, by ARN, replaces the whole processor list, keeps creationTime and changes lastModifiedTime",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   },
                   {
-                    "path": "tests/aws/logs/log-group/transformer.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                     "name": "a put after a delete sets a new creationTime",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2718,9 +2970,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "get on a log group with no transformer returns an empty transformerConfig and no other members",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2762,9 +3014,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                   "name": "deleting a resource policy needs the current expectedRevisionId, and a new policy after it starts at revisionId 1",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2776,9 +3028,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                   "name": "a log group with no resource policy describes as an empty list",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2789,9 +3041,9 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                     "name": "a first resource policy is created with no name or expectedRevisionId, gets revisionId 1, and reads back with a normalised document",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2814,14 +3066,14 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                   "name": "updating a resource policy with a wrong expectedRevisionId is refused as a conflict",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 },
                 {
-                  "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                   "name": "deleting a resource policy needs the current expectedRevisionId, and a new policy after it starts at revisionId 1",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -2832,14 +3084,14 @@
               "proof": {
                 "tests": [
                   {
-                    "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                     "name": "each update of a resource policy increments revisionId by one, even when the document is unchanged",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   },
                   {
-                    "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                    "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                     "name": "deleting a resource policy needs the current expectedRevisionId, and a new policy after it starts at revisionId 1",
-                    "verifiedAt": "2026-11-30"
+                    "verifiedAt": "2026-12-07"
                   }
                 ]
               }
@@ -2869,9 +3121,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/create-read.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
                 "name": "a log group created with only a name can be read at once",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -2883,6 +3135,26 @@
       "description": "The log group's ARN, `arn:{partition}:logs:{region}:{account_id}:log-group:{logGroupName}`.",
       "type": "string",
       "role": "output",
+      "required": [
+        {
+          "call": "TagResource",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "UntagResource",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        },
+        {
+          "call": "ListTagsForResource",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
+        }
+      ],
       "readCall": ["DescribeLogGroups", "ListLogGroups"],
       "notes": []
     },
@@ -2905,9 +3177,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -2925,9 +3197,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -2946,9 +3218,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -2960,22 +3232,10 @@
     {
       "name": "CreateLogGroup",
       "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        },
-        {
-          "path": "logGroupClass",
-          "field": "logGroupClass"
-        },
-        {
-          "path": "kmsKeyId",
-          "field": "kmsKeyId"
-        },
-        {
-          "path": "tags",
-          "field": "tags"
-        },
+        { "path": "logGroupName", "field": "logGroupName" },
+        { "path": "logGroupClass", "field": "logGroupClass" },
+        { "path": "kmsKeyId", "field": "kmsKeyId" },
+        { "path": "tags", "field": "tags" },
         {
           "path": "deletionProtectionEnabled",
           "field": "deletionProtectionEnabled"
@@ -2986,29 +3246,29 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/create-read.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
             "name": "a log group created with only a name can be read at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
             "name": "CreateLogGroup accepts the four classes and DescribeLogGroups returns each class as given",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
             "name": "a log group created with the ARN of a key that allows CloudWatch Logs reads back the same key ARN",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "tags given to CreateLogGroup are listed by ListTagsForResource on logGroupArn and are not in DescribeLogGroups",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
             "name": "a protected log group refuses DeleteLogGroup, and deletes once protection is turned off",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html"
@@ -3019,9 +3279,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a create without logGroupName is sent by the SDK and refused by the service",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3048,39 +3308,22 @@
         },
         {
           "path": "logGroupClass",
-          "type": "enum"
+          "field": "logGroupClass",
+          "text": "Returns the log groups of the class."
         },
-        {
-          "path": "includeLinkedAccounts",
-          "type": "boolean"
-        },
-        {
-          "path": "accountIdentifiers",
-          "type": "list<string>"
-        },
+        { "path": "includeLinkedAccounts", "type": "boolean" },
+        { "path": "accountIdentifiers", "type": "list<string>" },
         {
           "path": "limit",
           "type": "integer",
           "text": "1 to 50. The default is 50."
         },
-        {
-          "path": "nextToken",
-          "type": "string"
-        }
+        { "path": "nextToken", "type": "string" }
       ],
       "returns": [
-        {
-          "path": "logGroups[].logGroupName",
-          "field": "logGroupName"
-        },
-        {
-          "path": "logGroups[].creationTime",
-          "field": "creationTime"
-        },
-        {
-          "path": "logGroups[].retentionInDays",
-          "field": "retentionInDays"
-        },
+        { "path": "logGroups[].logGroupName", "field": "logGroupName" },
+        { "path": "logGroups[].creationTime", "field": "creationTime" },
+        { "path": "logGroups[].retentionInDays", "field": "retentionInDays" },
         {
           "path": "logGroups[].retentionPolicyName",
           "field": "retentionPolicyName"
@@ -3089,22 +3332,10 @@
           "path": "logGroups[].metricFilterCount",
           "field": "metricFilterCount"
         },
-        {
-          "path": "logGroups[].arn",
-          "field": "arn"
-        },
-        {
-          "path": "logGroups[].logGroupArn",
-          "field": "logGroupArn"
-        },
-        {
-          "path": "logGroups[].storedBytes",
-          "field": "storedBytes"
-        },
-        {
-          "path": "logGroups[].kmsKeyId",
-          "field": "kmsKeyId"
-        },
+        { "path": "logGroups[].arn", "field": "arn" },
+        { "path": "logGroups[].logGroupArn", "field": "logGroupArn" },
+        { "path": "logGroups[].storedBytes", "field": "storedBytes" },
+        { "path": "logGroups[].kmsKeyId", "field": "kmsKeyId" },
         {
           "path": "logGroups[].dataProtectionStatus",
           "field": "dataProtectionStatus"
@@ -3113,10 +3344,7 @@
           "path": "logGroups[].inheritedProperties",
           "field": "inheritedProperties"
         },
-        {
-          "path": "logGroups[].logGroupClass",
-          "field": "logGroupClass"
-        },
+        { "path": "logGroups[].logGroupClass", "field": "logGroupClass" },
         {
           "path": "logGroups[].deletionProtectionEnabled",
           "field": "deletionProtectionEnabled"
@@ -3127,7 +3355,8 @@
         },
         {
           "path": "nextToken",
-          "type": "string"
+          "type": "string",
+          "omittedWhen": "No more pages remain."
         }
       ],
       "pages": "nextToken",
@@ -3135,19 +3364,19 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/create-read.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
             "name": "a log group created with only a name can be read at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/identifiers.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
             "name": "DescribeLogGroups logGroupIdentifiers accepts the name and the logGroupArn",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/pagination.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/pagination.test.ts",
             "name": "DescribeLogGroups with limit 1 returns one group per page, follows nextToken to the end, and sorts by name",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html"
@@ -3157,14 +3386,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/not-found.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/not-found.test.ts",
               "name": "DescribeLogGroups with logGroupNamePrefix of a missing name returns an empty list",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/not-found.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/not-found.test.ts",
               "name": "DescribeLogGroups with logGroupIdentifiers of a missing name returns an empty list, not an error",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3175,9 +3404,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/pagination.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/pagination.test.ts",
                 "name": "DescribeLogGroups with limit 1 returns one group per page, follows nextToken to the end, and sorts by name",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3187,9 +3416,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/identifiers.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
                 "name": "DescribeLogGroups refuses logGroupIdentifiers together with logGroupNamePrefix",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3199,9 +3428,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/identifiers.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
                 "name": "DescribeLogGroups with logGroupNamePattern returns only arn, creationTime, logGroupArn, logGroupClass, logGroupName and metricFilterCount",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html"
@@ -3212,9 +3441,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/identifiers.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
                 "name": "DescribeLogGroups with logGroupNamePattern returns only arn, creationTime, logGroupArn, logGroupClass, logGroupName and metricFilterCount",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           },
@@ -3225,9 +3454,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/identifiers.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
                 "name": "DescribeLogGroups refuses logGroupNamePattern together with logGroupNamePrefix",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3237,9 +3466,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
                 "name": "filtering DescribeLogGroups by INFREQUENT_ACCESS or by ESSENTIALS returns groups of both classes",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           },
@@ -3257,54 +3486,59 @@
         },
         {
           "path": "logGroupClass",
-          "type": "enum"
+          "field": "logGroupClass",
+          "text": "Returns the log groups of the class."
         },
-        {
-          "path": "includeLinkedAccounts",
-          "type": "boolean"
-        },
-        {
-          "path": "accountIdentifiers",
-          "type": "list<string>"
-        },
+        { "path": "includeLinkedAccounts", "type": "boolean" },
+        { "path": "accountIdentifiers", "type": "list<string>" },
         {
           "path": "dataSources",
-          "type": "list<object>"
+          "type": "list<object>",
+          "text": "Filters the log groups by their data sources. Filters on the same dimension, name or type, are combined with OR, and filters on different dimensions with AND."
         },
         {
-          "path": "fieldIndexNames",
-          "type": "list<string>"
+          "path": "dataSources[].name",
+          "type": "string",
+          "text": "The name pattern of the data source.",
+          "required": true
         },
+        {
+          "path": "dataSources[].type",
+          "type": "string",
+          "text": "The type pattern of the data source."
+        },
+        { "path": "fieldIndexNames", "type": "list<string>" },
         {
           "path": "logGroupTags",
-          "type": "list<object>"
+          "type": "list<object>",
+          "text": "Returns the log groups that match every filter."
+        },
+        {
+          "path": "logGroupTags[].key",
+          "type": "string",
+          "text": "The tag key.",
+          "required": true
+        },
+        {
+          "path": "logGroupTags[].values",
+          "type": "list<string>",
+          "text": "The tag values, of which the log group's value matches any. Without values, a log group with the key matches with any value. `*` matches any characters and a leading `!` negates. Exact matching and negation are case-sensitive, and wildcard matching is case-insensitive."
         },
         {
           "path": "limit",
           "type": "integer",
           "text": "1 to 1000. The default is 50."
         },
-        {
-          "path": "nextToken",
-          "type": "string"
-        }
+        { "path": "nextToken", "type": "string" }
       ],
       "returns": [
-        {
-          "path": "logGroups[].logGroupName",
-          "field": "logGroupName"
-        },
-        {
-          "path": "logGroups[].logGroupArn",
-          "field": "logGroupArn"
-        },
-        {
-          "path": "logGroups[].logGroupClass",
-          "field": "logGroupClass"
-        },
+        { "path": "logGroups[].logGroupName", "field": "logGroupName" },
+        { "path": "logGroups[].logGroupArn", "field": "logGroupArn" },
+        { "path": "logGroups[].logGroupClass", "field": "logGroupClass" },
         {
           "path": "nextToken",
-          "type": "string"
+          "type": "string",
+          "omittedWhen": "No more pages remain."
         }
       ],
       "pages": "nextToken",
@@ -3312,9 +3546,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/pagination.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/pagination.test.ts",
             "name": "ListLogGroups with a ^prefix pattern and limit 1 returns one summary per page, then an empty last page, and sorts by name",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_ListLogGroups.html"
@@ -3324,9 +3558,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/not-found.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/not-found.test.ts",
               "name": "ListLogGroups with a pattern that matches nothing returns an empty list",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3337,9 +3571,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/pagination.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/pagination.test.ts",
                 "name": "ListLogGroups with a ^prefix pattern and limit 1 returns one summary per page, then an empty last page, and sorts by name",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3349,32 +3583,34 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/pagination.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/pagination.test.ts",
                 "name": "ListLogGroups with a ^prefix pattern and limit 1 returns one summary per page, then an empty last page, and sorts by name",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           },
           "assumed": true
+        },
+        {
+          "behaviour": "The API model gives the members of `dataSources` and `logGroupTags`, and which of them each entry needs.",
+          "path": "sends",
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/979577af9ac5ec120c86b7af03993078058966cf/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
+          }
         }
       ]
     },
     {
       "name": "DeleteLogGroup",
-      "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        }
-      ],
+      "sends": [{ "path": "logGroupName", "field": "logGroupName" }],
       "returns": [],
       "permission": "logs:DeleteLogGroup",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/delete.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
             "name": "a deleted log group is gone from DescribeLogGroups at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteLogGroup.html"
@@ -3388,9 +3624,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/delete.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
               "name": "deleting a log group that doesn't exist is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3400,23 +3636,17 @@
     {
       "name": "PutRetentionPolicy",
       "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        },
-        {
-          "path": "retentionInDays",
-          "field": "retentionInDays"
-        }
+        { "path": "logGroupName", "field": "logGroupName" },
+        { "path": "retentionInDays", "field": "retentionInDays" }
       ],
       "returns": [],
       "permission": "logs:PutRetentionPolicy",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/retention.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
             "name": "retentionInDays accepts the 22 listed values, shown at once, and refuses 0, 2, -1 and 3654",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutRetentionPolicy.html"
@@ -3430,9 +3660,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/retention.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
               "name": "PutRetentionPolicy and DeleteRetentionPolicy refuse a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3441,20 +3671,15 @@
     },
     {
       "name": "DeleteRetentionPolicy",
-      "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        }
-      ],
+      "sends": [{ "path": "logGroupName", "field": "logGroupName" }],
       "returns": [],
       "permission": "logs:DeleteRetentionPolicy",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/retention.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
             "name": "DeleteRetentionPolicy removes retentionInDays from DescribeLogGroups at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteRetentionPolicy.html"
@@ -3468,9 +3693,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/retention.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
               "name": "PutRetentionPolicy and DeleteRetentionPolicy refuse a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3481,9 +3706,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/retention.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
                 "name": "DeleteRetentionPolicy succeeds on a group that has no retention",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3493,14 +3718,8 @@
     {
       "name": "AssociateKmsKey",
       "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        },
-        {
-          "path": "kmsKeyId",
-          "field": "kmsKeyId"
-        },
+        { "path": "logGroupName", "field": "logGroupName" },
+        { "path": "kmsKeyId", "field": "kmsKeyId" },
         {
           "path": "resourceIdentifier",
           "type": "string",
@@ -3512,9 +3731,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
             "name": "associate, replace and disassociate of a KMS key each show in the next DescribeLogGroups",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_AssociateKmsKey.html"
@@ -3528,9 +3747,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "associate on a missing log group is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3541,9 +3760,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "associate with both logGroupName and resourceIdentifier is refused with ValidationException and sets no key",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3553,10 +3772,7 @@
     {
       "name": "DisassociateKmsKey",
       "sends": [
-        {
-          "path": "logGroupName",
-          "field": "logGroupName"
-        },
+        { "path": "logGroupName", "field": "logGroupName" },
         {
           "path": "resourceIdentifier",
           "type": "string",
@@ -3568,9 +3784,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
             "name": "associate, replace and disassociate of a KMS key each show in the next DescribeLogGroups",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DisassociateKmsKey.html"
@@ -3584,9 +3800,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "disassociate on a missing log group is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3597,9 +3813,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
                 "name": "disassociate on a log group with no KMS key succeeds",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3625,9 +3841,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "TagResource adds new keys and overwrites existing ones, keeps keys not in the request, and is listed at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_TagResource.html"
@@ -3641,9 +3857,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "tagging calls refuse a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3661,7 +3877,8 @@
         {
           "path": "tagKeys",
           "type": "list<string>",
-          "text": "The keys of the tags to remove."
+          "text": "The keys of the tags to remove.",
+          "required": true
         }
       ],
       "returns": [],
@@ -3669,9 +3886,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "UntagResource removes only the named keys, ignores keys that are not there, and is listed at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_UntagResource.html"
@@ -3685,9 +3902,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "tagging calls refuse a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3698,9 +3915,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "UntagResource removes only the named keys, ignores keys that are not there, and is listed at once",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3716,19 +3933,14 @@
           "text": "The log group's ARN without the trailing `:*`."
         }
       ],
-      "returns": [
-        {
-          "path": "tags",
-          "field": "tags"
-        }
-      ],
+      "returns": [{ "path": "tags", "field": "tags" }],
       "permission": "logs:ListTagsForResource",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "tags given to CreateLogGroup are listed by ListTagsForResource on logGroupArn and are not in DescribeLogGroups",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_ListTagsForResource.html"
@@ -3742,9 +3954,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "tagging calls refuse a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3769,9 +3981,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
             "name": "PutLogGroupDeletionProtection accepts the name and the logGroupArn, and the change shows in DescribeLogGroups at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutLogGroupDeletionProtection.html"
@@ -3785,9 +3997,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
               "name": "PutLogGroupDeletionProtection on a missing log group is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3812,9 +4024,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/bearer-token.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/bearer-token.test.ts",
             "name": "PutBearerTokenAuthentication turns bearerTokenAuthenticationEnabled on and off, shown at once",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutBearerTokenAuthentication.html"
@@ -3828,9 +4040,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/bearer-token.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/bearer-token.test.ts",
               "name": "PutBearerTokenAuthentication refuses a missing group with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3869,14 +4081,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
             "name": "a data protection policy reads back byte-for-byte as sent and the group's dataProtectionStatus becomes ACTIVATED",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
             "name": "put, get and delete of a data protection policy accept the log group ARN, and get returns the group name",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutDataProtectionPolicy.html"
@@ -3890,9 +4102,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
               "name": "put of a data protection policy on a missing log group is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3927,14 +4139,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
             "name": "a data protection policy reads back byte-for-byte as sent and the group's dataProtectionStatus becomes ACTIVATED",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
             "name": "put, get and delete of a data protection policy accept the log group ARN, and get returns the group name",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_GetDataProtectionPolicy.html"
@@ -3948,9 +4160,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
               "name": "get and delete of a data protection policy on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -3961,9 +4173,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                 "name": "get on a log group that never had a data protection policy returns an empty response",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -3984,9 +4196,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
             "name": "delete removes the data protection policy, leaves dataProtectionStatus DELETED, and a second delete succeeds",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteDataProtectionPolicy.html"
@@ -4000,32 +4212,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
               "name": "get and delete of a data protection policy on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       },
-      "notes": [
-        {
-          "behaviour": "On a log group that never had a data protection policy, the call is refused with `ResourceNotFoundException` and the message `In DeleteDataProtectionPolicyInternalImpl request, there is no related DataProtectionPolicy with policyKey {account_id}:{log_group_name}.` On a log group whose policy was already deleted, the call succeeds.",
-          "proof": {
-            "tests": [
-              {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
-                "name": "delete on a log group that never had a data protection policy is refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
-              },
-              {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
-                "name": "delete removes the data protection policy, leaves dataProtectionStatus DELETED, and a second delete succeeds",
-                "verifiedAt": "2026-11-30"
-              }
-            ]
-          }
-        }
-      ]
+      "notes": []
     },
     {
       "name": "PutIndexPolicy",
@@ -4035,16 +4229,10 @@
           "field": "logGroupName",
           "text": "The log group's name or `logGroupArn`."
         },
-        {
-          "path": "policyDocument",
-          "field": "indexPolicy.policyDocument"
-        }
+        { "path": "policyDocument", "field": "indexPolicy.policyDocument" }
       ],
       "returns": [
-        {
-          "path": "indexPolicy.logGroupIdentifier",
-          "type": "string"
-        },
+        { "path": "indexPolicy.logGroupIdentifier", "type": "string" },
         {
           "path": "indexPolicy.policyDocument",
           "field": "indexPolicy.policyDocument"
@@ -4053,10 +4241,7 @@
           "path": "indexPolicy.lastUpdateTime",
           "field": "indexPolicy.lastUpdateTime"
         },
-        {
-          "path": "indexPolicy.source",
-          "field": "indexPolicy.source"
-        },
+        { "path": "indexPolicy.source", "field": "indexPolicy.source" },
         {
           "path": "indexPolicy.policyName",
           "type": "string",
@@ -4067,9 +4252,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/index-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
             "name": "a field index policy reads back by group name with the document as sent, source LOG_GROUP, and the group ARN as identifier",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutIndexPolicy.html"
@@ -4083,9 +4268,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/index-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
               "name": "put of a field index policy on a missing log group is refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4096,20 +4281,14 @@
       "name": "DescribeIndexPolicies",
       "sends": [
         {
-          "path": "logGroupIdentifiers",
+          "path": "logGroupIdentifiers[0]",
           "field": "logGroupName",
-          "text": "A list with one entry: the log group's name or `logGroupArn`."
+          "text": "The log group's name or `logGroupArn`, as the only entry of the list."
         },
-        {
-          "path": "nextToken",
-          "type": "string"
-        }
+        { "path": "nextToken", "type": "string" }
       ],
       "returns": [
-        {
-          "path": "indexPolicies[].logGroupIdentifier",
-          "type": "string"
-        },
+        { "path": "indexPolicies[].logGroupIdentifier", "type": "string" },
         {
           "path": "indexPolicies[].policyDocument",
           "field": "indexPolicy.policyDocument"
@@ -4118,10 +4297,7 @@
           "path": "indexPolicies[].lastUpdateTime",
           "field": "indexPolicy.lastUpdateTime"
         },
-        {
-          "path": "indexPolicies[].source",
-          "field": "indexPolicy.source"
-        },
+        { "path": "indexPolicies[].source", "field": "indexPolicy.source" },
         {
           "path": "indexPolicies[].policyName",
           "type": "string",
@@ -4129,7 +4305,8 @@
         },
         {
           "path": "nextToken",
-          "type": "string"
+          "type": "string",
+          "omittedWhen": "No more pages remain."
         }
       ],
       "pages": "nextToken",
@@ -4137,9 +4314,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/index-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
             "name": "a field index policy reads back by group name with the document as sent, source LOG_GROUP, and the group ARN as identifier",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeIndexPolicies.html"
@@ -4153,9 +4330,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/index-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
               "name": "describe and delete of a field index policy on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4166,9 +4343,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                 "name": "a field index policy reads back by group name with the document as sent, source LOG_GROUP, and the group ARN as identifier",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -4195,9 +4372,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/index-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
             "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteIndexPolicy.html"
@@ -4211,26 +4388,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/index-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
               "name": "describe and delete of a field index policy on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       },
       "notes": [
-        {
-          "behaviour": "On a log group with no field index policy, the call is refused with `ResourceNotFoundException` and the message `Specified resource does not exist!`.",
-          "proof": {
-            "tests": [
-              {
-                "path": "tests/aws/logs/log-group/index-policy.test.ts",
-                "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
-              }
-            ]
-          }
-        },
         {
           "behaviour": "Queries can use the indexes made before the delete for up to 30 days.",
           "proof": {
@@ -4257,14 +4422,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "a transformer reads back at once by name or ARN, with its processors in order, overwriteIfExists filled in, and the group name as logGroupIdentifier",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "a second put, by ARN, replaces the whole processor list, keeps creationTime and changes lastModifiedTime",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutTransformer.html"
@@ -4278,9 +4443,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4306,22 +4471,16 @@
           "path": "transformerConfig",
           "field": "transformer.transformerConfig"
         },
-        {
-          "path": "creationTime",
-          "field": "transformer.creationTime"
-        },
-        {
-          "path": "lastModifiedTime",
-          "field": "transformer.lastModifiedTime"
-        }
+        { "path": "creationTime", "field": "transformer.creationTime" },
+        { "path": "lastModifiedTime", "field": "transformer.lastModifiedTime" }
       ],
       "permission": "logs:GetTransformer",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "a transformer reads back at once by name or ARN, with its processors in order, overwriteIfExists filled in, and the group name as logGroupIdentifier",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_GetTransformer.html"
@@ -4335,9 +4494,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4358,9 +4517,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteTransformer.html"
@@ -4374,32 +4533,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       },
-      "notes": [
-        {
-          "behaviour": "On a log group without a transformer, the call is refused with `ResourceNotFoundException` and the message `Transformer does not exist on log group '{log_group_name}'`. A missing log group gives the same code with the message `The specified log group does not exist.`, so only the message tells the two cases apart.",
-          "proof": {
-            "tests": [
-              {
-                "path": "tests/aws/logs/log-group/transformer.test.ts",
-                "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
-              },
-              {
-                "path": "tests/aws/logs/log-group/transformer.test.ts",
-                "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
-              }
-            ]
-          }
-        }
-      ]
+      "notes": []
     },
     {
       "name": "PutResourcePolicy",
@@ -4414,10 +4555,7 @@
           "type": "string",
           "text": "The name of an account-scoped policy."
         },
-        {
-          "path": "policyDocument",
-          "field": "resourcePolicy.policyDocument"
-        },
+        { "path": "policyDocument", "field": "resourcePolicy.policyDocument" },
         {
           "path": "expectedRevisionId",
           "field": "resourcePolicy.revisionId",
@@ -4444,18 +4582,15 @@
           "type": "string",
           "text": "The log group's `logGroupArn`."
         },
-        {
-          "path": "revisionId",
-          "field": "resourcePolicy.revisionId"
-        }
+        { "path": "revisionId", "field": "resourcePolicy.revisionId" }
       ],
       "permission": "logs:PutResourcePolicy",
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "a first resource policy is created with no name or expectedRevisionId, gets revisionId 1, and reads back with a normalised document",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutResourcePolicy.html"
@@ -4469,9 +4604,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "putting a resource policy on a log group that does not exist fails with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4482,9 +4617,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "a resource policy on a log group is refused when a policyName is also given",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutResourcePolicy.html"
@@ -4495,9 +4630,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "a first resource policy is created with no name or expectedRevisionId, gets revisionId 1, and reads back with a normalised document",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -4515,16 +4650,11 @@
         {
           "path": "policyScope",
           "type": "enum",
+          "values": ["ACCOUNT", "RESOURCE"],
           "text": "`RESOURCE` for a log group's policy. The default is `ACCOUNT`."
         },
-        {
-          "path": "limit",
-          "type": "integer"
-        },
-        {
-          "path": "nextToken",
-          "type": "string"
-        }
+        { "path": "limit", "type": "integer" },
+        { "path": "nextToken", "type": "string" }
       ],
       "returns": [
         {
@@ -4541,17 +4671,15 @@
           "type": "enum",
           "text": "`RESOURCE`."
         },
-        {
-          "path": "resourcePolicies[].resourceArn",
-          "type": "string"
-        },
+        { "path": "resourcePolicies[].resourceArn", "type": "string" },
         {
           "path": "resourcePolicies[].revisionId",
           "field": "resourcePolicy.revisionId"
         },
         {
           "path": "nextToken",
-          "type": "string"
+          "type": "string",
+          "omittedWhen": "No more pages remain."
         }
       ],
       "pages": "nextToken",
@@ -4559,9 +4687,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "a first resource policy is created with no name or expectedRevisionId, gets revisionId 1, and reads back with a normalised document",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeResourcePolicies.html"
@@ -4571,9 +4699,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "on a log group that does not exist, DescribeResourcePolicies returns an empty list and DeleteResourcePolicy fails with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4584,9 +4712,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "describing resource policies by resourceArn without policyScope RESOURCE is refused",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -4617,9 +4745,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "deleting a resource policy needs the current expectedRevisionId, and a new policy after it starts at revisionId 1",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteResourcePolicy.html"
@@ -4633,22 +4761,45 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "on a log group that does not exist, DescribeResourcePolicies returns an empty list and DeleteResourcePolicy fails with ResourceNotFoundException",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
       },
       "notes": [
         {
+          "behaviour": "AWS sends `No policy found for ResourceArn` both when the log group doesn't exist and when an existing log group has no resource policy, so `not found` from this call also means that the group has no policy.",
+          "path": "notFound",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
+                "name": "on a log group that does not exist, DescribeResourcePolicies returns an empty list and DeleteResourcePolicy fails with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
+                "name": "deleting a resource policy from a log group that has none fails with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+                "name": "of 5 concurrent DeleteResourcePolicy calls with the current expectedRevisionId, one succeeds and 4 fail with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        },
+        {
           "behaviour": "The call is refused without `expectedRevisionId`, with `InvalidParameterException` and the message `Invalid ExpectedRevisionId`.",
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "deleting a resource policy needs the current expectedRevisionId, and a new policy after it starts at revisionId 1",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -4658,9 +4809,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "deleting a resource policy from a log group that has none fails with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -4672,9 +4823,7 @@
     {
       "name": "create",
       "steps": [
-        {
-          "call": "CreateLogGroup"
-        },
+        { "call": "CreateLogGroup" },
         {
           "call": "PutRetentionPolicy",
           "when": "retentionInDays is set",
@@ -4683,9 +4832,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/retention.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
                   "name": "PutRetentionPolicy and DeleteRetentionPolicy refuse a missing group with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4699,9 +4848,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/bearer-token.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/bearer-token.test.ts",
                   "name": "PutBearerTokenAuthentication refuses a missing group with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4715,9 +4864,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                   "name": "put of a data protection policy on a missing log group is refused with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4731,9 +4880,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                   "name": "put of a field index policy on a missing log group is refused with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4747,9 +4896,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/transformer.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                   "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4763,9 +4912,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                   "name": "putting a resource policy on a log group that does not exist fails with ResourceNotFoundException",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4782,9 +4931,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-existing.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-existing.test.ts",
               "name": "creating a log group whose name exists is refused with the same or different input, and the group is unchanged",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4794,9 +4943,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-read.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
               "name": "a log group created with only a name can be read at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4806,25 +4955,12 @@
     {
       "name": "read",
       "steps": [
-        {
-          "call": "DescribeLogGroups"
-        },
-        {
-          "call": "ListTagsForResource"
-        },
-        {
-          "call": "GetDataProtectionPolicy"
-        },
-        {
-          "call": "DescribeIndexPolicies"
-        },
-        {
-          "call": "GetTransformer",
-          "when": "logGroupClass is STANDARD"
-        },
-        {
-          "call": "DescribeResourcePolicies"
-        }
+        { "call": "DescribeLogGroups" },
+        { "call": "ListTagsForResource" },
+        { "call": "GetDataProtectionPolicy" },
+        { "call": "DescribeIndexPolicies" },
+        { "call": "GetTransformer", "when": "logGroupClass is STANDARD" },
+        { "call": "DescribeResourcePolicies" }
       ],
       "notes": [
         {
@@ -4832,14 +4968,14 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/identifiers.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/identifiers.test.ts",
                 "name": "DescribeLogGroups logGroupIdentifiers accepts the name and the logGroupArn",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/create-read.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/create-read.test.ts",
                 "name": "a log group created with only a name can be read at once",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html"
@@ -4858,22 +4994,13 @@
           "call": "DeleteRetentionPolicy",
           "when": "retentionInDays is removed"
         },
-        {
-          "call": "AssociateKmsKey",
-          "when": "kmsKeyId is set or changed"
-        },
-        {
-          "call": "DisassociateKmsKey",
-          "when": "kmsKeyId is removed"
-        },
+        { "call": "AssociateKmsKey", "when": "kmsKeyId is set or changed" },
+        { "call": "DisassociateKmsKey", "when": "kmsKeyId is removed" },
         {
           "call": "TagResource",
           "when": "tags are added or their values change"
         },
-        {
-          "call": "UntagResource",
-          "when": "tags are removed"
-        },
+        { "call": "UntagResource", "when": "tags are removed" },
         {
           "call": "PutLogGroupDeletionProtection",
           "when": "deletionProtectionEnabled changes"
@@ -4902,10 +5029,7 @@
           "call": "PutTransformer",
           "when": "the transformer is set or changed"
         },
-        {
-          "call": "DeleteTransformer",
-          "when": "the transformer is removed"
-        },
+        { "call": "DeleteTransformer", "when": "the transformer is removed" },
         {
           "call": "PutResourcePolicy",
           "when": "the resource policy is set or changed; a change sends the revisionId from the read"
@@ -4920,34 +5044,34 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/retention.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
               "name": "retentionInDays accepts the 22 listed values, shown at once, and refuses 0, 2, -1 and 3654",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "associate, replace and disassociate of a KMS key each show in the next DescribeLogGroups",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "TagResource adds new keys and overwrites existing ones, keeps keys not in the request, and is listed at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
               "name": "PutLogGroupDeletionProtection accepts the name and the logGroupArn, and the change shows in DescribeLogGroups at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/bearer-token.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/bearer-token.test.ts",
               "name": "PutBearerTokenAuthentication turns bearerTokenAuthenticationEnabled on and off, shown at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "a transformer reads back at once by name or ARN, with its processors in order, overwriteIfExists filled in, and the group name as logGroupIdentifier",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4968,9 +5092,9 @@
             "proof": {
               "tests": [
                 {
-                  "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+                  "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
                   "name": "a protected log group refuses DeleteLogGroup, and deletes once protection is turned off",
-                  "verifiedAt": "2026-11-30"
+                  "verifiedAt": "2026-12-07"
                 }
               ]
             }
@@ -4982,9 +5106,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/delete.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
               "name": "a deleted log group is gone from DescribeLogGroups at once",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -4995,19 +5119,19 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/delete.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
                 "name": "a deleted name can be created again at once, and the new group has none of the old retention or tags",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
                 "name": "deleting a log group removes its resource policy, so a re-created group of the same name has none",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/transformer.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
                 "name": "DeleteLogGroup deletes a group that has a transformer, and a re-created group of the same name has none",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteLogGroup.html"
@@ -5015,15 +5139,7 @@
         }
       ]
     },
-    {
-      "name": "list",
-      "steps": [
-        {
-          "call": "DescribeLogGroups"
-        }
-      ],
-      "notes": []
-    }
+    { "name": "list", "steps": [{ "call": "DescribeLogGroups" }], "notes": [] }
   ],
   "errors": [
     {
@@ -5033,24 +5149,24 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/name.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
             "name": "a name of 512 characters is accepted, and 513 is refused",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "CreateLogGroup refuses 51 tags and creates no group",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
             "name": "CreateLogGroup refuses an unknown class and creates no group",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "put accepts 20 processors, refuses 0 and 21 with InvalidParameterException, and a refused put leaves the transformer unchanged",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5059,34 +5175,34 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/tags.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
               "name": "CreateLogGroup refuses 51 tags and creates no group",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
               "name": "CreateLogGroup refuses an unknown class and creates no group",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
               "name": "create is refused with InvalidParameterException, and no group is created, when the key is asymmetric",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put accepts 20 processors, refuses 0 and 21 with InvalidParameterException, and a refused put leaves the transformer unchanged",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put refuses a config that doesn't begin with a parser, a vended-log parser that isn't first, and two vended-log parsers",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/transformer.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
               "name": "put refuses a processor with no type, a processor with two types, and a grok pattern that isn't defined",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -5097,14 +5213,14 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/name.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/name.test.ts",
                 "name": "a name may contain a-z A-Z 0-9 _ - / . #, and a space, colon or * is refused by the service",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/retention.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/retention.test.ts",
                 "name": "retentionInDays accepts the 22 listed values, shown at once, and refuses 0, 2, -1 and 3654",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -5121,9 +5237,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/deletion-protection.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/deletion-protection.test.ts",
             "name": "a protected log group refuses DeleteLogGroup, and deletes once protection is turned off",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       }
@@ -5138,9 +5254,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "TagResource refuses to take a group from 50 to 51 tags and still overwrites a value at 50",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5150,9 +5266,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/tags.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
                 "name": "TagResource refuses to take a group from 50 to 51 tags and still overwrites a value at 50",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ],
             "contradicts": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_TagResource.html"
@@ -5175,19 +5291,19 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "ListTagsForResource, TagResource and UntagResource refuse the arn that ends in :*",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "a resource policy cannot be attached by the log group arn ending in :*, only by logGroupArn",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
             "name": "associate with both logGroupName and resourceIdentifier is refused with ValidationException and sets no key",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5196,9 +5312,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "associate with both logGroupName and resourceIdentifier is refused with ValidationException and sets no key",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -5224,46 +5340,27 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
             "name": "INFREQUENT_ACCESS and ESSENTIALS groups refuse PutIndexPolicy and accept data protection, bearer token authentication and deletion protection",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
             "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/log-group-class.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/log-group-class.test.ts",
             "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/transformer.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
             "name": "INFREQUENT_ACCESS, ESSENTIALS and DELIVERY groups refuse PutTransformer, GetTransformer and DeleteTransformer with ValidationException",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
-      },
-      "notes": [
-        {
-          "behaviour": "On a `DELIVERY` log group, PutBearerTokenAuthentication, PutRetentionPolicy and DeleteRetentionPolicy return the message `This operation is not supported for Delivery log class`.",
-          "proof": {
-            "tests": [
-              {
-                "path": "tests/aws/logs/log-group/log-group-class.test.ts",
-                "name": "a DELIVERY group refuses PutIndexPolicy, PutDataProtectionPolicy and PutBearerTokenAuthentication and accepts deletion protection",
-                "verifiedAt": "2026-11-30"
-              },
-              {
-                "path": "tests/aws/logs/log-group/log-group-class.test.ts",
-                "name": "a DELIVERY group reports retentionInDays 2 and refuses PutRetentionPolicy and DeleteRetentionPolicy",
-                "verifiedAt": "2026-11-30"
-              }
-            ]
-          }
-        }
-      ]
+      }
     },
     {
       "code": "ResourceNotFoundException",
@@ -5273,14 +5370,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/delete.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/delete.test.ts",
             "name": "deleting a log group that doesn't exist is refused with ResourceNotFoundException",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "tagging calls refuse a missing group with ResourceNotFoundException",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5290,14 +5387,95 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/data-protection-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
                 "name": "put of a data protection policy on a missing log group is refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               },
               {
-                "path": "tests/aws/logs/log-group/index-policy.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
                 "name": "put of a field index policy on a missing log group is refused with ResourceNotFoundException",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "code": "ResourceNotFoundException",
+      "kind": "refused",
+      "reason": "The log group has no data protection policy, field index policy or transformer for the call to delete.",
+      "status": 400,
+      "calls": [
+        "DeleteDataProtectionPolicy",
+        "DeleteIndexPolicy",
+        "DeleteTransformer"
+      ],
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
+            "name": "delete on a log group that never had a data protection policy is refused with ResourceNotFoundException",
+            "verifiedAt": "2026-12-07"
+          },
+          {
+            "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
+            "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
+            "verifiedAt": "2026-12-07"
+          },
+          {
+            "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
+            "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
+            "verifiedAt": "2026-12-07"
+          }
+        ]
+      },
+      "notes": [
+        {
+          "behaviour": "Each call has its own message, which the `refuses` entries of `dataProtectionPolicy.policyDocument`, `indexPolicy.policyDocument` and `transformer.transformerConfig` give. A missing log group gives the same code with another message, which each call's `notFound` gives.",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
+                "name": "get and delete of a data protection policy on a missing log group are refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
+                "name": "describe and delete of a field index policy on a missing log group are refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
+                "name": "put, get and delete of a transformer on a missing log group are refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        },
+        {
+          "behaviour": "Removing a policy or transformer that the log group doesn't have is `refused`, so a caller that is removing the value can treat this error as the value being removed already. The entry has no message, so it also describes a `ResourceNotFoundException` from these calls whose message no other entry gives, as `core/match.ts` matches an entry without a message to every error of its code that no other entry describes.",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/data-protection-policy.test.ts",
+                "name": "delete on a log group that never had a data protection policy is refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/index-policy.test.ts",
+                "name": "delete removes the field index policy, and a second delete is refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/transformer.test.ts",
+                "name": "delete removes the transformer, and delete on a log group without one is refused with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/errors.test.ts",
+                "name": "an entry without a message matches its code when no template does",
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -5313,9 +5491,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/create-existing.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/create-existing.test.ts",
             "name": "creating a log group whose name exists is refused with the same or different input, and the group is unchanged",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5324,9 +5502,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/create-existing.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/create-existing.test.ts",
               "name": "creating a log group whose name exists is refused with the same or different input, and the group is unchanged",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -5337,12 +5515,13 @@
       "kind": "retry",
       "message": "A conflicting operation is currently in progress against this resource. Please try again.",
       "status": 400,
+      "calls": ["PutRetentionPolicy"],
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/operation-aborted.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
             "name": "concurrent PutRetentionPolicy calls on one log group are partly refused with OperationAbortedException (400)",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutRetentionPolicy.html"
@@ -5353,9 +5532,9 @@
           "proof": {
             "tests": [
               {
-                "path": "tests/aws/logs/log-group/operation-aborted.test.ts",
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
                 "name": "concurrent PutRetentionPolicy calls on one log group are partly refused with OperationAbortedException (400)",
-                "verifiedAt": "2026-11-30"
+                "verifiedAt": "2026-12-07"
               }
             ]
           }
@@ -5372,19 +5551,29 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "updating a resource policy with a wrong expectedRevisionId is refused as a conflict",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "updating a resource policy without expectedRevisionId is refused as a conflict, so a group has at most one policy",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "creating a first resource policy with an expectedRevisionId is refused as a conflict",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
+          },
+          {
+            "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+            "name": "of 10 concurrent first PutResourcePolicy calls on one log group, one succeeds and 9 are refused with OperationAbortedException (400)",
+            "verifiedAt": "2026-12-07"
+          },
+          {
+            "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+            "name": "of 10 concurrent PutResourcePolicy calls with the current expectedRevisionId, one succeeds and 9 are refused with OperationAbortedException (400)",
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5393,13 +5582,59 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
               "name": "updating a resource policy without expectedRevisionId is refused as a conflict, so a group has at most one policy",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
-      }
+      },
+      "notes": [
+        {
+          "behaviour": "Of concurrent PutResourcePolicy calls that each could succeed alone, one succeeds and the rest return this error, because the first changes the policy's revisionId. Sending a refused call again returns the error again. Of concurrent DeleteResourcePolicy calls, one succeeds and the rest return `ResourceNotFoundException`.",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+                "name": "of 10 concurrent first PutResourcePolicy calls on one log group, one succeeds and 9 are refused with OperationAbortedException (400)",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+                "name": "of 10 concurrent PutResourcePolicy calls with the current expectedRevisionId, one succeeds and 9 are refused with OperationAbortedException (400)",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
+                "name": "updating a resource policy with a wrong expectedRevisionId is refused as a conflict",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
+                "name": "updating a resource policy without expectedRevisionId is refused as a conflict, so a group has at most one policy",
+                "verifiedAt": "2026-12-07"
+              },
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+                "name": "of 5 concurrent DeleteResourcePolicy calls with the current expectedRevisionId, one succeeds and 4 fail with ResourceNotFoundException",
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        },
+        {
+          "behaviour": "Concurrent PutRetentionPolicy calls on the same log group don't make PutResourcePolicy or DeleteResourcePolicy fail.",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/cloudwatch-logs/log-group/operation-aborted.test.ts",
+                "name": "PutResourcePolicy and DeleteResourcePolicy succeed while 15 concurrent PutRetentionPolicy calls change the same log group",
+                "verifiedAt": "2026-12-07"
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "code": "AccessDeniedException",
@@ -5410,14 +5645,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/permission-errors.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/permission-errors.test.ts",
             "name": "a principal with no logs permissions is refused CreateLogGroup with AccessDeniedException (400), and no group is made",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/permission-errors.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/permission-errors.test.ts",
             "name": "a principal with no logs permissions is refused DescribeLogGroups with AccessDeniedException (400)",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5426,9 +5661,9 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/permission-errors.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/permission-errors.test.ts",
               "name": "a principal with no logs permissions is refused CreateLogGroup with AccessDeniedException (400), and no group is made",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -5443,14 +5678,14 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
             "name": "create is refused with AccessDeniedException, and no group is created, when the key policy does not allow CloudWatch Logs",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           },
           {
-            "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
             "name": "associate refuses a key CloudWatch Logs can't use, a missing key and a key ID, and keeps the old key",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       },
@@ -5459,14 +5694,14 @@
         "proof": {
           "tests": [
             {
-              "path": "tests/aws/logs/log-group/kms-on-create.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-on-create.test.ts",
               "name": "create is refused with AccessDeniedException, and no group is created, when the key policy does not allow CloudWatch Logs",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             },
             {
-              "path": "tests/aws/logs/log-group/kms-associate.test.ts",
+              "path": "tests/aws/cloudwatch-logs/log-group/kms-associate.test.ts",
               "name": "associate refuses a key CloudWatch Logs can't use, a missing key and a key ID, and keeps the old key",
-              "verifiedAt": "2026-11-30"
+              "verifiedAt": "2026-12-07"
             }
           ]
         }
@@ -5481,9 +5716,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/permission-errors.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/permission-errors.test.ts",
             "name": "a made-up access key is refused with UnrecognizedClientException (400)",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       }
@@ -5541,10 +5776,7 @@
       "kind": "resource",
       "what": "log groups per account per Region",
       "max": "1,000,000",
-      "error": {
-        "code": "LimitExceededException",
-        "kind": "quota"
-      },
+      "error": { "code": "LimitExceededException", "kind": "quota" },
       "adjustable": true,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5562,9 +5794,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/tags.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/tags.test.ts",
             "name": "TagResource refuses to take a group from 50 to 51 tags and still overwrites a value at 50",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ]
       }
@@ -5584,9 +5816,9 @@
       "proof": {
         "tests": [
           {
-            "path": "tests/aws/logs/log-group/resource-policy.test.ts",
+            "path": "tests/aws/cloudwatch-logs/log-group/resource-policy.test.ts",
             "name": "updating a resource policy without expectedRevisionId is refused as a conflict, so a group has at most one policy",
-            "verifiedAt": "2026-11-30"
+            "verifiedAt": "2026-12-07"
           }
         ],
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutResourcePolicy.html"
@@ -5596,10 +5828,7 @@
       "kind": "call",
       "what": "CreateLogGroup calls per account per Region",
       "max": "10 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5609,10 +5838,7 @@
       "kind": "call",
       "what": "DeleteLogGroup calls per account per Region",
       "max": "10 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5622,10 +5848,7 @@
       "kind": "call",
       "what": "DescribeLogGroups calls per account per Region",
       "max": "10 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5635,10 +5858,7 @@
       "kind": "call",
       "what": "PutRetentionPolicy calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5648,10 +5868,7 @@
       "kind": "call",
       "what": "DeleteRetentionPolicy calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5661,10 +5878,7 @@
       "kind": "call",
       "what": "AssociateKmsKey calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5674,10 +5888,7 @@
       "kind": "call",
       "what": "TagResource calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5687,10 +5898,7 @@
       "kind": "call",
       "what": "UntagResource calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5700,10 +5908,7 @@
       "kind": "call",
       "what": "ListTagsForResource calls per account per Region",
       "max": "30 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5713,10 +5918,7 @@
       "kind": "call",
       "what": "PutDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5726,10 +5928,7 @@
       "kind": "call",
       "what": "GetDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5739,10 +5938,7 @@
       "kind": "call",
       "what": "DeleteDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"
@@ -5752,10 +5948,7 @@
       "kind": "call",
       "what": "PutBearerTokenAuthentication calls per account per Region",
       "max": "5 per second, with bursts of 10",
-      "error": {
-        "code": "ThrottlingException",
-        "kind": "retry"
-      },
+      "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/cloudwatch_limits_cwl.html"

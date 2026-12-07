@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as path from "node:path";
 import { loadBlueprint, type Blueprint } from "./blueprint.ts";
-import { draft, draftPaths, type AwsSdk, type Draft } from "./draft.ts";
+import { draft, draftPaths, type Draft } from "./draft.ts";
 
 /**
  * Writes the blueprint's draft into its package, unless the resource module
@@ -28,10 +27,6 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   }
 
   const result: Draft = draft(blueprint, {
-    aws:
-      blueprint.provider === "AWS"
-        ? findAwsSdk(packageDir, blueprint)
-        : undefined,
     related,
     existing: (file) => {
       const full = path.join(packageDir, file);
@@ -45,49 +40,6 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, result.code);
   return { packageDir, file, written: true };
-}
-
-const CLIENT_MODULE = "src/resources/utils/aws-clients";
-
-/**
- * Finds the AWS SDK package of the blueprint's service among the package's
- * dependencies: the one with a command for each call of the blueprint. Then
- * finds the function of the package's client module that constructs the
- * SDK's client.
- */
-export function findAwsSdk(packageDir: string, blueprint: Blueprint): AwsSdk {
-  const require = createRequire(path.join(packageDir, "package.json"));
-  const { dependencies = {} } = require("./package.json") as {
-    dependencies?: Record<string, string>;
-  };
-  const commands = blueprint.calls.map((call) => `${call.name}Command`);
-  const found = Object.keys(dependencies)
-    .filter((name) => name.startsWith("@aws-sdk/client-"))
-    .map((name) => ({ name, sdk: require(name) as Record<string, unknown> }))
-    .filter(({ sdk }) => commands.every((command) => command in sdk));
-  if (found.length !== 1) {
-    throw new Error(
-      found.length === 0
-        ? `No @aws-sdk/client-* dependency of ${packageDir} has the commands of ${blueprint.id}. Add the SDK package of ${blueprint.service} to the package's dependencies.`
-        : `The commands of ${blueprint.id} are in more than one SDK package: ${found.map(({ name }) => name).join(", ")}`,
-    );
-  }
-  const [{ name: sdkPackage, sdk }] = found as [(typeof found)[number]];
-
-  const clientClass = Object.keys(sdk).find((name) =>
-    /^[A-Z]\w*Client$/.test(name),
-  );
-  const file = path.join(packageDir, `${CLIENT_MODULE}.ts`);
-  const code = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  const client = new RegExp(
-    `export const (\\w+) = lazy\\(\\s*\\(\\) => new ${clientClass}\\(`,
-  ).exec(code)?.[1];
-  if (!clientClass || !client) {
-    throw new Error(
-      `${CLIENT_MODULE}.ts exports no client of ${sdkPackage}. Add one, as the module does for the other services.`,
-    );
-  }
-  return { sdkPackage, client, clientModule: CLIENT_MODULE };
 }
 
 // Returns the directory that the blueprint's id is relative to. A related

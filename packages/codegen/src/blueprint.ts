@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { hasValueType, valueTypeName } from "@notation/blueprints/naming";
 import type {
   Blueprint,
   Call,
@@ -145,6 +144,31 @@ export class FieldIndex {
   }
 }
 
+// The names of the value types of the Blueprints packages' `values` modules,
+// as the Blueprints generator names them. Copied from
+// https://github.com/notationlabs/blueprints/blob/main/cli/lib/naming.ts,
+// which no published package exports.
+
+// A field has a value type when its `values` lists at least one value.
+function hasValueType(field: Field): boolean {
+  return (field.values?.length ?? 0) > 0;
+}
+
+// The resource's name and the field's path, such as `BucketLocation` for
+// `location` in `Bucket`. A path whose first word is the resource's name, such
+// as `logGroupClass` in `LogGroup`, isn't given the name twice.
+function valueTypeName(resource: string, path: string): string {
+  const name = path
+    .replace(/\[\]/g, "")
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join("");
+  const next = name.charAt(resource.length);
+  const firstWord = name.startsWith(resource) && /[A-Z0-9]/.test(next);
+  return firstWord ? name : `${resource}${name}`;
+}
+
 function containerOf(path: string, field: Field): string {
   return parseType(field.type).collection ? `${path}[]` : path;
 }
@@ -165,8 +189,8 @@ export class BlueprintEmitter {
   /** The sensitive fields inside the values emitted so far. */
   readonly sensitive: string[] = [];
 
-  /** The client's value types that the values emitted so far name. */
-  readonly valueTypes = new Set<string>();
+  /** Whether a value emitted so far is checked against `values`. */
+  usesValues = false;
 
   private readonly index: FieldIndex;
   private readonly excluded: (path: string) => boolean;
@@ -277,16 +301,12 @@ export class BlueprintEmitter {
   }
 
   // A blueprint's `values` are the values that the provider accepts, so a
-  // field with values is checked against them.
+  // field with values is checked against them, as the `values` export of the
+  // blueprint's module in its Blueprints package lists them.
   private scalar(path: string, item: string): string {
-    const values = this.index.get(path).values;
-    const type = this.index.valueType(path);
-    if (type) {
-      this.valueTypes.add(type);
-      const literals = NUMBERS.has(item)
-        ? values!.map((value) => String(Number(value)))
-        : values!.map((value) => JSON.stringify(value));
-      return `v.picklist(everyValue<${type}>()([${literals.join(", ")}]))`;
+    if (this.index.valueType(path)) {
+      this.usesValues = true;
+      return `v.picklist(values${propertyAccess(path)})`;
     }
     return scalar(item, path);
   }
@@ -361,6 +381,13 @@ function scalarType(field: Field): string {
   if (NUMBERS.has(item)) return "number";
   if (item === "boolean") return "boolean";
   return "string";
+}
+
+/** `.name`, or `["name"]` when the name isn't an identifier. */
+export function propertyAccess(name: string): string {
+  return /^[A-Za-z_$][\w$]*$/.test(name)
+    ? `.${name}`
+    : `[${JSON.stringify(name)}]`;
 }
 
 /** A name as an object literal's key, quoted when it isn't an identifier. */

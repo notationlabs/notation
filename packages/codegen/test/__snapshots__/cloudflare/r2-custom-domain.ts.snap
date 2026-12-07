@@ -1,24 +1,18 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-cloudflare";
+import type {
+  CreateCustomDomainInput,
+  UpdateCustomDomainInput,
+  GetCustomDomainOutput,
+} from "@notation/blueprints-cloudflare/r2";
 import {
-  everyValue,
-  resource,
-  ResourceNotFoundError,
-} from "@notation/resource";
-import {
-  errors,
-  createCustomDomain,
-  updateCustomDomain,
-  getCustomDomain,
-  deleteCustomDomain,
-  type CreateCustomDomainInput,
-  type UpdateCustomDomainInput,
-  type GetCustomDomainOutput,
+  values,
   type CustomDomainJurisdiction,
   type CustomDomainMinTLS,
-  type CustomDomainStatusSsl,
-  type CustomDomainStatusOwnership,
-} from "@notation/blueprints/cloudflare/r2/custom-domain";
-import { send, sendCreate } from "src/api/send";
+} from "@notation/blueprints-cloudflare/r2/custom-domain";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
 import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
 
 export type R2CustomDomainKey = {
@@ -97,14 +91,7 @@ const r2CustomDomainItems = {
     presence: "required",
     immutable: true,
     secondaryKey: true,
-    value: v.picklist(
-      everyValue<CustomDomainJurisdiction>()([
-        "default",
-        "eu",
-        "us",
-        "fedramp",
-      ]),
-    ),
+    value: v.picklist(values.jurisdiction),
   },
   // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
   //   call with 10006 not found.
@@ -211,9 +198,7 @@ const r2CustomDomainItems = {
   MinTLS: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(
-      everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]),
-    ),
+    value: v.picklist(values.minTLS),
   },
   // TODO: check: Names of TLS 1.2 and earlier cipher suites that Cloudflare
   //   supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.
@@ -258,31 +243,9 @@ const r2CustomDomainItems = {
     presence: "optional",
     value: v.object({
       /** The state of the domain's certificate. */
-      ssl: v.optional(
-        v.picklist(
-          everyValue<CustomDomainStatusSsl>()([
-            "initializing",
-            "pending",
-            "active",
-            "deactivated",
-            "error",
-            "unknown",
-          ]),
-        ),
-      ),
+      ssl: v.optional(v.picklist(values["status.ssl"])),
       /** The state of the domain's hostname. */
-      ownership: v.optional(
-        v.picklist(
-          everyValue<CustomDomainStatusOwnership>()([
-            "pending",
-            "active",
-            "deactivated",
-            "blocked",
-            "error",
-            "unknown",
-          ]),
-        ),
-      ),
+      ownership: v.optional(v.picklist(values["status.ownership"])),
     }),
   },
 } as const;
@@ -321,19 +284,19 @@ const keyRequest = (key: R2CustomDomainKey) => ({
 });
 
 const readParams = (output: GetCustomDomainOutput) => ({
-  ZoneId: output.result?.zoneId,
-  ZoneName: output.result?.zoneName,
-  Enabled: output.result?.enabled,
-  MinTLS: output.result?.minTLS,
-  Ciphers: output.result?.ciphers,
-  Status: output.result?.status,
+  ZoneId: output.zoneId,
+  ZoneName: output.zoneName,
+  Enabled: output.enabled,
+  MinTLS: output.minTLS,
+  Ciphers: output.ciphers,
+  Status: output.status,
 });
 
 /**
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.3.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.6.1.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
@@ -341,21 +304,25 @@ export const R2CustomDomain = r2CustomDomain
     // TODO: when the resource exists, Cloudflare answers a create with the same
     //   input with "refused" and one with other input with "refused", with 10052
     //   already exists.
-    // TODO: sendCreate takes over the existing resource after an "already
-    //   exists" error. Give the error the action { message } to fail instead.
+    // TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an
+    //   "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
     create: async (params) => {
-      await sendCreate(
-        () => createCustomDomain(createRequest(params)),
-        errors.createCustomDomain,
-      );
+      try {
+        await r2.createCustomDomain(createRequest(params));
+      } catch (error) {
+        mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {
-      const output = await send(
-        () => getCustomDomain(keyRequest(key)),
-        errors.getCustomDomain,
-        { "not found": "return undefined" },
-      );
+      let output: GetCustomDomainOutput | undefined;
+      try {
+        output = await r2.getCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getCustomDomain);
+        if (known?.kind !== "not found") mapToStandardError(error, { known });
+      }
       if (!output)
         throw new ResourceNotFoundError("R2CustomDomain was not found");
       return { ...key, ...readParams(output) };
@@ -365,18 +332,21 @@ export const R2CustomDomain = r2CustomDomain
     //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}
     //   only when enabled, minTLS or ciphers change.
     update: async (key, _patch, params) => {
-      await send(
-        () => updateCustomDomain(updateRequest(key, params)),
-        errors.updateCustomDomain,
-      );
+      try {
+        await r2.updateCustomDomain(updateRequest(key, params));
+      } catch (error) {
+        mapToStandardError(error);
+      }
     },
 
     delete: async (key) => {
-      await send(
-        () => deleteCustomDomain(keyRequest(key)),
-        errors.deleteCustomDomain,
-        { "not found": "return undefined" },
-      );
+      try {
+        await r2.deleteCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteCustomDomain);
+        if (known?.kind === "not found") return;
+        mapToStandardError(error, { known });
+      }
     },
   })
   .requireDependencies<R2CustomDomainDependencies>()

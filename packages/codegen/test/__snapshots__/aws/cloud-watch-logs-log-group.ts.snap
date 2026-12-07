@@ -1,18 +1,22 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import {
-  everyValue,
-  resource,
-  ResourceNotFoundError,
-} from "@notation/resource";
+  matchError,
+  type CreateLogGroupInput,
+  type AssociateKmsKeyInput,
+  type DescribeLogGroupsOutput,
+} from "@notation/blueprints-aws-cloudwatch-logs";
 import {
-  errors,
+  values,
   type LogGroupClass,
   type LogGroupDataProtectionStatus,
   type LogGroupInheritedProperties,
-} from "@notation/blueprints/aws/logs/log-group";
-import * as sdk from "@aws-sdk/client-cloudwatch-logs";
+} from "@notation/blueprints-aws-cloudwatch-logs/log-group";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
-import { send, sendCreate } from "src/api/send";
 
 export type CloudWatchLogsLogGroupKey = {
   LogGroupName: string;
@@ -21,13 +25,13 @@ export type CloudWatchLogsLogGroupKey = {
 export type CloudWatchLogsLogGroupCreateParams = {
   LogGroupName: string;
   LogGroupClass?: LogGroupClass;
-  KmsKeyId?: string;
+  KmsKeyId: string;
   Tags?: Record<string, string>;
   DeletionProtectionEnabled?: boolean;
 };
 
 export type CloudWatchLogsLogGroupUpdateParams = {
-  KmsKeyId?: string;
+  KmsKeyId: string;
 };
 
 export type CloudWatchLogsLogGroupReadResult = {
@@ -73,7 +77,7 @@ export type CloudWatchLogsLogGroupSchema = {
 // TODO: resourcePolicy is not a param, since CreateLogGroup doesn't send it.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 const cloudWatchLogsLogGroup = resource<CloudWatchLogsLogGroupSchema>({
-  type: "aws/logs/CloudWatchLogsLogGroup",
+  type: "aws/cloudwatch-logs/CloudWatchLogsLogGroup",
   provider: "@notation/aws/resources",
 });
 
@@ -88,8 +92,11 @@ const cloudWatchLogsLogGroupItems = {
   //   input: a name that starts with `aws/` in any letter case, such as `AWS/x`.
   //   `/aws/x` and `awsx` are accepted.
   // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
-  //   input: an empty string.
-  // TODO: The two errors in the message for an empty name come in either order.
+  //   input: an empty string, in a response that lists the length error first.
+  // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
+  //   input: an empty string, in a response that lists the pattern error first.
+  // TODO: The service lists the two errors for an empty name in either order,
+  //   so each order has an entry in `refuses`.
   /**
    * The log group's name.
    *
@@ -116,15 +123,10 @@ const cloudWatchLogsLogGroupItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
-    value: v.picklist(
-      everyValue<LogGroupClass>()([
-        "STANDARD",
-        "INFREQUENT_ACCESS",
-        "ESSENTIALS",
-        "DELIVERY",
-      ]),
-    ),
+    value: v.picklist(values.logGroupClass),
   },
+  // TODO: required, since AssociateKmsKey refuses a request without it, though
+  //   CreateLogGroup accepts one.
   // TODO: check: The ARN of a symmetric KMS key whose key policy allows the
   //   `logs.{region}.amazonaws.com` service principal to use it. Up to 256
   //   characters.
@@ -154,7 +156,7 @@ const cloudWatchLogsLogGroupItems = {
    */
   KmsKeyId: {
     propertyType: "param",
-    presence: "optional",
+    presence: "required",
     value: v.string(),
   },
   // TODO: immutable, since it is changed by TagResource, UntagResource, which
@@ -222,14 +224,7 @@ const cloudWatchLogsLogGroupItems = {
   DataProtectionStatus: {
     propertyType: "computed",
     presence: "optional",
-    value: v.picklist(
-      everyValue<LogGroupDataProtectionStatus>()([
-        "ACTIVATED",
-        "DELETED",
-        "ARCHIVED",
-        "DISABLED",
-      ]),
-    ),
+    value: v.picklist(values.dataProtectionStatus),
   },
   // TODO: The value is `logGroupArn` followed by `:*`.
   /** The log group's ARN followed by `:*`, for use in IAM policies. */
@@ -278,17 +273,13 @@ const cloudWatchLogsLogGroupItems = {
   InheritedProperties: {
     propertyType: "computed",
     presence: "optional",
-    value: v.array(
-      v.picklist(
-        everyValue<LogGroupInheritedProperties>()(["ACCOUNT_DATA_PROTECTION"]),
-      ),
-    ),
+    value: v.array(v.picklist(values.inheritedProperties)),
   },
 } as const;
 
 const createRequest = (
   params: CloudWatchLogsLogGroupCreateParams,
-): sdk.CreateLogGroupCommandInput => ({
+): CreateLogGroupInput => ({
   logGroupName: params.LogGroupName,
   logGroupClass: params.LogGroupClass,
   kmsKeyId: params.KmsKeyId,
@@ -299,7 +290,7 @@ const createRequest = (
 const updateRequest = (
   key: CloudWatchLogsLogGroupKey,
   params: CloudWatchLogsLogGroupUpdateParams,
-): sdk.AssociateKmsKeyCommandInput => ({
+): AssociateKmsKeyInput => ({
   logGroupName: key.LogGroupName,
   kmsKeyId: params.KmsKeyId,
 });
@@ -313,7 +304,7 @@ const deleteRequest = (key: CloudWatchLogsLogGroupKey) => ({
 });
 
 const readParams = (
-  output: NonNullable<sdk.DescribeLogGroupsCommandOutput["logGroups"]>[number],
+  output: NonNullable<DescribeLogGroupsOutput["logGroups"]>[number],
 ) => ({
   LogGroupClass: output.logGroupClass,
   KmsKeyId: output.kmsKeyId,
@@ -332,7 +323,7 @@ const readParams = (
  * A named group of log streams in one account and Region, with the retention,
  * encryption, access and data protection settings that apply to its log events.
  *
- * Follows the blueprint `aws/logs/log-group` at version 1.3.0.
+ * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 2.0.1.
  */
 export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
   .defineSchema(cloudWatchLogsLogGroupItems)
@@ -349,23 +340,21 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   set.
     // TODO: after CreateLogGroup, make PutResourcePolicy when a resource policy
     //   is set.
-    // TODO: make the calls after CreateLogGroup inside afterCreate from
-    //   @notation/resource. The resource exists by then, so afterCreate reports
-    //   an error of those calls as ResourceCreationUnknownError, and deploy reads
-    //   the resource.
+    // TODO: make the calls after CreateLogGroup in a try whose catch throws
+    //   mapToCreatedError(error). The resource exists by then, so deploy reads it
+    //   and updates it to match the config.
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceAlreadyExistsException already exists.
-    // TODO: sendCreate takes over the existing resource after an "already
-    //   exists" error. Give the error the action { message } to fail instead.
+    // TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an
+    //   "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
     create: async (params) => {
-      await sendCreate(
-        () =>
-          cloudWatchLogsClient().send(
-            new sdk.CreateLogGroupCommand(createRequest(params)),
-          ),
-        errors.CreateLogGroup,
-      );
+      try {
+        await cloudWatchLogsClient().createLogGroup(createRequest(params));
+      } catch (error) {
+        mapToStandardCreateError(error);
+      }
     },
 
     // TODO: after DescribeLogGroups, make ListTagsForResource.
@@ -379,14 +368,18 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   log groups whose names start with the name, so the program keeps the
     //   entry whose `logGroupName` equals the name.
     read: async (key) => {
-      const output = await send(
-        () =>
-          cloudWatchLogsClient().send(
-            new sdk.DescribeLogGroupsCommand(readRequest(key)),
-          ),
-        errors.DescribeLogGroups,
-        { "not found": "return undefined" },
-      );
+      let output: DescribeLogGroupsOutput | undefined;
+      try {
+        output = await cloudWatchLogsClient().describeLogGroups(
+          readRequest(key),
+        );
+      } catch (error) {
+        const known = matchError(
+          error,
+          cloudWatchLogsClient().describeLogGroups,
+        );
+        if (known?.kind !== "not found") mapToStandardError(error, { known });
+      }
       const entry = output?.logGroups?.find(
         (entry) => entry.logGroupName === key.LogGroupName,
       );
@@ -426,13 +419,13 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: after AssociateKmsKey, make DeleteResourcePolicy when the resource
     //   policy is removed; with the revisionId from the read.
     update: async (key, _patch, params) => {
-      await send(
-        () =>
-          cloudWatchLogsClient().send(
-            new sdk.AssociateKmsKeyCommand(updateRequest(key, params)),
-          ),
-        errors.AssociateKmsKey,
-      );
+      try {
+        await cloudWatchLogsClient().associateKmsKey(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        mapToStandardError(error);
+      }
     },
 
     // TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when
@@ -440,14 +433,13 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: DeleteLogGroup deletes the log group's log events, tags, retention,
     //   resource policy and transformer with it.
     delete: async (key) => {
-      await send(
-        () =>
-          cloudWatchLogsClient().send(
-            new sdk.DeleteLogGroupCommand(deleteRequest(key)),
-          ),
-        errors.DeleteLogGroup,
-        { "not found": "return undefined" },
-      );
+      try {
+        await cloudWatchLogsClient().deleteLogGroup(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudWatchLogsClient().deleteLogGroup);
+        if (known?.kind === "not found") return;
+        mapToStandardError(error, { known });
+      }
     },
   });
 
