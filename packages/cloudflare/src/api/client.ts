@@ -90,8 +90,8 @@ type Envelope<T> = {
 const THROTTLED = 971;
 
 /**
- * Whether the errors of an answer report a rate limit. Cloudflare can report
- * one with another status than 429, even 200.
+ * Returns whether the errors of an answer report a rate limit. Cloudflare can
+ * report one with another status than 429, even 200.
  */
 export function isRateLimited(errors: readonly CloudflareErrorItem[]): boolean {
   return errors.some(
