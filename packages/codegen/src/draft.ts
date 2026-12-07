@@ -81,9 +81,6 @@ type Layout = {
    */
   serviceModule: (service: string) => string;
 
-  /** The Blueprints package of a service, which exports `matchError`. */
-  servicePackage: (service: string) => string;
-
   /** The provider package's module that exports the service's client. */
   clientModule: (service: string) => string;
 
@@ -106,14 +103,12 @@ type Layout = {
 const LAYOUTS: Record<string, Layout> = {
   cloudflare: {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
-    servicePackage: () => "@notation/blueprints-cloudflare",
     clientModule: (service) => `src/api/${service}`,
     client: (service) => ({ name: service, expression: service }),
     errorsModule: "src/api/errors",
   },
   aws: {
     serviceModule: (service) => `@notation/blueprints-aws-${service}`,
-    servicePackage: (service) => `@notation/blueprints-aws-${service}`,
     clientModule: () => "src/resources/utils/aws-clients",
     // Constructing an AWS client reads the AWS config, so the package
     // exports a function that constructs the client on its first call.
@@ -311,9 +306,6 @@ type ClientWriter = {
   /** The module of the client class and of its methods' types. */
   serviceModule: string;
 
-  /** The Blueprints package of the service, which exports `matchError`. */
-  servicePackage: string;
-
   /** The module of the blueprint's `values`. */
   blueprintModule: string;
 
@@ -359,7 +351,6 @@ function clientWriter(
 
   return {
     serviceModule,
-    servicePackage: layout.servicePackage(paths.service),
     blueprintModule: `${serviceModule}/${idParts(blueprint)[2]}`,
     clientModule: layout.clientModule(paths.service),
     clientName,
@@ -953,7 +944,7 @@ function resourceImports(
       names: ["resource", "ResourceNotFoundError"],
     },
     ...(names.matchError
-      ? [{ from: client.servicePackage, names: ["matchError"] }]
+      ? [{ from: "@notation/blueprints-core", names: ["matchError"] }]
       : []),
     { from: client.serviceModule, types: names.types },
     ...(names.usesValues

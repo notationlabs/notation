@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import { errorMetadata } from "@notation/blueprints-cloudflare";
+import { errorMetadata } from "@notation/blueprints-core";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
 
 type Call = {

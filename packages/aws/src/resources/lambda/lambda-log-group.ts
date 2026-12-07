@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
 import {
-  matchError,
   type CreateLogGroupInput,
   type DeleteLogGroupInput,
   type DescribeLogGroupsOutput,

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { matchError } from "@notation/blueprints-cloudflare";
+import { matchError } from "@notation/blueprints-core";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketRequest } from "./bucket-request";

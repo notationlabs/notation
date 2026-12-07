@@ -1,10 +1,10 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import {
-  matchError,
-  type CreateLogGroupInput,
-  type AssociateKmsKeyInput,
-  type DescribeLogGroupsOutput,
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateLogGroupInput,
+  AssociateKmsKeyInput,
+  DescribeLogGroupsOutput,
 } from "@notation/blueprints-aws-cloudwatch-logs";
 import { values } from "@notation/blueprints-aws-cloudwatch-logs/log-group";
 import {

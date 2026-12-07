@@ -67,7 +67,7 @@ describe("draft of the R2 custom domain blueprint", () => {
 
   it("reads a domain that the read doesn't find as not found", () => {
     expect(resource).toContain(
-      'import { matchError } from "@notation/blueprints-cloudflare";',
+      'import { matchError } from "@notation/blueprints-core";',
     );
     expect(resource).toContain(
       "const known = matchError(error, r2.getCustomDomain);",
@@ -176,9 +176,12 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
     expect(resource).not.toContain("sdk.");
   });
 
-  it("imports matchError and the methods' types from the service's package, and the values from the blueprint's module", () => {
+  it("imports matchError from the core package, the methods' types from the service's package, and the values from the blueprint's module", () => {
+    expect(resource).toContain(
+      'import { matchError } from "@notation/blueprints-core";',
+    );
     expect(resource).toMatch(
-      /import \{\s*matchError,[^}]*type CreateLogGroupInput,[^}]*\} from "@notation\/blueprints-aws-cloudwatch-logs";/,
+      /import type \{[^}]*CreateLogGroupInput[^}]*\} from "@notation\/blueprints-aws-cloudwatch-logs";/,
     );
     expect(resource).toContain(
       'import { values } from "@notation/blueprints-aws-cloudwatch-logs/log-group";',
