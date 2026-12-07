@@ -120,14 +120,9 @@ export class FieldIndex {
     return out;
   }
 
-  /**
-   * The name of the type of the field's values in the blueprint's client,
-   * such as `CustomDomainMinTLS` for `minTLS`, or `undefined` when the
-   * blueprint gives the field no values.
-   */
-  valueType(path: string): string | undefined {
-    if (!hasValueType(this.get(path))) return undefined;
-    return valueTypeName(this.blueprint.name, path);
+  /** True if the blueprint lists the values that the field accepts. */
+  hasValues(path: string): boolean {
+    return (this.get(path).values?.length ?? 0) > 0;
   }
 
   call(name: string): Call {
@@ -142,31 +137,6 @@ export class FieldIndex {
       (error) => !error.calls || error.calls.includes(call),
     );
   }
-}
-
-// The names of the value types of the Blueprints packages' `values` modules,
-// as the Blueprints generator names them. Copied from
-// https://github.com/notationlabs/blueprints/blob/main/cli/lib/naming.ts,
-// which no published package exports.
-
-// A field has a value type when its `values` lists at least one value.
-function hasValueType(field: Field): boolean {
-  return (field.values?.length ?? 0) > 0;
-}
-
-// The resource's name and the field's path, such as `BucketLocation` for
-// `location` in `Bucket`. A path whose first word is the resource's name, such
-// as `logGroupClass` in `LogGroup`, isn't given the name twice.
-function valueTypeName(resource: string, path: string): string {
-  const name = path
-    .replace(/\[\]/g, "")
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1))
-    .join("");
-  const next = name.charAt(resource.length);
-  const firstWord = name.startsWith(resource) && /[A-Z0-9]/.test(next);
-  return firstWord ? name : `${resource}${name}`;
 }
 
 function containerOf(path: string, field: Field): string {
@@ -304,7 +274,7 @@ export class BlueprintEmitter {
   // field with values is checked against them, as the `values` export of the
   // blueprint's module in its Blueprints package lists them.
   private scalar(path: string, item: string): string {
-    if (this.index.valueType(path)) {
+    if (this.index.hasValues(path)) {
       this.usesValues = true;
       return `v.picklist(values${propertyAccess(path)})`;
     }
@@ -342,14 +312,14 @@ function scalar(type: string, path: string) {
 /**
  * An inline TS type for a field's value in a request. A member of an object
  * is optional unless `required` says the request needs it. A field with
- * values has the client's type of its values, which is added to
- * `valueTypes`.
+ * values has the type of an entry of its list in the `values` of the
+ * blueprint's module, and sets `uses.values`.
  */
 export function requestType(
   index: FieldIndex,
   path: string,
   required: (path: string) => boolean,
-  valueTypes: Set<string>,
+  uses: { values: boolean },
 ): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
@@ -362,13 +332,14 @@ export function requestType(
       .map((member) => {
         const name = propertyKey(index.get(member).name);
         const optional = required(member) ? "" : "?";
-        return `${name}${optional}: ${requestType(index, member, required, valueTypes)};`;
+        return `${name}${optional}: ${requestType(index, member, required, uses)};`;
       });
     entry = `{ ${members.join(" ")} }`;
+  } else if (index.hasValues(path)) {
+    uses.values = true;
+    entry = `(typeof values)[${JSON.stringify(path)}][number]`;
   } else {
-    const type = index.valueType(path);
-    if (type) valueTypes.add(type);
-    entry = type ?? scalarType(field);
+    entry = scalarType(field);
   }
 
   if (collection === "list") return `Array<${entry}>`;

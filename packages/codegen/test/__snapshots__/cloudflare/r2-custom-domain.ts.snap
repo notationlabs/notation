@@ -6,36 +6,32 @@ import type {
   UpdateCustomDomainInput,
   GetCustomDomainOutput,
 } from "@notation/blueprints-cloudflare/r2";
-import {
-  values,
-  type CustomDomainJurisdiction,
-  type CustomDomainMinTLS,
-} from "@notation/blueprints-cloudflare/r2/custom-domain";
+import { values } from "@notation/blueprints-cloudflare/r2/custom-domain";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
 
 export type R2CustomDomainKey = {
   AccountId: string;
-  Jurisdiction: CustomDomainJurisdiction;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
   BucketName: string;
   Domain: string;
 };
 
 export type R2CustomDomainCreateParams = {
   AccountId: string;
-  Jurisdiction: CustomDomainJurisdiction;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
   BucketName: string;
   Domain: string;
   ZoneId: string;
   Enabled: boolean;
-  MinTLS?: CustomDomainMinTLS;
+  MinTLS?: (typeof values)["minTLS"][number];
   Ciphers?: Array<string>;
 };
 
 export type R2CustomDomainUpdateParams = {
   Enabled: boolean;
-  MinTLS?: CustomDomainMinTLS;
+  MinTLS?: (typeof values)["minTLS"][number];
   Ciphers?: Array<string>;
 };
 

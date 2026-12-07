@@ -25,14 +25,11 @@ import {
 } from "./code.ts";
 
 export type DraftOptions = {
-  /** The blueprints of the `related` list that the blueprints repo has, by id. */
+  /** The related blueprints that are available, by id. */
   related: Map<string, Blueprint>;
 
-  /**
-   * Returns the contents of a file of the provider package, by its path in
-   * the package, or `undefined` when the file doesn't exist.
-   */
-  existing: (path: string) => string | undefined;
+  /** Returns whether the provider package has a file, by its path in it. */
+  exists: (path: string) => boolean;
 };
 
 export type Draft = {
@@ -78,8 +75,8 @@ function idParts(blueprint: Blueprint): [string, string, string] {
 type Layout = {
   /**
    * The module of a service's client class and of its methods' `Input` and
-   * `Output` types. A blueprint's module, with its `values` and value types,
-   * is at the blueprint's name in it, such as
+   * `Output` types. A blueprint's module, with its `values`, is at the
+   * blueprint's name in it, such as
    * `@notation/blueprints-cloudflare/r2/custom-domain`.
    */
   serviceModule: (service: string) => string;
@@ -89,6 +86,15 @@ type Layout = {
 
   /** The provider package's module that exports the service's client. */
   clientModule: (service: string) => string;
+
+  /**
+   * The name that `clientModule` exports the client of a service's client
+   * class under, and the expression that gives the client.
+   */
+  client: (
+    service: string,
+    className: string,
+  ) => { name: string; expression: string };
 
   /** The provider package's module of the error mappers. */
   errorsModule: string;
@@ -102,12 +108,19 @@ const LAYOUTS: Record<string, Layout> = {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
     servicePackage: () => "@notation/blueprints-cloudflare",
     clientModule: (service) => `src/api/${service}`,
+    client: (service) => ({ name: service, expression: service }),
     errorsModule: "src/api/errors",
   },
   aws: {
     serviceModule: (service) => `@notation/blueprints-aws-${service}`,
     servicePackage: (service) => `@notation/blueprints-aws-${service}`,
     clientModule: () => "src/resources/utils/aws-clients",
+    // Constructing an AWS client reads the AWS config, so the package
+    // exports a function that constructs the client on its first call.
+    client: (_, className) => {
+      const name = `${lowerFirst(className)}Client`;
+      return { name, expression: `${name}()` };
+    },
     errorsModule: "src/resources/utils/errors",
   },
 };
@@ -193,7 +206,7 @@ type WithTodos<T> = { value: T; todos: string[] };
  * handle with the provider package's error mappers.
  */
 export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
-  const context = draftContext(blueprint, options);
+  const context = draftContext(blueprint);
   const { index, paths } = context;
 
   const create = draftRequiredOperation(context, "create");
@@ -247,7 +260,6 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const operations = { create, read, update: update.value, delete: remove };
   const client = clientWriter(
     context,
-    options,
     inOrder(operations).map((operation) => operation.call),
   );
   const code = resourceModule(
@@ -265,7 +277,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   return { packageName: paths.packageName, path: paths.resource, code };
 }
 
-function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
+function draftContext(blueprint: Blueprint): Context {
   const paths = draftPaths(blueprint);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
@@ -275,11 +287,6 @@ function draftContext(blueprint: Blueprint, options: DraftOptions): Context {
   if (!layout) {
     throw new Error(
       `No Blueprints package has the clients of ${paths.packageName}`,
-    );
-  }
-  if (options.existing(`${layout.errorsModule}.ts`) === undefined) {
-    throw new Error(
-      `The package has no ${layout.errorsModule}.ts, which the draft imports mapToStandardError, mapToStandardCreateError and mapToCreatedError from`,
     );
   }
 
@@ -307,7 +314,7 @@ type ClientWriter = {
   /** The Blueprints package of the service, which exports `matchError`. */
   servicePackage: string;
 
-  /** The module of the blueprint's `values` and value types. */
+  /** The module of the blueprint's `values`. */
   blueprintModule: string;
 
   /** The provider package's module that exports the client. */
@@ -327,7 +334,6 @@ type ClientWriter = {
 // without a function has no method.
 function clientWriter(
   context: Context,
-  options: DraftOptions,
   // The calls that the draft makes.
   used: Call[],
 ): ClientWriter {
@@ -343,9 +349,8 @@ function clientWriter(
 
   const serviceModule = layout.serviceModule(paths.service);
   const className = blueprint.service.replace(/\s+/g, "");
-  const { name: clientName, expression } = findClient(
-    options,
-    layout.clientModule(paths.service),
+  const { name: clientName, expression } = layout.client(
+    paths.service,
     className,
   );
   const name = (call: Call) => call.function ?? lowerFirst(call.name);
@@ -362,29 +367,6 @@ function clientWriter(
     inputType: (call) => type(call, "Input"),
     outputType: (call) => type(call, "Output"),
   };
-}
-
-// Finds the client of the class that the provider package's module exports,
-// such as `export const r2 = new R2(...)`, or a function that constructs it
-// on the first call, such as
-// `export const cloudWatchLogsClient = lazy(() => new CloudWatchLogs(...))`.
-// Returns the expression that gives the client.
-function findClient(
-  options: DraftOptions,
-  module: string,
-  className: string,
-): { name: string; expression: string } {
-  const code = options.existing(`${module}.ts`) ?? "";
-  const match = new RegExp(
-    `export const (\\w+) = (lazy\\(\\s*\\(\\) => )?new ${className}\\(`,
-  ).exec(code);
-  if (!match) {
-    throw new Error(
-      `${module}.ts exports no client of ${className}. Add one, as the package does for its other services.`,
-    );
-  }
-  const name = match[1]!;
-  return { name, expression: match[2] ? `${name}()` : name };
 }
 
 // Returns a call's response paths as paths in what the call's method
@@ -641,7 +623,7 @@ function dependenciesOf(
   for (const related of context.blueprint.related) {
     const other = options.related.get(related.id);
     const module = other && draftPaths(other).resource;
-    if (!other || !module || options.existing(module) === undefined) {
+    if (!other || !module || !options.exists(module)) {
       todos.push(
         `depend on ${related.id}, which has no resource in the package yet`,
       );
@@ -892,7 +874,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   const keys = params.filter((param) => param.role);
   const itemsName = `${lowerFirst(name)}Items`;
 
-  const valueTypes = new Set<string>();
+  const uses = { values: false };
   const schema = schemaItems(context, params, operations.create);
   const requests = requestBuilders(context, params, operations);
   const read = readParams(
@@ -913,7 +895,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   const summary = wrap(blueprint.summary, 77)
     .map((line) => ` * ${line}`)
     .join("\n");
-  const types = paramTypes(context, itemsName, params, valueTypes);
+  const types = paramTypes(context, itemsName, params, uses);
   const body = operationBodies(
     context,
     operations,
@@ -925,8 +907,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   const code = [
     resourceImports(context, input, {
       types: [...requests.types, read.type],
-      valueTypes,
-      usesValues: schema.usesValues,
+      usesValues: schema.usesValues || uses.values,
       matchError: body.matchError,
       mappers: body.mappers,
     }).join("\n"),
@@ -950,9 +931,6 @@ type ImportedNames = {
   /** The types of the methods' inputs and outputs. */
   types: string[];
 
-  /** The value types of the blueprint's module. */
-  valueTypes: Set<string>;
-
   /** Whether the module reads the `values` of the blueprint's module. */
   usesValues: boolean;
   matchError: boolean;
@@ -968,7 +946,6 @@ function resourceImports(
   const blocks = input.dependencies.filter(
     (dependency) => dependency.blocksDelete,
   );
-  const blueprintNames = names.usesValues ? ["values"] : [];
   return importLines([
     { from: "valibot", namespace: "v" },
     {
@@ -979,14 +956,8 @@ function resourceImports(
       ? [{ from: client.servicePackage, names: ["matchError"] }]
       : []),
     { from: client.serviceModule, types: names.types },
-    ...(blueprintNames.length > 0 || names.valueTypes.size > 0
-      ? [
-          {
-            from: client.blueprintModule,
-            names: blueprintNames,
-            types: [...names.valueTypes],
-          },
-        ]
+    ...(names.usesValues
+      ? [{ from: client.blueprintModule, names: ["values"] }]
       : []),
     { from: context.layout.errorsModule, names: [...names.mappers].sort() },
     { from: client.clientModule, names: [client.clientName] },
@@ -1040,13 +1011,13 @@ function paramTypes(
   context: Context,
   itemsName: string,
   params: Param[],
-  valueTypes: Set<string>,
+  uses: { values: boolean },
 ) {
   const { index, name } = context;
   const typeOf = (param: Param) =>
     parseType(param.field.type).item === "object"
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
-      : requestType(index, param.path, () => true, valueTypes);
+      : requestType(index, param.path, () => true, uses);
   const members = (list: Param[], allRequired = false) =>
     list
       .map(

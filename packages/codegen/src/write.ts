@@ -28,10 +28,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
 
   const result: Draft = draft(blueprint, {
     related,
-    existing: (file) => {
-      const full = path.join(packageDir, file);
-      return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : undefined;
-    },
+    exists: (file) => fs.existsSync(path.join(packageDir, file)),
   });
 
   const full = path.join(packageDir, result.path);

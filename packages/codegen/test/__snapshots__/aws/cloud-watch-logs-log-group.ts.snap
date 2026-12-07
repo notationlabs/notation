@@ -6,12 +6,7 @@ import {
   type AssociateKmsKeyInput,
   type DescribeLogGroupsOutput,
 } from "@notation/blueprints-aws-cloudwatch-logs";
-import {
-  values,
-  type LogGroupClass,
-  type LogGroupDataProtectionStatus,
-  type LogGroupInheritedProperties,
-} from "@notation/blueprints-aws-cloudwatch-logs/log-group";
+import { values } from "@notation/blueprints-aws-cloudwatch-logs/log-group";
 import {
   mapToStandardCreateError,
   mapToStandardError,
@@ -24,7 +19,7 @@ export type CloudWatchLogsLogGroupKey = {
 
 export type CloudWatchLogsLogGroupCreateParams = {
   LogGroupName: string;
-  LogGroupClass?: LogGroupClass;
+  LogGroupClass?: (typeof values)["logGroupClass"][number];
   KmsKeyId: string;
   Tags?: Record<string, string>;
   DeletionProtectionEnabled?: boolean;
@@ -36,13 +31,13 @@ export type CloudWatchLogsLogGroupUpdateParams = {
 
 export type CloudWatchLogsLogGroupReadResult = {
   RetentionPolicyName?: string;
-  DataProtectionStatus?: LogGroupDataProtectionStatus;
+  DataProtectionStatus?: (typeof values)["dataProtectionStatus"][number];
   Arn?: string;
   LogGroupArn?: string;
   CreationTime?: number;
   StoredBytes?: number;
   MetricFilterCount?: number;
-  InheritedProperties?: Array<LogGroupInheritedProperties>;
+  InheritedProperties?: Array<(typeof values)["inheritedProperties"][number]>;
 };
 
 export type CloudWatchLogsLogGroupSchema = {
