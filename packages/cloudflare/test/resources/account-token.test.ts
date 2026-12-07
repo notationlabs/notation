@@ -360,7 +360,11 @@ describe("AccountToken", () => {
       const action = decideDriftAction({
         resource: token,
         params: { ...params, Policies: sortedPolicies(twoGroups) },
-        driftRead: { kind: "present", output: await readPolicies(reversed) },
+        driftRead: {
+          kind: "present",
+          output: await readPolicies(reversed),
+          invalidFields: [],
+        },
       });
 
       expect(action).toMatchObject({ decision: "noop" });
@@ -373,6 +377,7 @@ describe("AccountToken", () => {
         driftRead: {
           kind: "present",
           output: await readPolicies([twoGroups[0]!]),
+          invalidFields: [],
         },
       });
 
@@ -501,6 +506,7 @@ describe("AccountToken", () => {
         driftRead: {
           kind: "present",
           output: await readToken({ condition: null }),
+          invalidFields: [],
         },
       });
 
@@ -515,6 +521,7 @@ describe("AccountToken", () => {
         driftRead: {
           kind: "present",
           output: await readToken({ condition: {} }),
+          invalidFields: [],
         },
       });
 

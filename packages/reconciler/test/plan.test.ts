@@ -31,6 +31,7 @@ describe("decideDriftAction", () => {
         driftRead: {
           kind: "present",
           output: { key: "k", value: { routes: { 0: "a" } } },
+          invalidFields: [],
         },
       }),
     ).toMatchObject({

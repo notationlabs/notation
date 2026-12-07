@@ -211,7 +211,7 @@ describe("SQS queue", () => {
     const action = decideDriftAction({
       resource: withDlq,
       params: await withDlq.getParams(),
-      driftRead: { kind: "present", output: output as any },
+      driftRead: { kind: "present", output: output as any, invalidFields: [] },
     });
 
     expect(action).toMatchObject({

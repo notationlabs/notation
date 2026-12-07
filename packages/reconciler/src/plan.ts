@@ -127,7 +127,7 @@ export type DriftRead =
       kind: "present";
       output: Record<string, unknown>;
       /** The fields of the read that failed their validator. */
-      invalidFields?: string[];
+      invalidFields: string[];
     }
   | { kind: "absent" };
 
@@ -299,7 +299,7 @@ export function decideDriftAction(opts: {
   // has warned about it. A field that deploy can update is still compared:
   // updating it to the params is safe.
   const skip = new Set(
-    (driftRead.invalidFields ?? []).filter((name) => {
+    driftRead.invalidFields.filter((name) => {
       const item = resource.schema[name];
       return item && (!canUpdate || forcesReplacement(item));
     }),

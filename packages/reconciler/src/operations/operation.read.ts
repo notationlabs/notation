@@ -52,7 +52,7 @@ export async function* readRemoteOperation(
   {
     output: Record<string, unknown>;
     remote?: Record<string, unknown>;
-    invalidFields?: string[];
+    invalidFields: string[];
   },
   unknown
 > {
@@ -60,7 +60,7 @@ export async function* readRemoteOperation(
 
   if (params.dryRun) {
     yield* emitLifecycleEvent(params, "read", "dry-run");
-    return { output: {} };
+    return { output: {}, invalidFields: [] };
   }
 
   try {
@@ -72,7 +72,7 @@ export async function* readRemoteOperation(
       yield* emitLifecycleEvent(params, "read", "skip", {
         reason: "read-not-implemented",
       });
-      return { output: merged as Record<string, unknown> };
+      return { output: merged as Record<string, unknown>, invalidFields: [] };
     }
 
     const remote = yield* runPendingOperation(
@@ -118,7 +118,7 @@ export async function* readRemoteOperation(
     return {
       output: mergedOutput,
       remote: remote ?? undefined,
-      ...(invalidFields.length > 0 && { invalidFields }),
+      invalidFields,
     };
   } catch (err) {
     yield* emitErrorEvent(params, "read", err);
@@ -191,11 +191,7 @@ export async function* readDriftOperation(
 ): AsyncGenerator<unknown, DriftRead, unknown> {
   try {
     const { output, invalidFields } = yield* readRemoteOperation(step, params);
-    return {
-      kind: "present",
-      output,
-      ...(invalidFields && { invalidFields }),
-    };
+    return { kind: "present", output, invalidFields };
   } catch (error) {
     if (ResourceNotFoundError.is(error)) return { kind: "absent" };
     throw error;
