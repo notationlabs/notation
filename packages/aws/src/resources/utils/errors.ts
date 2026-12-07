@@ -27,9 +27,8 @@ const NETWORK_ERROR_CODES = new Set([
  * true even though the call made no change.
  */
 export function awsCallMayHaveTakenEffect(error: unknown): boolean {
-  // The metadata of a Blueprints client's error has no status when no answer
-  // arrived. Each service package has its own error classes, so the metadata
-  // is read in place of a check of the class.
+  // Each AWS service package has its own error classes, so the check reads
+  // the metadata that they share. It has no status when no answer arrived.
   const metadata = errorMetadata(error);
   if (metadata) return metadata.status === undefined || metadata.status >= 500;
   if (typeof error !== "object" || error === null) return false;
