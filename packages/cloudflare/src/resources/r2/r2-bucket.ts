@@ -12,28 +12,19 @@ import { refuseReplace } from "src/resources/refuse-replace";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
-type Region = Exclude<BucketLocation, "auto">;
-
-const REGIONS = values.location.filter(
-  (location): location is Region => location !== "auto",
-);
-
-type LocationHint = Region | Lowercase<Region> | "auto";
-
 // Cloudflare accepts each region in either case, and `auto` only in
-// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does. The
-// client types the regions in uppercase, as Cloudflare returns them.
-function locationOf(hint: string): BucketLocation | undefined {
-  if (hint === "auto") return "auto";
-  return REGIONS.find(
-    (region) => hint === region || hint === region.toLowerCase(),
-  );
-}
-
-const locationHintSchema = v.custom<LocationHint>(
-  (value) => typeof value === "string" && locationOf(value) !== undefined,
-  `Invalid location hint: expected one of ${REGIONS.join(", ")} in uppercase or lowercase, or auto`,
+// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does.
+const locationHintSchema = v.picklist(
+  [
+    ...values.location,
+    ...values.location.map(
+      (location) => location.toLowerCase() as Lowercase<BucketLocation>,
+    ),
+  ],
+  `Invalid location hint: expected one of ${values.location.filter((location) => location !== "auto").join(", ")} in uppercase or lowercase, or auto`,
 );
+
+type LocationHint = v.InferOutput<typeof locationHintSchema>;
 
 const storageClassSchema = v.picklist(values.storage_class);
 
@@ -160,7 +151,13 @@ export const R2Bucket = r2BucketSchema.defineOperations({
         account_id: params.AccountId,
         "cf-r2-jurisdiction": params.Jurisdiction,
         name: params.BucketName,
-        locationHint: params.LocationHint && locationOf(params.LocationHint),
+        // The client types the regions in uppercase, as Cloudflare returns
+        // them.
+        locationHint:
+          params.LocationHint === "auto"
+            ? "auto"
+            : (params.LocationHint?.toUpperCase() as
+                BucketLocation | undefined),
         storageClass: params.StorageClass,
       });
     } catch (error) {
