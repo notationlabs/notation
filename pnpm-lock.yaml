@@ -294,9 +294,6 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0(typescript@7.0.2)
     devDependencies:
-      '@notation/codegen':
-        specifier: workspace:*
-        version: link:../codegen
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -389,9 +386,6 @@ importers:
       '@notation/cli':
         specifier: workspace:*
         version: link:../cli
-      '@notation/codegen':
-        specifier: workspace:*
-        version: link:../codegen
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
