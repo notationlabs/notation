@@ -5,6 +5,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
+import { errorMetadata } from "@notation/blueprints-cloudflare";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
 
 type Call = {
@@ -174,10 +175,15 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toBe(
-      "Cloudflare API POST /accounts/acc/r2/buckets failed with status 400 and code 10005: The specified bucket name is not valid.",
-    );
-    expect(error.cause).toMatchObject({ code: "10005" });
+    expect(error.message).toBe("The specified bucket name is not valid.");
+    expect(errorMetadata(error)).toEqual({
+      provider: "Cloudflare",
+      call: "POST /accounts/{account_id}/r2/buckets",
+      method: "POST",
+      path: "/accounts/acc/r2/buckets",
+      status: 400,
+      code: "10005",
+    });
   });
 
   it("tries a create again while Cloudflare blocks the name after a delete", async () => {
@@ -227,7 +233,7 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.cause).toMatchObject({ status: 502, message: "bad gateway" });
+    expect(error).toMatchObject({ status: 502, message: "bad gateway" });
     expect(calls).toHaveLength(1);
   });
 
@@ -298,9 +304,9 @@ describe("R2Bucket", () => {
 
     const error = await bucket.read!(key).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceNotFoundError);
-    expect(error.cause).toMatchObject({ code: "7003", status: 404 });
+    expect(error).toMatchObject({ code: "7003", status: 404 });
     await expect(bucket.delete(key, {} as any)).rejects.toMatchObject({
-      cause: { code: "7003" },
+      code: "7003",
     });
   });
 
@@ -328,10 +334,8 @@ describe("R2Bucket", () => {
     await expect(
       bucket.update!(key, {} as any, params, params),
     ).rejects.toMatchObject({
-      cause: {
-        code: "10006",
-        message: "The specified bucket does not exist.",
-      },
+      code: "10006",
+      message: "The specified bucket does not exist.",
     });
   });
 

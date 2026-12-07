@@ -1,17 +1,16 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import {
-  errors,
-  getBucketLifecycle,
-  putBucketLifecycle,
-  type GetBucketLifecycleOutput,
-  type PutBucketLifecycleInput,
-} from "@notation/blueprints/cloudflare/r2/bucket";
-import { send, sendCreate } from "src/api/send";
+import { matchError } from "@notation/blueprints-cloudflare";
+import type {
+  GetBucketLifecycleOutput,
+  PutBucketLifecycleInput,
+} from "@notation/blueprints-cloudflare/r2";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
-type StoredRule = GetBucketLifecycleOutput["result"]["rules"][number];
+type StoredRule = GetBucketLifecycleOutput["rules"][number];
 
 type StoredCondition = NonNullable<
   StoredRule["deleteObjectsTransition"]
@@ -296,12 +295,13 @@ const bucketRequest = (key: R2LifecycleRuleKey) => ({
 async function getRules(
   key: R2LifecycleRuleKey,
 ): Promise<StoredRule[] | undefined> {
-  const output = await send(
-    () => getBucketLifecycle(bucketRequest(key)),
-    errors.getBucketLifecycle,
-    { "not found": "return undefined" },
-  );
-  return output?.result.rules;
+  try {
+    return (await r2.getBucketLifecycle(bucketRequest(key))).rules;
+  } catch (error) {
+    const known = matchError(error, r2.getBucketLifecycle);
+    if (known?.kind === "not found") return undefined;
+    return mapToStandardError(error, { known });
+  }
 }
 
 async function rulesOf(key: R2LifecycleRuleKey): Promise<StoredRule[]> {
@@ -313,11 +313,13 @@ async function rulesOf(key: R2LifecycleRuleKey): Promise<StoredRule[]> {
 }
 
 /** Replaces all of the bucket's lifecycle rules with `rules`. */
-const putRules = (key: R2LifecycleRuleKey, rules: PutRule[]) =>
-  send(
-    () => putBucketLifecycle({ ...bucketRequest(key), rules }),
-    errors.putBucketLifecycle,
-  );
+async function putRules(key: R2LifecycleRuleKey, rules: PutRule[]) {
+  try {
+    await r2.putBucketLifecycle({ ...bucketRequest(key), rules });
+  } catch (error) {
+    mapToStandardError(error);
+  }
+}
 
 /**
  * One lifecycle rule of an R2 bucket. Cloudflare stores a bucket's rules as
@@ -339,7 +341,7 @@ const putRules = (key: R2LifecycleRuleKey, rules: PutRule[]) =>
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({
     // Check first, so an existing rule isn't taken as this create's. The
-    // check is outside `sendCreate`: if it throws, nothing was written.
+    // check is outside the create's `try`: if it throws, nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction, RuleId, ...rest } = params;
       const key = { AccountId, BucketName, Jurisdiction, RuleId };
@@ -350,14 +352,14 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
         );
       }
-      await sendCreate(
-        () =>
-          putBucketLifecycle({
-            ...bucketRequest(key),
-            rules: [...rules, toApiRule(RuleId, rest)],
-          }),
-        errors.putBucketLifecycle,
-      );
+      try {
+        await r2.putBucketLifecycle({
+          ...bucketRequest(key),
+          rules: [...rules, toApiRule(RuleId, rest)],
+        });
+      } catch (error) {
+        mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {

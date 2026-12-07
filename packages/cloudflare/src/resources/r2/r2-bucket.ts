@@ -1,33 +1,22 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-cloudflare";
 import {
-  everyValue,
-  resource,
-  ResourceNotFoundError,
-} from "@notation/resource";
-import {
-  createBucket,
-  deleteBucket,
-  errors,
-  getBucket,
-  updateBucket,
+  values,
   type BucketLocation,
-  type BucketStorageClass,
-} from "@notation/blueprints/cloudflare/r2/bucket";
+} from "@notation/blueprints-cloudflare/r2/bucket";
 import { accountId } from "src/api/client";
-import { send, sendCreate } from "src/api/send";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
-const REGIONS = everyValue<Exclude<BucketLocation, "auto">>()([
-  "APAC",
-  "EEUR",
-  "ENAM",
-  "WEUR",
-  "WNAM",
-  "OC",
-]);
+type Region = Exclude<BucketLocation, "auto">;
 
-type Region = (typeof REGIONS)[number];
+const REGIONS = values.location.filter(
+  (location): location is Region => location !== "auto",
+);
+
 type LocationHint = Region | Lowercase<Region> | "auto";
 
 // Cloudflare accepts each region in either case, and `auto` only in
@@ -45,9 +34,7 @@ const locationHintSchema = v.custom<LocationHint>(
   `Invalid location hint: expected one of ${REGIONS.join(", ")} in uppercase or lowercase, or auto`,
 );
 
-const storageClassSchema = v.picklist(
-  everyValue<BucketStorageClass>()(["Standard", "InfrequentAccess"]),
-);
+const storageClassSchema = v.picklist(values.storage_class);
 
 type StorageClass = v.InferOutput<typeof storageClassSchema>;
 
@@ -148,10 +135,14 @@ const keyRequest = (key: R2BucketKey) => ({
 const alreadyExists = (key: R2BucketKey) =>
   `A bucket named ${key.BucketName} already exists in ${inAccount(key)}. Give the bucket another name, or delete the existing bucket and deploy again.`;
 
-const getBucketOrUndefined = (key: R2BucketKey) =>
-  send(() => getBucket(keyRequest(key)), errors.getBucket, {
-    "not found": "return undefined",
-  });
+async function getBucketOrUndefined(key: R2BucketKey) {
+  try {
+    return await r2.getBucket(keyRequest(key));
+  } catch (error) {
+    if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
+    return mapToStandardError(error);
+  }
+}
 
 /**
  * An R2 bucket. Create fails when a bucket with the name already exists in
@@ -164,23 +155,27 @@ const getBucketOrUndefined = (key: R2BucketKey) =>
  */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
-  // check is outside `sendCreate`: if it throws, nothing was created.
+  // check is outside the create's `try`: if it throws, nothing was created.
   create: async (params) => {
     if (await getBucketOrUndefined(params)) {
       throw new Error(alreadyExists(params));
     }
-    await sendCreate(
-      () =>
-        createBucket({
-          account_id: params.AccountId,
-          "cf-r2-jurisdiction": params.Jurisdiction,
-          name: params.BucketName,
-          locationHint: params.LocationHint && locationOf(params.LocationHint),
-          storageClass: params.StorageClass,
-        }),
-      errors.createBucket,
-      { "already exists": { message: alreadyExists(params) } },
-    );
+    try {
+      await r2.createBucket({
+        account_id: params.AccountId,
+        "cf-r2-jurisdiction": params.Jurisdiction,
+        name: params.BucketName,
+        locationHint: params.LocationHint && locationOf(params.LocationHint),
+        storageClass: params.StorageClass,
+      });
+    } catch (error) {
+      // Taking the bucket over could adopt a bucket that notation doesn't
+      // manage.
+      if (matchError(error, r2.createBucket)?.kind === "already exists") {
+        throw new Error(alreadyExists(params), { cause: error });
+      }
+      mapToStandardCreateError(error);
+    }
   },
 
   read: async (key) => {
@@ -192,7 +187,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       AccountId: key.AccountId,
       BucketName: key.BucketName,
       Jurisdiction: key.Jurisdiction,
-      StorageClass: bucket.result.storage_class,
+      StorageClass: bucket.storage_class,
     };
   },
 
@@ -200,23 +195,30 @@ export const R2Bucket = r2BucketSchema.defineOperations({
   // always sends the PATCH. Objects that the bucket has keep their storage
   // class.
   update: async (key, _patch, params) => {
-    await send(
-      () =>
-        updateBucket({
-          ...keyRequest(key),
-          "cf-r2-storage-class": params.StorageClass,
-        }),
-      errors.updateBucket,
-    );
+    try {
+      await r2.updateBucket({
+        ...keyRequest(key),
+        "cf-r2-storage-class": params.StorageClass,
+      });
+    } catch (error) {
+      mapToStandardError(error);
+    }
   },
 
   delete: async (key) => {
-    await send(() => deleteBucket(keyRequest(key)), errors.deleteBucket, {
-      "not found": "return undefined",
-      "10008": {
-        message: `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
-      },
-    });
+    try {
+      await r2.deleteBucket(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, r2.deleteBucket);
+      if (known?.kind === "not found") return;
+      if (known?.code === "10008") {
+        throw new Error(
+          `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
+          { cause: error },
+        );
+      }
+      mapToStandardError(error, { known });
+    }
   },
 
   rejectChange: refuseReplace(

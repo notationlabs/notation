@@ -1,11 +1,8 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import {
-  errors,
-  getManagedDomain,
-  putManagedDomain,
-} from "@notation/blueprints/cloudflare/r2/bucket";
-import { send, sendCreate } from "src/api/send";
+import { matchError } from "@notation/blueprints-cloudflare";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -77,14 +74,15 @@ const bucketRequest = (key: R2PublicAccessKey) => ({
 });
 
 /** Returns `undefined` if the bucket doesn't exist. */
-const getDomain = async (key: R2PublicAccessKey) =>
-  (
-    await send(
-      () => getManagedDomain(bucketRequest(key)),
-      errors.getManagedDomain,
-      { "not found": "return undefined" },
-    )
-  )?.result;
+async function getDomain(key: R2PublicAccessKey) {
+  try {
+    return await r2.getManagedDomain(bucketRequest(key));
+  } catch (error) {
+    const known = matchError(error, r2.getManagedDomain);
+    if (known?.kind === "not found") return undefined;
+    return mapToStandardError(error, { known });
+  }
+}
 
 const outputs = (domain: string) => ({
   Domain: domain,
@@ -103,8 +101,8 @@ const outputs = (domain: string) => ({
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
     // Check first, so access turned on elsewhere isn't taken as this
-    // create's. Delete would turn it off. The check is outside
-    // `sendCreate`: if it throws, nothing was written.
+    // create's. Delete would turn it off. The check is outside the create's
+    // `try`: if it throws, nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
@@ -115,10 +113,11 @@ export const R2PublicAccess = r2PublicAccessSchema
           `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
         );
       }
-      await sendCreate(
-        () => putManagedDomain({ ...bucketRequest(params), enabled: true }),
-        errors.putManagedDomain,
-      );
+      try {
+        await r2.putManagedDomain({ ...bucketRequest(params), enabled: true });
+      } catch (error) {
+        mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {
@@ -132,11 +131,13 @@ export const R2PublicAccess = r2PublicAccessSchema
     },
 
     delete: async (key) => {
-      await send(
-        () => putManagedDomain({ ...bucketRequest(key), enabled: false }),
-        errors.putManagedDomain,
-        { "not found": "return undefined" },
-      );
+      try {
+        await r2.putManagedDomain({ ...bucketRequest(key), enabled: false });
+      } catch (error) {
+        const known = matchError(error, r2.putManagedDomain);
+        if (known?.kind === "not found") return;
+        mapToStandardError(error, { known });
+      }
     },
   })
   .requireDependencies<R2PublicAccessDependencies>()

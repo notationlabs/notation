@@ -1,0 +1,9 @@
+import { R2 } from "@notation/blueprints-cloudflare/r2";
+import { apiToken } from "src/api/client";
+
+/**
+ * The client of Cloudflare R2. It reads the API token before each call, so a
+ * call without `CLOUDFLARE_API_TOKEN` fails with a message that says which
+ * token deploy needs.
+ */
+export const r2 = new R2({ token: apiToken });

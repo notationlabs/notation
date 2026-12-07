@@ -1,21 +1,13 @@
 import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-cloudflare";
+import type { GetCustomDomainOutput } from "@notation/blueprints-cloudflare/r2";
 import {
-  everyValue,
-  resource,
-  ResourceNotFoundError,
-} from "@notation/resource";
-import {
-  createCustomDomain,
-  deleteCustomDomain,
-  errors,
-  getCustomDomain,
-  updateCustomDomain,
+  values,
   type CustomDomainMinTLS,
-  type CustomDomainStatusOwnership,
-  type CustomDomainStatusSsl,
-  type GetCustomDomainOutput,
-} from "@notation/blueprints/cloudflare/r2/custom-domain";
-import { send, sendCreate } from "src/api/send";
+} from "@notation/blueprints-cloudflare/r2/custom-domain";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -142,9 +134,7 @@ const r2CustomDomainItems = {
   MinTLS: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(
-      everyValue<CustomDomainMinTLS>()(["1.0", "1.1", "1.2", "1.3"]),
-    ),
+    value: v.picklist(values.minTLS),
   },
   /**
    * The TLS 1.2 and earlier cipher suites that the domain allows, in
@@ -187,31 +177,9 @@ const r2CustomDomainItems = {
     presence: "optional",
     value: v.object({
       /** The state of the domain's certificate. */
-      ssl: v.optional(
-        v.picklist(
-          everyValue<CustomDomainStatusSsl>()([
-            "initializing",
-            "pending",
-            "active",
-            "deactivated",
-            "error",
-            "unknown",
-          ]),
-        ),
-      ),
+      ssl: v.optional(v.picklist(values["status.ssl"])),
       /** The state of the domain's host name. */
-      ownership: v.optional(
-        v.picklist(
-          everyValue<CustomDomainStatusOwnership>()([
-            "pending",
-            "active",
-            "deactivated",
-            "blocked",
-            "error",
-            "unknown",
-          ]),
-        ),
-      ),
+      ownership: v.optional(v.picklist(values["status.ownership"])),
     }),
   },
 } as const;
@@ -234,12 +202,15 @@ const keyRequest = (key: R2CustomDomainKey) => ({
 });
 
 /** Returns `undefined` if the domain or the bucket doesn't exist. */
-const getDomain = async (key: R2CustomDomainKey) =>
-  (
-    await send(() => getCustomDomain(keyRequest(key)), errors.getCustomDomain, {
-      "not found": "return undefined",
-    })
-  )?.result;
+async function getDomain(key: R2CustomDomainKey) {
+  try {
+    return await r2.getCustomDomain(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, r2.getCustomDomain);
+    if (known?.kind === "not found") return undefined;
+    return mapToStandardError(error, { known });
+  }
+}
 
 const ACTIVE_WITHIN_MS = 10 * 60 * 1000;
 const ACTIVE_RETRY_MS = 10 * 1000;
@@ -264,7 +235,7 @@ async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
   }
 }
 
-const readParams = (domain: GetCustomDomainOutput["result"]) => ({
+const readParams = (domain: GetCustomDomainOutput) => ({
   ZoneId: domain.zoneId,
   ZoneName: domain.zoneName,
   Enabled: domain.enabled,
@@ -286,35 +257,40 @@ export const R2CustomDomain = r2CustomDomain
   .defineOperations({
     create: async (params) => {
       checkCiphers(params);
-      await sendCreate(
-        () =>
-          createCustomDomain({
-            ...keyRequest(params),
-            zoneId: params.ZoneId,
-            enabled: params.Enabled,
-            minTLS: params.MinTLS,
-            ciphers: params.Ciphers,
-          }),
-        errors.createCustomDomain,
-        {
-          "10051": {
-            message:
-              "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
-          },
-          // Taking the domain over could detach it from a bucket that
-          // notation doesn't manage.
-          "10052": {
-            message:
-              "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
-          },
-          // Cloudflare answers some invalid input with this internal error,
-          // and fails the same input on every attempt.
-          "10001": {
-            message:
-              "Cloudflare refused the custom domain with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support.",
-          },
-        },
-      );
+      try {
+        await r2.createCustomDomain({
+          ...keyRequest(params),
+          zoneId: params.ZoneId,
+          enabled: params.Enabled,
+          minTLS: params.MinTLS,
+          ciphers: params.Ciphers,
+        });
+      } catch (error) {
+        const known = matchError(error, r2.createCustomDomain);
+        if (known?.code === "10051") {
+          throw new Error(
+            "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
+            { cause: error },
+          );
+        }
+        // Taking the domain over could detach it from a bucket that
+        // notation doesn't manage.
+        if (known?.code === "10052") {
+          throw new Error(
+            "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
+            { cause: error },
+          );
+        }
+        // Cloudflare answers some invalid input with this internal error,
+        // and fails the same input on every attempt.
+        if (known?.code === "10001") {
+          throw new Error(
+            "Cloudflare refused the custom domain with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support.",
+            { cause: error },
+          );
+        }
+        mapToStandardCreateError(error, { known });
+      }
       await waitUntilActive(params);
     },
 
@@ -331,35 +307,36 @@ export const R2CustomDomain = r2CustomDomain
     // param.
     update: async (key, _patch, params) => {
       checkCiphers(params);
-      await send(
-        () =>
-          updateCustomDomain({
-            ...keyRequest(key),
-            enabled: params.Enabled,
-            minTLS: params.MinTLS,
-            ciphers: params.Ciphers ?? [],
-          }),
-        errors.updateCustomDomain,
-        {
-          "10001": {
-            message:
-              "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
-          },
-        },
-      );
+      try {
+        await r2.updateCustomDomain({
+          ...keyRequest(key),
+          enabled: params.Enabled,
+          minTLS: params.MinTLS,
+          ciphers: params.Ciphers ?? [],
+        });
+      } catch (error) {
+        const known = matchError(error, r2.updateCustomDomain);
+        if (known?.code === "10001") {
+          throw new Error(
+            "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
+            { cause: error },
+          );
+        }
+        mapToStandardError(error, { known });
+      }
     },
 
     delete: async (key) => {
-      await send(
-        () => deleteCustomDomain(keyRequest(key)),
-        errors.deleteCustomDomain,
-        {
-          "not found": "return undefined",
-          // The domain is attached to another bucket, so this bucket doesn't
-          // have it. The delete leaves the other bucket's domain alone.
-          "10052": "return undefined",
-        },
-      );
+      try {
+        await r2.deleteCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteCustomDomain);
+        if (known?.kind === "not found") return;
+        // The domain is attached to another bucket, so this bucket doesn't
+        // have it. The delete leaves the other bucket's domain alone.
+        if (known?.code === "10052") return;
+        mapToStandardError(error, { known });
+      }
     },
 
     rejectChange: (previous, desired, context) =>
