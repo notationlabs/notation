@@ -29,13 +29,12 @@
   },
   "dependencies": {
     "@aws-sdk/client-apigatewayv2": "^3.1164.0",
-    "@aws-sdk/client-cloudwatch-logs": "^3.1164.0",
     "@aws-sdk/client-eventbridge": "^3.1164.0",
     "@aws-sdk/client-iam": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1164.0",
     "@aws-sdk/client-sqs": "^3.1164.0",
     "@aws-sdk/client-sts": "^3.1164.0",
-    "@notation/blueprints": "^0.1.0",
+    "@notation/blueprints-aws-cloudwatch-logs": "^0.1.0",
     "@notation/build": "workspace:*",
     "@notation/core": "workspace:*",
     "@notation/resource": "workspace:*",
@@ -46,6 +45,7 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.1164.0",
     "@notation/codegen": "workspace:*",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*"
