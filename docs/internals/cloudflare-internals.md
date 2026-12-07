@@ -6,15 +6,7 @@
 
 Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
 
-The R2 resources call the clients that the blueprints repo generates, in `@notation/blueprints/cloudflare/r2/*`. Each generated function sends its call through the package's transport, `@notation/blueprints/cloudflare/transport`. The transport waits and calls again after a `429`, up to 5 tries, and throws a `CloudflareError` when Cloudflare answers with an error. It throws a `CloudflareNetworkError` when a request fails before Cloudflare answers, and a `CloudflareTimeoutError`, which is also a `CloudflareNetworkError`, when a request has no answer after 120 seconds. Notation passes the transport no `signal`, because an operation gets no signal from deploy. `send` and `sendCreate` in `packages/cloudflare/src/api/send.ts` make such a call. They look the error up in the blueprint's errors with `match`, and act on the error's kind:
-
-- A `retry` error throws `ResourceOperationPendingError`, so deploy tries the operation again.
-- An `already exists` error of `sendCreate` throws `ResourceAlreadyExistsError`, so deploy takes over the existing resource.
-- Every other error fails. A `CloudflareError` fails as the cause of an error whose message names the method, the path that the request was sent to, the status and Cloudflare's code, such as `Cloudflare API GET /accounts/123/r2/buckets/photos failed with status 403 and code 10000: Authentication error`, because the message of a `CloudflareError` is only Cloudflare's message. The path is the `path` of the `CloudflareError`, so the message says which bucket or domain failed.
-
-The `ResourceOperationPendingError` of a `retry` error and the `ResourceAlreadyExistsError` of an `already exists` error have the same message, with the `CloudflareError` as their cause.
-
-A resource can give another action for an error's kind or code. The action `"return undefined"` returns undefined in place of the answer, such as `{ "not found": "return undefined" }` for a read. The action `{ message }` fails with the message. The result of `send` and `sendCreate` can be undefined only when an action is `"return undefined"`. `sendCreate` throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint gives the error a `callMayHaveApplied`, that value decides. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareTimeoutError`, unless the blueprint lists the error with a kind that says the call was refused. `send` and `sendCreate` turn a rate limit, as described below, into a throttled `ResourceOperationPendingError`. `send` and `sendCreate` are only for the functions of `@notation/blueprints`. An error of `cloudflare()` never matches a blueprint's error, and `sendCreate` doesn't count its network failure as a create that may have made the resource. A create that makes calls after the call that creates the resource makes them inside `afterCreate` from `@notation/resource`. It turns every error of those calls into `ResourceCreationUnknownError`, because the resource exists. Without it, a `retry` error of such a call would tell deploy that the create made nothing.
+The R2 resources call the `R2` client of `@notation/blueprints-cloudflare/r2` instead, as described in [R2 client](#r2-client).
 
 ### Timeout handling
 
@@ -27,6 +19,54 @@ Cloudflare signals rate limits with HTTP `429`, or with a non-429 status (includ
 ### Creation error classification
 
 `cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
+
+### R2 client
+
+`packages/cloudflare/src/api/r2.ts` constructs the client once, with notation's token function:
+
+```ts [packages/cloudflare/src/api/r2.ts]
+export const r2 = new R2({ token: apiToken });
+```
+
+The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_API_TOKEN` fails with notation's message. Each method of the client returns the `result` of Cloudflare's answer, such as the bucket that `r2.getBucket(...)` returns. `r2.listBuckets(...)` returns `{ result, result_info }`, because `result_info` holds the cursor of the next page.
+
+The client waits and calls again after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
+
+| Error | When |
+| :--- | :--- |
+| `CloudflareError`, or its subclass for the kind of the blueprint error that the answer matched, such as `CloudflareNotFoundError` | Cloudflare answered with an error |
+| `CloudflareNetworkError` | the request failed before Cloudflare answered |
+| `CloudflareTimeoutError`, a `CloudflareNetworkError` | the request had no answer after 120 seconds |
+| `CloudflareCancelledError` | the caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
+
+The message of each error is Cloudflare's message. The error's `metadata` holds the details of the call: `provider`, `call`, `method`, `path`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
+
+```
+✗ read uploads cloudflare/r2/R2Bucket
+    CloudflarePermissionError: Authentication error
+    Cloudflare GET /accounts/abc/r2/buckets/uploads (status 403, code 10000)
+```
+
+`errorMetadata` also reads the details from an error in the chain of `cause`, and from a copy of the error's own enumerable properties, such as the error that a durable step recorded.
+
+Each R2 resource handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call:
+
+```ts [packages/cloudflare/src/resources/r2/r2-bucket.ts]
+try {
+  return await r2.getBucket(keyRequest(key));
+} catch (error) {
+  if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
+  return mapToStandardError(error);
+}
+```
+
+The `catch` then ends with one of the mappers of `packages/cloudflare/src/api/errors.ts`, which delegate to `@notation/resource`:
+
+- `mapToStandardError` throws a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It throws `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It throws every other error unchanged.
+- `mapToStandardCreateError`, for the call that creates the resource, throws `ResourceCreationUnknownError` when the create may have made the resource. The blueprint's `callMayHaveApplied` of the error decides when the blueprint gives one. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareCancelledError`, unless the blueprint lists the error with a kind that says the call was refused. It throws `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise throws what `mapToStandardError` throws. A rate-limited create made nothing, so the rate limit check runs first.
+- `mapToCreatedError`, for a call that the create makes after the resource exists, throws `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
+
+The mappers are only for the errors of the `R2` client. An error of `cloudflare()` never matches a blueprint error, and `mapToStandardCreateError` doesn't count its network failure as a create that may have made the resource.
 
 ### Account key tracking
 

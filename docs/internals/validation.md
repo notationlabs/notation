@@ -110,12 +110,25 @@ Replacing any mismatched container in `previous` with `null` forces `deep-object
 | `deploy` | Validates params before state mutation and before the operation |
 | `create` | Validates the computed primary key and credentials returned by `create` |
 | `rotate` | Validates the new secret returned by a `rotate` handler |
-| `read` | Validates the result returned by `read` |
+| `read` | Validates each field of the result returned by `read`. A field that fails emits a `reconciler.read.invalid-value` warning instead of failing the read |
 | `load` | Validates the secret loaded by a credential source's `loadCredential` |
 
 At `declaration`, unknown refs and derived values are skipped and async validators queue into `pendingValidations`. At `plan` and `deploy`, `validateParams` receives `(subject, params, point, options)`.
 
 Resources can attach per-param `checks?: { [K in keyof C]?: StandardSchemaV1 }` (`ParamChecks`). `validateValues` chains `subject.checks?.[field]` after `item.value` only at `CHECK_POINTS` (`declaration`, `plan`, `deploy`). It skips collected params at `declaration` (before contributions apply) and skips all checks when `validateParams` passes `partial: true` (for cycle placeholders), while `read` skips `ParamChecks` so drift plans as an update.
+
+## Invalid read values
+
+A read is what the provider holds, so `readRemoteOperation` (`packages/reconciler/src/operations/operation.read.ts`) keeps a field that fails its validator. `warnInvalidValues` validates each field on its own, emits a `reconciler.read.invalid-value` event for each field that fails, and returns the names of those fields as `invalidFields`. The event carries the field and the issues of its `ValueValidationError`, so a sensitive value stays hidden.
+
+Drift then compares the field with the params. `decideDriftAction` (`packages/reconciler/src/plan.ts`) treats an invalid field in one of two ways:
+
+| Field | Drift |
+| :--- | :--- |
+| The resource can update it | Compared, so deploy plans `drift-update` and sets the field to the params |
+| Changing it would replace the resource, or the resource has no `update` | Skipped, so an invalid value never plans a replacement |
+
+A validator can fail on a value that is fine, such as a value that the provider added after the schema, and a replacement over such a value would destroy a working resource.
 
 ## Unknown-path filtering
 
