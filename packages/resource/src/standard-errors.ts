@@ -1,0 +1,97 @@
+import { matchError, type ErrorEntry } from "@notation/blueprints-core";
+import {
+  ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
+  ResourceOperationPendingError,
+} from "./resource-operation";
+
+const RETRY_AFTER_MS = 10_000;
+
+export interface StandardErrorOptions {
+  /**
+   * The blueprint error that `error` matched, such as the result of
+   * `matchError(error, client.method)`. `matchError(error)` by default.
+   */
+  readonly known?: ErrorEntry;
+}
+
+export interface StandardCreateErrorOptions extends StandardErrorOptions {
+  /**
+   * True when `error` doesn't tell whether the call changed something: a
+   * network failure, a timeout or a server error. The provider package decides
+   * it from the error alone.
+   */
+  readonly outcomeUnknown: boolean;
+}
+
+/**
+ * Throws the error that deploy expects for an error of a provider call that
+ * the resource doesn't handle itself. A `retry` error becomes
+ * `ResourceOperationPendingError`, so that deploy tries the operation again
+ * after 10 seconds. Every other error is thrown unchanged.
+ */
+export function standardError(
+  error: unknown,
+  options: StandardErrorOptions = {},
+): never {
+  const known = options.known ?? matchError(error);
+  if (known?.kind === "retry") {
+    throw new ResourceOperationPendingError(messageOf(error), {
+      retryAfterMs: RETRY_AFTER_MS,
+      throttled: true,
+      cause: error,
+    });
+  }
+  throw error;
+}
+
+/**
+ * Throws the error that deploy expects for an error of the call that creates
+ * a resource:
+ * - `ResourceCreationUnknownError` when the create may still have made the
+ *   resource, so that deploy looks for it. The blueprint's
+ *   `callMayHaveApplied` decides it when the blueprint gives one. Otherwise
+ *   the create may have applied when `outcomeUnknown` is true and the
+ *   blueprint doesn't list the error or gives it the kind `retry` or
+ *   `unknown`.
+ * - `ResourceAlreadyExistsError` for an `already exists` error, so that
+ *   deploy takes over the existing resource.
+ * - what {@link standardError} throws in every other case.
+ */
+export function standardCreateError(
+  error: unknown,
+  options: StandardCreateErrorOptions,
+): never {
+  const known = options.known ?? matchError(error);
+  const mayHaveApplied =
+    known?.callMayHaveApplied ??
+    (options.outcomeUnknown &&
+      (known === undefined ||
+        known.kind === "retry" ||
+        known.kind === "unknown"));
+  if (mayHaveApplied) {
+    throw new ResourceCreationUnknownError(messageOf(error), { cause: error });
+  }
+  if (known?.kind === "already exists") {
+    throw new ResourceAlreadyExistsError(messageOf(error), { cause: error });
+  }
+  return standardError(error, { known });
+}
+
+/**
+ * Throws `ResourceCreationUnknownError` for an error of a call that a create
+ * makes after the resource exists, such as one that sets the retention of a
+ * log group. Deploy then reads the resource and updates it to match the
+ * config. Without it, a `retry` error of such a call would tell deploy that
+ * the create made nothing.
+ */
+export function createdError(error: unknown): never {
+  throw new ResourceCreationUnknownError(
+    `The resource was created, but a call after the create failed: ${messageOf(error)}`,
+    { cause: error },
+  );
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
