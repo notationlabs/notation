@@ -3,7 +3,7 @@ name: implementing-a-blueprint
 description: Write a notation resource from a blueprint, starting with a draft from @notation/codegen, or change a resource after its blueprint changes. Use when asked to implement a blueprint as a resource, or to bring a resource up to date with its blueprint.
 ---
 
-The blueprints live in the blueprints repo. A blueprint is a reference: it holds the facts about the provider. The blueprints repo generates a client from the blueprints of each service, and publishes the clients in these packages:
+A blueprint is a reference: it holds the facts about the provider. Each blueprint is a JSON file in the `notationlabs/blueprints` repository, at `blueprints/<id>.json`, such as `blueprints/cloudflare/r2/bucket.json` for the blueprint `cloudflare/r2/bucket`. The same repository holds the proving-a-behaviour skill, at `skills/proving-a-behaviour/SKILL.md`, and generates a client from the blueprints of each service. It publishes the clients in these packages:
 
 | Package | Holds |
 | :--- | :--- |
@@ -18,7 +18,7 @@ The resource is notation's code and is edited by hand. The generator only writes
 ## Implementing a blueprint
 
 1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
-2. Run `node packages/codegen/src/cli.ts <blueprints repo>/blueprints/<id>.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
+2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` with one of the provider package's error mappers, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
@@ -26,7 +26,7 @@ The resource is notation's code and is edited by hand. The generator only writes
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
-4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following `skills/proving-a-behaviour/SKILL.md` in the blueprints repo. Record each result in the blueprint, then change the resource by hand.
+4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint JSON file, then change the resource by hand.
 5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
 6. Report each fact you needed that the blueprint lacked.
 
@@ -67,13 +67,13 @@ So a value list in the schema can stay strict.
 
 A provider package needs three things before a draft typechecks:
 
-1. A Blueprints package with the provider's clients, published from the blueprints repo.
+1. A Blueprints package with the provider's clients.
 2. A module that exports a client of each service, constructed once. The draft finds the client by its class:
    - `@notation/cloudflare` exports `export const r2 = new R2({ token: apiToken })` from `src/api/r2.ts`. The client calls `apiToken()` before each call, so a deploy without `CLOUDFLARE_API_TOKEN` fails with notation's message.
    - `@notation/aws` exports `export const cloudWatchLogsClient = lazy(() => new CloudWatchLogs({ region: region() }))` from `src/resources/utils/aws-clients.ts`. Constructing an AWS client reads the AWS config, so the client is constructed on its first call.
 3. A module of the error mappers, such as `src/api/errors.ts`. Each mapper delegates to `standardError`, `standardCreateError` or `createdError` from `@notation/resource`. `standardCreateError` takes `outcomeUnknown`, which the provider package decides from the error alone: a network failure, a timeout, a cancelled call or a server error may have reached the provider. When the blueprint gives the error a `callMayHaveApplied`, that value decides instead. A mapper can handle the provider's own signals first, such as Cloudflare's rate limits.
 
-Then add the provider to `LAYOUTS` in `packages/codegen/src/draft.ts`. A layout names the modules that a draft imports: the Blueprints module of a service, the package that exports its `matchError`, the module of its client, and the module of the error mappers.
+Then add the provider to `LAYOUTS` in `packages/codegen/src/draft.ts`. A layout names the modules that a draft imports: the Blueprints module of a service, the module of its client, and the module of the error mappers. Every draft imports `matchError` from `@notation/blueprints-core`.
 
 The draft takes a key field from a dependency that gives it. It leaves every other key field except the primary key to config, with a `TODO: derive <Field>`. Derive such a field in `deriveParams` when the provider package already knows it, such as the Cloudflare account from `accountId()` in `src/api/client`.
 
@@ -83,6 +83,6 @@ Test a new provider with a blueprint of the provider in `packages/codegen/test`.
 
 The doc comment above the exported resource names the blueprint version that the resource follows.
 
-1. In the blueprints repo, diff the blueprint between that version and the current one.
+1. Read the blueprint's history between that version and the current one, as a diff of the blueprint JSON file.
 2. For each change, change the resource by hand, or decide that it doesn't affect the resource.
 3. Update the version in the doc comment, and run the resource's tests and e2e test.
