@@ -1,5 +1,6 @@
 import {
   diffParams,
+  forcesReplacement,
   type BaseResource,
   type ParamReplaceField,
   type ParamsDiffDisplay,
@@ -122,7 +123,13 @@ export type Plan = {
 };
 
 export type DriftRead =
-  { kind: "present"; output: Record<string, unknown> } | { kind: "absent" };
+  | {
+      kind: "present";
+      output: Record<string, unknown>;
+      /** The fields of the read that failed their validator. */
+      invalidFields?: string[];
+    }
+  | { kind: "absent" };
 
 export type ResourceAction =
   | { decision: "create" }
@@ -285,12 +292,27 @@ export function decideDriftAction(opts: {
     return { decision: "drift-recreate" };
   }
 
-  const remote = pick(driftRead.output, params);
+  const canUpdate = Boolean(resource.update);
+  // A read that fails its validator may be the provider's fault, or a
+  // schema's. Drift that would replace the resource over such a value could
+  // destroy a resource that is fine, so drift skips the field, and the read
+  // has warned about it. A field that deploy can update is still compared:
+  // updating it to the params is safe.
+  const skip = new Set(
+    (driftRead.invalidFields ?? []).filter((name) => {
+      const item = resource.schema[name];
+      return item && (!canUpdate || forcesReplacement(item));
+    }),
+  );
+  const output = Object.fromEntries(
+    Object.entries(driftRead.output).filter(([name]) => !skip.has(name)),
+  );
+  const remote = pick(output, params);
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
     remote,
-    pick(params, driftRead.output),
-    { canUpdate: Boolean(resource.update) },
+    pick(params, output),
+    { canUpdate },
   );
 
   if (replaceFields.length > 0) {

@@ -72,7 +72,8 @@ export type OperationLifecycleEvent = {
 /**
  * A field of a resource's read failed its validator. The read still counts:
  * the value is what the provider holds, and drift compares it with the
- * params, so deploy can correct it.
+ * params, so deploy can correct it. Drift skips the field when changing it
+ * would replace the resource.
  */
 export type ReadInvalidValueEvent = {
   level: "warn";

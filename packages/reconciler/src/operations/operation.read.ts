@@ -40,7 +40,8 @@ export async function* readResourceOperation(
 /**
  * Reads the resource. `output` is the read merged over the desired params.
  * `remote` holds only what the read returned. It is undefined in a dry run,
- * and for a class with no read.
+ * and for a class with no read. `invalidFields` lists the fields of the read
+ * that failed their validator.
  */
 export async function* readRemoteOperation(
   step: StepRunner,
@@ -48,7 +49,11 @@ export async function* readRemoteOperation(
   options?: ReadOptions,
 ): AsyncGenerator<
   unknown,
-  { output: Record<string, unknown>; remote?: Record<string, unknown> },
+  {
+    output: Record<string, unknown>;
+    remote?: Record<string, unknown>;
+    invalidFields?: string[];
+  },
   unknown
 > {
   yield* emitLifecycleEvent(params, "read", "start");
@@ -100,7 +105,9 @@ export async function* readRemoteOperation(
       },
       params.maxOperationAttempts,
     );
-    if (remote) yield* warnInvalidValues(params, remote);
+    const invalidFields = remote
+      ? yield* warnInvalidValues(params, remote)
+      : [];
 
     const mergedOutput = {
       ...params.resourceParams,
@@ -108,7 +115,11 @@ export async function* readRemoteOperation(
     };
 
     yield* emitLifecycleEvent(params, "read", "success");
-    return { output: mergedOutput, remote: remote ?? undefined };
+    return {
+      output: mergedOutput,
+      remote: remote ?? undefined,
+      ...(invalidFields.length > 0 && { invalidFields }),
+    };
   } catch (err) {
     yield* emitErrorEvent(params, "read", err);
     throw err;
@@ -116,15 +127,17 @@ export async function* readRemoteOperation(
 }
 
 /**
- * Emits a warning for each field of `remote` that fails its validator. The
- * read is what the provider holds, so drift compares it with the params
- * rather than failing on it. A deploy then updates the field to the params,
- * or replaces the resource when the field is immutable.
+ * Emits a warning for each field of `remote` that fails its validator, and
+ * returns those fields. The read is what the provider holds, so it stands
+ * rather than failing. Drift compares such a field with the params, and
+ * deploy updates it, unless changing the field would replace the resource:
+ * then drift skips it. See `decideDriftAction`.
  */
 async function* warnInvalidValues(
   params: ResolvedResourceParams,
   remote: Record<string, unknown>,
-): AsyncGenerator<unknown, void, unknown> {
+): AsyncGenerator<unknown, string[], unknown> {
+  const invalid: string[] = [];
   for (const [field, value] of Object.entries(remote)) {
     try {
       // A read can return the credential markers of the params it received,
@@ -137,6 +150,7 @@ async function* warnInvalidValues(
       );
     } catch (error) {
       if (!ValueValidationError.is(error)) throw error;
+      invalid.push(field);
       yield* params.emit({
         level: "warn",
         event: "reconciler.read.invalid-value",
@@ -147,6 +161,7 @@ async function* warnInvalidValues(
       });
     }
   }
+  return invalid;
 }
 
 /**
@@ -175,8 +190,12 @@ export async function* readDriftOperation(
   params: ResolvedResourceParams,
 ): AsyncGenerator<unknown, DriftRead, unknown> {
   try {
-    const output = yield* readResourceOperation(step, params);
-    return { kind: "present", output };
+    const { output, invalidFields } = yield* readRemoteOperation(step, params);
+    return {
+      kind: "present",
+      output,
+      ...(invalidFields && { invalidFields }),
+    };
   } catch (error) {
     if (ResourceNotFoundError.is(error)) return { kind: "absent" };
     throw error;
