@@ -536,7 +536,7 @@ export class ResourceOperationPendingError extends Error {
 }
 ```
 
-`retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` on rate limits so `read` throttling is not misinterpreted as absence.
+`retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` when the provider answers that the same call can succeed later, such as for a rate limit, so that such an answer to a `read` is not taken as absence. `standardError` sets it for every error that the blueprint gives the kind `retry`.
 
 ### `ContributionConflictError`
 

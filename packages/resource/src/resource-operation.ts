@@ -62,8 +62,10 @@ export class ResourceOperationPendingError extends Error {
   readonly callbackContext?: ResourceOperationContext;
 
   /**
-   * True when the provider refused the request because of a rate limit. A
-   * throttled `read` says nothing about whether the resource exists.
+   * True when the provider answered that the same call can succeed later,
+   * such as for a rate limit, or for an error that the blueprint gives the
+   * kind `retry`. A throttled `read` says nothing about whether the resource
+   * exists.
    */
   readonly throttled: boolean;
 
