@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@notation/blueprints-core": "^0.1.1",
-    "@notation/durable": "0.9.0",
+    "@notation/durable": "0.10.0",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",
     "@notation/utils": "workspace:*",
