@@ -3,6 +3,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
   validateValues,
+  ValueValidationError,
   type BaseResource,
   type DurableObject,
 } from "@notation/resource";
@@ -99,14 +100,7 @@ export async function* readRemoteOperation(
       },
       params.maxOperationAttempts,
     );
-    // RFC 0009 will keep a resource whose read is malformed as it is. Until
-    // then the read fails, so that a malformed read is never compared with
-    // params, where it could plan a replacement.
-    // A read can return the credential markers of the params it received,
-    // for the part of a param that the remote still holds.
-    if (remote) {
-      await validateValues(params.resource, remote, "read", isCredentialMarker);
-    }
+    if (remote) yield* warnInvalidValues(params, remote);
 
     const mergedOutput = {
       ...params.resourceParams,
@@ -118,6 +112,40 @@ export async function* readRemoteOperation(
   } catch (err) {
     yield* emitErrorEvent(params, "read", err);
     throw err;
+  }
+}
+
+/**
+ * Emits a warning for each field of `remote` that fails its validator. The
+ * read is what the provider holds, so drift compares it with the params
+ * rather than failing on it. A deploy then updates the field to the params,
+ * or replaces the resource when the field is immutable.
+ */
+async function* warnInvalidValues(
+  params: ResolvedResourceParams,
+  remote: Record<string, unknown>,
+): AsyncGenerator<unknown, void, unknown> {
+  for (const [field, value] of Object.entries(remote)) {
+    try {
+      // A read can return the credential markers of the params it received,
+      // for the part of a param that the remote still holds.
+      await validateValues(
+        params.resource,
+        { [field]: value },
+        "read",
+        isCredentialMarker,
+      );
+    } catch (error) {
+      if (!ValueValidationError.is(error)) throw error;
+      yield* params.emit({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: params.resource.id,
+        resourceType: params.resource.type,
+        field,
+        issues: error.issues,
+      });
+    }
   }
 }
 

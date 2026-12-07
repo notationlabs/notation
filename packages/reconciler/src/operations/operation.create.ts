@@ -19,7 +19,6 @@ import {
 } from "@notation/resource";
 import { type StateNode } from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
-import { scrubError } from "@notation/utils";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
@@ -37,6 +36,7 @@ import {
   readRemoteOperation,
   readResourceOperation,
 } from "./operation.read";
+import { recordableError } from "../error-call";
 import { firstDeferredError } from "./deferred-checks";
 import {
   holdCreated,
@@ -531,7 +531,7 @@ async function* createAttempt(
         try {
           return await lookup();
         } catch (error) {
-          lastError = scrubError(error);
+          lastError = recordableError(error);
           throw lastError;
         }
       },
@@ -553,7 +553,7 @@ async function* createAttempt(
           };
         } catch (error) {
           // The effect records the error. See `runPendingOperation`.
-          lastError = scrubError(error);
+          lastError = recordableError(error);
           throw lastError;
         }
       },

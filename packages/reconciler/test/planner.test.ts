@@ -10,6 +10,7 @@ import {
 } from "@notation/resource";
 import { MemoryStateBackend } from "@notation/state";
 import { describe, expect, it } from "vitest";
+import type { ReconcilerEvent } from "../src/events";
 import { createPlan } from "../src/planner";
 import { ResourceTypeChangedError } from "../src/resource-type";
 
@@ -1646,20 +1647,28 @@ describe("createPlan", () => {
       });
     });
 
-    it("rejects a malformed read rather than planning drift from it", async () => {
+    it("warns on a malformed read, and plans drift from it", async () => {
       memory = 128;
       remote = { name: "fn", memory: "128" };
-      const plan = createPlan({
+      const events: ReconcilerEvent[] = [];
+      const plan = await createPlan({
         app: "app",
         stage: "test",
         resources: [new Fn("fn", { config: { name: "fn" } })],
         state: state(),
+        emit: (event) => void events.push(event),
       });
-      await expect(plan).rejects.toMatchObject({
-        name: "ValueValidationError",
+      expect(events).toContainEqual({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: "fn",
+        resourceType: Fn.type,
         field: "memory",
-        point: "read",
+        issues: [expect.stringMatching(/^Invalid type/)],
       });
+      expect(plan.nodes).toMatchObject([
+        { id: "fn", decision: "drift-update" },
+      ]);
     });
   });
 });

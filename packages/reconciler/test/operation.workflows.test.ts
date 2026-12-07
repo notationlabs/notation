@@ -9,11 +9,18 @@ import {
   createResourceOperation,
   deleteResourceOperation,
   readResourceOperation,
+  type OperationEvent,
   type OperationLifecycleEvent,
   type StepRunner,
 } from "../src/operations";
 import { toEmitStep } from "../src/events";
 import { runOperation } from "../src/step-runner";
+
+// Collects the lifecycle events, leaving out a read's warnings.
+const collectLifecycle = (events: OperationLifecycleEvent[]) =>
+  toEmitStep<OperationEvent>((event) => {
+    if (event.event === "reconciler.operation.lifecycle") events.push(event);
+  });
 
 function createStepRunnerDouble() {
   const run = vi.fn(async function* <T>(
@@ -103,7 +110,7 @@ describe("operation workflows", () => {
         resourceParams: await testResource.getParams(),
         dependsOn: [],
         persist,
-        emit: toEmitStep((event) => void events.push(event)),
+        emit: collectLifecycle(events),
       }),
     );
 
@@ -382,7 +389,7 @@ describe("operation workflows", () => {
       deleteResourceOperation(step, {
         resource: testResource,
         remove,
-        emit: toEmitStep((event) => void events.push(event)),
+        emit: collectLifecycle(events),
       }),
     );
 
@@ -415,7 +422,7 @@ describe("operation workflows", () => {
       deleteResourceOperation(step, {
         resource: testResource,
         remove,
-        emit: toEmitStep((event) => void events.push(event)),
+        emit: collectLifecycle(events),
       }),
     );
 
@@ -491,7 +498,7 @@ describe("operation workflows", () => {
           resourceParams: {},
           dependsOn: [],
           persist,
-          emit: toEmitStep((event) => void events.push(event)),
+          emit: collectLifecycle(events),
         }),
       ),
     ).rejects.toMatchObject({ name: "CreateFailed", message: "boom" });

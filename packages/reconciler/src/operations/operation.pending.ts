@@ -3,7 +3,7 @@ import {
   type DurableObject,
   type ResourceOperationContext,
 } from "@notation/resource";
-import { scrubError } from "@notation/utils";
+import { recordableError } from "../error-call";
 import type { StepRunner } from "./operation.types";
 
 export const DEFAULT_MAX_OPERATION_ATTEMPTS = 30;
@@ -53,8 +53,7 @@ export async function* retryPending<T>(
 
 /**
  * Retries a pending operation, running each attempt as a `step.run`. An
- * error has the secret values of the process removed before the step records
- * it, as a provider can echo a value back in an error.
+ * error passes through `recordableError` before the step records it.
  */
 export function runPendingOperation(
   step: StepRunner,
@@ -70,7 +69,7 @@ export function runPendingOperation(
     (n, context) =>
       step.run(`${key}:attempt:${n}`, () =>
         operation(context).catch((error: unknown) => {
-          throw scrubError(error);
+          throw recordableError(error);
         }),
       ),
     maxAttempts,

@@ -37,6 +37,7 @@ import { ResourceTypeChangedError } from "../src/resource-type";
 import { ResourceCycleError } from "../src/cycles";
 import { instanceHash, type Overrides } from "../src/overrides";
 import { findReportedError } from "../src/reported-error";
+import { markError } from "@notation/blueprints-core/internal";
 
 const logger = pino({ level: "silent" });
 
@@ -4917,6 +4918,43 @@ describe("value validation at deploy", () => {
       .deriveParams(() => ({ memory: memory() }));
   }
 
+  function defineUpdatableFn(
+    read: () => Record<string, unknown>,
+    update: (key: any, patch: any) => Promise<void>,
+  ) {
+    return resource<{
+      Key: { name: string };
+      CreateParams: { name: string; memory: number };
+      UpdateParams: { memory: number };
+      ReadResult: { arn: string };
+    }>({ type: "test/durable/validated-updated", provider: "test" })
+      .defineSchema({
+        name: {
+          propertyType: "param",
+          presence: "required",
+          value: v.string(),
+          primaryKey: true,
+          immutable: true,
+        },
+        memory: {
+          propertyType: "param",
+          presence: "required",
+          value: v.number(),
+        },
+        arn: {
+          propertyType: "computed",
+          presence: "required",
+          value: v.string(),
+        },
+      })
+      .defineOperations({
+        create: async () => undefined,
+        read: async () => read() as any,
+        update,
+        delete: async () => undefined,
+      });
+  }
+
   it("checks every known value before the first change", async () => {
     const createRole = vi.fn(async () => ({ arn: "arn:role" }));
     const createFn = vi.fn(async () => undefined);
@@ -5041,135 +5079,110 @@ describe("value validation at deploy", () => {
     runtime.close();
   });
 
-  it("fails on a malformed read rather than comparing it", async () => {
-    let remote: Record<string, unknown> = {
-      name: "role",
-      boundary: "arn:boundary",
-      arn: "arn:role",
-    };
-    const update = vi.fn(async () => undefined);
-    const Role = defineRole({
-      create: async () => ({ arn: "arn:role" }),
-      read: async () => remote,
-      update,
+  it("warns on a malformed read, and updates the field to the params", async () => {
+    let remote: Record<string, unknown> = {};
+    const update = vi.fn(async (_key: unknown, patch: { memory?: number }) => {
+      remote = { ...remote, ...patch };
     });
+    const Fn = defineUpdatableFn(() => remote, update);
+    const events: ReconcilerEvent[] = [];
     const runtime = createRuntime(
-      [
-        new Role("role", {
-          config: { name: "role", boundary: "arn:boundary" },
-        }),
-      ],
+      [new Fn("fn", { config: { name: "fn", memory: 128 } })],
       "validate-read",
-      { driftDetection: true },
+      { driftDetection: true, emit: (event) => void events.push(event) },
     );
+    remote = { name: "fn", memory: 128, arn: "arn:fn" };
     await runtime.run("validate-read-1");
 
-    remote = {
-      ...remote,
-      boundary: { type: "Policy", arn: "arn:boundary" },
-    };
-    const error = await runtime.run("validate-read-2").catch((e) => e);
+    remote = { ...remote, memory: "128" };
+    events.length = 0;
+    await runtime.run("validate-read-2");
 
-    expect(error).toMatchObject({
-      name: "ValueValidationError",
-      resourceId: "role",
-      field: "boundary",
-      point: "read",
+    expect(events).toContainEqual({
+      level: "warn",
+      event: "reconciler.read.invalid-value",
+      resourceId: "fn",
+      resourceType: Fn.type,
+      field: "memory",
+      issues: [expect.stringMatching(/^Invalid type/)],
     });
-    expect(error.message).toMatch(
-      /^The read of role \(test\/durable\/validated-role\) returned an invalid boundary/,
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.deploy.decision",
+        resourceId: "fn",
+        decision: "drift-update",
+      }),
     );
-    expect(update).not.toHaveBeenCalled();
-    expect(await runtime.state.get("role")).toMatchObject({
-      version: 2,
-      params: { boundary: "arn:boundary" },
+    expect(update).toHaveBeenCalledOnce();
+    expect(await runtime.state.get("fn")).toMatchObject({
+      lastOperation: "update",
+      output: { memory: 128, arn: "arn:fn" },
     });
     runtime.close();
   });
 
-  it("records the resource, then fails, when the read after create is malformed", async () => {
+  it("records the resource, with a warning, when the read after create is malformed", async () => {
     const create = vi.fn(async () => ({ arn: "arn:role" }));
     const Role = defineRole({
       create,
       read: async () => ({ name: "role", boundary: 7, arn: "arn:role" }),
     });
+    const events: ReconcilerEvent[] = [];
     const runtime = createRuntime(
       [new Role("role", { config: { name: "role" } })],
       "validate-create-read",
+      { emit: (event) => void events.push(event) },
     );
 
-    const error = await runtime.run("validate-create-read-1").catch((e) => e);
+    await runtime.run("validate-create-read-1");
 
-    expect(error).toMatchObject({
-      name: "ValueValidationError",
-      resourceId: "role",
-      field: "boundary",
-      point: "read",
-    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.read.invalid-value",
+        resourceId: "role",
+        field: "boundary",
+      }),
+    );
     expect(create).toHaveBeenCalledOnce();
     expect(await runtime.state.get("role")).toMatchObject({
       lastOperation: "create",
       params: { name: "role" },
-      output: { name: "role", arn: "arn:role" },
+      output: { name: "role", boundary: 7, arn: "arn:role" },
     });
     runtime.close();
   });
 
-  it("records the update, then fails, when the read after update is malformed", async () => {
-    let remote: Record<string, unknown> = { name: "role", arn: "arn:role" };
+  it("records the update, with a warning, when the read after update is malformed", async () => {
+    let remote: Record<string, unknown> = {};
     const update = vi.fn(async () => undefined);
-    const Fn = resource<{
-      Key: { name: string };
-      CreateParams: { name: string; memory: number };
-      UpdateParams: { memory: number };
-      ReadResult: { arn: string };
-    }>({ type: "test/durable/validated-updated", provider: "test" })
-      .defineSchema({
-        name: {
-          propertyType: "param",
-          presence: "required",
-          value: v.string(),
-          primaryKey: true,
-          immutable: true,
-        },
-        memory: {
-          propertyType: "param",
-          presence: "required",
-          value: v.number(),
-        },
-        arn: {
-          propertyType: "computed",
-          presence: "required",
-          value: v.string(),
-        },
-      })
-      .defineOperations({
-        create: async () => undefined,
-        read: async () => remote as any,
-        update,
-        delete: async () => undefined,
-      });
+    const Fn = defineUpdatableFn(() => remote, update);
     const resources: BaseResource[] = [
       new Fn("fn", { config: { name: "fn", memory: 128 } }),
     ];
-    const runtime = createRuntime(resources, "validate-update-read");
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime(resources, "validate-update-read", {
+      emit: (event) => void events.push(event),
+    });
     remote = { name: "fn", memory: 128, arn: "arn:fn" };
     await runtime.run("validate-update-read-1");
 
     resources[0] = new Fn("fn", { config: { name: "fn", memory: 256 } });
     remote = { name: "fn", memory: "256", arn: "arn:fn" };
-    const error = await runtime.run("validate-update-read-2").catch((e) => e);
+    events.length = 0;
+    await runtime.run("validate-update-read-2");
 
-    expect(error).toMatchObject({
-      name: "ValueValidationError",
-      field: "memory",
-      point: "read",
-    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.read.invalid-value",
+        resourceId: "fn",
+        field: "memory",
+      }),
+    );
     expect(update).toHaveBeenCalledOnce();
     expect(await runtime.state.get("fn")).toMatchObject({
       lastOperation: "update",
       params: { memory: 256 },
-      output: { memory: 256, arn: "arn:fn" },
+      output: { memory: "256", arn: "arn:fn" },
     });
     runtime.close();
   });
@@ -9307,3 +9320,60 @@ function resourceStateRecord(id: string) {
     lastOperationAt: new Date().toISOString(),
   };
 }
+
+describe("errors of Blueprints clients", () => {
+  // As a provider's client throws it: `metadata` is its own field, and
+  // markError marks it.
+  class ProviderError extends Error {
+    name = "CloudflareAlreadyExistsError";
+    metadata = {
+      provider: "Cloudflare",
+      call: "POST /accounts/{account_id}/r2/buckets",
+      method: "POST",
+      path: "/accounts/abc/r2/buckets",
+      status: 409,
+      code: "10004",
+    };
+    constructor(message: string) {
+      super(message);
+      markError(this);
+    }
+  }
+
+  it("reports the call that failed with the error event", async () => {
+    const Bucket = resource({ type: "test/durable/bucket", provider: "test" })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          throw new Error("could not create the bucket", {
+            cause: new ProviderError("The bucket you tried to create exists"),
+          });
+        },
+        delete: async () => undefined,
+      });
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime([new Bucket("bucket")], "provider-error", {
+      emit: (event) => void events.push(event),
+    });
+
+    await runtime.run("provider-error-1").catch(() => undefined);
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.operation.lifecycle",
+        operation: "create",
+        status: "error",
+        errorMessage: "could not create the bucket",
+        errorCall: {
+          provider: "Cloudflare",
+          call: "POST /accounts/{account_id}/r2/buckets",
+          method: "POST",
+          path: "/accounts/abc/r2/buckets",
+          status: 409,
+          code: "10004",
+        },
+      }),
+    );
+    runtime.close();
+  });
+});

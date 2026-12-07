@@ -6,7 +6,6 @@ import {
   type CredentialMarker,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
-import { scrubError } from "@notation/utils";
 import {
   findCredentialConsumers,
   getCredentialsToMint,
@@ -23,6 +22,7 @@ import {
   emitErrorEvent,
   toPersistedState,
 } from "../operations";
+import { recordableError } from "../error-call";
 import { getDependencyIds } from "../plan";
 import type { CredentialTarget } from "../overrides";
 import {
@@ -329,7 +329,7 @@ async function* rotateStep(
         await validateValues(resource, { [name]: value }, "rotate");
         return holdCredential(value);
       } catch (error) {
-        throw scrubError(error);
+        throw recordableError(error);
       }
     });
   } catch (error) {

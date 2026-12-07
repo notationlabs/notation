@@ -11,13 +11,16 @@ import type {
 } from "@notation/durable";
 import type {
   EmitStep,
+  OperationEvent,
   OperationLifecycleEvent,
   OperationLifecycleStatus,
   OperationName,
 } from "../events";
+import { readErrorCall } from "../error-call";
 import { markReported } from "../reported-error";
 
 export type {
+  OperationEvent,
   OperationLifecycleEvent,
   OperationLifecycleStatus,
   OperationName,
@@ -132,6 +135,8 @@ export type ResourceOperationBaseParams = {
  * and update add their write.
  */
 export type ResolvedResourceParams = ResourceOperationBaseParams & {
+  /** Also delivers the warnings of a read. */
+  emit: EmitStep<OperationEvent>;
   resourceParams: Record<string, unknown>;
   persistedOutput?: Record<string, unknown>;
 };
@@ -181,20 +186,15 @@ export type DeleteResourceParams = ResourceOperationBaseParams & {
   creatingParams?: Record<string, unknown>;
 };
 
-export function getErrorDetails(err: unknown): {
-  errorName: string;
-  errorMessage: string;
-} {
-  if (err instanceof Error) {
-    return {
-      errorName: err.name,
-      errorMessage: err.message,
-    };
-  }
-
+export function getErrorDetails(
+  err: unknown,
+): Pick<OperationLifecycleEvent, "errorName" | "errorMessage" | "errorCall"> {
+  const errorCall = readErrorCall(err);
   return {
-    errorName: "UnknownError",
-    errorMessage: String(err),
+    ...(err instanceof Error
+      ? { errorName: err.name, errorMessage: err.message }
+      : { errorName: "UnknownError", errorMessage: String(err) }),
+    ...(errorCall && { errorCall }),
   };
 }
 
