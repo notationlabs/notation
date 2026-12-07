@@ -193,7 +193,7 @@ describe("R2LifecycleRule", () => {
     });
   });
 
-  it("fails to read a condition without the member of its type", async () => {
+  it("reads a condition without the member of its type as Cloudflare returns it", async () => {
     mockResponses([
       ok({
         rules: [
@@ -205,9 +205,11 @@ describe("R2LifecycleRule", () => {
       }),
     ]);
 
-    await expect(rule.read!(key)).rejects.toThrow(
-      'Cloudflare returned the lifecycle rule "expire-logs" of the bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc with a condition of type Age that has no maxAge',
-    );
+    await expect(rule.read!(key)).resolves.toMatchObject({
+      DeleteObjectsTransition: {
+        Condition: { Type: "Age", MaxAge: undefined },
+      },
+    });
   });
 
   it("reads a rule with no prefix and only an abort transition", async () => {

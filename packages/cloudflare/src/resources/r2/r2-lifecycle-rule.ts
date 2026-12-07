@@ -196,21 +196,22 @@ function fromApiDate(date: string): string {
 }
 
 // The read returns `maxAge` for an `Age` condition and `date` for a `Date`
-// condition, because the PUT sends them. The client types both as optional.
-// A condition without its member can't be written as a param, so it throws.
-function fromApiCondition(
-  condition: StoredCondition,
-  key: R2LifecycleRuleKey,
-): Condition {
-  if (condition.type === "Age" && condition.maxAge !== undefined) {
-    return { Type: "Age", MaxAge: condition.maxAge };
-  }
-  if (condition.type === "Date" && condition.date !== undefined) {
-    return { Type: "Date", Date: fromApiDate(condition.date) };
-  }
-  throw new Error(
-    `Cloudflare returned the lifecycle rule ${JSON.stringify(key.RuleId)} of the ${bucketOf(key)} with a condition of type ${condition.type} that has no ${condition.type === "Age" ? "maxAge" : "date"}: ${JSON.stringify(condition)}`,
-  );
+// condition, because the PUT sends them. The client types both as optional. A
+// condition without its member is returned as it is, so the read's value fails
+// the param's validator: the plan warns about it, and deploy sends the
+// configured condition.
+function fromApiCondition(condition: StoredCondition): Condition {
+  return (
+    condition.type === "Age"
+      ? { Type: "Age", MaxAge: condition.maxAge }
+      : {
+          Type: "Date",
+          Date:
+            condition.date === undefined
+              ? undefined
+              : fromApiDate(condition.date),
+        }
+  ) as Condition;
 }
 
 function toApiRule(id: string, params: R2LifecycleRuleParams): PutRule {
@@ -236,15 +237,12 @@ function toApiRule(id: string, params: R2LifecycleRuleParams): PutRule {
   };
 }
 
-function fromApiRule(
-  rule: StoredRule,
-  key: R2LifecycleRuleKey,
-): R2LifecycleRuleParams {
+function fromApiRule(rule: StoredRule): R2LifecycleRuleParams {
   return {
     Enabled: rule.enabled,
     Prefix: rule.conditions.prefix,
     DeleteObjectsTransition: rule.deleteObjectsTransition && {
-      Condition: fromApiCondition(rule.deleteObjectsTransition.condition, key),
+      Condition: fromApiCondition(rule.deleteObjectsTransition.condition),
     },
     AbortMultipartUploadsTransition: rule.abortMultipartUploadsTransition && {
       Condition: {
@@ -254,7 +252,7 @@ function fromApiRule(
     },
     StorageClassTransitions: rule.storageClassTransitions?.map(
       (transition) => ({
-        Condition: fromApiCondition(transition.condition, key),
+        Condition: fromApiCondition(transition.condition),
         StorageClass: transition.storageClass,
       }),
     ),
@@ -363,7 +361,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       if (!rule) {
         throw new ResourceNotFoundError("R2 lifecycle rule was not found");
       }
-      return { ...key, ...fromApiRule(rule, key) };
+      return { ...key, ...fromApiRule(rule) };
     },
 
     update: async (key, _patch, params) => {
