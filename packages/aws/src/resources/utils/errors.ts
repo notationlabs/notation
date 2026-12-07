@@ -19,8 +19,12 @@ const NETWORK_ERROR_CODES = new Set([
  * Returns true when an AWS call may have taken effect without a response
  * reaching the caller: the request timed out, the connection broke, the call
  * was cancelled, or the service answered with a server error. It reads the
- * errors of the Blueprints clients and of the AWS SDK's clients. An error
- * thrown before the call, such as a missing region or credentials, is false.
+ * errors of the Blueprints clients and of the AWS SDK's clients. A missing
+ * region or missing credentials is thrown without metadata, so it is false.
+ * A Blueprints client wraps every other SDK error without an answer as
+ * `AwsNetworkError`, including one that the SDK throws before it sends the
+ * request, such as a serialization or endpoint error, so such an error is
+ * true even though the call made no change.
  */
 export function awsCallMayHaveTakenEffect(error: unknown): boolean {
   // The metadata of a Blueprints client's error has no status when no answer

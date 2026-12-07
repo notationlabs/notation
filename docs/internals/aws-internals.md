@@ -52,7 +52,7 @@ The message of each error is AWS's message. The error's `metadata` holds the det
 
 `awsCallMayHaveTakenEffect` (`packages/aws/src/resources/utils/errors.ts`) returns true when a call may have taken effect without a response reaching the caller. It reads the errors of the Blueprints clients and of the AWS SDK clients:
 
-- **Blueprints client errors** – an error whose `metadata`, which `errorMetadata` from `@notation/blueprints-core` reads, has a `status` of `500` or more, or has no `status` because no answer arrived, as for `AwsNetworkError` and `AwsCancelledError`. An error thrown before the call, such as a missing region or credentials, has no `metadata`, and doesn't count.
+- **Blueprints client errors** – an error whose `metadata`, which `errorMetadata` from `@notation/blueprints-core` reads, has a `status` of `500` or more, or has no `status` because no answer arrived, as for `AwsNetworkError` and `AwsCancelledError`. A missing region or missing credentials is thrown without `metadata`, and doesn't count. The client wraps every other SDK error that has no answer as `AwsNetworkError`, including one that the SDK throws before it sends the request, such as a serialization or endpoint error. Such an error counts, even though the call made no change, because it can't be told apart from a request whose answer was lost.
 - **AWS SDK errors** – HTTP `5xx` statuses (`$metadata.httpStatusCode >= 500`), `TimeoutError`, or network error codes (`ECONNABORTED`, `ECONNRESET`, `EPIPE`, `ETIMEDOUT`).
 
 `awsCreate` wraps the `create` handlers of the resources that call AWS SDK clients:
