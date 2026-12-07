@@ -329,7 +329,7 @@ async function putRules(key: R2LifecycleRuleKey, rules: PutRule[]) {
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.2.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.4.1.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({

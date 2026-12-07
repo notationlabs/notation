@@ -137,7 +137,7 @@ async function getBucketOrUndefined(key: R2BucketKey) {
  * created again with the name of a deleted bucket keeps the old bucket's
  * location. Cloudflare deletes only an empty bucket.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.2.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.4.1.
  */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
@@ -206,6 +206,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
     } catch (error) {
       const known = matchError(error, r2.deleteBucket);
       if (known?.kind === "not found") return;
+      // Cloudflare refuses to delete a bucket that has objects.
       if (known?.code === "10008") {
         throw new Error(
           `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
