@@ -80,9 +80,9 @@ export function standardCreateError(
 
 /**
  * Throws `ResourceCreationUnknownError` for an error of a call that a create
- * makes after the resource exists, such as one that sets the retention of a
- * log group. Deploy then reads the resource and updates it to match the
- * config. Without it, a `retry` error of such a call would tell deploy that
+ * makes after the resource exists, such as one that configures the resource
+ * after the call that creates it. Deploy then reads the resource and updates
+ * it to match the config. Without it, a `retry` error of such a call would tell deploy that
  * the create made nothing.
  */
 export function createdError(error: unknown): never {
