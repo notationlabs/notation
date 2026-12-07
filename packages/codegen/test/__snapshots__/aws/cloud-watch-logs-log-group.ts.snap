@@ -345,8 +345,9 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
     create: async (params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
       try {
-        await cloudWatchLogsClient().createLogGroup(createRequest(params));
+        await cloudWatchLogs.createLogGroup(createRequest(params));
       } catch (error) {
         mapToStandardCreateError(error);
       }
@@ -364,15 +365,11 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   entry whose `logGroupName` equals the name.
     read: async (key) => {
       let output: DescribeLogGroupsOutput | undefined;
+      const cloudWatchLogs = cloudWatchLogsClient();
       try {
-        output = await cloudWatchLogsClient().describeLogGroups(
-          readRequest(key),
-        );
+        output = await cloudWatchLogs.describeLogGroups(readRequest(key));
       } catch (error) {
-        const known = matchError(
-          error,
-          cloudWatchLogsClient().describeLogGroups,
-        );
+        const known = matchError(error, cloudWatchLogs.describeLogGroups);
         if (known?.kind !== "not found") mapToStandardError(error, { known });
       }
       const entry = output?.logGroups?.find(
@@ -414,10 +411,9 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: after AssociateKmsKey, make DeleteResourcePolicy when the resource
     //   policy is removed; with the revisionId from the read.
     update: async (key, _patch, params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
       try {
-        await cloudWatchLogsClient().associateKmsKey(
-          updateRequest(key, params),
-        );
+        await cloudWatchLogs.associateKmsKey(updateRequest(key, params));
       } catch (error) {
         mapToStandardError(error);
       }
@@ -428,10 +424,11 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     // TODO: DeleteLogGroup deletes the log group's log events, tags, retention,
     //   resource policy and transformer with it.
     delete: async (key) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
       try {
-        await cloudWatchLogsClient().deleteLogGroup(deleteRequest(key));
+        await cloudWatchLogs.deleteLogGroup(deleteRequest(key));
       } catch (error) {
-        const known = matchError(error, cloudWatchLogsClient().deleteLogGroup);
+        const known = matchError(error, cloudWatchLogs.deleteLogGroup);
         if (known?.kind === "not found") return;
         mapToStandardError(error, { known });
       }

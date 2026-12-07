@@ -169,11 +169,20 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
       'import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";',
     );
     expect(resource).toContain(
-      "await cloudWatchLogsClient().createLogGroup(createRequest(params));",
+      "await cloudWatchLogs.createLogGroup(createRequest(params));",
     );
     expect(resource).toContain("): CreateLogGroupInput => ({");
     expect(resource).not.toContain("@aws-sdk");
     expect(resource).not.toContain("sdk.");
+  });
+
+  it("gets the client once at the start of each operation", () => {
+    const gets = resource.match(/cloudWatchLogsClient\(\)/g) ?? [];
+    const locals =
+      resource.match(/const cloudWatchLogs = cloudWatchLogsClient\(\);/g) ?? [];
+
+    expect(locals).toHaveLength(4);
+    expect(gets).toHaveLength(locals.length);
   });
 
   it("imports matchError from the core package, the methods' types from the service's package, and the values from the blueprint's module", () => {
@@ -232,20 +241,20 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
 
   it("deletes a log group that is gone without an error", () => {
     expect(resource).toContain(
-      "const known = matchError(error, cloudWatchLogsClient().deleteLogGroup);",
+      "const known = matchError(error, cloudWatchLogs.deleteLogGroup);",
     );
     expect(resource).toContain('if (known?.kind === "not found") return;');
   });
 
   it("makes the step without a condition, after the steps with one", () => {
-    expect(resource).toContain("await cloudWatchLogsClient().deleteLogGroup(");
+    expect(resource).toContain("await cloudWatchLogs.deleteLogGroup(");
     expect(resource).toMatch(
       /TODO: before DeleteLogGroup, make PutLogGroupDeletionProtection when/,
     );
   });
 
   it("makes the update's first step that changes a param", () => {
-    expect(resource).toContain("await cloudWatchLogsClient().associateKmsKey(");
+    expect(resource).toContain("await cloudWatchLogs.associateKmsKey(");
     expect(resource).toContain(
       "TODO: make AssociateKmsKey only when kmsKeyId is set or changed.",
     );

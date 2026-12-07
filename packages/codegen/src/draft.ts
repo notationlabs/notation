@@ -86,12 +86,13 @@ type Layout = {
 
   /**
    * The name that `clientModule` exports the client of a service's client
-   * class under, and the expression that gives the client.
+   * class under. With `local`, the export is a function that returns the
+   * client, and each operation keeps the client in a constant of that name.
    */
   client: (
     service: string,
     className: string,
-  ) => { name: string; expression: string };
+  ) => { name: string; local?: string };
 
   /** The provider package's module of the error mappers. */
   errorsModule: string;
@@ -104,7 +105,7 @@ const LAYOUTS: Record<string, Layout> = {
   cloudflare: {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
     clientModule: (service) => `src/api/${service}`,
-    client: (service) => ({ name: service, expression: service }),
+    client: (service) => ({ name: service }),
     errorsModule: "src/api/errors",
   },
   aws: {
@@ -112,10 +113,10 @@ const LAYOUTS: Record<string, Layout> = {
     clientModule: () => "src/resources/utils/aws-clients",
     // Constructing an AWS client reads the AWS config, so the package
     // exports a function that constructs the client on its first call.
-    client: (_, className) => {
-      const name = `${lowerFirst(className)}Client`;
-      return { name, expression: `${name}()` };
-    },
+    client: (_, className) => ({
+      name: `${lowerFirst(className)}Client`,
+      local: lowerFirst(className),
+    }),
     errorsModule: "src/resources/utils/errors",
   },
 };
@@ -315,6 +316,9 @@ type ClientWriter = {
   /** The name of the client that `clientModule` exports. */
   clientName: string;
 
+  /** The statement that gets the client before an operation's call, if any. */
+  setup?: string;
+
   /** The method of the call, such as `r2.getCustomDomain`. */
   method(call: Call): string;
   inputType(call: Call): string;
@@ -341,10 +345,8 @@ function clientWriter(
 
   const serviceModule = layout.serviceModule(paths.service);
   const className = blueprint.service.replace(/\s+/g, "");
-  const { name: clientName, expression } = layout.client(
-    paths.service,
-    className,
-  );
+  const { name: clientName, local } = layout.client(paths.service, className);
+  const expression = local ?? clientName;
   const name = (call: Call) => call.function ?? lowerFirst(call.name);
   const type = (call: Call, suffix: string) =>
     `${name(call).charAt(0).toUpperCase()}${name(call).slice(1)}${suffix}`;
@@ -354,6 +356,7 @@ function clientWriter(
     blueprintModule: `${serviceModule}/${idParts(blueprint)[2]}`,
     clientModule: layout.clientModule(paths.service),
     clientName,
+    setup: local && `const ${local} = ${clientName}();`,
     method: (call) => `${expression}${propertyAccess(name(call))}`,
     inputType: (call) => type(call, "Input"),
     outputType: (call) => type(call, "Output"),
@@ -1243,6 +1246,7 @@ function operationBodies(
   const tryCall = (statement: string, handler: string[], mapper: Mapper) => {
     mappers.add(mapper);
     return [
+      ...(client.setup ? [`      ${client.setup}`] : []),
       "      try {",
       `        ${statement}`,
       "      } catch (error) {",
