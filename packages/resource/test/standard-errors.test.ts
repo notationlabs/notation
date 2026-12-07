@@ -148,16 +148,14 @@ describe("standardCreateError", () => {
 });
 
 describe("createdError", () => {
-  it("throws an unknown create whose cause is the error", () => {
+  it("throws an unknown create with the error's message and the error as its cause", () => {
     const pending = new ResourceOperationPendingError("throttled", {
       retryAfterMs: 1,
     });
     const thrown = thrownBy(() => createdError(pending));
 
     expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
-    expect((thrown as Error).message).toBe(
-      "The resource was created, but a call after the create failed: throttled",
-    );
+    expect((thrown as Error).message).toBe("throttled");
     expect((thrown as Error).cause).toBe(pending);
   });
 });

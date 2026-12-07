@@ -86,10 +86,7 @@ export function standardCreateError(
  * tell deploy that the create made nothing.
  */
 export function createdError(error: unknown): never {
-  throw new ResourceCreationUnknownError(
-    `The resource was created, but a call after the create failed: ${messageOf(error)}`,
-    { cause: error },
-  );
+  throw new ResourceCreationUnknownError(messageOf(error), { cause: error });
 }
 
 function messageOf(error: unknown): string {
