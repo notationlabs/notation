@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { matchError } from "@notation/blueprints-cloudflare";
+import { matchError } from "@notation/blueprints-core";
 import {
   values,
   type BucketLocation,
@@ -179,7 +179,10 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       AccountId: key.AccountId,
       BucketName: key.BucketName,
       Jurisdiction: key.Jurisdiction,
-      StorageClass: bucket.storage_class,
+      // Cloudflare can leave the storage class out of the answer. Without the
+      // default, the read would differ from the config on every deploy and
+      // plan an update.
+      StorageClass: bucket.storage_class ?? "Standard",
     };
   },
 
