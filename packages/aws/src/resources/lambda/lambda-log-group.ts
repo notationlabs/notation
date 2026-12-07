@@ -150,7 +150,7 @@ async function describeLogGroup(
   const { logGroups } = await cloudWatchLogsClient().describeLogGroups({
     logGroupNamePrefix: logGroupName,
   });
-  return logGroups.find((group) => group.logGroupName === logGroupName);
+  return logGroups?.find((group) => group.logGroupName === logGroupName);
 }
 
 /** Makes the log group's tags equal to `tags`. */

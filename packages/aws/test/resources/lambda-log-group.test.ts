@@ -433,6 +433,14 @@ describe("LambdaLogGroup read", () => {
       ResourceNotFoundError.is,
     );
   });
+
+  it("reports an answer without a list of log groups as not found", async () => {
+    mockClient({ describeLogGroups: () => ({}) });
+
+    await expect(logGroup.read!(key)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
 });
 
 describe("LambdaLogGroup delete", () => {
