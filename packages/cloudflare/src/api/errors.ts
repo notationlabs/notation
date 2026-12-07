@@ -1,5 +1,9 @@
 import { errorMetadata } from "@notation/blueprints-core";
-import { CloudflareError } from "@notation/blueprints-cloudflare";
+import {
+  CloudflareError,
+  CloudflareInvalidInputError,
+  CloudflarePermissionError,
+} from "@notation/blueprints-cloudflare";
 import {
   createdError,
   ResourceOperationPendingError,
@@ -85,8 +89,16 @@ function errorsOf(body: unknown): CloudflareErrorItem[] {
 // The metadata of a Blueprints client's error has no status when no answer
 // arrived, such as after a network failure, a timeout or a cancelled call, and
 // the request may have reached Cloudflare. A server error may have been sent
-// after the change was made.
+// after the change was made. The client throws an invalid input error and a
+// permission error without a status before it sends the request, such as for
+// an empty path value or a missing token, so neither can have made a change.
 function outcomeUnknown(error: unknown): boolean {
+  if (
+    error instanceof CloudflareInvalidInputError ||
+    error instanceof CloudflarePermissionError
+  ) {
+    return false;
+  }
   const metadata = errorMetadata(error);
   if (!metadata) return false;
   return metadata.status === undefined || metadata.status >= 500;

@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CloudflareCancelledError,
   CloudflareError,
+  CloudflareInvalidInputError,
   CloudflareNetworkError,
+  CloudflarePermissionError,
 } from "@notation/blueprints-cloudflare";
 import {
   ResourceAlreadyExistsError,
@@ -192,6 +194,27 @@ describe("mapToStandardCreateError", () => {
     );
 
     expect(thrown).toBe(error);
+  });
+
+  it("throws a path value that can't be sent unchanged, without a request", async () => {
+    const fetch = answer(fail(500, 1, "Internal."));
+    const create = () => r2.createBucket({ account_id: "", name: "photos" });
+
+    const { error, thrown } = await mapped(create, mapToStandardCreateError);
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(error).toBeInstanceOf(CloudflareInvalidInputError);
+    expect(thrown).toBe(error);
+  });
+
+  it("throws a missing token from the client unchanged", () => {
+    const error = new CloudflarePermissionError({
+      call: "POST /accounts/{account_id}/r2/buckets",
+      path: "/accounts/{account_id}/r2/buckets",
+      message: "No Cloudflare API token",
+    });
+
+    expect(() => mapToStandardCreateError(error)).toThrow(error);
   });
 
   it("throws a refused create unchanged", async () => {
