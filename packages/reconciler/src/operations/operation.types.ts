@@ -1,3 +1,4 @@
+import { errorMetadata } from "@notation/blueprints-core";
 import type {
   ResourceDeletion,
   BaseResource,
@@ -16,7 +17,6 @@ import type {
   OperationLifecycleStatus,
   OperationName,
 } from "../events";
-import { readErrorCall } from "../error-call";
 import { markReported } from "../reported-error";
 
 export type {
@@ -189,7 +189,7 @@ export type DeleteResourceParams = ResourceOperationBaseParams & {
 export function getErrorDetails(
   err: unknown,
 ): Pick<OperationLifecycleEvent, "errorName" | "errorMessage" | "errorCall"> {
-  const errorCall = readErrorCall(err);
+  const errorCall = errorMetadata(err);
   return {
     ...(err instanceof Error
       ? { errorName: err.name, errorMessage: err.message }

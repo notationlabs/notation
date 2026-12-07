@@ -9340,7 +9340,9 @@ describe("errors of Blueprints clients", () => {
     }
   }
 
-  it("reports the call that failed with the error event", async () => {
+  // The error event reads the error that the step recorded, which is a copy of
+  // the error's own enumerable properties.
+  it("reports the call that failed with the error event after a step records the error", async () => {
     const Bucket = resource({ type: "test/durable/bucket", provider: "test" })
       .defineSchema({})
       .defineOperations({

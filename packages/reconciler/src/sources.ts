@@ -10,8 +10,8 @@ import {
   type ParamsDiffDisplay,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
+import { scrubError } from "@notation/utils";
 import { computeSourceCredentialVersion, omitCredentials } from "./credentials";
-import { recordableError } from "./error-call";
 import type { EmitStep } from "./events";
 import {
   emitLifecycleEvent,
@@ -93,7 +93,7 @@ export async function* readAndDecideSource(
           record,
         )) as DurableObject;
       } catch (error) {
-        throw recordableError(error);
+        throw scrubError(error);
       }
     })) as unknown as SourceRead;
   } catch (error) {
