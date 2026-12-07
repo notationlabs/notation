@@ -38,6 +38,7 @@ import {
   readResourceOperation,
 } from "./operation.read";
 import { firstDeferredError } from "./deferred-checks";
+import { distrustsInvalidValue } from "../plan";
 import {
   holdCreated,
   setRecordedOutput,
@@ -277,7 +278,7 @@ async function* takeOver(
   const { resource, resourceParams } = params;
   if (!resource.read) throw noReadError(resource);
   resource.setOutput({ ...resourceParams, ...key });
-  const { output, remote } = yield* readRemoteOperation(
+  const { output, remote, invalidFields } = yield* readRemoteOperation(
     step.scope("create:takeover"),
     {
       resource,
@@ -294,7 +295,11 @@ async function* takeOver(
     resourceRecord(params, {
       lastOperation: "create",
       params: resource.toState(
-        observedParams(resource, remote ?? {}, resourceParams),
+        observedParams(
+          resource,
+          trustedValues(resource, remote ?? {}, invalidFields),
+          resourceParams,
+        ),
       ),
       output: resource.toState(resource.output),
     }),
@@ -444,6 +449,25 @@ function observedParams(
         name,
         remote[name] !== undefined ? remote[name] : value,
       ]),
+  );
+}
+
+/**
+ * Removes from `remote` each invalid field that would replace the resource
+ * if it differed from the params, so that the field is recorded with its
+ * desired value. Recording the invalid value would make the next plan
+ * replace the resource over it.
+ */
+function trustedValues(
+  resource: BaseResource,
+  remote: Record<string, unknown>,
+  invalidFields: string[],
+): Record<string, unknown> {
+  const distrusted = new Set(
+    invalidFields.filter((name) => distrustsInvalidValue(resource, name)),
+  );
+  return Object.fromEntries(
+    Object.entries(remote).filter(([name]) => !distrusted.has(name)),
   );
 }
 

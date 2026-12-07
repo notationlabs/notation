@@ -976,6 +976,41 @@ describe("recoverable creates", () => {
     runtime.close();
   });
 
+  it("keeps a resource it took over whose immutable param reads as invalid", async () => {
+    const { Named, remote, calls } = defineNamed(
+      "test/durable/takeover-invalid-immutable",
+    );
+    remote.set("app", { name: "app", path: 7 as any });
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime(
+      [new Named("role", { config: { name: "app", path: "/" } as any })],
+      "takeover-invalid-immutable",
+      { emit: (event) => void events.push(event) },
+    );
+
+    await runtime.run("deploy-1");
+    await runtime.run("deploy-2");
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.read.invalid-value",
+        resourceId: "role",
+        field: "path",
+      }),
+    );
+    expect(calls).toEqual(["create:app"]);
+    expect(
+      events
+        .filter((event) => event.event === "reconciler.deploy.decision")
+        .map((event) => event.decision),
+    ).toEqual(["create", "noop", "noop"]);
+    expect(await runtime.state.get("role")).toMatchObject({
+      lastOperation: "create",
+      params: { name: "app", path: "/" },
+    });
+    runtime.close();
+  });
+
   it("replaces a resource it took over whose immutable param differs from config", async () => {
     const { Named, remote, calls } = defineNamed(
       "test/durable/takeover-replace",

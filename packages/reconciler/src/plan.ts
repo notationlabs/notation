@@ -293,16 +293,11 @@ export function decideDriftAction(opts: {
   }
 
   const canUpdate = Boolean(resource.update);
-  // A read that fails its validator may be the provider's fault, or a
-  // schema's. Drift that would replace the resource over such a value could
-  // destroy a resource that is fine, so drift skips the field, and the read
-  // has warned about it. A field that deploy can update is still compared:
-  // updating it to the params is safe.
+  // The read has warned about each invalid field.
   const skip = new Set(
-    driftRead.invalidFields.filter((name) => {
-      const item = resource.schema[name];
-      return item && (!canUpdate || forcesReplacement(item));
-    }),
+    driftRead.invalidFields.filter((name) =>
+      distrustsInvalidValue(resource, name),
+    ),
   );
   const output = Object.fromEntries(
     Object.entries(driftRead.output).filter(([name]) => !skip.has(name)),
@@ -323,6 +318,21 @@ export function decideDriftAction(opts: {
   }
 
   return { decision: "noop" };
+}
+
+/**
+ * Returns true when a read value of `name` that fails its validator must not
+ * be compared with the params. Such a value may be the provider's fault, or a
+ * schema's. A difference that would replace the resource over it could
+ * destroy a resource that is fine. A field that deploy can update is still
+ * compared: updating it to the params is safe.
+ */
+export function distrustsInvalidValue(
+  resource: BaseResource,
+  name: string,
+): boolean {
+  const item = resource.schema[name];
+  return Boolean(item) && (!resource.update || forcesReplacement(item!));
 }
 
 /**

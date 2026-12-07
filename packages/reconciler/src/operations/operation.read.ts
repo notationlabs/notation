@@ -131,7 +131,8 @@ export async function* readRemoteOperation(
  * returns those fields. The read is what the provider holds, so it stands
  * rather than failing. Drift compares such a field with the params, and
  * deploy updates it, unless changing the field would replace the resource:
- * then drift skips it. See `decideDriftAction`.
+ * then drift skips it, and a takeover records the desired value. See
+ * `distrustsInvalidValue`.
  */
 async function* warnInvalidValues(
   params: ResolvedResourceParams,
