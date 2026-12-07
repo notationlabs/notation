@@ -3,13 +3,15 @@ name: implementing-a-blueprint
 description: Write a notation resource from a blueprint, starting with a draft from @notation/codegen, or change a resource after its blueprint changes. Use when asked to implement a blueprint as a resource, or to bring a resource up to date with its blueprint.
 ---
 
-A blueprint is a reference: it holds the facts about the provider. Each blueprint is a JSON file in the `notationlabs/blueprints` repository, at `blueprints/<id>.json`, such as `blueprints/cloudflare/r2/bucket.json` for the blueprint `cloudflare/r2/bucket`. The same repository holds the proving-a-behaviour skill, at `skills/proving-a-behaviour/SKILL.md`, and generates a client from the blueprints of each service. It publishes the clients in these packages:
+A blueprint is a reference: it holds the facts about the provider, such as the calls of a resource, the errors of each call and the values that each field accepts. Each blueprint is a JSON file. The Blueprints packages ship the JSON of each blueprint, together with a client of each service that is generated from the service's blueprints:
 
-| Package | Holds |
-| :--- | :--- |
-| `@notation/blueprints-core` | `matchError`, `errorMetadata`, and the types of a blueprint's errors, such as `ErrorEntry` and `ErrorKind` |
-| `@notation/blueprints-cloudflare` | A module for each Cloudflare service, such as `@notation/blueprints-cloudflare/r2` with the `R2` client |
-| `@notation/blueprints-aws-<service>` | One package for each AWS service, such as `@notation/blueprints-aws-cloudwatch-logs` with the `CloudWatchLogs` client |
+| Package                              | Holds                                                                                                                                                                                                                                                                 |
+| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@notation/blueprints-core`          | `matchError`, `errorMetadata`, and the types of a blueprint's errors, such as `ErrorEntry` and `ErrorKind`                                                                                                                                                            |
+| `@notation/blueprints-cloudflare`    | A module for each Cloudflare service, such as `@notation/blueprints-cloudflare/r2` with the `R2` client. The JSON of each blueprint, at its id after `cloudflare/`, such as `r2/bucket.json` for the blueprint `cloudflare/r2/bucket`                                 |
+| `@notation/blueprints-aws-<service>` | One package for each AWS service, such as `@notation/blueprints-aws-cloudwatch-logs` with the `CloudWatchLogs` client. The JSON of each blueprint of the service, at the blueprint's name, such as `log-group.json` for the blueprint `aws/cloudwatch-logs/log-group` |
+
+For example, the provider package's `node_modules/@notation/blueprints-cloudflare/r2/bucket.json` is the blueprint that the installed `R2` client follows. Each package also exports the JSON, such as `@notation/blueprints-cloudflare/r2/bucket.json`.
 
 A client has a method for each call of the service, such as `r2.getBucket(input)`. Each method takes the call's `Input` type and returns its `Output` type, such as `GetBucketInput` and `GetBucketOutput`. When a call fails, the method throws the provider's error. `matchError(error, r2.getBucket)` returns the blueprint error of `getBucket` that the error matched, or `undefined`. Each blueprint also has its own module, such as `@notation/blueprints-cloudflare/r2/bucket`, which exports the blueprint's value types and `values`, the list of values of each of them.
 
@@ -18,7 +20,7 @@ The resource is notation's code and is edited by hand. The generator only writes
 ## Implementing a blueprint
 
 1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
-2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
+2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` with one of the provider package's error mappers, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
@@ -26,7 +28,7 @@ The resource is notation's code and is edited by hand. The generator only writes
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
-4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint JSON file, then change the resource by hand.
+4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
 5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
 6. Report each fact you needed that the blueprint lacked.
 
@@ -34,11 +36,11 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 Each provider package exports three error mappers. Each mapper throws the error that tells deploy what to do next:
 
-| Mapper | Use it in the `catch` of | Throws |
-| :--- | :--- | :--- |
-| `mapToStandardError(error)` | every call except those below | `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. The error itself otherwise |
-| `mapToStandardCreateError(error)` | the call that creates the resource | `ResourceCreationUnknownError` when the create may have made the resource, so deploy looks for it. `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes the existing resource over. What `mapToStandardError` throws otherwise |
-| `mapToCreatedError(error)` | a call that the create makes after the resource exists | `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config |
+| Mapper                            | Use it in the `catch` of                               | Throws                                                                                                                                                                                                                                                |
+| :-------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mapToStandardError(error)`       | every call except those below                          | `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. The error itself otherwise                                                                                                                                  |
+| `mapToStandardCreateError(error)` | the call that creates the resource                     | `ResourceCreationUnknownError` when the create may have made the resource, so deploy looks for it. `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes the existing resource over. What `mapToStandardError` throws otherwise |
+| `mapToCreatedError(error)`        | a call that the create makes after the resource exists | `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config                                                                                                                                                       |
 
 A mapper reads the blueprint error with `matchError(error)` by default. A `catch` that has already matched the error passes it on:
 
@@ -83,6 +85,6 @@ Test a new provider with a blueprint of the provider in `packages/codegen/test`.
 
 The doc comment above the exported resource names the blueprint version that the resource follows.
 
-1. Read the blueprint's history between that version and the current one, as a diff of the blueprint JSON file.
+1. Diff the blueprint JSON of that version with the JSON of the current one, which the Blueprints package ships. The `version` field of the JSON names the blueprint's version.
 2. For each change, change the resource by hand, or decide that it doesn't affect the resource.
 3. Update the version in the doc comment, and run the resource's tests and e2e test.
