@@ -45,7 +45,6 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
-    "@aws-sdk/client-cloudwatch-logs": "^3.1164.0",
     "@notation/codegen": "workspace:*",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*"

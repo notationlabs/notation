@@ -1,6 +1,15 @@
 import {
+  AwsCancelledError,
+  AwsError,
+  AwsNetworkError,
+} from "@notation/blueprints-aws-cloudwatch-logs";
+import {
+  createdError,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
+  standardCreateError,
+  standardError,
+  type StandardErrorOptions,
 } from "@notation/resource";
 
 const NETWORK_ERROR_CODES = new Set([
@@ -12,10 +21,17 @@ const NETWORK_ERROR_CODES = new Set([
 
 /**
  * Returns true when an AWS call may have taken effect without a response
- * reaching the caller: the request timed out, the connection broke, or the
- * service answered with a server error.
+ * reaching the caller: the request timed out, the connection broke, the call
+ * was cancelled, or the service answered with a server error. It reads the
+ * errors of the Blueprints clients and of the AWS SDK's clients.
  */
 export function awsCallMayHaveTakenEffect(error: unknown): boolean {
+  if (error instanceof AwsNetworkError || error instanceof AwsCancelledError) {
+    return true;
+  }
+  if (error instanceof AwsError) {
+    return error.status !== undefined && error.status >= 500;
+  }
   if (typeof error !== "object" || error === null) return false;
   const { name, code, $metadata } = error as {
     name?: unknown;
@@ -56,4 +72,40 @@ export function awsCreate<Args extends unknown[], Result>(
       );
     }
   };
+}
+
+/**
+ * Throws the error that deploy expects for an error of an AWS call that the
+ * resource doesn't handle itself. See `standardError` in
+ * `@notation/resource`.
+ */
+export function mapToStandardError(
+  error: unknown,
+  options: StandardErrorOptions = {},
+): never {
+  return standardError(error, options);
+}
+
+/**
+ * Throws the error that deploy expects for an error of the call that creates
+ * a resource, with the create's outcome unknown when the call may have taken
+ * effect. See `standardCreateError` in `@notation/resource`.
+ */
+export function mapToStandardCreateError(
+  error: unknown,
+  options: StandardErrorOptions = {},
+): never {
+  return standardCreateError(error, {
+    ...options,
+    outcomeUnknown: awsCallMayHaveTakenEffect(error),
+  });
+}
+
+/**
+ * Throws the error that deploy expects for an error of a call that a create
+ * makes after the resource exists. See `createdError` in
+ * `@notation/resource`.
+ */
+export function mapToCreatedError(error: unknown): never {
+  return createdError(error);
 }

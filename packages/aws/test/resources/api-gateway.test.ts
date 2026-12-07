@@ -15,6 +15,10 @@ import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
 import { Route } from "src/resources/api-gateway/route";
 import { Stage } from "src/resources/api-gateway/stage";
+import {
+  AwsError,
+  AwsNetworkError,
+} from "@notation/blueprints-aws-cloudwatch-logs";
 import { awsCallMayHaveTakenEffect } from "src/resources/utils/errors";
 
 vi.mock("src/resources/context", () => ({
@@ -380,6 +384,21 @@ describe("awsCallMayHaveTakenEffect", () => {
       true,
     ],
     ["a client error", { $metadata: { httpStatusCode: 400 } }, false],
+    [
+      "a Blueprints client's error for a server error",
+      new AwsError({ service: "s", call: "C", message: "m", status: 500 }),
+      true,
+    ],
+    [
+      "a Blueprints client's error for a client error",
+      new AwsError({ service: "s", call: "C", message: "m", status: 400 }),
+      false,
+    ],
+    [
+      "a Blueprints client's error for a call that AWS didn't answer",
+      new AwsNetworkError({ service: "s", call: "C", message: "m" }),
+      true,
+    ],
     ["an error from Notation code", new Error("hash mismatch"), false],
     ["a value that is not an object", "boom", false],
   ])("classifies %s", (_name, error, expected) => {
