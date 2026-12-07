@@ -266,6 +266,9 @@ importers:
       '@notation/blueprints-aws-cloudwatch-logs':
         specifier: ^0.1.0
         version: 0.1.0
+      '@notation/blueprints-core':
+        specifier: ^0.1.1
+        version: 0.1.1
       '@notation/build':
         specifier: workspace:*
         version: link:../build
@@ -358,6 +361,9 @@ importers:
       '@notation/blueprints-cloudflare':
         specifier: ^0.1.0
         version: 0.1.0
+      '@notation/blueprints-core':
+        specifier: ^0.1.1
+        version: 0.1.1
       '@notation/build':
         specifier: workspace:*
         version: link:../build

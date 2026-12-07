@@ -35,6 +35,7 @@
     "@aws-sdk/client-sqs": "^3.1164.0",
     "@aws-sdk/client-sts": "^3.1164.0",
     "@notation/blueprints-aws-cloudwatch-logs": "^0.1.0",
+    "@notation/blueprints-core": "^0.1.1",
     "@notation/build": "workspace:*",
     "@notation/core": "workspace:*",
     "@notation/resource": "workspace:*",

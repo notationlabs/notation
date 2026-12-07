@@ -48,10 +48,10 @@ const REQUEST_TIMEOUT_MS = 120_000;
  * The request failed on the network or timed out. It may still have reached
  * Cloudflare.
  */
-export class CloudflareNetworkError extends Error {
+class CloudflareApiNetworkError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
-    this.name = "CloudflareNetworkError";
+    this.name = "CloudflareApiNetworkError";
   }
 }
 
@@ -179,13 +179,13 @@ async function send(
     return { request, response, text: utf8.decode(bytes) };
   } catch (error) {
     if ((error as Error)?.name === "TimeoutError") {
-      throw new CloudflareNetworkError(
+      throw new CloudflareApiNetworkError(
         `Cloudflare API ${request} got no response within ${REQUEST_TIMEOUT_MS / 1_000} seconds`,
         { cause: error },
       );
     }
     if (error instanceof TypeError) {
-      throw new CloudflareNetworkError(
+      throw new CloudflareApiNetworkError(
         `Cloudflare API ${request} failed on the network: ${error.message}`,
         { cause: error },
       );
@@ -235,7 +235,7 @@ function checkResponse(
  */
 function callMayHaveTakenEffect(error: unknown): boolean {
   if (error instanceof CloudflareApiError) return error.status >= 500;
-  return error instanceof CloudflareNetworkError;
+  return error instanceof CloudflareApiNetworkError;
 }
 
 /**

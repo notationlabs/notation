@@ -1,8 +1,5 @@
-import {
-  CloudflareCancelledError,
-  CloudflareError,
-  CloudflareNetworkError,
-} from "@notation/blueprints-cloudflare";
+import { errorMetadata } from "@notation/blueprints-core";
+import { CloudflareError } from "@notation/blueprints-cloudflare";
 import {
   createdError,
   ResourceOperationPendingError,
@@ -85,15 +82,12 @@ function errorsOf(body: unknown): CloudflareErrorItem[] {
   );
 }
 
-// A network failure, which includes a timeout, and a cancelled call may have
-// reached Cloudflare. A server error may have been sent after the change was
-// made.
+// The metadata of a Blueprints client's error has no status when no answer
+// arrived, such as after a network failure, a timeout or a cancelled call, and
+// the request may have reached Cloudflare. A server error may have been sent
+// after the change was made.
 function outcomeUnknown(error: unknown): boolean {
-  if (
-    error instanceof CloudflareNetworkError ||
-    error instanceof CloudflareCancelledError
-  ) {
-    return true;
-  }
-  return error instanceof CloudflareError && (error.status ?? 0) >= 500;
+  const metadata = errorMetadata(error);
+  if (!metadata) return false;
+  return metadata.status === undefined || metadata.status >= 500;
 }

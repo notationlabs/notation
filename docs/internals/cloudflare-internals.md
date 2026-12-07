@@ -10,7 +10,7 @@ The R2 resources call the `R2` client of `@notation/blueprints-cloudflare/r2` in
 
 ### Timeout handling
 
-Requests enforce `REQUEST_TIMEOUT_MS = 120_000` (120 seconds, sized for maximum Worker uploads) via `AbortSignal.timeout`. Inside the `try` block, the client reads `response.arrayBuffer()` and decodes it with `new TextDecoder("utf-8", { ignoreBOM: true })`. This prevents `Response.text()` from stripping a leading `U+FEFF` from KV values. Timeouts and `TypeError` network errors throw `CloudflareNetworkError`.
+Requests enforce `REQUEST_TIMEOUT_MS = 120_000` (120 seconds, sized for maximum Worker uploads) via `AbortSignal.timeout`. Inside the `try` block, the client reads `response.arrayBuffer()` and decodes it with `new TextDecoder("utf-8", { ignoreBOM: true })`. This prevents `Response.text()` from stripping a leading `U+FEFF` from KV values. Timeouts and `TypeError` network errors throw `CloudflareApiNetworkError`.
 
 ### Rate limits
 
@@ -18,7 +18,7 @@ Cloudflare signals rate limits with HTTP `429`, or with a non-429 status (includ
 
 ### Creation error classification
 
-`cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
+`cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareApiNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
 
 ### R2 client
 
@@ -63,7 +63,7 @@ try {
 The `catch` then ends with one of the mappers of `packages/cloudflare/src/api/errors.ts`, which delegate to `@notation/resource`:
 
 - `mapToStandardError` throws a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It throws `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It throws every other error unchanged.
-- `mapToStandardCreateError`, for the call that creates the resource, throws `ResourceCreationUnknownError` when the create may have made the resource. The blueprint's `callMayHaveApplied` of the error decides when the blueprint gives one. Otherwise the create may have made the resource after a server error, a `CloudflareNetworkError` or a `CloudflareCancelledError`, unless the blueprint lists the error with a kind that says the call was refused. It throws `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise throws what `mapToStandardError` throws. A rate-limited create made nothing, so the rate limit check runs first.
+- `mapToStandardCreateError`, for the call that creates the resource, throws `ResourceCreationUnknownError` when the create may have made the resource. The blueprint's `callMayHaveApplied` of the error decides when the blueprint gives one. Otherwise the create may have made the resource when the `metadata` that `errorMetadata` reads from the error has a `status` of 500 or more, or has no `status` because no answer arrived, as after a `CloudflareNetworkError` or a `CloudflareCancelledError`, unless the blueprint lists the error with a kind that says the call was refused. It throws `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise throws what `mapToStandardError` throws. A rate-limited create made nothing, so the rate limit check runs first.
 - `mapToCreatedError`, for a call that the create makes after the resource exists, throws `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
 
 The mappers are only for the errors of the `R2` client. An error of `cloudflare()` never matches a blueprint error, and `mapToStandardCreateError` doesn't count its network failure as a create that may have made the resource.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CloudflareCancelledError,
   CloudflareError,
   CloudflareNetworkError,
 } from "@notation/blueprints-cloudflare";
@@ -157,6 +158,40 @@ describe("mapToStandardCreateError", () => {
 
     expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
     expect((thrown as Error).cause).toBeInstanceOf(CloudflareNetworkError);
+  });
+
+  it("reports a cancelled create as unknown", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((_, init) => {
+      const signal = init?.signal;
+      return new Promise((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      });
+    });
+    const controller = new AbortController();
+    const create = () => {
+      const call = r2.createBucket(
+        { account_id: "acc", name: "photos" },
+        { abortSignal: controller.signal },
+      );
+      setTimeout(() => controller.abort(), 0);
+      return call;
+    };
+
+    const { thrown } = await mapped(create, mapToStandardCreateError);
+
+    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((thrown as Error).cause).toBeInstanceOf(CloudflareCancelledError);
+  });
+
+  it("throws an error that came before the call unchanged", async () => {
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
+
+    const { error, thrown } = await mapped(
+      createBucket,
+      mapToStandardCreateError,
+    );
+
+    expect(thrown).toBe(error);
   });
 
   it("throws a refused create unchanged", async () => {

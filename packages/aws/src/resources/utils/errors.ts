@@ -1,8 +1,4 @@
-import {
-  AwsCancelledError,
-  AwsError,
-  AwsNetworkError,
-} from "@notation/blueprints-aws-cloudwatch-logs";
+import { errorMetadata } from "@notation/blueprints-core";
 import {
   createdError,
   ResourceAlreadyExistsError,
@@ -23,15 +19,15 @@ const NETWORK_ERROR_CODES = new Set([
  * Returns true when an AWS call may have taken effect without a response
  * reaching the caller: the request timed out, the connection broke, the call
  * was cancelled, or the service answered with a server error. It reads the
- * errors of the Blueprints clients and of the AWS SDK's clients.
+ * errors of the Blueprints clients and of the AWS SDK's clients. An error
+ * thrown before the call, such as a missing region or credentials, is false.
  */
 export function awsCallMayHaveTakenEffect(error: unknown): boolean {
-  if (error instanceof AwsNetworkError || error instanceof AwsCancelledError) {
-    return true;
-  }
-  if (error instanceof AwsError) {
-    return error.status !== undefined && error.status >= 500;
-  }
+  // The metadata of a Blueprints client's error has no status when no answer
+  // arrived. Each service package has its own error classes, so the metadata
+  // is read in place of a check of the class.
+  const metadata = errorMetadata(error);
+  if (metadata) return metadata.status === undefined || metadata.status >= 500;
   if (typeof error !== "object" || error === null) return false;
   const { name, code, $metadata } = error as {
     name?: unknown;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AwsAlreadyExistsError,
+  AwsCancelledError,
   AwsError,
   AwsNetworkError,
   AwsPermissionError,
@@ -332,6 +333,33 @@ describe("LambdaLogGroup create", () => {
     await expect(logGroup.create(params)).rejects.toSatisfy(
       ResourceCreationUnknownError.is,
     );
+  });
+
+  it("reports a cancelled create as unknown", async () => {
+    mockClient({
+      createLogGroup: () => {
+        throw new AwsCancelledError({
+          service: "cloudwatch-logs",
+          call: "CreateLogGroup",
+          message: "CreateLogGroup was cancelled",
+        });
+      },
+    });
+
+    await expect(logGroup.create(params)).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
+    );
+  });
+
+  it("fails a create whose error came before the call with the error unchanged", async () => {
+    const error = new Error("Region is missing");
+    mockClient({
+      createLogGroup: () => {
+        throw error;
+      },
+    });
+
+    await expect(logGroup.create(params)).rejects.toBe(error);
   });
 
   it("fails a create that AWS refused with its error unchanged", async () => {
