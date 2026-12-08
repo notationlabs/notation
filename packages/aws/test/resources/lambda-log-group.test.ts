@@ -321,7 +321,7 @@ describe("LambdaLogGroup create", () => {
   });
 
   it.each([0, 2, 3650])(
-    "refuses the retention %j, which AWS doesn't accept, when it is declared",
+    "refuses the retention %j, which the blueprint doesn't list, when it is declared",
     (retentionInDays) => {
       expect(
         () =>
