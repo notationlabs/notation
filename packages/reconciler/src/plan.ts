@@ -343,9 +343,9 @@ export function distrustsInvalidValue(
  * Keeps the fields of `values` that `other` also has, where `null` counts as
  * a value. Drift compares only fields present on both sides: a read need not
  * return every param, and the remote reports defaults for params left unset
- * that the schema does not declare. Neither is drift, and
- * comparing them would plan the same drift on every deploy, and replace the
- * resource if the field is immutable or a key.
+ * that the schema does not declare. Neither is drift, and comparing them
+ * would plan the same drift on every deploy, and replace the resource if the
+ * field is immutable or a key.
  */
 function pick(
   values: Record<string, unknown>,
