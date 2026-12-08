@@ -80,7 +80,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       try {
         await logs.createLogGroup(input);
       } catch (error) {
-        mapToStandardCreateError(error);
+        throw mapToStandardCreateError(error);
       }
       if (retentionInDays == null) return;
       try {
@@ -89,7 +89,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
           retentionInDays,
         });
       } catch (error) {
-        mapToCreatedError(error);
+        throw mapToCreatedError(error);
       }
     },
     read: async (key) => {
@@ -97,7 +97,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       try {
         logGroup = await describeLogGroup(key.logGroupName);
       } catch (error) {
-        mapToStandardError(error);
+        throw mapToStandardError(error);
       }
       if (!logGroup) {
         throw new ResourceNotFoundError("Log group was not found");
@@ -131,7 +131,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
         }
         if ("tags" in patch) await setTags(logGroupName, params.tags ?? {});
       } catch (error) {
-        mapToStandardError(error);
+        throw mapToStandardError(error);
       }
     },
     delete: async (key) => {
@@ -141,7 +141,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       } catch (error) {
         const known = matchError(error, logs.deleteLogGroup);
         if (known?.kind === "not found") return;
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
   })

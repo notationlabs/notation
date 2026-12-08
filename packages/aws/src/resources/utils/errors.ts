@@ -75,26 +75,25 @@ export function awsCreate<Args extends unknown[], Result>(
 }
 
 /**
- * Throws the error that deploy expects for an error of an AWS call that the
- * resource doesn't handle itself. See `standardError` in
- * `@notation/resource`.
+ * Returns the error to throw for an error of an AWS call that the resource
+ * doesn't handle itself. See `standardError` in `@notation/resource`.
  */
 export function mapToStandardError(
   error: unknown,
   options: StandardErrorOptions = {},
-): never {
+): unknown {
   return standardError(error, options);
 }
 
 /**
- * Throws the error that deploy expects for an error of the call that creates
- * a resource, with the create's outcome unknown when the call may have taken
+ * Returns the error to throw for an error of the call that creates a
+ * resource, with the create's outcome unknown when the call may have taken
  * effect. See `standardCreateError` in `@notation/resource`.
  */
 export function mapToStandardCreateError(
   error: unknown,
   options: StandardErrorOptions = {},
-): never {
+): unknown {
   return standardCreateError(error, {
     ...options,
     outcomeUnknown: awsCallMayHaveTakenEffect(error),
@@ -102,10 +101,11 @@ export function mapToStandardCreateError(
 }
 
 /**
- * Throws the error that deploy expects for an error of a call that a create
- * makes after the resource exists. See `createdError` in
- * `@notation/resource`.
+ * Returns the error to throw for an error of a call that a create makes after
+ * the resource exists. See `createdError` in `@notation/resource`.
  */
-export function mapToCreatedError(error: unknown): never {
+export function mapToCreatedError(
+  error: unknown,
+): ResourceCreationUnknownError {
   return createdError(error);
 }

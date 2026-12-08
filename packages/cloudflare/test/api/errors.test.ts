@@ -30,21 +30,16 @@ const answer = (response: Response) =>
 const createBucket = () =>
   r2.createBucket({ account_id: "acc", name: "photos" });
 
-// The error that a call throws, and then the error that `map` throws for it.
+// The error that a call throws, and then the error that `map` returns for it.
 async function mapped(
   call: () => Promise<unknown>,
-  map: (e: unknown) => never,
+  map: (e: unknown) => unknown,
 ) {
   const error = await call().then(
     () => expect.unreachable("the call succeeded"),
     (error: unknown) => error,
   );
-  try {
-    map(error);
-  } catch (thrown) {
-    return { error, thrown };
-  }
-  return expect.unreachable("the mapper returned");
+  return { error, result: map(error) };
 }
 
 beforeEach(() => {
@@ -67,17 +62,17 @@ describe("the R2 client", () => {
 });
 
 describe("mapToStandardError", () => {
-  it("throws an error that the blueprint doesn't list unchanged", async () => {
+  it("returns an error that the blueprint doesn't list unchanged", async () => {
     answer(fail(400, 7, "Other."));
 
-    const { error, thrown } = await mapped(createBucket, mapToStandardError);
+    const { error, result } = await mapped(createBucket, mapToStandardError);
 
-    expect(thrown).toBe(error);
-    expect(thrown).toBeInstanceOf(CloudflareError);
-    expect((thrown as Error).message).toBe("Other.");
+    expect(result).toBe(error);
+    expect(result).toBeInstanceOf(CloudflareError);
+    expect((result as Error).message).toBe("Other.");
   });
 
-  it("throws a pending error after a retry error", async () => {
+  it("returns a pending error after a retry error", async () => {
     answer(
       fail(
         409,
@@ -86,27 +81,27 @@ describe("mapToStandardError", () => {
       ),
     );
 
-    const { error, thrown } = await mapped(createBucket, mapToStandardError);
+    const { error, result } = await mapped(createBucket, mapToStandardError);
 
-    expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
-    expect((thrown as ResourceOperationPendingError).retryAfterMs).toBe(10_000);
-    expect((thrown as Error).cause).toBe(error);
+    expect(result).toBeInstanceOf(ResourceOperationPendingError);
+    expect((result as ResourceOperationPendingError).retryAfterMs).toBe(10_000);
+    expect((result as Error).cause).toBe(error);
   });
 
-  it("throws a throttled pending error when Cloudflare reports a rate limit", async () => {
+  it("returns a throttled pending error when Cloudflare reports a rate limit", async () => {
     answer(
       fail(400, 971, "Please wait and consider throttling your request speed"),
     );
 
-    const { error, thrown } = await mapped(createBucket, mapToStandardError);
+    const { error, result } = await mapped(createBucket, mapToStandardError);
 
-    expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
-    expect(thrown).toMatchObject({
+    expect(result).toBeInstanceOf(ResourceOperationPendingError);
+    expect(result).toMatchObject({
       throttled: true,
       retryAfterMs: 5_000,
       message: "Please wait and consider throttling your request speed",
     });
-    expect((thrown as Error).cause).toBe(error);
+    expect((result as Error).cause).toBe(error);
   });
 
   it("doesn't take over after an already-exists error", async () => {
@@ -118,9 +113,9 @@ describe("mapToStandardError", () => {
       ),
     );
 
-    const { error, thrown } = await mapped(createBucket, mapToStandardError);
+    const { error, result } = await mapped(createBucket, mapToStandardError);
 
-    expect(thrown).toBe(error);
+    expect(result).toBe(error);
   });
 });
 
@@ -134,21 +129,21 @@ describe("mapToStandardCreateError", () => {
       ),
     );
 
-    const { thrown } = await mapped(createBucket, mapToStandardCreateError);
+    const { result } = await mapped(createBucket, mapToStandardCreateError);
 
-    expect(thrown).toBeInstanceOf(ResourceAlreadyExistsError);
+    expect(result).toBeInstanceOf(ResourceAlreadyExistsError);
   });
 
   it("reports a server error that the blueprint doesn't list as unknown", async () => {
     answer(fail(500, 1, "Internal."));
 
-    const { error, thrown } = await mapped(
+    const { error, result } = await mapped(
       createBucket,
       mapToStandardCreateError,
     );
 
-    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
-    expect((thrown as Error).cause).toBe(error);
+    expect(result).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((result as Error).cause).toBe(error);
   });
 
   it("reports a network failure as unknown", async () => {
@@ -156,10 +151,10 @@ describe("mapToStandardCreateError", () => {
       new TypeError("fetch failed"),
     );
 
-    const { thrown } = await mapped(createBucket, mapToStandardCreateError);
+    const { result } = await mapped(createBucket, mapToStandardCreateError);
 
-    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
-    expect((thrown as Error).cause).toBeInstanceOf(CloudflareNetworkError);
+    expect(result).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((result as Error).cause).toBeInstanceOf(CloudflareNetworkError);
   });
 
   it("reports a cancelled create as unknown", async () => {
@@ -179,69 +174,69 @@ describe("mapToStandardCreateError", () => {
       return call;
     };
 
-    const { thrown } = await mapped(create, mapToStandardCreateError);
+    const { result } = await mapped(create, mapToStandardCreateError);
 
-    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
-    expect((thrown as Error).cause).toBeInstanceOf(CloudflareCancelledError);
+    expect(result).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((result as Error).cause).toBeInstanceOf(CloudflareCancelledError);
   });
 
-  it("throws an error that came before the call unchanged", async () => {
+  it("returns an error that came before the call unchanged", async () => {
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
 
-    const { error, thrown } = await mapped(
+    const { error, result } = await mapped(
       createBucket,
       mapToStandardCreateError,
     );
 
-    expect(thrown).toBe(error);
+    expect(result).toBe(error);
   });
 
-  it("throws a path value that can't be sent unchanged, without a request", async () => {
+  it("returns a path value that can't be sent unchanged, without a request", async () => {
     const fetch = answer(fail(500, 1, "Internal."));
     const create = () => r2.createBucket({ account_id: "", name: "photos" });
 
-    const { error, thrown } = await mapped(create, mapToStandardCreateError);
+    const { error, result } = await mapped(create, mapToStandardCreateError);
 
     expect(fetch).not.toHaveBeenCalled();
     expect(error).toBeInstanceOf(CloudflareInvalidInputError);
-    expect(thrown).toBe(error);
+    expect(result).toBe(error);
   });
 
-  it("throws a missing token from the client unchanged", () => {
+  it("returns a missing token from the client unchanged", () => {
     const error = new CloudflarePermissionError({
       call: "POST /accounts/{account_id}/r2/buckets",
       path: "/accounts/{account_id}/r2/buckets",
       message: "No Cloudflare API token",
     });
 
-    expect(() => mapToStandardCreateError(error)).toThrow(error);
+    expect(mapToStandardCreateError(error)).toBe(error);
   });
 
-  it("throws a refused create unchanged", async () => {
+  it("returns a refused create unchanged", async () => {
     answer(fail(400, 10005, "The specified bucket name is not valid."));
 
-    const { error, thrown } = await mapped(
+    const { error, result } = await mapped(
       createBucket,
       mapToStandardCreateError,
     );
 
-    expect(thrown).toBe(error);
+    expect(result).toBe(error);
   });
 
-  it("throws a pending error, not an unknown create, for a rate limit", async () => {
+  it("returns a pending error, not an unknown create, for a rate limit", async () => {
     answer(
       fail(500, 971, "Please wait and consider throttling your request speed"),
     );
 
-    const { thrown } = await mapped(createBucket, mapToStandardCreateError);
+    const { result } = await mapped(createBucket, mapToStandardCreateError);
 
-    expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
+    expect(result).toBeInstanceOf(ResourceOperationPendingError);
   });
 
-  it("throws an error that isn't from Cloudflare unchanged", () => {
+  it("returns an error that isn't from Cloudflare unchanged", () => {
     const error = new TypeError("not a fetch failure");
 
-    expect(() => mapToStandardCreateError(error)).toThrow(error);
+    expect(mapToStandardCreateError(error)).toBe(error);
   });
 });
 
@@ -255,9 +250,9 @@ describe("mapToCreatedError", () => {
       ),
     );
 
-    const { error, thrown } = await mapped(createBucket, mapToCreatedError);
+    const { error, result } = await mapped(createBucket, mapToCreatedError);
 
-    expect(thrown).toBeInstanceOf(ResourceCreationUnknownError);
-    expect((thrown as Error).cause).toBe(error);
+    expect(result).toBeInstanceOf(ResourceCreationUnknownError);
+    expect((result as Error).cause).toBe(error);
   });
 });

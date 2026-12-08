@@ -6,6 +6,7 @@ import {
 } from "@notation/blueprints-cloudflare";
 import {
   createdError,
+  ResourceCreationUnknownError,
   ResourceOperationPendingError,
   standardCreateError,
   standardError,
@@ -16,60 +17,66 @@ import { isRateLimited, type CloudflareErrorItem } from "src/api/client";
 const RATE_LIMIT_RETRY_MS = 5_000;
 
 /**
- * Throws the error that deploy expects for an error of a Cloudflare call that
- * the resource doesn't handle itself. A rate limit or a `retry` error becomes
+ * Returns the error to throw for an error of a Cloudflare call that the
+ * resource doesn't handle itself. A rate limit or a `retry` error maps to
  * `ResourceOperationPendingError`, so that deploy tries the operation again.
- * Every other error is thrown unchanged.
+ * Every other error is returned unchanged.
  */
 export function mapToStandardError(
   error: unknown,
   options: StandardErrorOptions = {},
-): never {
-  throwIfRateLimited(error);
-  return standardError(error, options);
+): unknown {
+  return rateLimitError(error) ?? standardError(error, options);
 }
 
 /**
- * Throws the error that deploy expects for an error of the Cloudflare call
- * that creates a resource: `ResourceCreationUnknownError` when the create may
- * have made the resource, such as after a network failure or a server error,
+ * Returns the error to throw for an error of the Cloudflare call that creates
+ * a resource: `ResourceCreationUnknownError` when the create may have made
+ * the resource, such as after a network failure or a server error,
  * `ResourceAlreadyExistsError` for an `already exists` error, and what
- * {@link mapToStandardError} throws in every other case.
+ * {@link mapToStandardError} returns in every other case.
  */
 export function mapToStandardCreateError(
   error: unknown,
   options: StandardErrorOptions = {},
-): never {
+): unknown {
   // Cloudflare refuses a rate-limited call before it runs it, so the create
   // made nothing.
-  throwIfRateLimited(error);
-  return standardCreateError(error, {
-    ...options,
-    outcomeUnknown: outcomeUnknown(error),
-  });
+  return (
+    rateLimitError(error) ??
+    standardCreateError(error, {
+      ...options,
+      outcomeUnknown: outcomeUnknown(error),
+    })
+  );
 }
 
 /**
- * Throws `ResourceCreationUnknownError` for an error of a Cloudflare call that
- * a create makes after the resource exists, so that deploy reads the resource
- * and updates it to match the config.
+ * Returns `ResourceCreationUnknownError` for an error of a Cloudflare call
+ * that a create makes after the resource exists, so that deploy reads the
+ * resource and updates it to match the config.
  */
-export function mapToCreatedError(error: unknown): never {
+export function mapToCreatedError(
+  error: unknown,
+): ResourceCreationUnknownError {
   return createdError(error);
 }
 
 // The client waits and calls again after a 429, and throws the 429 after its
 // last try. Cloudflare also reports a rate limit with other statuses, even
 // 200, so the body's errors are checked too.
-function throwIfRateLimited(error: unknown) {
-  if (!(error instanceof CloudflareError)) return;
+function rateLimitError(
+  error: unknown,
+): ResourceOperationPendingError | undefined {
+  if (!(error instanceof CloudflareError)) return undefined;
   if (error.status === 429 || isRateLimited(errorsOf(error.body))) {
-    throw new ResourceOperationPendingError(error.message, {
+    return new ResourceOperationPendingError(error.message, {
       retryAfterMs: RATE_LIMIT_RETRY_MS,
       throttled: true,
       cause: error,
     });
   }
+  return undefined;
 }
 
 // The body is the answer as Cloudflare sent it. It is usually an envelope with

@@ -57,17 +57,17 @@ try {
 } catch (error) {
   const known = matchError(error, r2.deleteBucket);
   if (known?.kind === "not found") return;
-  mapToStandardError(error, { known });
+  throw mapToStandardError(error, { known });
 }
 ```
 
-An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its checks in a `try` of their own, whose `catch` ends with `mapToStandardError`, so that an error of a check never counts as an outcome of the create.
+An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its checks in a `try` of their own, whose `catch` ends with `throw mapToStandardError(error)`, so that an error of a check never counts as an outcome of the create.
 
-The `catch` then ends with one of the mappers of `packages/cloudflare/src/api/errors.ts`, which delegate to `@notation/resource`:
+The `catch` then throws what one of the mappers of `packages/cloudflare/src/api/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
 
-- `mapToStandardError` throws a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It throws `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It throws every other error unchanged.
-- `mapToStandardCreateError`, for the call that creates the resource, throws `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint's entry for the error sets `callMayHaveApplied`, that value is used. Otherwise the create may have made the resource when the `metadata` that `errorMetadata` reads from the error has a `status` of 500 or more, or has no `status` because no answer arrived, as after a `CloudflareNetworkError` or a `CloudflareCancelledError`, and the blueprint has no entry for the error, or its entry has the kind `retry` or `unknown`. A `CloudflareInvalidInputError` or a `CloudflarePermissionError` never counts, because the client throws it without a status before it sends the request, such as for an empty path value or a missing token. It throws `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise throws what `mapToStandardError` throws. A rate-limited create made nothing, so the rate limit check runs first.
-- `mapToCreatedError`, for a call that the create makes after the resource exists, throws `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
+- `mapToStandardError` returns a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It returns `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It returns every other error unchanged.
+- `mapToStandardCreateError`, for the call that creates the resource, returns `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint's entry for the error sets `callMayHaveApplied`, that value is used. Otherwise the create may have made the resource when the `metadata` that `errorMetadata` reads from the error has a `status` of 500 or more, or has no `status` because no answer arrived, as after a `CloudflareNetworkError` or a `CloudflareCancelledError`, and the blueprint has no entry for the error, or its entry has the kind `retry` or `unknown`. A `CloudflareInvalidInputError` or a `CloudflarePermissionError` never counts, because the client throws it without a status before it sends the request, such as for an empty path value or a missing token. It returns `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise returns what `mapToStandardError` returns. A rate-limited create made nothing, so the rate limit check runs first.
+- `mapToCreatedError`, for a call that the create makes after the resource exists, returns `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
 
 The mappers are only for the errors of a Blueprints client. An error of `cloudflare()` never matches a blueprint error, and `mapToStandardCreateError` doesn't count its network failure as a create that may have made the resource.
 

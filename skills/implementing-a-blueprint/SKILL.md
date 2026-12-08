@@ -23,8 +23,8 @@ The resource is notation's code and is edited by hand. The generator only writes
 2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
-   - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` with one of the provider package's error mappers, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
-   - Make the calls that the create makes after the resource exists, such as setting a log group's retention, in their own `try`, whose `catch` calls `mapToCreatedError(error)`.
+   - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` by throwing what one of the provider package's error mappers returns, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
+   - Make the calls that the create makes after the resource exists, such as setting a log group's retention, in their own `try`, whose `catch` ends with `throw mapToCreatedError(error)`.
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
@@ -34,13 +34,13 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ### Error mappers
 
-Each provider package exports three error mappers. Each mapper throws the error that tells deploy what to do next:
+Each provider package exports three error mappers. Each mapper returns the error to throw, and deploy chooses what to do next from the type of that error. A `catch` ends with `throw` and a mapper, such as `throw mapToStandardError(error)`:
 
-| Mapper                            | Use it in the `catch` of                               | Throws                                                                                                                                                                                                                                                |
-| :-------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mapToStandardError(error)`       | every call except those below                          | `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. The error itself otherwise                                                                                                                                  |
-| `mapToStandardCreateError(error)` | the call that creates the resource                     | `ResourceCreationUnknownError` when the create may have made the resource, so deploy looks for it. `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes the existing resource over. What `mapToStandardError` throws otherwise |
-| `mapToCreatedError(error)`        | a call that the create makes after the resource exists | `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config                                                                                                                                                       |
+| Mapper                            | Use it in the `catch` of                               | Returns                                                                                                                                                                                                                                                |
+| :-------------------------------- | :----------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mapToStandardError(error)`       | every call except those below                          | `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. The error itself otherwise                                                                                                                                   |
+| `mapToStandardCreateError(error)` | the call that creates the resource                     | `ResourceCreationUnknownError` when the create may have made the resource, so deploy looks for it. `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes the existing resource over. What `mapToStandardError` returns otherwise |
+| `mapToCreatedError(error)`        | a call that the create makes after the resource exists | `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config                                                                                                                                                        |
 
 A mapper reads the blueprint error with `matchError(error)` by default. A `catch` that has already matched the error passes it on:
 
@@ -50,7 +50,7 @@ try {
 } catch (error) {
   const known = matchError(error, logs.deleteLogGroup);
   if (known?.kind === "not found") return; // <- the log group is already gone
-  mapToStandardError(error, { known });
+  throw mapToStandardError(error, { known });
 }
 ```
 

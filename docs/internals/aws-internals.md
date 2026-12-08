@@ -42,11 +42,11 @@ The message of each error is AWS's message. The error's `metadata` holds the det
     AWS cloudwatch-logs DeleteLogGroupCommand
 ```
 
-`LambdaLogGroup` handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then ends with one of the mappers of `packages/aws/src/resources/utils/errors.ts`, which delegate to `@notation/resource`:
+`LambdaLogGroup` handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
 
-- `mapToStandardError` throws `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. It throws every other error unchanged.
-- `mapToStandardCreateError`, for `CreateLogGroup`, throws `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it throws what `mapToStandardError` throws.
-- `mapToCreatedError`, for `PutRetentionPolicy` after `CreateLogGroup`, throws `ResourceCreationUnknownError`, so deploy reads the log group and updates it to match the config.
+- `mapToStandardError` returns `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. It returns every other error unchanged.
+- `mapToStandardCreateError`, for `CreateLogGroup`, returns `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it returns what `mapToStandardError` returns.
+- `mapToCreatedError`, for `PutRetentionPolicy` after `CreateLogGroup`, returns `ResourceCreationUnknownError`, so deploy reads the log group and updates it to match the config.
 
 ### Error classification
 

@@ -201,8 +201,8 @@ type WithTodos<T> = { value: T; todos: string[] };
 /**
  * Drafts the resource module of a blueprint. The module makes its calls with
  * the provider package's client of the blueprint's service, a client class of
- * the service's Blueprints package, and throws the errors that it doesn't
- * handle with the provider package's error mappers.
+ * the service's Blueprints package. For an error that the module doesn't
+ * handle, it throws what the provider package's error mappers return.
  */
 export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const context = draftContext(blueprint);
@@ -396,7 +396,7 @@ function draftOperation(
   });
   if (operation.name === "create" && main < operation.steps.length - 1) {
     todos.push(
-      `make the calls after ${step.call} in a try whose catch throws mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
+      `make the calls after ${step.call} in a try whose catch ends with throw mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
     );
   }
 
@@ -831,7 +831,7 @@ function handlesNotFound(context: Context, operation: DraftOperation) {
   );
 }
 
-// `mapToStandardCreateError` throws `ResourceAlreadyExistsError` for an
+// `mapToStandardCreateError` returns `ResourceAlreadyExistsError` for an
 // `already exists` error, which deploy answers by taking the resource over.
 function createTodos(context: Context, create: DraftOperation): string[] {
   const exists = context.operations.get("create")?.whenExists?.error;
@@ -842,7 +842,7 @@ function createTodos(context: Context, create: DraftOperation): string[] {
     exists?.kind === "already exists";
   return alreadyExists
     ? [
-        `mapToStandardCreateError throws ResourceAlreadyExistsError after an "already exists" error, and deploy takes the existing resource over. Throw another error in the catch to fail instead`,
+        `mapToStandardCreateError returns ResourceAlreadyExistsError after an "already exists" error, and deploy takes the existing resource over. Throw another error in the catch to fail instead`,
       ]
     : [];
 }
@@ -1238,7 +1238,8 @@ function readLookup(
 }
 
 // Each operation makes its call in a try, whose catch handles the errors that
-// the operation expects and throws every other error with an error mapper.
+// the operation expects and throws what an error mapper returns for every
+// other error.
 function operationBodies(
   context: CallContext,
   operations: Operations,
@@ -1268,7 +1269,7 @@ function operationBodies(
   // `known` is the blueprint's entry of the error, which `notFound` reads.
   const handler = (operation: DraftOperation, notFound: string[]) => {
     if (!handlesNotFound(context, operation))
-      return ["mapToStandardError(error);"];
+      return ["throw mapToStandardError(error);"];
     matchError = true;
     return [
       `const known = matchError(error, ${client.method(operation.call)});`,
@@ -1281,13 +1282,13 @@ function operationBodies(
   const code = [
     `${todoLines([...create.todos, ...createTodos(context, create)], "    ")}    create: async (params) => {\n${tryCall(
       `await ${call(create, "createRequest(params)")};`,
-      ["mapToStandardCreateError(error);"],
+      ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key) => {\n      let output: ${client.outputType(read.call)} | undefined;\n${tryCall(
       `output = await ${call(read, readRequest)};`,
       handler(read, [
-        `if (known?.kind !== "not found") mapToStandardError(error, { known });`,
+        `if (known?.kind !== "not found") throw mapToStandardError(error, { known });`,
       ]),
       "mapToStandardError",
     )}\n${lookup}\n    },`,
@@ -1295,7 +1296,7 @@ function operationBodies(
       ? [
           `${todoLines(update.todos, "    ")}    update: async (key, _patch, params) => {\n${tryCall(
             `await ${call(update, "updateRequest(key, params)")};`,
-            ["mapToStandardError(error);"],
+            ["throw mapToStandardError(error);"],
             "mapToStandardError",
           )}\n    },`,
         ]
@@ -1304,7 +1305,7 @@ function operationBodies(
       `await ${call(remove, deleteRequest)};`,
       handler(remove, [
         `if (known?.kind === "not found") return;`,
-        "mapToStandardError(error, { known });",
+        "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
     )}\n    },`,

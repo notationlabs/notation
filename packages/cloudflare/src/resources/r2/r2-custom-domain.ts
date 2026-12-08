@@ -302,7 +302,7 @@ export const R2CustomDomain = r2CustomDomain
             { cause: error },
           );
         }
-        mapToStandardCreateError(error, { known });
+        throw mapToStandardCreateError(error, { known });
       }
       await checkActive(params, attachedAt);
     },
@@ -313,7 +313,8 @@ export const R2CustomDomain = r2CustomDomain
         return { ...key, ...readParams(domain) };
       } catch (error) {
         const known = matchError(error, r2.getCustomDomain);
-        if (known?.kind !== "not found") mapToStandardError(error, { known });
+        if (known?.kind !== "not found")
+          throw mapToStandardError(error, { known });
       }
       throw new ResourceNotFoundError("R2 custom domain was not found");
     },
@@ -338,7 +339,7 @@ export const R2CustomDomain = r2CustomDomain
             { cause: error },
           );
         }
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
 
@@ -351,7 +352,7 @@ export const R2CustomDomain = r2CustomDomain
         // The domain is attached to another bucket, so this bucket doesn't
         // have it. The delete leaves the other bucket's domain alone.
         if (known?.code === "10052") return;
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
 

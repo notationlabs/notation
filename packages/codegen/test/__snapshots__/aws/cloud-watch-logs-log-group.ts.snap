@@ -335,21 +335,21 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   set.
     // TODO: after CreateLogGroup, make PutResourcePolicy when a resource policy
     //   is set.
-    // TODO: make the calls after CreateLogGroup in a try whose catch throws
-    //   mapToCreatedError(error). The resource exists by then, so deploy reads it
-    //   and updates it to match the config.
+    // TODO: make the calls after CreateLogGroup in a try whose catch ends with
+    //   throw mapToCreatedError(error). The resource exists by then, so deploy
+    //   reads it and updates it to match the config.
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceAlreadyExistsException already exists.
-    // TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an
-    //   "already exists" error, and deploy takes the existing resource over.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
     create: async (params) => {
       const cloudWatchLogs = cloudWatchLogsClient();
       try {
         await cloudWatchLogs.createLogGroup(createRequest(params));
       } catch (error) {
-        mapToStandardCreateError(error);
+        throw mapToStandardCreateError(error);
       }
     },
 
@@ -370,7 +370,8 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
         output = await cloudWatchLogs.describeLogGroups(readRequest(key));
       } catch (error) {
         const known = matchError(error, cloudWatchLogs.describeLogGroups);
-        if (known?.kind !== "not found") mapToStandardError(error, { known });
+        if (known?.kind !== "not found")
+          throw mapToStandardError(error, { known });
       }
       const entry = output?.logGroups?.find(
         (entry) => entry.logGroupName === key.LogGroupName,
@@ -415,7 +416,7 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
       try {
         await cloudWatchLogs.associateKmsKey(updateRequest(key, params));
       } catch (error) {
-        mapToStandardError(error);
+        throw mapToStandardError(error);
       }
     },
 
@@ -430,7 +431,7 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
       } catch (error) {
         const known = matchError(error, cloudWatchLogs.deleteLogGroup);
         if (known?.kind === "not found") return;
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
   });

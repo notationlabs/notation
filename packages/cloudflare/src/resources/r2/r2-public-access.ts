@@ -100,7 +100,7 @@ export const R2PublicAccess = r2PublicAccessSchema
         if (known?.kind === "not found") {
           throw new Error(`${bucket} doesn't exist.`);
         }
-        return mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
       if (domain.enabled) {
         throw new Error(
@@ -110,7 +110,7 @@ export const R2PublicAccess = r2PublicAccessSchema
       try {
         await r2.putManagedDomain({ ...bucketRequest(params), enabled: true });
       } catch (error) {
-        mapToStandardCreateError(error);
+        throw mapToStandardCreateError(error);
       }
     },
 
@@ -120,7 +120,8 @@ export const R2PublicAccess = r2PublicAccessSchema
         if (domain.enabled) return { ...key, ...outputs(domain.domain) };
       } catch (error) {
         const known = matchError(error, r2.getManagedDomain);
-        if (known?.kind !== "not found") mapToStandardError(error, { known });
+        if (known?.kind !== "not found")
+          throw mapToStandardError(error, { known });
       }
       throw new ResourceNotFoundError(
         "The bucket's r2.dev domain is not public",
@@ -133,7 +134,7 @@ export const R2PublicAccess = r2PublicAccessSchema
       } catch (error) {
         const known = matchError(error, r2.putManagedDomain);
         if (known?.kind === "not found") return;
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
   })

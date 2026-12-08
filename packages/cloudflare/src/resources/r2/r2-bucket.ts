@@ -141,7 +141,8 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       await r2.getBucket(bucketRequest(params));
     } catch (error) {
       const known = matchError(error, r2.getBucket);
-      if (known?.kind !== "not found") mapToStandardError(error, { known });
+      if (known?.kind !== "not found")
+        throw mapToStandardError(error, { known });
       found = false;
     }
     if (found) throw new Error(alreadyExists(params));
@@ -165,7 +166,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       if (matchError(error, r2.createBucket)?.kind === "already exists") {
         throw new Error(alreadyExists(params), { cause: error });
       }
-      mapToStandardCreateError(error);
+      throw mapToStandardCreateError(error);
     }
   },
 
@@ -183,7 +184,8 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       };
     } catch (error) {
       const known = matchError(error, r2.getBucket);
-      if (known?.kind !== "not found") mapToStandardError(error, { known });
+      if (known?.kind !== "not found")
+        throw mapToStandardError(error, { known });
     }
     throw new ResourceNotFoundError("R2 bucket was not found");
   },
@@ -198,7 +200,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
         "cf-r2-storage-class": params.StorageClass,
       });
     } catch (error) {
-      mapToStandardError(error);
+      throw mapToStandardError(error);
     }
   },
 
@@ -215,7 +217,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
           { cause: error },
         );
       }
-      mapToStandardError(error, { known });
+      throw mapToStandardError(error, { known });
     }
   },
 

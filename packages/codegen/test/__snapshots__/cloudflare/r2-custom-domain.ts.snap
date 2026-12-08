@@ -298,14 +298,14 @@ export const R2CustomDomain = r2CustomDomain
     // TODO: when the resource exists, Cloudflare answers a create with the same
     //   input with "refused" and one with other input with "refused", with 10052
     //   already exists.
-    // TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an
-    //   "already exists" error, and deploy takes the existing resource over.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
     create: async (params) => {
       try {
         await r2.createCustomDomain(createRequest(params));
       } catch (error) {
-        mapToStandardCreateError(error);
+        throw mapToStandardCreateError(error);
       }
     },
 
@@ -315,7 +315,8 @@ export const R2CustomDomain = r2CustomDomain
         output = await r2.getCustomDomain(keyRequest(key));
       } catch (error) {
         const known = matchError(error, r2.getCustomDomain);
-        if (known?.kind !== "not found") mapToStandardError(error, { known });
+        if (known?.kind !== "not found")
+          throw mapToStandardError(error, { known });
       }
       if (!output)
         throw new ResourceNotFoundError("R2CustomDomain was not found");
@@ -329,7 +330,7 @@ export const R2CustomDomain = r2CustomDomain
       try {
         await r2.updateCustomDomain(updateRequest(key, params));
       } catch (error) {
-        mapToStandardError(error);
+        throw mapToStandardError(error);
       }
     },
 
@@ -339,7 +340,7 @@ export const R2CustomDomain = r2CustomDomain
       } catch (error) {
         const known = matchError(error, r2.deleteCustomDomain);
         if (known?.kind === "not found") return;
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
   })

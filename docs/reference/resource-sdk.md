@@ -586,7 +586,7 @@ export class ResourceOperationPendingError extends Error {
 
 ### `standardError`, `standardCreateError` and `createdError`
 
-These three functions turn an error of a provider call into the error that deploy expects, and throw it. A provider package wraps each one in an error mapper of its own, such as `mapToStandardError` in `@notation/cloudflare`, and a resource ends the `catch` of each call with a mapper:
+These three functions map an error of a provider call to the error that deploy expects, and return it for the caller to throw. A provider package wraps each one in an error mapper of its own, such as `mapToStandardError` in `@notation/cloudflare`, and a resource ends the `catch` of each call with `throw` and a mapper, such as `throw mapToStandardError(error)`:
 
 ```ts [@notation/resource]
 export interface StandardErrorOptions {
@@ -596,20 +596,20 @@ export interface StandardErrorOptions {
 export function standardError(
   error: unknown,
   options?: StandardErrorOptions,
-): never;
+): unknown;
 
 export function standardCreateError(
   error: unknown,
   options: StandardErrorOptions & { readonly outcomeUnknown: boolean },
-): never;
+): unknown;
 
-export function createdError(error: unknown): never;
+export function createdError(error: unknown): ResourceCreationUnknownError;
 ```
 
-| Function | Use it for an error of | Throws |
+| Function | Use it for an error of | Returns |
 | :--- | :--- | :--- |
 | `standardError` | any call that the two rows below don't cover | `ResourceOperationPendingError` with `throttled: true` and `retryAfterMs: 10_000` for a `retry` error. The error itself otherwise |
-| `standardCreateError` | the call that creates the resource | `ResourceCreationUnknownError` when the create may have made the resource. `ResourceAlreadyExistsError` for an `already exists` error. What `standardError` throws otherwise |
+| `standardCreateError` | the call that creates the resource | `ResourceCreationUnknownError` when the create may have made the resource. `ResourceAlreadyExistsError` for an `already exists` error. What `standardError` returns otherwise |
 | `createdError` | a call that `create` makes after the resource exists, such as one that sets a log group's retention | `ResourceCreationUnknownError`, so that deploy reads the resource and updates it to match the config |
 
 `known` is the blueprint error (`ErrorEntry` from `@notation/blueprints-core`) that the error matched. Without `known`, the functions call `matchError(error)`, which reads the blueprint error from an error that a Blueprints client threw. A `catch` that has already called `matchError(error, client.method)` passes the result on as `known`. **Passing `known` is authoritative, even as `undefined`**: `undefined` then means that the call's blueprint doesn't list the error, and the functions don't fall back to `matchError(error)`.
@@ -620,6 +620,8 @@ export function createdError(error: unknown): never;
 - Otherwise, the create may have made the resource when `outcomeUnknown` is `true` and the error has no blueprint error, or has the kind `retry` or `unknown`.
 
 The provider package sets `outcomeUnknown` from the error alone: it is `true` for a network failure, a timeout, a cancelled call or a server error.
+
+`standardError` and `standardCreateError` return `unknown` because they return an error that they don't map unchanged, and a `catch` can catch any value.
 
 ### `ContributionConflictError`
 

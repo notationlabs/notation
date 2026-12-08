@@ -315,7 +315,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         if (known?.kind === "not found") {
           throw new Error(`The ${bucketOf(key)} doesn't exist.`);
         }
-        return mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
       if (rules.some((rule) => rule.id === RuleId)) {
         throw new Error(
@@ -328,7 +328,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           rules: [...rules, toApiRule(RuleId, rest)],
         });
       } catch (error) {
-        mapToStandardCreateError(error);
+        throw mapToStandardCreateError(error);
       }
     },
 
@@ -339,7 +339,8 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         if (rule) return { ...key, ...fromApiRule(rule) };
       } catch (error) {
         const known = matchError(error, r2.getBucketLifecycle);
-        if (known?.kind !== "not found") mapToStandardError(error, { known });
+        if (known?.kind !== "not found")
+          throw mapToStandardError(error, { known });
       }
       throw new ResourceNotFoundError("R2 lifecycle rule was not found");
     },
@@ -363,7 +364,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         if (known?.kind === "not found") {
           throw new Error(`The ${bucketOf(key)} doesn't exist.`);
         }
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
 
@@ -383,7 +384,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         if (known?.kind === "not found") {
           return;
         }
-        mapToStandardError(error, { known });
+        throw mapToStandardError(error, { known });
       }
     },
   })

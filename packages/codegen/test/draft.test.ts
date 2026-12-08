@@ -48,12 +48,12 @@ describe("draft of the R2 custom domain blueprint", () => {
     );
   });
 
-  it("throws the errors that the create doesn't handle with mapToStandardCreateError", () => {
+  it("throws what mapToStandardCreateError returns for the errors that the create doesn't handle", () => {
     expect(resource).toContain(
       'import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";',
     );
     expect(resource).toMatch(
-      /createCustomDomain\(createRequest\(params\)\);\n\s+\} catch \(error\) \{\n\s+mapToStandardCreateError\(error\);/,
+      /createCustomDomain\(createRequest\(params\)\);\n\s+\} catch \(error\) \{\n\s+throw mapToStandardCreateError\(error\);/,
     );
   });
 
@@ -73,7 +73,7 @@ describe("draft of the R2 custom domain blueprint", () => {
       "const known = matchError(error, r2.getCustomDomain);",
     );
     expect(resource).toContain(
-      'if (known?.kind !== "not found") mapToStandardError(error, { known });',
+      'if (known?.kind !== "not found") throw mapToStandardError(error, { known });',
     );
   });
 
@@ -123,7 +123,7 @@ describe("draft of the R2 bucket blueprint", () => {
 
   it("says that deploy takes over a bucket that exists", () => {
     expect(resource).toMatch(
-      /TODO: mapToStandardCreateError throws ResourceAlreadyExistsError after an\s+\/\/\s+"already exists" error, and deploy takes the existing resource over\./,
+      /TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after\s+\/\/\s+an "already exists" error, and deploy takes the existing resource over\./,
     );
   });
 
@@ -158,9 +158,9 @@ describe("draft of the CloudWatch Logs log group blueprint", () => {
     );
   });
 
-  it("says to make the calls after the create's call in a try that throws mapToCreatedError", () => {
+  it("says to make the calls after the create's call in a try that throws what mapToCreatedError returns", () => {
     expect(resource).toMatch(
-      /TODO: make the calls after CreateLogGroup in a try whose catch throws\s+\/\/\s+mapToCreatedError\(error\)\./,
+      /TODO: make the calls after CreateLogGroup in a try whose catch ends with\s+\/\/\s+throw mapToCreatedError\(error\)\./,
     );
   });
 
