@@ -73,11 +73,9 @@ export type Project = {
   /** The start of the name of each resource that deploy creates. */
   scope: string;
   /**
-   * Writes a file of the project, dated a minute back. A bundle doesn't
-   * record its inputs when one was modified within a second of the start of
-   * its build, as a filesystem may stamp a write during the build with an
-   * earlier time, and a deploy can start its build sooner than that after
-   * the write.
+   * Writes a file of the project, dated a minute back. A build doesn't
+   * record its inputs when one was modified within a second of the build,
+   * and a deploy can start a build within a second of the write.
    */
   write(file: string, contents: string): void;
   read(file: string): string;
