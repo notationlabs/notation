@@ -66,6 +66,12 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
   },
 } as const);
 
+/**
+ * The CloudWatch Logs log group of a Lambda function, named after the
+ * function. Delete succeeds when the log group is already gone.
+ *
+ * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 2.0.1.
+ */
 export const LambdaLogGroup = lambdaLogGroupSchema
   .defineOperations({
     create: async (params) => {
