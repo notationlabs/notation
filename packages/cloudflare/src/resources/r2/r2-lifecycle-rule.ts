@@ -339,8 +339,9 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         if (rule) return { ...key, ...fromApiRule(rule) };
       } catch (error) {
         const known = matchError(error, r2.getBucketLifecycle);
-        if (known?.kind !== "not found")
+        if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
+        }
       }
       throw new ResourceNotFoundError("R2 lifecycle rule was not found");
     },

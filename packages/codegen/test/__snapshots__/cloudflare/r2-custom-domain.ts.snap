@@ -315,11 +315,13 @@ export const R2CustomDomain = r2CustomDomain
         output = await r2.getCustomDomain(keyRequest(key));
       } catch (error) {
         const known = matchError(error, r2.getCustomDomain);
-        if (known?.kind !== "not found")
+        if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
+        }
       }
-      if (!output)
+      if (!output) {
         throw new ResourceNotFoundError("R2CustomDomain was not found");
+      }
       return { ...key, ...readParams(output) };
     },
 

@@ -72,9 +72,8 @@ describe("draft of the R2 custom domain blueprint", () => {
     expect(resource).toContain(
       "const known = matchError(error, r2.getCustomDomain);",
     );
-    expect(resource).toContain(
-      'if (known?.kind !== "not found") throw mapToStandardError(error, { known });',
-    );
+    expect(resource).toContain('if (known?.kind !== "not found") {');
+    expect(resource).toContain("throw mapToStandardError(error, { known });");
   });
 
   it("reads the result that the method returns, without Cloudflare's envelope", () => {

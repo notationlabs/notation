@@ -637,8 +637,9 @@ function dependenciesOf(
 
     for (const param of params) {
       if (param.propertyType !== "param") continue;
-      if (dependencies.some((dependency) => dependency.gives.has(param.name)))
+      if (dependencies.some((dependency) => dependency.gives.has(param.name))) {
         continue;
+      }
       const reference = param.field.references;
       if (reference?.resource === related.id) {
         gives.set(param.name, paramName(other, reference.field));
@@ -1209,7 +1210,7 @@ function readLookup(
 ): { code: string; todos: string[] } {
   if (!shape.list) {
     return {
-      code: `      if (!output) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(output) };`,
+      code: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(output) };`,
       todos: [],
     };
   }
@@ -1227,7 +1228,7 @@ function readLookup(
       ? `find((entry) => ${conditions.join(" && ")})`
       : "at(0)";
   return {
-    code: `      const entry = output?.${shape.list.replace(/\./g, "?.")}?.${lookup};\n      if (!entry) throw new ResourceNotFoundError("${name} was not found");\n      return { ...key, ...readParams(entry) };`,
+    code: `      const entry = output?.${shape.list.replace(/\./g, "?.")}?.${lookup};\n      if (!entry) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(entry) };`,
     todos:
       conditions.length > 0
         ? []
@@ -1268,8 +1269,9 @@ function operationBodies(
   };
   // `known` is the blueprint's entry of the error, which `notFound` reads.
   const handler = (operation: DraftOperation, notFound: string[]) => {
-    if (!handlesNotFound(context, operation))
+    if (!handlesNotFound(context, operation)) {
       return ["throw mapToStandardError(error);"];
+    }
     matchError = true;
     return [
       `const known = matchError(error, ${client.method(operation.call)});`,
@@ -1288,7 +1290,9 @@ function operationBodies(
     `${todoLines(readTodos, "    ")}    read: async (key) => {\n      let output: ${client.outputType(read.call)} | undefined;\n${tryCall(
       `output = await ${call(read, readRequest)};`,
       handler(read, [
-        `if (known?.kind !== "not found") throw mapToStandardError(error, { known });`,
+        `if (known?.kind !== "not found") {`,
+        "  throw mapToStandardError(error, { known });",
+        "}",
       ]),
       "mapToStandardError",
     )}\n${lookup}\n    },`,

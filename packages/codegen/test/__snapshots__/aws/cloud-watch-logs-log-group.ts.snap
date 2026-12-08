@@ -370,14 +370,16 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
         output = await cloudWatchLogs.describeLogGroups(readRequest(key));
       } catch (error) {
         const known = matchError(error, cloudWatchLogs.describeLogGroups);
-        if (known?.kind !== "not found")
+        if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
+        }
       }
       const entry = output?.logGroups?.find(
         (entry) => entry.logGroupName === key.LogGroupName,
       );
-      if (!entry)
+      if (!entry) {
         throw new ResourceNotFoundError("CloudWatchLogsLogGroup was not found");
+      }
       return { ...key, ...readParams(entry) };
     },
 

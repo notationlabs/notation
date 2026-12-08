@@ -120,8 +120,9 @@ export const R2PublicAccess = r2PublicAccessSchema
         if (domain.enabled) return { ...key, ...outputs(domain.domain) };
       } catch (error) {
         const known = matchError(error, r2.getManagedDomain);
-        if (known?.kind !== "not found")
+        if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
+        }
       }
       throw new ResourceNotFoundError(
         "The bucket's r2.dev domain is not public",

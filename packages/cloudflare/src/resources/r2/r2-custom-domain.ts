@@ -313,8 +313,9 @@ export const R2CustomDomain = r2CustomDomain
         return { ...key, ...readParams(domain) };
       } catch (error) {
         const known = matchError(error, r2.getCustomDomain);
-        if (known?.kind !== "not found")
+        if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
+        }
       }
       throw new ResourceNotFoundError("R2 custom domain was not found");
     },

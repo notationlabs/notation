@@ -141,8 +141,9 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       await r2.getBucket(bucketRequest(params));
     } catch (error) {
       const known = matchError(error, r2.getBucket);
-      if (known?.kind !== "not found")
+      if (known?.kind !== "not found") {
         throw mapToStandardError(error, { known });
+      }
       found = false;
     }
     if (found) throw new Error(alreadyExists(params));
@@ -184,8 +185,9 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       };
     } catch (error) {
       const known = matchError(error, r2.getBucket);
-      if (known?.kind !== "not found")
+      if (known?.kind !== "not found") {
         throw mapToStandardError(error, { known });
+      }
     }
     throw new ResourceNotFoundError("R2 bucket was not found");
   },

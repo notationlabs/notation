@@ -71,8 +71,9 @@ export class FieldIndex {
     const paths: string[] = [];
     for (const field of fields) {
       const path = container ? `${container}.${field.name}` : field.name;
-      if (this.fields.has(path))
+      if (this.fields.has(path)) {
         throw new Error(`Two fields have the path ${path}`);
+      }
       this.fields.set(path, field);
       paths.push(path);
       if (field.fields) this.add(containerOf(path, field), field.fields);
