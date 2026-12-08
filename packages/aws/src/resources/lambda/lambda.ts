@@ -291,6 +291,14 @@ export const LambdaFunction = lambdaFunctionSchema
             { retryAfterMs: 1_000 },
           );
         }
+        // While an update is in progress, invocations still run the
+        // previous code and configuration.
+        if (Configuration.LastUpdateStatus === "InProgress") {
+          throw new ResourceOperationPendingError(
+            "Waiting for Lambda to finish updating",
+            { retryAfterMs: 1_000 },
+          );
+        }
         if (!Configuration.RevisionId) {
           throw new ResourceOperationPendingError(
             "Waiting for Lambda to be deployed",

@@ -15,6 +15,7 @@ import {
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import {
   ResourceAlreadyExistsError,
+  ResourceOperationPendingError,
   type DurableObject,
 } from "@notation/resource";
 
@@ -57,6 +58,31 @@ it("reads VPC and SnapStart config in the shape they are configured in", async (
     Ipv6AllowedForDualStack: false,
   });
   expect(result.SnapStart).toEqual({ ApplyOn: "PublishedVersions" });
+});
+
+it("waits while an update of the function is in progress", async () => {
+  vi.spyOn(lambdaClient(), "send").mockImplementation(async (command) => {
+    if (command instanceof sdk.GetFunctionCommand) {
+      return {
+        Configuration: {
+          FunctionName: "app",
+          State: "Active",
+          LastUpdateStatus: "InProgress",
+          RevisionId: "rev-1",
+        },
+      };
+    }
+    throw new Error("unexpected command");
+  });
+
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+
+  await expect(
+    lambda.read!({ FunctionName: "app" }, {} as any),
+  ).rejects.toBeInstanceOf(ResourceOperationPendingError);
 });
 
 describe("Lambda config values", () => {
