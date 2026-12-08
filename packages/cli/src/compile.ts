@@ -240,7 +240,9 @@ export async function compileRuntimeModules(
   });
 
   if (!opts.watch) {
-    await Promise.all(
+    // Waits for every build to settle before failing, so that no build is
+    // still writing to dist when the caller handles the error.
+    const results = await Promise.allSettled(
       configs.map(async ({ input, output }) => {
         const bundle = await rolldown(input);
         try {
@@ -250,6 +252,12 @@ export async function compileRuntimeModules(
         }
       }),
     );
+    const failed = results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failed) {
+      throw failed.reason;
+    }
     return async () => {};
   }
 
