@@ -1,5 +1,31 @@
 # @notation/resource
 
+## 0.30.0
+
+### Minor Changes
+
+- 047890f: The role of a `lambda()` or `$lambda` no longer grants `logs:CreateLogGroup`. When the role granted it, through the managed policy `AWSLambdaBasicExecutionRole`, the function's log group was sometimes created again a few seconds after destroy deleted it. The managed policy is no longer attached. The role's inline policy, `<id>-role-policy`, grants `logs:CreateLogStream` and `logs:PutLogEvents` on the function's log group. `LambdaGroup` has a `logGroup` property, and its `policy` is always deployed.
+
+  Deploy creates a function's log group and the inline policy before the function, and destroy deletes the function before them, so the function can't run before the role is allowed to write to the log group. Deploy generates the name of a new log group, such as `/aws/lambda/<app>--<stage>--<id>-log-group-1a2b3c4d`, and sets the function's `LoggingConfig.LogGroup` to it. A log group that a deployment already has keeps its name and its logs.
+
+  A `physicalName` rule takes a `prefix`, which starts each name that deploy generates.
+
+- 91cae50: A `"param"` schema item can declare `default`: the value that the remote holds when the param is unset. Plan and drift detection fill it into the desired params and the state params wherever they leave the param unset, and never into a read. With `default: null`, a param left unset in config is compared with a read that returns `null`, so drift notices a field that was set outside Notation, and plans an update whose `patch` holds `null`. The params that operations receive are not filled.
+
+  Diffing compares a `null` param, and still skips an `undefined` one. `null` means that the field is known to be unset, and `undefined`, or a missing key, means that the param is not managed, or that the read did not return it. A read should return `null` for a field that the remote has unset.
+
+- 91cae50: Add `standardError`, `standardCreateError` and `createdError`. Each returns the error to throw for an error of a provider call, and a provider package ends the `catch` of the call with `throw`, such as `throw standardError(error)`. Deploy chooses its next step from the type of the thrown error:
+
+  - `standardError(error)` returns `ResourceOperationPendingError` for an error that the blueprint gives the kind `retry`, so deploy tries the operation again after 10 seconds. It returns every other error unchanged.
+  - `standardCreateError(error, { outcomeUnknown })`, for the call that creates a resource, returns `ResourceCreationUnknownError` when the create may have made the resource, so deploy looks for it. When the blueprint's entry for the error has a `callMayHaveApplied` value, that value is used. Otherwise the create may have made the resource when `outcomeUnknown` is true and the blueprint doesn't list the error, or gives it the kind `retry` or `unknown`. The provider package sets `outcomeUnknown` from the error alone, and sets it to true after a network failure or a server error, for example. `standardCreateError` returns `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes the existing resource over, and otherwise returns what `standardError` returns.
+  - `createdError(error)` returns `ResourceCreationUnknownError` with the error's message for an error of a call that a create makes after the resource exists, such as a call that configures the resource after the call that creates it. Deploy then reads the resource and updates it to match the config.
+
+  `standardError` and `standardCreateError` read the blueprint error with `matchError(error)` from `@notation/blueprints-core`, or take it as `known`, such as `throw standardError(error, { known: matchError(error, client.deleteBucket) })`.
+
+### Patch Changes
+
+- @notation/utils@0.30.0
+
 ## 0.29.0
 
 ### Minor Changes

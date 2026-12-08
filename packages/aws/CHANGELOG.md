@@ -1,5 +1,36 @@
 # @notation/aws
 
+## 0.30.0
+
+### Minor Changes
+
+- 91cae50: `LambdaLogGroup` calls CloudWatch Logs through the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`, and acts on each error of its calls as the log group blueprint describes it. A call that CloudWatch Logs throttles, or answers with `OperationAbortedException` or `ServiceUnavailableException`, is tried again by deploy, after the SDK's own retries. `@notation/aws` no longer depends on `@aws-sdk/client-cloudwatch-logs`.
+
+  An error of a CloudWatch Logs call has AWS's message. Deploy prints the service, the command, the status and AWS's error code below it, such as `AWS cloudwatch-logs DeleteLogGroupCommand (status 400, code InvalidParameterException)`.
+
+  `LambdaLogGroup` accepts as `retentionInDays` only the values that CloudWatch Logs accepts, such as 1, 7, 30 or 365, and refuses any other number when it is declared. Its type is now the union of those values in place of `number`, so code that passes a value typed as `number` no longer compiles, which makes this a minor release. `retentionInDays` is optional, and also accepts `null`: without a value, the log group's events never expire. A log group whose events never expire is read with a `retentionInDays` of `null`, in place of 0. Deploy compares it with the config, so it puts back a retention that was removed outside Notation, and deletes the retention policy of a log group whose config sets none.
+
+  When a log group in AWS has a retention that the blueprint doesn't list, such as a value that AWS added after the blueprint, deploy warns that the read of the log group returned an invalid `retentionInDays`, and sets the retention to the configured value.
+
+### Patch Changes
+
+- 047890f: The role of a `lambda()` or `$lambda` no longer grants `logs:CreateLogGroup`. When the role granted it, through the managed policy `AWSLambdaBasicExecutionRole`, the function's log group was sometimes created again a few seconds after destroy deleted it. The managed policy is no longer attached. The role's inline policy, `<id>-role-policy`, grants `logs:CreateLogStream` and `logs:PutLogEvents` on the function's log group. `LambdaGroup` has a `logGroup` property, and its `policy` is always deployed.
+
+  Deploy creates a function's log group and the inline policy before the function, and destroy deletes the function before them, so the function can't run before the role is allowed to write to the log group. Deploy generates the name of a new log group, such as `/aws/lambda/<app>--<stage>--<id>-log-group-1a2b3c4d`, and sets the function's `LoggingConfig.LogGroup` to it. A log group that a deployment already has keeps its name and its logs.
+
+  A `physicalName` rule takes a `prefix`, which starts each name that deploy generates.
+
+- 047890f: A deploy that updates a Lambda function waits until Lambda has finished the update. While an update is in progress, invocations run the previous code and configuration.
+- Updated dependencies [047890f]
+- Updated dependencies [54814df]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+  - @notation/resource@0.30.0
+  - @notation/core@0.30.0
+  - @notation/build@0.30.0
+  - @notation/std@0.30.0
+  - @notation/utils@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes

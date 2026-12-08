@@ -1,5 +1,16 @@
 # @notation/build
 
+## 0.30.0
+
+### Patch Changes
+
+- Updated dependencies [047890f]
+- Updated dependencies [54814df]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+  - @notation/resource@0.30.0
+  - @notation/core@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes
