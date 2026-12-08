@@ -107,6 +107,7 @@ it("deploys a declaration module as a lambda that reads its bound variables", as
     queue.setOutput({ QueueUrl: "https://sqs/orders", QueueArn: "arn:orders", QueueName: "orders" });
     fn.dependencies.role.setOutput({ Arn: "arn:role" });
     fn.dependencies.zipFile.setOutput({ filePath: "fn.zip", fileSha256: "sha" });
+    ofType("aws/lambda/LambdaLogGroup")[0].setOutput({ logGroupName: "/aws/lambda/process-orders" });
     const params = await fn.getParams();
     const [policy] = ofType("aws/lambda/LambdaRolePolicy");
     const statements = (await policy.getParams()).PolicyDocument.Statement;
@@ -140,6 +141,8 @@ it("deploys a declaration module as a lambda that reads its bound variables", as
     timeout: 5,
     variables: { QUEUE_URL: "https://sqs/orders", LOG_LEVEL: "info" },
     actions: [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
       "sqs:ReceiveMessage",
       "sqs:DeleteMessage",
       "sqs:GetQueueAttributes",

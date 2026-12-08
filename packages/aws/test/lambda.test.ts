@@ -2,6 +2,7 @@ import { describe, test, expect } from "vitest";
 import { bundle } from "@notation/build/resources";
 import { UNKNOWN_AFTER_APPLY, collectResourceGraph } from "@notation/resource";
 import { lambda, type NameSafe } from "src/lambda";
+import { deployLogGroup } from "./declare";
 
 const code = { type: "file", path: "src/fns/handler.fn.js" } as const;
 
@@ -11,11 +12,34 @@ test("resource ids embed the id", () => {
     [
       "lambda:get-todos",
       "lambda:get-todos:log-group",
-      "lambda:get-todos:policy-attachment",
+      "lambda:get-todos:role-policy",
       "lambda:get-todos:role",
       "lambda:get-todos:zip",
     ].sort(),
   );
+});
+
+test("the function is created after its log group and the policy that grants writing to it", () => {
+  const group = lambda({ id: "todos", code });
+  const dependencies = group.fn.getDependencies();
+  expect(dependencies).toContain(group.logGroup);
+  expect(dependencies).toContain(group.policy);
+  expect(group.policy.getDependencies()).toContain(group.logGroup);
+  expect(group.logGroup.getDependencies()).toEqual([]);
+});
+
+test("the function writes its logs to its log group", async () => {
+  const group = lambda({ id: "todos", code });
+  group.role.setOutput({ Arn: "arn:role" } as any);
+  group.fn.dependencies.zipFile.setOutput({
+    filePath: "todos.zip",
+    fileSha256: "sha",
+  } as any);
+  deployLogGroup(group);
+  expect((await group.fn.getParams()).LoggingConfig).toEqual({
+    LogFormat: "Text",
+    LogGroup: "/aws/lambda/todos",
+  });
 });
 
 test("the function calls the bundle's `handler` export", () => {
@@ -213,6 +237,7 @@ describe("a bundle as the code", () => {
       fileSha256: "sha",
     });
     group.role.setOutput({ Arn: "arn:aws:iam::1:role/r" } as any);
+    deployLogGroup(group);
     expect(await group.fn.getParams()).toMatchObject({
       CodeFilePath: "dist/.bundles/router/index.zip",
       CodeSha256: "sha",

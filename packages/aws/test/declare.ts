@@ -23,3 +23,15 @@ export function lambdaGroup(graph: ResourceGraph, id: string): LambdaGroup {
   if (!group) throw new Error(`No lambda group ${id} in the graph`);
   return group as LambdaGroup;
 }
+
+// Gives the group's log group its name, as deploy does, and returns the
+// statement that lets the function write to it.
+export function deployLogGroup(group: LambdaGroup) {
+  const logGroupName = `/aws/lambda/${group.id}`;
+  group.logGroup.setOutput({ logGroupName } as any);
+  return {
+    Effect: "Allow",
+    Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+    Resource: `arn:aws:logs:*:*:log-group:${logGroupName}:*`,
+  };
+}

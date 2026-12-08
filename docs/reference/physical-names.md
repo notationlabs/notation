@@ -4,10 +4,11 @@ Notation generates stage-scoped cloud names for resources that declare `physical
 
 ## Name format
 
-Generated names follow `<app>--<stage>--<base>-<instance><ending>`:
+Generated names follow `<prefix><app>--<stage>--<base>-<instance><ending>`:
 
 | Segment | Source |
 | :--- | :--- |
+| `<prefix>` | Optional `rule.prefix`, such as `/aws/lambda/` |
 | `<app>` | Application name from `NameScope` |
 | `<stage>` | Deployment stage from `NameScope` |
 | `<base>` | Normalized `rule.base(resourceId)` or `resourceId` |
@@ -43,9 +44,9 @@ Provider `base` helpers (such as AWS `nameBase` and Cloudflare `workerNameRule.b
 
 ## Length truncation
 
-For generated names, `generatedNameBody` reserves `suffixLength = instance.length + 1 + ending.length` characters for `-${instance}${ending}` (`9` characters without an ending, `14` characters for `.fifo`). If `room = rule.maxLength - suffixLength < 1`, name generation throws. Otherwise `<app>--<stage>--<base>` is sliced to `room` characters and trailing `-` characters are trimmed before appending `-${instance}${ending}`.
+For generated names, `generatedNameBody` reserves `suffixLength = instance.length + 1 + ending.length` characters for `-${instance}${ending}` (`9` characters without an ending, `14` characters for `.fifo`). If `room = rule.maxLength - suffixLength < 1`, name generation throws. Otherwise `<prefix><app>--<stage>--<base>` is sliced to `room` characters and trailing `-` characters are trimmed before appending `-${instance}${ending}`.
 
-For deterministic scoped names produced by `physicalName(scope, name, rule)`, names within `rule.maxLength` stay `<app>--<stage>--<name>`. Longer names are truncated to `rule.maxLength - 9`, trailing `[-_.]` characters are trimmed, and an 8-character lowercase hex FNV-1a hash is appended as `-${hash}`.
+For deterministic scoped names produced by `physicalName(scope, name, rule)`, names within `rule.maxLength` stay `<prefix><app>--<stage>--<name>`. Longer names are truncated to `rule.maxLength - 9`, trailing `[-_.]` characters are trimmed, and an 8-character lowercase hex FNV-1a hash is appended as `-${hash}`.
 
 Provider schemas configure these `maxLength` limits:
 
@@ -57,11 +58,12 @@ Provider schemas configure these `maxLength` limits:
 | AWS API Gateway API | `128` |
 | AWS EventBridge bus | `256` |
 | AWS EventBridge rule | `64` |
+| AWS Lambda log group | `512`, including the prefix `/aws/lambda/` |
 | Cloudflare Worker | `54` |
 | Cloudflare Account Token | `120` |
 | Cloudflare Secrets Store Secret | `255` |
 
-These limits apply to the generated name property (`FunctionName`, `RoleName`, `QueueName`, `Name`, or `ScriptName`). AWS SQS's `80`-character limit includes the `.fifo` suffix when enabled. Cloudflare Workers enforce `WORKER_NAME_MAX_LENGTH = 54` instead of `63` so preview URLs can prepend an 8-character version prefix and hyphen inside a 63-character DNS label.
+These limits apply to the generated name property (`FunctionName`, `RoleName`, `QueueName`, `Name`, `logGroupName`, or `ScriptName`). AWS SQS's `80`-character limit includes the `.fifo` suffix when enabled. Cloudflare Workers enforce `WORKER_NAME_MAX_LENGTH = 54` instead of `63` so preview URLs can prepend an 8-character version prefix and hyphen inside a 63-character DNS label.
 
 ## Uniqueness assertions
 

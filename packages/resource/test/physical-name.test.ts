@@ -91,6 +91,29 @@ it("takes the base of a generated name from the rule's base", () => {
   );
 });
 
+it("starts a generated name with the rule's prefix", () => {
+  const rule = { maxLength: 64, prefix: "/aws/lambda/" };
+  expect(
+    generatedPhysicalName(scope, "lambda:orders", "1a2b3c4d", rule, {}),
+  ).toBe("/aws/lambda/orders-app--prod--lambda-orders-1a2b3c4d");
+  // The prefix counts towards the maximum length.
+  const long = generatedPhysicalName(
+    scope,
+    `lambda:${"x".repeat(60)}`,
+    "1a2b3c4d",
+    rule,
+    {},
+  );
+  expect(long).toHaveLength(64);
+  expect(long).toMatch(/^\/aws\/lambda\/orders-app--prod--lambda-x+-1a2b3c4d$/);
+});
+
+it("starts a physical name with the rule's prefix", () => {
+  expect(
+    physicalName(scope, "get-orders", { maxLength: 64, prefix: "/p/" }),
+  ).toBe("/p/orders-app--prod--get-orders");
+});
+
 it("generates a name of lower-case letters, digits and single hyphens from any resource ID", () => {
   expect(
     generatedPhysicalName(

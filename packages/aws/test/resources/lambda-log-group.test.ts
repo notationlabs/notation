@@ -26,7 +26,6 @@ const params = {
 
 const logGroup = new LambdaLogGroup("log-group", {
   config: { retentionInDays: 7 },
-  dependencies: { lambda: { output: { FunctionName: "app" } } as any },
 });
 
 const methods = [
@@ -327,9 +326,6 @@ describe("LambdaLogGroup create", () => {
         () =>
           new LambdaLogGroup("log-group:retention", {
             config: { retentionInDays: retentionInDays as any },
-            dependencies: {
-              lambda: { output: { FunctionName: "app" } } as any,
-            },
           }),
       ).toThrow("Invalid retentionInDays");
     },

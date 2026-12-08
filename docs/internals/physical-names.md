@@ -16,6 +16,7 @@ export type PhysicalNameRule = {
   maxLength: number;
   ending?: (params: Record<string, unknown>) => string;
   base?: (resourceId: string) => string;
+  prefix?: string;
 };
 ```
 
@@ -25,7 +26,7 @@ Because `app` and `stage` cannot contain `--` (enforced by `NameSafe` in `@notat
 
 `physicalName(scope, name, rule)` builds deterministic names for fixed-name resources:
 
-1. Formats `full` as `${scope.app}--${scope.stage}--${name}` (or `name` if `scope` is `undefined`).
+1. Formats `full` as `${scope.app}--${scope.stage}--${name}` (or `name` if `scope` is `undefined`), after `rule.prefix`.
 2. Returns `full` unchanged when `full.length <= rule.maxLength`.
 3. Otherwise computes an 8-character lowercase hex 32-bit FNV-1a hash (`HASH_LENGTH = 8`, offset basis `0x811c9dc5`, prime `0x01000193`, zero-extended via `hash >>> 0`). This implementation avoids depending on `node:crypto`.
 
@@ -47,7 +48,7 @@ Trimming trailing `-`, `_`, and `.` from `prefix` avoids invalid double punctuat
 
 ## Generated names
 
-Params with `physicalName` in their schema are omitted from `ConfigParams<T>`. Deploy generates a fresh `<app>--<stage>--<base>-<instance><ending>` name on every create or replace, enabling create-first replacement without collisions.
+Params with `physicalName` in their schema are omitted from `ConfigParams<T>`. Deploy generates a fresh `<prefix><app>--<stage>--<base>-<instance><ending>` name on every create or replace, enabling create-first replacement without collisions.
 
 `GENERATED_INSTANCE_LENGTH` is `8`. The reconciler generates `instance` by encoding `GENERATED_INSTANCE_LENGTH / 2` (`4`) random bytes from `crypto.getRandomValues` into `8` lowercase hex characters.
 
@@ -69,10 +70,12 @@ if (room < 1) {
     `A maximum length of ${rule.maxLength} leaves no room for a generated name`,
   );
 }
-return `${scope.app}--${scope.stage}--${base}`.slice(0, room).replace(/-+$/, "");
+return `${rule.prefix ?? ""}${scope.app}--${scope.stage}--${base}`
+  .slice(0, room)
+  .replace(/-+$/, "");
 ```
 
-Normalizing non-alphanumeric runs to single hyphens keeps `--` out of `<base>` and fits DNS-style lowercase character sets when `app`, `stage`, and `instance` do. Subtracting `suffixLength` before slicing guarantees `${body}-${instance}${ending}` never exceeds `rule.maxLength`, throwing if `room < 1`.
+Normalizing non-alphanumeric runs to single hyphens keeps `--` out of `<base>` and fits DNS-style lowercase character sets when the prefix, `app`, `stage`, and `instance` do. The prefix counts towards `rule.maxLength`. Subtracting `suffixLength` before slicing guarantees `${body}-${instance}${ending}` never exceeds `rule.maxLength`, throwing if `room < 1`.
 
 ## Own-name markers
 

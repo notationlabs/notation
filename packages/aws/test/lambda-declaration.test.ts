@@ -22,7 +22,7 @@ import {
 } from "src/lambda";
 import * as runtime from "src/lambda/runtime";
 import { queue } from "src/sqs";
-import { inModule, lambdaGroup, projectDir } from "./declare";
+import { deployLogGroup, inModule, lambdaGroup, projectDir } from "./declare";
 
 type Order = { id: string };
 
@@ -103,6 +103,7 @@ test("env is set as the function's environment variables", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",
@@ -149,6 +150,7 @@ test("a credential in env is set as an environment variable", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",
@@ -165,6 +167,7 @@ test("a declaration without env sets no environment", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",
@@ -184,10 +187,11 @@ test("policy statements are added to the role's inline policy", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ RoleName: "orders-role" } as any);
+  const logs = deployLogGroup(group);
 
   expect((await group.policy.getParams()).PolicyDocument).toEqual({
     Version: "2012-10-17",
-    Statement: [statement],
+    Statement: [statement, logs],
   });
 });
 

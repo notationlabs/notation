@@ -2,7 +2,7 @@ import * as aws from "src/resources";
 import { AwsResourceGroup } from "src/resource-group";
 import * as std from "@notation/std/resources";
 import { isBundle, type BundleLike } from "@notation/build/resources";
-import { getActiveResourceCollection } from "@notation/resource";
+import { getActiveResourceCollection, text } from "@notation/resource";
 import path from "path";
 import { assertId, resourceId, type NameSafe } from "src/id";
 
@@ -48,6 +48,7 @@ const lambdaGroupMark = Symbol.for("@notation/aws/LambdaGroup");
 export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
   readonly fn: aws.lambda.LambdaFunctionInstance;
   readonly role: aws.lambda.LambdaIamRoleInstance;
+  readonly logGroup: aws.lambda.LambdaLogGroupInstance;
 
   get [lambdaGroupMark]() {
     return true;
@@ -61,17 +62,37 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
     assertId(caller, config.id);
     assertUniqueLambdaId(caller, config.id);
     super("Lambda", config.id, config);
-    const { fn, role } = build(this, config);
-    this.fn = fn;
-    this.role = role;
+    this.role = this.add(
+      new aws.lambda.LambdaIamRole(resourceId("lambda", config.id, "role")),
+    );
+    this.logGroup = this.add(
+      new aws.lambda.LambdaLogGroup(
+        resourceId("lambda", config.id, "log-group"),
+        { config: { retentionInDays: 30 } },
+      ),
+    );
+    // The policy doesn't grant logs:CreateLogGroup. With it, a function's logs
+    // that are delivered after destroy can create the log group again.
+    this.policy.contribute({
+      PolicyDocument: {
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+            Resource: text`arn:aws:logs:*:*:log-group:${this.logGroup.outputRef("logGroupName")}:*`,
+          },
+        ],
+      },
+    });
+    this.fn = build(this, config);
   }
 
   /**
    * The role's inline policy. Its statements are collected: add one with
    * `policy.contribute({ PolicyDocument: { Statement: [statement] } })`.
    *
-   * IAM rejects a policy with no statements, so the group adds the policy
-   * only when code first reads `policy` to contribute to it.
+   * The policy always holds a statement that grants permission to write to
+   * the function's log group.
    */
   get policy(): aws.lambda.LambdaRolePolicyInstance {
     return this.addOnce(
@@ -148,19 +169,6 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     fileName = path.parse(code.path).name;
   }
 
-  const role = functionGroup.add(
-    new aws.lambda.LambdaIamRole(resourceId("lambda", lambdaId, "role")),
-  );
-
-  functionGroup.add(
-    new aws.lambda.LambdaRolePolicyAttachment(
-      resourceId("lambda", lambdaId, "policy-attachment"),
-      {
-        dependencies: { role },
-      },
-    ),
-  );
-
   const runtime = config.runtime || "nodejs22.x";
 
   const lambdaResource = functionGroup.add(
@@ -170,20 +178,23 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
         Runtime: runtime,
         Timeout: config.timeout,
         MemorySize: config.memory,
+        LoggingConfig: {
+          // Lambda reports Text when the format is not set, so setting it
+          // keeps the read equal to the params.
+          LogFormat: "Text",
+          LogGroup: functionGroup.logGroup.outputRef("logGroupName"),
+        },
       },
       dependencies: {
-        role,
+        role: functionGroup.role,
         zipFile,
       },
     }),
   );
-
-  functionGroup.add(
-    new aws.lambda.LambdaLogGroup(resourceId("lambda", lambdaId, "log-group"), {
-      config: { retentionInDays: 30 },
-      dependencies: { lambda: lambdaResource },
-    }),
-  );
+  // The function is created after its log group and the policy, and deleted
+  // before them. An execution environment that starts before the function
+  // can write to its log group drops its logs for as long as it runs.
+  lambdaResource.dependOn(functionGroup.policy);
 
   if (config.concurrency !== undefined) {
     functionGroup.add(
@@ -197,7 +208,7 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     );
   }
 
-  return { fn: lambdaResource, role };
+  return lambdaResource;
 };
 
 function assertNodeBundle(id: string, code: BundleLike, handler: string) {
