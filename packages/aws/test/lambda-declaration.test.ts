@@ -103,6 +103,7 @@ test("env is set as the function's environment variables", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",
@@ -149,6 +150,7 @@ test("a credential in env is set as an environment variable", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",
@@ -165,6 +167,7 @@ test("a declaration without env sets no environment", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(group);
   group.fn.dependencies.zipFile.setOutput({
     filePath: "orders.zip",
     fileSha256: "sha",

@@ -167,6 +167,7 @@ test("eventSourceMapping with a lambda group from lambda() sets no environment",
   });
 
   fn.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(fn);
   fn.fn.dependencies.zipFile.setOutput({
     filePath: "process.zip",
     fileSha256: "sha",

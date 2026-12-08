@@ -127,7 +127,16 @@ Each high-level construct populates deterministic child resource IDs in state (`
 | `lambda:<id>:zip` | `std.fs.Zip` or `std.fs.File` |
 | `lambda:<id>:concurrency` | `aws.lambda.LambdaFunctionConcurrency` |
 
-`lambda:<id>:log-group` defaults to `retentionInDays: 30`. `lambda:<id>:role-policy` always holds a statement that grants `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`. The role doesn't grant `logs:CreateLogGroup`: in tests on AWS, when the role granted it, the log group was sometimes created again a few seconds after destroy deleted it. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
+`lambda:<id>:log-group` defaults to `retentionInDays: 30`. Its `logGroupName` is a `physicalName` param with the prefix `/aws/lambda/`, so deploy generates the name before the function exists, and a recorded name is kept. `lambda:<id>:role-policy` always holds a statement that grants `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`.
+
+The function depends on the log group through `LoggingConfig.LogGroup`, and on the policy through `dependOn`. Each line lists a resource and the resources it depends on:
+
+```
+lambda:<id>:role-policy -> lambda:<id>:role, lambda:<id>:log-group
+lambda:<id>             -> lambda:<id>:role, lambda:<id>:zip, lambda:<id>:log-group, lambda:<id>:role-policy
+```
+
+So deploy creates the log group and the policy before the function, and destroy deletes the function first. In tests on AWS, an execution environment that started while its log group was missing kept dropping its logs after the log group was created. The role doesn't grant `logs:CreateLogGroup`: in tests on AWS, when the role granted it, the log group was sometimes created again a few seconds after destroy deleted it. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
 
 ### API Gateway child resources
 

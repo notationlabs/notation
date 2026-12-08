@@ -62,10 +62,15 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
     assertId(caller, config.id);
     assertUniqueLambdaId(caller, config.id);
     super("Lambda", config.id, config);
-    const { fn, role, logGroup } = build(this, config);
-    this.fn = fn;
-    this.role = role;
-    this.logGroup = logGroup;
+    this.role = this.add(
+      new aws.lambda.LambdaIamRole(resourceId("lambda", config.id, "role")),
+    );
+    this.logGroup = this.add(
+      new aws.lambda.LambdaLogGroup(
+        resourceId("lambda", config.id, "log-group"),
+        { config: { retentionInDays: 30 } },
+      ),
+    );
     // The policy doesn't grant logs:CreateLogGroup. In tests on AWS, when the
     // role granted it, the log group was sometimes created again a few
     // seconds after destroy deleted it.
@@ -80,6 +85,7 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
         ],
       },
     });
+    this.fn = build(this, config);
   }
 
   /**
@@ -164,10 +170,6 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     fileName = path.parse(code.path).name;
   }
 
-  const role = functionGroup.add(
-    new aws.lambda.LambdaIamRole(resourceId("lambda", lambdaId, "role")),
-  );
-
   const runtime = config.runtime || "nodejs22.x";
 
   const lambdaResource = functionGroup.add(
@@ -177,20 +179,24 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
         Runtime: runtime,
         Timeout: config.timeout,
         MemorySize: config.memory,
+        LoggingConfig: {
+          // Lambda reports Text when the format is not set, so setting it
+          // keeps the read equal to the params.
+          LogFormat: "Text",
+          LogGroup: functionGroup.logGroup.outputRef("logGroupName"),
+        },
       },
       dependencies: {
-        role,
+        role: functionGroup.role,
         zipFile,
       },
     }),
   );
-
-  const logGroup = functionGroup.add(
-    new aws.lambda.LambdaLogGroup(resourceId("lambda", lambdaId, "log-group"), {
-      config: { retentionInDays: 30 },
-      dependencies: { lambda: lambdaResource },
-    }),
-  );
+  // The function is created after its log group and the policy, and deleted
+  // before them. In tests on AWS, an execution environment that started
+  // while the log group was missing kept dropping its logs after the log
+  // group was created.
+  lambdaResource.dependOn(functionGroup.policy);
 
   if (config.concurrency !== undefined) {
     functionGroup.add(
@@ -204,7 +210,7 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     );
   }
 
-  return { fn: lambdaResource, role, logGroup };
+  return lambdaResource;
 };
 
 function assertNodeBundle(id: string, code: BundleLike, handler: string) {

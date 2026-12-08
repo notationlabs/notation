@@ -358,7 +358,9 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 | `policy` | `LambdaRolePolicy`, the role's inline policy, accepting `.contribute()` |
 | `logGroup` | Underlying `LambdaLogGroup` resource |
 
-The log group is at `/aws/lambda/<FunctionName>`, with `retentionInDays: 30`.
+Deploy generates the log group's name, such as `/aws/lambda/<app>--<stage>--<id>-log-group-1a2b3c4d`, and sets the function's `LoggingConfig.LogGroup` to it. The log group has `retentionInDays: 30`. A log group that a deployment already has keeps its name, which may be `/aws/lambda/<FunctionName>`.
+
+Deploy creates the log group and the inline policy before the function, so the function can't run before it is allowed to write its logs. Destroy deletes the function before the log group and the policy.
 
 `LambdaLogGroup` accepts as `retentionInDays` only the values in the CloudWatch Logs log group blueprint: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 and 3653. A deploy reads each log group from AWS. When a log group has a retention that isn't in this list, such as one set outside notation to a value that AWS added after the blueprint, the deploy warns:
 

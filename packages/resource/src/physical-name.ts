@@ -20,6 +20,11 @@ export type PhysicalNameRule = {
    * base is the whole resource ID.
    */
   base?: (resourceId: string) => string;
+  /**
+   * The start of every name, before the app, such as `/aws/lambda/`. It
+   * counts towards `maxLength`. Without it, a name starts with the app.
+   */
+  prefix?: string;
 };
 
 const HASH_LENGTH = 8;
@@ -40,9 +45,9 @@ function fnv1a(text: string): string {
 
 /**
  * Makes the physical name of a resource: `<app>--<stage>--<name>`, or `name`
- * when there is no scope. App and stage names cannot contain `--`, so the
- * first `--` ends the app and the second ends the stage. Two scopes therefore
- * never produce the same name.
+ * when there is no scope, after `rule.prefix`. App and stage names cannot
+ * contain `--`, so the first `--` ends the app and the second ends the stage.
+ * Two scopes therefore never produce the same name.
  *
  * When the result is longer than `rule.maxLength`, it is cut short and ends
  * in `-` and the 8 hex characters of the FNV-1a hash of the full name, so
@@ -53,7 +58,9 @@ export function physicalName(
   name: string,
   rule: PhysicalNameRule,
 ): string {
-  const full = scope ? `${scope.app}--${scope.stage}--${name}` : name;
+  const full =
+    (rule.prefix ?? "") +
+    (scope ? `${scope.app}--${scope.stage}--${name}` : name);
   if (full.length <= rule.maxLength) return full;
 
   const hash = fnv1a(full);
@@ -68,9 +75,9 @@ export function physicalName(
 }
 
 /**
- * Makes a generated physical name: `<app>--<stage>--<base>-<instance>`, the
- * result of `generatedNameBody` followed by `-<instance>` and the result of
- * `rule.ending` for `params`.
+ * Makes a generated physical name: `<app>--<stage>--<base>-<instance>` after
+ * `rule.prefix`, the result of `generatedNameBody` followed by `-<instance>`
+ * and the result of `rule.ending` for `params`.
  */
 export function generatedPhysicalName(
   scope: NameScope,
@@ -91,12 +98,12 @@ export function generatedPhysicalName(
 
 /**
  * Makes the part of a generated physical name before `-<instance>`:
- * `<app>--<stage>--<base>`. The base is the result of `rule.base` for the
- * resource ID, or the resource ID without `rule.base`. It is put in lower
- * case, with each run of characters other than `a-z` and `0-9` replaced by
- * one `-`. So the base holds no `--`, and the name is valid where only
- * lower-case letters, digits and hyphens are allowed, if the app, the stage
- * and the instance are.
+ * `<app>--<stage>--<base>` after `rule.prefix`. The base is the result of
+ * `rule.base` for the resource ID, or the resource ID without `rule.base`.
+ * It is put in lower case, with each run of characters other than `a-z` and
+ * `0-9` replaced by one `-`. So the base holds no `--`, and the name is valid where only
+ * lower-case letters, digits and hyphens are allowed, if the prefix, the
+ * app, the stage and the instance are.
  *
  * The result is cut short to leave room for `suffixLength` characters
  * within `rule.maxLength`.
@@ -118,7 +125,7 @@ export function generatedNameBody(
       `A maximum length of ${rule.maxLength} leaves no room for a generated name`,
     );
   }
-  return `${scope.app}--${scope.stage}--${base}`
+  return `${rule.prefix ?? ""}${scope.app}--${scope.stage}--${base}`
     .slice(0, room)
     .replace(/-+$/, "");
 }
