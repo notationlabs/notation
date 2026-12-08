@@ -1,11 +1,13 @@
 import {
   diffParams,
+  forcesReplacement,
   type BaseResource,
   type ParamReplaceField,
   type ParamsDiffDisplay,
   type RejectChange,
   type RejectChangeContext,
   type ReplaceField,
+  withDefaults,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import type { ReplaceOrder } from "./events";
@@ -122,7 +124,13 @@ export type Plan = {
 };
 
 export type DriftRead =
-  { kind: "present"; output: Record<string, unknown> } | { kind: "absent" };
+  | {
+      kind: "present";
+      output: Record<string, unknown>;
+      /** The fields of the read that failed their validator. */
+      invalidFields: string[];
+    }
+  | { kind: "absent" };
 
 export type ResourceAction =
   | { decision: "create" }
@@ -285,12 +293,26 @@ export function decideDriftAction(opts: {
     return { decision: "drift-recreate" };
   }
 
-  const remote = pick(driftRead.output, params);
+  const canUpdate = Boolean(resource.update);
+  // The read has already warned about each invalid field, so the fields
+  // that drift can't trust are dropped here without another warning.
+  const skip = new Set(
+    driftRead.invalidFields.filter((name) =>
+      distrustsInvalidValue(resource, name),
+    ),
+  );
+  const output = Object.fromEntries(
+    Object.entries(driftRead.output).filter(([name]) => !skip.has(name)),
+  );
+  // The defaults fill the params before `pick`, so that a field that the
+  // read returns is compared with the default when config leaves it unset.
+  const desired = withDefaults(resource.schema, params);
+  const remote = pick(output, desired);
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
     remote,
-    pick(params, driftRead.output),
-    { canUpdate: Boolean(resource.update) },
+    pick(desired, output),
+    { canUpdate },
   );
 
   if (replaceFields.length > 0) {
@@ -304,11 +326,27 @@ export function decideDriftAction(opts: {
 }
 
 /**
- * Keeps the fields of `values` that `other` also has. Drift compares only
- * fields present on both sides: a read need not return every param, and the
- * remote reports defaults for params left unset. Neither is drift, and
- * comparing them would plan the same drift on every deploy, and replace the
- * resource if the field is immutable or a key.
+ * Returns true when a read value of `name` that fails its validator must not
+ * be compared with the params. Such a value may be the provider's fault, or a
+ * schema's. A difference that would replace the resource over it could
+ * destroy a resource that is fine. A field that deploy can update is still
+ * compared: updating it to the params is safe.
+ */
+export function distrustsInvalidValue(
+  resource: BaseResource,
+  name: string,
+): boolean {
+  const item = resource.schema[name];
+  return Boolean(item) && (!resource.update || forcesReplacement(item!));
+}
+
+/**
+ * Keeps the fields of `values` that `other` also has, where `null` counts as
+ * a value. Drift compares only fields present on both sides: a read need not
+ * return every param, and the remote reports defaults for params left unset
+ * that the schema does not declare. Neither is drift, and comparing them
+ * would plan the same drift on every deploy, and replace the resource if the
+ * field is immutable or a key.
  */
 function pick(
   values: Record<string, unknown>,

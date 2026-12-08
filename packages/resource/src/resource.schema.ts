@@ -50,6 +50,19 @@ export type SchemaItem<T = any> = {
        */
       rejectReplace?: (previous: T, desired: T) => string;
       /**
+       * The value that the remote has when the param is not set. Plan and
+       * drift detection use it as the value of a param that config leaves
+       * unset, or that state does not hold, so a remote that differs from it
+       * is changed back to it. A read is never filled with it: a field that
+       * a read leaves out was not read.
+       *
+       * `null` declares that an unset param leaves the field unset in the
+       * remote, and a read then returns `null` for an unset field. The
+       * default reaches `update` only in its `patch`: the params that the
+       * operations receive leave the param unset.
+       */
+      default?: T;
+      /**
        * Makes the param collected: any code can add to it with the
        * resource's `contribute`, and this rule combines what was added. The
        * items are the value set in config, if any, followed by every

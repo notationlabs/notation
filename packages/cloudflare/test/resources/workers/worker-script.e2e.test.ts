@@ -171,7 +171,7 @@ describeE2e("WorkerScript log settings", () => {
     const action = decideDriftAction({
       resource: script,
       params,
-      driftRead: { kind: "present", output: read },
+      driftRead: { kind: "present", output: read, invalidFields: [] },
     });
     return { read, action };
   };

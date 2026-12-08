@@ -48,10 +48,10 @@ const REQUEST_TIMEOUT_MS = 120_000;
  * The request failed on the network or timed out. It may still have reached
  * Cloudflare.
  */
-export class CloudflareNetworkError extends Error {
+class CloudflareApiNetworkError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
-    this.name = "CloudflareNetworkError";
+    this.name = "CloudflareApiNetworkError";
   }
 }
 
@@ -69,11 +69,11 @@ export function accountId(): string {
   return id;
 }
 
-function apiToken(): string {
+export function apiToken(): string {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!token) {
     throw new Error(
-      "Set CLOUDFLARE_API_TOKEN to an API token with the Workers Scripts: Edit permission for the account.",
+      "Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a worker or Workers R2 Storage: Edit for an R2 bucket.",
     );
   }
   return token;
@@ -89,8 +89,11 @@ type Envelope<T> = {
 // speed".
 const THROTTLED = 971;
 
-// Cloudflare can report a rate limit with another status than 429, even 200.
-function isRateLimited(errors: CloudflareErrorItem[]): boolean {
+/**
+ * Returns whether Cloudflare reports a rate limit in the errors of an answer.
+ * Cloudflare can report one with another status than 429, even 200.
+ */
+export function isRateLimited(errors: readonly CloudflareErrorItem[]): boolean {
   return errors.some(
     (error) =>
       error.code === THROTTLED ||
@@ -176,13 +179,13 @@ async function send(
     return { request, response, text: utf8.decode(bytes) };
   } catch (error) {
     if ((error as Error)?.name === "TimeoutError") {
-      throw new CloudflareNetworkError(
+      throw new CloudflareApiNetworkError(
         `Cloudflare API ${request} got no response within ${REQUEST_TIMEOUT_MS / 1_000} seconds`,
         { cause: error },
       );
     }
     if (error instanceof TypeError) {
-      throw new CloudflareNetworkError(
+      throw new CloudflareApiNetworkError(
         `Cloudflare API ${request} failed on the network: ${error.message}`,
         { cause: error },
       );
@@ -232,7 +235,7 @@ function checkResponse(
  */
 function callMayHaveTakenEffect(error: unknown): boolean {
   if (error instanceof CloudflareApiError) return error.status >= 500;
-  return error instanceof CloudflareNetworkError;
+  return error instanceof CloudflareApiNetworkError;
 }
 
 /**

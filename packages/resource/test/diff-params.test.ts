@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { UNKNOWN_AFTER_APPLY, changedKeys, diffParams, type Schema } from "src";
-import { object, string } from "./validators";
+import {
+  UNKNOWN_AFTER_APPLY,
+  changedKeys,
+  diffParams,
+  withDefaults,
+  type Schema,
+} from "src";
+import { number, object, string } from "./validators";
 
 const schema: Schema = {
   name: {
@@ -250,5 +256,57 @@ describe("diffParams", () => {
     test("is a changed key in changedKeys", () => {
       expect(changedKeys({ a: [], b: 1 }, { a: {}, b: 1 })).toEqual(["a"]);
     });
+  });
+});
+
+describe("withDefaults", () => {
+  const withDefault: Schema = {
+    retention: {
+      propertyType: "param",
+      presence: "optional",
+      value: number(),
+      default: null,
+    },
+    size: {
+      propertyType: "param",
+      presence: "optional",
+      value: number(),
+      default: 10,
+    },
+    label: { propertyType: "param", presence: "optional", value: string() },
+  };
+
+  test("fills a param that is missing or undefined", () => {
+    expect(withDefaults(withDefault, { size: undefined })).toEqual({
+      retention: null,
+      size: 10,
+    });
+  });
+
+  test("keeps a value and a null that the params hold", () => {
+    expect(withDefaults(withDefault, { retention: 30, size: null })).toEqual({
+      retention: 30,
+      size: null,
+    });
+  });
+
+  test("leaves a param without a default unset", () => {
+    expect(withDefaults(withDefault, {})).not.toHaveProperty("label");
+  });
+
+  test("makes diffParams compare an unset param as its default", () => {
+    expect(
+      diffParams(withDefault, { retention: 30 }, {}, { canUpdate: true }),
+    ).toMatchObject({ patch: { retention: null }, changed: ["retention"] });
+    expect(
+      diffParams(
+        withDefault,
+        {},
+        { retention: null, size: 10 },
+        {
+          canUpdate: true,
+        },
+      ).changed,
+    ).toEqual([]);
   });
 });

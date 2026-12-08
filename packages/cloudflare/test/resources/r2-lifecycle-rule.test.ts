@@ -18,7 +18,7 @@ function mockResponses(responses: Response[]) {
     calls.push({
       method: init?.method ?? "GET",
       url: String(url),
-      headers: { ...(init?.headers as Record<string, string>) },
+      headers: Object.fromEntries(new Headers(init?.headers)),
       body: init?.body === undefined ? undefined : JSON.parse(init.body as any),
     });
     return responses.shift()!;
@@ -193,6 +193,25 @@ describe("R2LifecycleRule", () => {
     });
   });
 
+  it("reads a condition without the member of its type as Cloudflare returns it", async () => {
+    mockResponses([
+      ok({
+        rules: [
+          {
+            ...apiRule,
+            deleteObjectsTransition: { condition: { type: "Age" } },
+          },
+        ],
+      }),
+    ]);
+
+    await expect(rule.read!(key)).resolves.toMatchObject({
+      DeleteObjectsTransition: {
+        Condition: { Type: "Age", MaxAge: undefined },
+      },
+    });
+  });
+
   it("reads a rule with no prefix and only an abort transition", async () => {
     mockResponses([ok({ rules: [{ ...defaultRule, id: "expire-logs" }] })]);
 
@@ -222,6 +241,22 @@ describe("R2LifecycleRule", () => {
     expect(calls[1]!.body).toEqual({
       rules: [defaultRule, { ...apiRule, enabled: false }],
     });
+  });
+
+  it("fails to update a rule in a bucket that is deleted after the read", async () => {
+    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+
+    await expect(rule.update!(key, {} as any, params, params)).rejects.toThrow(
+      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
+    );
+  });
+
+  it("deletes a rule whose bucket is deleted after the read", async () => {
+    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+
+    await rule.delete(key, {} as any);
+
+    expect(calls.map((call) => call.method)).toEqual(["GET", "PUT"]);
   });
 
   it("removes only its rule on delete", async () => {

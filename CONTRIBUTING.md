@@ -32,27 +32,29 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
 `pok test e2e` deploys to real Cloudflare and AWS accounts. It reads these
 variables from the environment:
 
-| Variable                                                   | Used by                                                    |
-| ---------------------------------------------------------- | ---------------------------------------------------------- |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`            | The Cloudflare tests                                       |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | The AWS tests, and the Cloudflare `ContainerRegistry` test |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`           | The Cloudflare `ContainerRegistry` test                    |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`       | The Cloudflare `ContainerRegistry` test                    |
+| Variable                                                               | Used by                                                                                              |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`                        | The Cloudflare tests                                                                                 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`             | The AWS tests, and the Cloudflare `ContainerRegistry` test                                           |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`                       | The Cloudflare `ContainerRegistry` test                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`                   | The Cloudflare `ContainerRegistry` test                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` | The Cloudflare `R2CustomDomain` test. A zone in the test account. The test attaches a name under it. |
 
 A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 
 `pok test e2e` leaves out the slow tests, which `vitest.e2e.config.ts` lists
 in `slow`. Each takes several minutes. Today they are the tests of the
 Cloudflare container resources, which build and push images and wait for
-rollouts. Run them with `pok test e2e-slow` when you change the code they
-test.
+rollouts, and the `R2CustomDomain` test, which waits for a certificate. Run
+them with `pok test e2e-slow` when you change the code they test.
 
 Both commands run a turbo task for each package that has end-to-end tests.
 turbo skips a package whose tests passed before with the same inputs, and
 prints the logs of that run. The inputs are the package's files, the files of
 the packages it depends on, `vitest.e2e.config.ts`, `CLOUDFLARE_ACCOUNT_ID`,
-`AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS` and whether the
-Docker daemon is running. turbo can't see a change at a provider, such as a
+`AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS`,
+`NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` and
+whether the Docker daemon is running. turbo can't see a change at a provider, such as a
 change to its API. To run every package, set `TURBO_FORCE=true`:
 
 ```

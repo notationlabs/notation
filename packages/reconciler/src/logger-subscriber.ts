@@ -1,3 +1,4 @@
+import type { ErrorMetadata } from "@notation/blueprints-core";
 import type {
   OperationLifecycleEvent,
   OperationLifecycleReason,
@@ -118,6 +119,12 @@ export function formatPrettyEvent(
         style("yellow", "!") +
         ` could not load provider ${event.provider}: ${event.errorMessage}`
       );
+    case "reconciler.read.invalid-value":
+      return (
+        style("yellow", "!") +
+        ` read ${formatTarget(style, event.resourceId, event.resourceType)} returned an invalid ${event.field}` +
+        style("dim", ` (${event.issues.join("; ")})`)
+      );
     case "reconciler.source.warning":
       return (
         style("yellow", "!") +
@@ -163,11 +170,35 @@ function formatLifecycleEvent(
       const error = [event.errorName, event.errorMessage]
         .filter(Boolean)
         .join(": ");
+      const call = event.errorCall
+        ? `\n    ${style("dim", formatErrorCall(event.errorCall))}`
+        : "";
       return (
         style("red", "✗") +
         ` ${subject}${suffix}` +
-        (error ? `\n    ${style("red", error)}` : "")
+        (error ? `\n    ${style("red", error)}` : "") +
+        call
       );
     }
   }
+}
+
+/**
+ * Describes the call that failed, such as
+ * `Cloudflare POST /accounts/abc/r2/buckets (status 409, code 10004)` or
+ * `AWS cloudwatch-logs CreateLogGroupCommand (status 400, code ResourceAlreadyExistsException)`.
+ * A Cloudflare call's name is its method and path template, so the path with
+ * its values stands in for it. `status` and `code` are absent when no answer
+ * arrived.
+ */
+export function formatErrorCall(call: ErrorMetadata): string {
+  const request =
+    "method" in call
+      ? `${call.provider} ${call.method} ${call.path}`
+      : `${call.provider} ${call.service} ${call.command}`;
+  const answer = [
+    call.status !== undefined && `status ${call.status}`,
+    call.code !== undefined && `code ${call.code}`,
+  ].filter(Boolean);
+  return answer.length ? `${request} (${answer.join(", ")})` : request;
 }

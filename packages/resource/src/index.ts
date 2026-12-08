@@ -10,6 +10,7 @@ export * from "./declared-in";
 export * from "./value-validation";
 export * from "./credential";
 export * from "./credential-source";
+export * from "./standard-errors";
 export {
   collectResourceGraph,
   evaluationEnded,

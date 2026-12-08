@@ -359,6 +359,22 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 
 Each `LambdaGroup` also provisions a `LambdaRolePolicyAttachment` (`AWSLambdaBasicExecutionRole`) and a `LambdaLogGroup` (`/aws/lambda/<FunctionName>`, `retentionInDays: 30`).
 
+`LambdaLogGroup` accepts as `retentionInDays` only the values in the CloudWatch Logs log group blueprint: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 and 3653. A deploy reads each log group from AWS. When a log group has a retention that isn't in this list, such as one set outside notation to a value that AWS added after the blueprint, the deploy warns:
+
+```
+! read lambda:orders:log-group aws/lambda/LambdaLogGroup returned an invalid retentionInDays (Invalid type: Expected (1 | 3 | 5 | 7 | 14 | 30 | 60 | 90 | 120 | 150 | 180 | 365 | 400 | 545 | 731 | 1096 | 1827 | 2192 | 2557 | 2922 | 3288 | 3653) but received 2)
+```
+
+The deploy then sets the log group's retention to the configured value, or removes it when `retentionInDays` isn't set. Notation follows the blueprint, so it accepts a new value in config only after the blueprint lists it.
+
+`retentionInDays: null`, or no `retentionInDays`, means that the log group's events never expire. A log group whose events never expire is read with `retentionInDays: null`, so a deploy compares the retention in AWS with the config even when one side has none:
+
+| Config | Log group in AWS | Deploy |
+| :--- | :--- | :--- |
+| `30` | no retention | Puts a retention of 30 days |
+| not set | `30` | Deletes the retention policy |
+| not set | no retention | Nothing |
+
 ### Trigger builders
 
 `@notation/aws/lambda` exports three trigger builders and an infra mapping helper:

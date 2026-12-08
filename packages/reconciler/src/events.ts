@@ -1,3 +1,4 @@
+import type { ErrorMetadata } from "@notation/blueprints-core";
 import type { ReplaceField, ResourceType } from "@notation/resource";
 
 /** `load` is a source's `loadCredential`. */
@@ -61,7 +62,30 @@ export type OperationLifecycleEvent = {
   credential?: string;
   errorName?: string;
   errorMessage?: string;
+  /**
+   * With the status `error`, when a Blueprints client threw the error or an
+   * error in its chain of `cause`: the call that failed.
+   */
+  errorCall?: ErrorMetadata;
 };
+
+/**
+ * A field of a resource's read failed its validator. The read still counts:
+ * the value is what the provider holds, and drift compares it with the
+ * params, so deploy can correct it. Drift skips the field when changing it
+ * would replace the resource.
+ */
+export type ReadInvalidValueEvent = {
+  level: "warn";
+  event: "reconciler.read.invalid-value";
+  resourceId: string;
+  resourceType: ResourceType;
+  field: string;
+  /** As in `ValueValidationError`, which hides a sensitive value. */
+  issues: string[];
+};
+
+export type OperationEvent = OperationLifecycleEvent | ReadInvalidValueEvent;
 
 export type DeployDecisionEvent = {
   level: "info";
@@ -150,6 +174,7 @@ export type ProviderLoadFailedEvent = {
 
 export type ReconcilerEvent =
   | OperationLifecycleEvent
+  | ReadInvalidValueEvent
   | DeployDecisionEvent
   | DriftDetectedEvent
   | HoldWaitingEvent
