@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
   "id": "cloudflare/r2/bucket",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "provider": "Cloudflare",
   "service": "R2",
   "name": "Bucket",
@@ -193,7 +193,7 @@
       "name": "jurisdiction",
       "description": "The jurisdiction in which R2 stores the bucket's objects.",
       "type": "enum",
-      "values": ["default", "eu", "us", "fedramp"],
+      "values": ["default", "eu", "us", "fedramp", "fedramp-high"],
       "role": "input",
       "createCall": [
         "POST /accounts/{account_id}/r2/buckets",
@@ -226,15 +226,15 @@
             "tests": [
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
-                "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-                "verifiedAt": "2026-12-07"
+                "name": "create accepts us, and refuses fedramp and fedramp-high, on an account without FedRAMP access",
+                "verifiedAt": "2026-12-08"
               }
             ],
             "source": "https://developers.cloudflare.com/r2/reference/data-location/"
           }
         },
         {
-          "input": "a value outside the list, a listed value in another case, such as `EU`, or `fedramp-high`",
+          "input": "a value outside the list, or a listed value in another case, such as `EU`",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "kind": "invalid input",
@@ -245,15 +245,9 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-12-07"
-              },
-              {
-                "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
-                "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-                "verifiedAt": "2026-12-07"
+                "verifiedAt": "2026-12-08"
               }
-            ],
-            "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
+            ]
           }
         }
       ],
@@ -265,7 +259,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "an eu bucket is only reachable with the eu jurisdiction header",
-                "verifiedAt": "2026-12-07"
+                "verifiedAt": "2026-12-08"
               },
               {
                 "path": "tests/cloudflare/r2/bucket/lifecycle-jurisdiction.test.ts",
@@ -287,7 +281,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-12-07"
+                "verifiedAt": "2026-12-08"
               }
             ]
           }
@@ -394,7 +388,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "an eu bucket ignores a location hint outside the eu",
-                "verifiedAt": "2026-12-07"
+                "verifiedAt": "2026-12-08"
               }
             ]
           }
@@ -4954,8 +4948,8 @@
         "tests": [
           {
             "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
-            "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-            "verifiedAt": "2026-12-07"
+            "name": "create accepts us, and refuses fedramp and fedramp-high, on an account without FedRAMP access",
+            "verifiedAt": "2026-12-08"
           }
         ]
       }
@@ -5463,7 +5457,7 @@
           {
             "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
             "name": "create refuses unknown jurisdictions and treats an empty one as default",
-            "verifiedAt": "2026-12-07"
+            "verifiedAt": "2026-12-08"
           }
         ]
       },
@@ -5475,7 +5469,7 @@
               {
                 "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
                 "name": "create refuses unknown jurisdictions and treats an empty one as default",
-                "verifiedAt": "2026-12-07"
+                "verifiedAt": "2026-12-08"
               }
             ]
           }

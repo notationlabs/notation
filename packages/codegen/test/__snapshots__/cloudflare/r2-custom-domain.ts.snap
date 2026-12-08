@@ -79,8 +79,6 @@ const r2CustomDomainItems = {
   //   without the header fails with code 10006.
   // TODO: Buckets of the same name in the default and the `eu` jurisdiction
   //   have separate lists of custom domains.
-  // TODO: The API model also lists `fedramp-high`. Cloudflare refuses that
-  //   value when a bucket is created, so no bucket has it.
   /** The jurisdiction of the bucket. It is sent in the `cf-r2-jurisdiction` header of every call. */
   Jurisdiction: {
     propertyType: "param",
@@ -292,7 +290,7 @@ const readParams = (output: GetCustomDomainOutput) => ({
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.6.1.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.7.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)

@@ -1,7 +1,7 @@
 {
   "$schema": "../../../schema/blueprint.schema.json",
   "id": "cloudflare/r2/custom-domain",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "provider": "Cloudflare",
   "service": "R2",
   "name": "CustomDomain",
@@ -60,7 +60,7 @@
       "description": "The jurisdiction of the bucket. It is sent in the `cf-r2-jurisdiction` header of every call.",
       "type": "enum",
       "role": "input",
-      "values": ["default", "eu", "us", "fedramp"],
+      "values": ["default", "eu", "us", "fedramp", "fedramp-high"],
       "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
       "changeCall": null,
       "notes": [
@@ -91,19 +91,6 @@
                 "verifiedAt": "2026-12-07"
               }
             ]
-          }
-        },
-        {
-          "behaviour": "The API model also lists `fedramp-high`. Cloudflare refuses that value when a bucket is created, so no bucket has it.",
-          "proof": {
-            "tests": [
-              {
-                "path": "tests/cloudflare/r2/bucket/jurisdiction.test.ts",
-                "name": "create accepts us and refuses fedramp on a non-Enterprise account",
-                "verifiedAt": "2026-12-07"
-              }
-            ],
-            "contradicts": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
           }
         }
       ]

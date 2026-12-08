@@ -215,7 +215,7 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Request headers
 
-Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp"`). `R2Bucket.update` calls `updateBucket`, which sets `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
+Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp" | "fedramp-high"`). `R2Bucket.update` calls `updateBucket`, which sets `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
 
 ### Location hint handling
 
