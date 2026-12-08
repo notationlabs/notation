@@ -59,8 +59,8 @@ const r2CustomDomain = resource<R2CustomDomainSchema>({
 const hostName =
   /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-// The read returns cipher names in upper case and without duplicates, so the
-// config must give them that way to match the read.
+// The read returns cipher names in upper case and without duplicates, so they
+// must be written that way in the config to match the read.
 const cipherName = /^[A-Z0-9-]+$/;
 
 const r2CustomDomainItems = {

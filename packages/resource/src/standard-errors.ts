@@ -19,9 +19,9 @@ export interface StandardErrorOptions {
 
 export interface StandardCreateErrorOptions extends StandardErrorOptions {
   /**
-   * True when `error` doesn't tell whether the call changed something: a
-   * network failure, a timeout or a server error. The provider package decides
-   * it from the error alone.
+   * True when it can't be known from `error` whether the call changed
+   * something: a network failure, a timeout or a server error. The provider
+   * package decides it from the error alone.
    */
   readonly outcomeUnknown: boolean;
 }
@@ -51,10 +51,10 @@ export function standardError(
  * Throws the error that deploy expects for an error of the call that creates
  * a resource:
  * - `ResourceCreationUnknownError` when the create may still have made the
- *   resource, so that deploy looks for it. The blueprint's
- *   `callMayHaveApplied` decides it when the blueprint gives one. Otherwise
- *   the create may have applied when `outcomeUnknown` is true and the
- *   blueprint doesn't list the error or gives it the kind `retry` or
+ *   resource, so that deploy looks for it. When the blueprint's entry for
+ *   the error sets `callMayHaveApplied`, that value is used. Otherwise the
+ *   create may have applied when `outcomeUnknown` is true and the blueprint
+ *   has no entry for the error, or its entry has the kind `retry` or
  *   `unknown`.
  * - `ResourceAlreadyExistsError` for an `already exists` error, so that
  *   deploy takes over the existing resource.
@@ -84,8 +84,8 @@ export function standardCreateError(
  * Throws `ResourceCreationUnknownError` for an error of a call that a create
  * makes after the resource exists, such as one that configures the resource
  * after the call that creates it. Deploy then reads the resource and updates
- * it to match the config. Without it, a `retry` error of such a call would
- * tell deploy that the create made nothing.
+ * it to match the config. Without it, deploy would treat a `retry` error of
+ * such a call as a create that made nothing.
  */
 export function createdError(error: unknown): never {
   throw new ResourceCreationUnknownError(messageOf(error), { cause: error });

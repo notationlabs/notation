@@ -63,9 +63,9 @@ export class ResourceOperationPendingError extends Error {
 
   /**
    * True when the provider answered that the same call can succeed later,
-   * such as for a rate limit, or for an error that the blueprint gives the
-   * kind `retry`. A throttled `read` says nothing about whether the resource
-   * exists.
+   * such as for a rate limit, or for an error whose blueprint entry has the
+   * kind `retry`. After a throttled `read`, it is still unknown whether the
+   * resource exists.
    */
   readonly throttled: boolean;
 

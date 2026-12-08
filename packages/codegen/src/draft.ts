@@ -185,14 +185,17 @@ type Dependency = {
   className: string;
   module: string;
 
-  /** The params that the dependency gives, and its output for each. */
+  /**
+   * The params whose values come from the dependency, and the dependency's
+   * output for each.
+   */
   gives: Map<string, string>;
 
   /** Why the resource blocks the delete of the dependency, if it does. */
   blocksDelete?: string;
 };
 
-/** Something the draft decided, and the TODOs that go with it. */
+/** A value chosen while drafting, and the TODOs that go with it. */
 type WithTodos<T> = { value: T; todos: string[] };
 
 /**
@@ -609,8 +612,8 @@ function findReadValues(
   return { at, missing };
 }
 
-// A dependency on a related resource gives the keys that refer to it, so the
-// user doesn't copy them.
+// The keys that refer to a related resource come from a dependency on it, so
+// the user doesn't copy them.
 function dependenciesOf(
   context: Context,
   options: DraftOptions,
@@ -779,8 +782,8 @@ function readShape(
   };
 }
 
-// A read can return an object's fields one by one: `status.ssl` and
-// `status.ownership` give `status`.
+// A read can return an object's fields one by one: when it returns
+// `status.ssl` and `status.ownership`, the object is returned at `status`.
 function objectReturned(
   index: FieldIndex,
   shape: ReadShape,
@@ -1071,7 +1074,7 @@ function requestEntries(
 }
 
 // A param left out of the config is unset with the value that the blueprint
-// gives for the update call.
+// lists for the update call.
 function updateSource(update: DraftOperation) {
   return (param: Param) => {
     if (param.role) return `key.${param.name}`;
@@ -1169,8 +1172,8 @@ function listEntryType(output: string, list: string): string {
   return `${member}[number]`;
 }
 
-// A key sent as a list entry, such as `logGroupIdentifiers[0]`, asks for that
-// resource only, so the first page holds it.
+// When a key is sent as a list entry, such as `logGroupIdentifiers[0]`, the
+// response has only that resource, so the first page holds it.
 function pagingTodos(
   read: DraftOperation,
   keys: Param[],

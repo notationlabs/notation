@@ -225,7 +225,7 @@ describe("LambdaLogGroup update", () => {
 describe("LambdaLogGroup drift", () => {
   /**
    * Reads a log group whose retention in AWS is `retentionInDays`, decides
-   * the drift action for the params that `config` gives, and applies an
+   * the drift action for the params in `config`, and applies an
    * update that it plans.
    * Returns the decision and the calls that change the log group.
    */

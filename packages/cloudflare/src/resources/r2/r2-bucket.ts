@@ -13,7 +13,8 @@ import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 
 // Cloudflare accepts each region in either case, and `auto` only in
-// lowercase. `auto` lets Cloudflare choose, as leaving the hint out does.
+// lowercase. With `auto`, Cloudflare chooses, as it does when the hint is
+// left out.
 const locationHintSchema = v.picklist(
   [
     ...values.location,

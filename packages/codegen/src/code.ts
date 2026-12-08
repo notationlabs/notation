@@ -49,7 +49,7 @@ export function wrap(text: string, width: number): string[] {
 type Tree = { kind: "object" | "list"; members: Map<string, Tree | string> };
 
 /**
- * Builds an object literal from `[expression, path]` entries: `a[0].b` gives
+ * Builds an object literal from `[expression, path]` entries: `a[0].b` becomes
  * `{ a: [{ b: expression }] }`. Throws for a path with `[]`, for a list whose
  * positions aren't 0 to its length less one, for a name that is both a value
  * and an object or a list, and for a path with two expressions.

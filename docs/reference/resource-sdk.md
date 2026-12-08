@@ -163,7 +163,7 @@ export type SchemaItem<T = any> = {
 );
 ```
 
-Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: it tells diffing what the remote holds when a param is unset, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads (see [Validation](../internals/validation.md)).
+Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: when a param is unset, diffing takes the `default` value as the remote value, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads (see [Validation](../internals/validation.md)).
 
 ## Schema modifiers
 
@@ -582,7 +582,7 @@ export class ResourceOperationPendingError extends Error {
 }
 ```
 
-`retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` when the provider answers that the same call can succeed later, such as for a rate limit, so that such an answer to a `read` is not taken as absence. `standardError` sets it for every error that the blueprint gives the kind `retry`.
+`retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` when the provider answers that the same call can succeed later, such as for a rate limit, so that such an answer to a `read` is not taken as absence. `standardError` sets it for every error whose blueprint entry has the kind `retry`.
 
 ### `standardError`, `standardCreateError` and `createdError`
 
@@ -614,9 +614,9 @@ export function createdError(error: unknown): never;
 
 `known` is the blueprint error (`ErrorEntry` from `@notation/blueprints-core`) that the error matched. Without `known`, the functions call `matchError(error)`, which reads the blueprint error from an error that a Blueprints client threw. A `catch` that has already called `matchError(error, client.method)` passes the result on as `known`. **Passing `known` is authoritative, even as `undefined`**: `undefined` then means that the call's blueprint doesn't list the error, and the functions don't fall back to `matchError(error)`.
 
-`standardCreateError` decides whether the create may have made the resource as follows:
+`standardCreateError` treats the create as one that may have made the resource as follows:
 
-- The blueprint error's `callMayHaveApplied` decides when the blueprint gives one.
+- When the blueprint error sets `callMayHaveApplied`, that value is used.
 - Otherwise, the create may have made the resource when `outcomeUnknown` is `true` and the error has no blueprint error, or has the kind `retry` or `unknown`.
 
 The provider package sets `outcomeUnknown` from the error alone: it is `true` for a network failure, a timeout, a cancelled call or a server error.

@@ -313,7 +313,7 @@ function scalar(type: string, path: string) {
 
 /**
  * An inline TS type for a field's value in a request. A member of an object
- * is optional unless `required` says the request needs it. A field with
+ * is optional unless `required` returns true for it. A field with
  * values has the type of an entry of its list in the `values` of the
  * blueprint's module, and sets `uses.values`.
  */

@@ -72,7 +72,7 @@ export type ParamsDiff = {
  * neither volatile nor hidden. An `undefined` value counts as absent: state
  * is stored as JSON, which drops it, so keeping it would make an unset
  * optional param look changed on every deploy. A `null` value is kept and
- * compared: it says that the field is known to be unset, and JSON keeps it.
+ * compared: it means that the field is known to be unset, and JSON keeps it.
  */
 export function toComparableParams(
   schema: Schema,
