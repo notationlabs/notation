@@ -125,8 +125,9 @@ async function getBucketOrUndefined(key: R2BucketKey) {
   try {
     return await r2.getBucket(bucketRequest(key));
   } catch (error) {
-    if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
-    return mapToStandardError(error);
+    const known = matchError(error, r2.getBucket);
+    if (known?.kind === "not found") return undefined;
+    return mapToStandardError(error, { known });
   }
 }
 
