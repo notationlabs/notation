@@ -39,8 +39,10 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   return { packageDir, file, written: true };
 }
 
-// Returns the directory that the blueprint's id is relative to. A related
-// blueprint is at its id in this directory.
+/**
+ * Returns the directory that the blueprint's id is relative to. A related
+ * blueprint is at its id in this directory.
+ */
 function blueprintsDirOf(file: string, blueprint: Blueprint): string {
   const resolved = path.resolve(file);
   const suffix = `${blueprint.id}.json`;

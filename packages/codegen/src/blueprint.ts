@@ -239,9 +239,11 @@ export class BlueprintEmitter {
     return `v.variant(${JSON.stringify(this.index.get(discriminator).name)}, [\n${cases.join(",\n")},\n])`;
   }
 
-  // Returns the sibling enum that every `requiredWhen` in the object depends
-  // on, when a `v.variant` can check all of them. Otherwise it adds each
-  // condition to `report` and returns undefined.
+  /**
+   * Returns the sibling enum that every `requiredWhen` in the object depends
+   * on, when a `v.variant` can check all of them. Otherwise it adds each
+   * condition to `report` and returns undefined.
+   */
   private discriminator(container: string, members: string[]) {
     const conditions = members
       .map((path) => ({ path, when: this.index.get(path).requiredWhen }))
@@ -291,7 +293,7 @@ export class BlueprintEmitter {
 // The blueprint types whose values the client types as numbers.
 const NUMBERS = new Set(["integer", "long", "double", "float", "number"]);
 
-// The validator of a field without values.
+/** Returns the validator of a field without values. */
 function scalar(type: string, path: string) {
   switch (type) {
     case "string":

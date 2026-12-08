@@ -363,10 +363,12 @@ function clientWriter(
   };
 }
 
-// Returns a call's response paths as paths in what the call's method
-// returns. A Cloudflare method returns the `result` of the answer, unless the
-// answer has `result_info`, the cursor of a list's pages. Then it returns
-// `{ result, result_info }`.
+/**
+ * Returns a function that turns a call's response path into a path in what
+ * the call's method returns. A Cloudflare method returns the `result` of the
+ * answer, unless the answer has `result_info`, the cursor of a list's pages.
+ * Then it returns `{ result, result_info }`.
+ */
 function outputPath(blueprint: Blueprint, call: Call) {
   const paged = call.returns.some((entry) => /^result_info\b/.test(entry.path));
   if (blueprint.provider === "AWS" || paged) return (path: string) => path;
@@ -583,9 +585,11 @@ function configParam(
   };
 }
 
-// Finds where the read's response holds each param. A key param is skipped,
-// because its value comes from the key. A sensitive param is skipped, because
-// the read doesn't return it.
+/**
+ * Finds where the read's response holds each param. A key param is skipped,
+ * because its value comes from the key. A sensitive param is skipped, because
+ * the read doesn't return it.
+ */
 function findReadValues(
   index: FieldIndex,
   shape: ReadShape,
@@ -811,8 +815,10 @@ function inOrder(operations: Operations): DraftOperation[] {
   ].filter((operation): operation is DraftOperation => operation !== undefined);
 }
 
-// Whether the operation handles the call's `not found` error itself: a read
-// finds no resource, and a delete has nothing to delete.
+/**
+ * Returns whether the operation handles the call's `not found` error itself:
+ * a read finds no resource, and a delete has nothing to delete.
+ */
 function handlesNotFound(context: Context, operation: DraftOperation) {
   return (
     (operation.lifecycle === "read" || operation.lifecycle === "delete") &&
@@ -1149,8 +1155,10 @@ function readParams(
   };
 }
 
-// The type of an entry of the list at `list` in the type `output`, such as
-// `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`.
+/**
+ * Returns the type of an entry of the list at `list` in the type `output`,
+ * such as `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`.
+ */
 function listEntryType(output: string, list: string): string {
   const member = list
     .split(".")
