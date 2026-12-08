@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceNotFoundError,
+  ResourceOperationPendingError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type { GetCustomDomainOutput } from "@notation/blueprints-cloudflare/r2";
 import {
@@ -167,9 +171,9 @@ const r2CustomDomainItems = {
     ),
   },
   /**
-   * The progress of the domain's host name and certificate. The deploy waits
-   * up to 10 minutes for `ssl` to become `active`, which takes up to 8
-   * minutes after the attach. The domain serves the bucket's objects after
+   * The progress of the domain's host name and certificate. After the attach,
+   * the deploy waits up to 10 minutes for `ssl` to become `active`, which
+   * takes up to 8 minutes. The domain serves the bucket's objects after
    * that. `ssl` and `ownership` become `unknown` when the same domain is
    * attached to a bucket in another jurisdiction.
    */
@@ -211,27 +215,41 @@ async function getDomain(key: R2CustomDomainKey) {
   }
 }
 
+// Cloudflare activates the certificate within 8 minutes of the attach, so
+// create stops waiting 10 minutes after it. With the default of 30 attempts,
+// a check every 30 seconds keeps the reconciler retrying past that time.
 const ACTIVE_WITHIN_MS = 10 * 60 * 1000;
-const ACTIVE_RETRY_MS = 10 * 1000;
+const ACTIVE_CHECK_INTERVAL_MS = 30 * 1000;
 
 /**
- * Waits until the domain's certificate is active, which takes up to 8 minutes
- * after the attach. The domain serves the bucket's objects after that. On a
- * read error, on a state that doesn't become active by itself, or after 10
- * minutes, it returns, and the `Status` output shows the state.
+ * Throws a pending error while the domain's certificate is `initializing` or
+ * `pending`, until 10 minutes after `attachedAt`. The error carries
+ * `attachedAt` in its callback context, and the reconciler calls create again
+ * after a durable wait. Create then only checks the certificate.
+ *
+ * It returns on a read error, on a state that doesn't become active by
+ * itself, and once the 10 minutes have passed, so that a slow certificate
+ * doesn't fail the deploy. The `Status` output shows the state.
  */
-async function waitUntilActive(key: R2CustomDomainKey): Promise<void> {
-  const deadline = Date.now() + ACTIVE_WITHIN_MS;
-  while (Date.now() < deadline) {
-    let ssl: string | undefined;
-    try {
-      ssl = (await getDomain(key))?.status?.ssl;
-    } catch {
-      return;
-    }
-    if (ssl !== "initializing" && ssl !== "pending") return;
-    await new Promise((resolve) => setTimeout(resolve, ACTIVE_RETRY_MS));
+async function checkActive(
+  key: R2CustomDomainKey,
+  attachedAt: number,
+): Promise<void> {
+  if (Date.now() - attachedAt >= ACTIVE_WITHIN_MS) return;
+  let ssl: string | undefined;
+  try {
+    ssl = (await getDomain(key))?.status?.ssl;
+  } catch {
+    return;
   }
+  if (ssl !== "initializing" && ssl !== "pending") return;
+  throw new ResourceOperationPendingError(
+    `The certificate of the custom domain ${key.Domain} is ${ssl}. Cloudflare activates it within 8 minutes of the attach.`,
+    {
+      retryAfterMs: ACTIVE_CHECK_INTERVAL_MS,
+      callbackContext: { AttachedAt: attachedAt },
+    },
+  );
 }
 
 const readParams = (domain: GetCustomDomainOutput) => ({
@@ -254,8 +272,15 @@ const readParams = (domain: GetCustomDomainOutput) => ({
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
   .defineOperations({
-    create: async (params) => {
+    // A pending attempt records the time of the attach in its callback
+    // context. An attempt with that context doesn't attach again, because
+    // Cloudflare would refuse a domain that is already attached.
+    create: async (params, context) => {
+      if (typeof context?.AttachedAt === "number") {
+        return checkActive(params, context.AttachedAt);
+      }
       checkCiphers(params);
+      const attachedAt = Date.now();
       try {
         await r2.createCustomDomain({
           ...keyRequest(params),
@@ -290,7 +315,7 @@ export const R2CustomDomain = r2CustomDomain
         }
         mapToStandardCreateError(error, { known });
       }
-      await waitUntilActive(params);
+      await checkActive(params, attachedAt);
     },
 
     read: async (key) => {

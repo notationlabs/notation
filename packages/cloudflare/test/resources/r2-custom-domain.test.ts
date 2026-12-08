@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { R2CustomDomain } from "src/resources/r2/r2-custom-domain";
 
@@ -103,59 +104,80 @@ describe("R2CustomDomain", () => {
   });
 
   describe("waiting for the certificate after the attach", () => {
-    beforeEach(() => vi.useFakeTimers());
+    const now = new Date("2026-01-01T00:00:00Z").getTime();
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(now);
+    });
     afterEach(() => vi.useRealTimers());
 
-    function respondWithSsl(states: (string | Response)[]) {
+    function respondWithSsl(state: string | Response) {
       mockFetch((call) => {
         if (call.method === "POST") return ok({ domain: "cdn.example.com" });
-        const state = states.shift() ?? "pending";
         if (state instanceof Response) return state;
         return ok({ domain: "cdn.example.com", status: { ssl: state } });
       });
     }
 
-    const reads = () => calls.filter((call) => call.method === "GET").length;
+    const methods = () => calls.map((call) => call.method);
 
-    it("reads the domain until its certificate is active", async () => {
-      respondWithSsl(["initializing", "pending", "active"]);
-
-      const attach = domain.create(params);
-      await vi.runAllTimersAsync();
-      await attach;
-
-      expect(reads()).toBe(3);
-    });
-
-    it.each(["error", "deactivated", "unknown"])(
-      "stops waiting when the certificate is %s",
+    it.each(["initializing", "pending"])(
+      "reports the attach as pending while the certificate is %s, with the time of the attach",
       async (state) => {
-        respondWithSsl([state]);
+        respondWithSsl(state);
 
-        await domain.create(params);
+        const error = await domain.create(params).catch((e: unknown) => e);
 
-        expect(reads()).toBe(1);
+        expect(ResourceOperationPendingError.is(error)).toBe(true);
+        expect(error).toMatchObject({
+          retryAfterMs: 30_000,
+          callbackContext: { AttachedAt: now },
+        });
+        expect(methods()).toEqual(["POST", "GET"]);
       },
     );
 
-    it("stops waiting when a read fails, and the attach still succeeds", async () => {
-      respondWithSsl(["pending", fail(500, 10000)]);
+    it("checks the certificate without attaching again on a later attempt", async () => {
+      respondWithSsl("pending");
+      const context = { AttachedAt: now - 60_000 };
 
-      const attach = domain.create(params);
-      await vi.runAllTimersAsync();
-
-      await expect(attach).resolves.toBeUndefined();
-      expect(reads()).toBe(2);
+      await expect(domain.create(params, context)).rejects.toMatchObject({
+        callbackContext: context,
+      });
+      expect(methods()).toEqual(["GET"]);
     });
 
-    it("stops waiting after 10 minutes", async () => {
-      respondWithSsl([]);
+    it("completes the attach when the certificate is active", async () => {
+      respondWithSsl("active");
 
-      const attach = domain.create(params);
-      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      await expect(
+        domain.create(params, { AttachedAt: now - 60_000 }),
+      ).resolves.toBeUndefined();
+    });
 
-      await expect(attach).resolves.toBeUndefined();
-      expect(reads()).toBe(60);
+    it.each(["error", "deactivated", "unknown"])(
+      "completes the attach when the certificate is %s",
+      async (state) => {
+        respondWithSsl(state);
+
+        await expect(domain.create(params)).resolves.toBeUndefined();
+      },
+    );
+
+    it("completes the attach when the read of the certificate fails", async () => {
+      respondWithSsl(fail(500, 10000));
+
+      await expect(domain.create(params)).resolves.toBeUndefined();
+      expect(methods()).toEqual(["POST", "GET"]);
+    });
+
+    it("completes the attach 10 minutes after it, whatever the state of the certificate", async () => {
+      respondWithSsl("pending");
+
+      await expect(
+        domain.create(params, { AttachedAt: now - 10 * 60 * 1000 }),
+      ).resolves.toBeUndefined();
+      expect(calls).toEqual([]);
     });
   });
 
