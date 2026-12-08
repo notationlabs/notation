@@ -11,7 +11,7 @@ test("resource ids embed the id", () => {
     [
       "lambda:get-todos",
       "lambda:get-todos:log-group",
-      "lambda:get-todos:policy-attachment",
+      "lambda:get-todos:role-policy",
       "lambda:get-todos:role",
       "lambda:get-todos:zip",
     ].sort(),

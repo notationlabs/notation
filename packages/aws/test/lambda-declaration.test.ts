@@ -22,7 +22,7 @@ import {
 } from "src/lambda";
 import * as runtime from "src/lambda/runtime";
 import { queue } from "src/sqs";
-import { inModule, lambdaGroup, projectDir } from "./declare";
+import { deployLogGroup, inModule, lambdaGroup, projectDir } from "./declare";
 
 type Order = { id: string };
 
@@ -184,10 +184,11 @@ test("policy statements are added to the role's inline policy", async () => {
   });
   const group = lambdaGroup(graph, "orders");
   group.role.setOutput({ RoleName: "orders-role" } as any);
+  const logs = deployLogGroup(group);
 
   expect((await group.policy.getParams()).PolicyDocument).toEqual({
     Version: "2012-10-17",
-    Statement: [statement],
+    Statement: [statement, logs],
   });
 });
 

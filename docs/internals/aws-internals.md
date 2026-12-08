@@ -122,13 +122,12 @@ Each high-level construct populates deterministic child resource IDs in state (`
 | :--- | :--- |
 | `lambda:<id>` | `aws.lambda.LambdaFunction` |
 | `lambda:<id>:role` | `aws.lambda.LambdaIamRole` |
-| `lambda:<id>:policy-attachment` | `aws.lambda.LambdaRolePolicyAttachment` |
 | `lambda:<id>:role-policy` | `aws.lambda.LambdaRolePolicy` |
 | `lambda:<id>:log-group` | `aws.lambda.LambdaLogGroup` |
 | `lambda:<id>:zip` | `std.fs.Zip` or `std.fs.File` |
 | `lambda:<id>:concurrency` | `aws.lambda.LambdaFunctionConcurrency` |
 
-`lambda:<id>:policy-attachment` attaches `AWSLambdaBasicExecutionRole`, and `lambda:<id>:log-group` defaults to `retentionInDays: 30`. `lambda:<id>:role-policy` is added lazily via `addOnce` when `group.policy` is first read. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
+`lambda:<id>:log-group` defaults to `retentionInDays: 30`. `lambda:<id>:role-policy` always holds a statement that allows `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`. The role has no `logs:CreateLogGroup`: Lambda delivers an invocation's logs some seconds after the invocation returns, even after the function is deleted, and with that permission a late delivery creates the log group again after destroy deletes it. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
 
 ### API Gateway child resources
 
@@ -175,9 +174,9 @@ When multiple routes on one `ApiGroup` target the same `LambdaGroup`, `RouteGrou
 
 `statementId(id)` (`packages/aws/src/resources/utils/statement-id.ts`) derives `LambdaPermission.StatementId`. IDs matching `/^[0-9A-Za-z_-]{1,100}$/` pass through unchanged. Otherwise, characters outside `[0-9A-Za-z_-]` become `_`, and the string is truncated and suffixed with `-` plus a 12-character SHA-256 hex digest of the full ID.
 
-### Empty policy omission
+### Empty policies
 
-IAM rejects an inline role policy with an empty `Statement` array as malformed. `LambdaGroup` (`packages/aws/src/lambda/lambda.ts`) exposes `policy` as a lazy getter backed by `addOnce(aws.lambda.LambdaRolePolicy, ...)`, so functions without policy statements omit `LambdaRolePolicy` from the graph. `LambdaRolePolicy` (`packages/aws/src/resources/lambda/lambda-role-policy.ts`) also rejects empty `Statement` arrays before calling `PutRolePolicyCommand`.
+IAM rejects an inline role policy with an empty `Statement` array as malformed. The policy of a `LambdaGroup` always holds the statement for its logs, so it is never empty. `LambdaRolePolicy` (`packages/aws/src/resources/lambda/lambda-role-policy.ts`) rejects empty `Statement` arrays before calling `PutRolePolicyCommand`, for a policy declared on its own.
 
 On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalizes single-object `Statement` values into arrays. `LambdaIamRole` re-serializes `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`.
 

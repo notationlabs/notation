@@ -130,6 +130,7 @@ test("the policy's role name is the role's RoleName output", async () => {
   });
 
   fn.role.setOutput({ RoleName: "orders-app--prod--role-1a2b3c4d" } as any);
+  fn.logGroup.setOutput({ logGroupName: "/aws/lambda/get-orders" } as any);
   expect(await fn.policy.getParams()).toMatchObject({
     RoleName: "orders-app--prod--role-1a2b3c4d",
   });

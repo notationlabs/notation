@@ -2,7 +2,7 @@ import * as aws from "src/resources";
 import { AwsResourceGroup } from "src/resource-group";
 import * as std from "@notation/std/resources";
 import { isBundle, type BundleLike } from "@notation/build/resources";
-import { getActiveResourceCollection } from "@notation/resource";
+import { getActiveResourceCollection, text } from "@notation/resource";
 import path from "path";
 import { assertId, resourceId, type NameSafe } from "src/id";
 
@@ -48,6 +48,7 @@ const lambdaGroupMark = Symbol.for("@notation/aws/LambdaGroup");
 export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
   readonly fn: aws.lambda.LambdaFunctionInstance;
   readonly role: aws.lambda.LambdaIamRoleInstance;
+  readonly logGroup: aws.lambda.LambdaLogGroupInstance;
 
   get [lambdaGroupMark]() {
     return true;
@@ -61,17 +62,33 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
     assertId(caller, config.id);
     assertUniqueLambdaId(caller, config.id);
     super("Lambda", config.id, config);
-    const { fn, role } = build(this, config);
+    const { fn, role, logGroup } = build(this, config);
     this.fn = fn;
     this.role = role;
+    this.logGroup = logGroup;
+    // The role can write to the log group but not create it. Lambda delivers
+    // an invocation's logs some seconds after it returns, even after the
+    // function is deleted, and with logs:CreateLogGroup a late delivery would
+    // create the log group again after destroy deleted it.
+    this.policy.contribute({
+      PolicyDocument: {
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+            Resource: text`arn:aws:logs:*:*:log-group:${this.logGroup.outputRef("logGroupName")}:*`,
+          },
+        ],
+      },
+    });
   }
 
   /**
    * The role's inline policy. Its statements are collected: add one with
    * `policy.contribute({ PolicyDocument: { Statement: [statement] } })`.
    *
-   * IAM rejects a policy with no statements, so the group adds the policy
-   * only when code first reads `policy` to contribute to it.
+   * The policy always holds a statement that lets the function write its
+   * logs to its log group.
    */
   get policy(): aws.lambda.LambdaRolePolicyInstance {
     return this.addOnce(
@@ -152,15 +169,6 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     new aws.lambda.LambdaIamRole(resourceId("lambda", lambdaId, "role")),
   );
 
-  functionGroup.add(
-    new aws.lambda.LambdaRolePolicyAttachment(
-      resourceId("lambda", lambdaId, "policy-attachment"),
-      {
-        dependencies: { role },
-      },
-    ),
-  );
-
   const runtime = config.runtime || "nodejs22.x";
 
   const lambdaResource = functionGroup.add(
@@ -178,7 +186,7 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     }),
   );
 
-  functionGroup.add(
+  const logGroup = functionGroup.add(
     new aws.lambda.LambdaLogGroup(resourceId("lambda", lambdaId, "log-group"), {
       config: { retentionInDays: 30 },
       dependencies: { lambda: lambdaResource },
@@ -197,7 +205,7 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     );
   }
 
-  return { fn: lambdaResource, role };
+  return { fn: lambdaResource, role, logGroup };
 };
 
 function assertNodeBundle(id: string, code: BundleLike, handler: string) {

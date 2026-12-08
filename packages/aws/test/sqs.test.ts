@@ -22,7 +22,7 @@ import {
 } from "src/lambda";
 import { resolveLambda } from "src/lambda/lambda-declaration";
 import { queue } from "src/sqs";
-import { inModule, lambdaGroup, Unknown } from "./declare";
+import { deployLogGroup, inModule, lambdaGroup, Unknown } from "./declare";
 
 const code = { type: "file", path: "src/fns/handler.fn.js" } as const;
 
@@ -88,10 +88,11 @@ test("eventSourceMapping grants the function access to the queue and maps the qu
   deploy(orders);
   fn.role.setOutput({ RoleName: "process-role" } as any);
   fn.fn.setOutput({ FunctionName: "process" } as any);
+  const logs = deployLogGroup(fn);
 
   expect((await fn.policy.getParams()).PolicyDocument).toEqual({
     Version: "2012-10-17",
-    Statement: [readStatement("orders")],
+    Statement: [logs, readStatement("orders")],
   });
   expect(await mapping.getParams()).toMatchObject({
     EventSourceArn: queueArn("orders"),
@@ -123,21 +124,26 @@ test("two queues feeding one function each add a statement", async () => {
   });
   deploy(orders, refunds);
   fn.role.setOutput({ RoleName: "process-role" } as any);
+  const logs = deployLogGroup(fn);
 
   expect((await fn.policy.getParams()).PolicyDocument.Statement).toEqual([
+    logs,
     readStatement("orders"),
     readStatement("refunds"),
   ]);
 });
 
-test("a function that consumes nothing has no inline policy", async () => {
+test("a function that consumes nothing has only the statement for its logs", async () => {
   const graph = await collectResourceGraph(() => {
     lambda({ id: "process", code });
   });
+  const fn = lambdaGroup(graph, "process");
+  fn.role.setOutput({ RoleName: "process-role" } as any);
+  const logs = deployLogGroup(fn);
 
-  expect(
-    graph.resources.some((r) => r instanceof awsLambda.LambdaRolePolicy),
-  ).toBe(false);
+  expect((await fn.policy.getParams()).PolicyDocument.Statement).toEqual([
+    logs,
+  ]);
 });
 
 test("mapping one queue twice with one function throws", async () => {
@@ -684,7 +690,9 @@ test("sqs.bind(queue) in a declaration maps the queue to the function", async ()
     EventSourceArn: queueArn("orders"),
     BatchSize: 5,
   });
+  const logs = deployLogGroup(fn);
   expect((await fn.policy.getParams()).PolicyDocument.Statement).toEqual([
+    logs,
     readStatement("orders"),
   ]);
 });
