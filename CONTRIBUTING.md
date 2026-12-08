@@ -52,8 +52,9 @@ Both commands run a turbo task for each package that has end-to-end tests.
 turbo skips a package whose tests passed before with the same inputs, and
 prints the logs of that run. The inputs are the package's files, the files of
 the packages it depends on, `vitest.e2e.config.ts`, `CLOUDFLARE_ACCOUNT_ID`,
-`AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS` and whether the
-Docker daemon is running. turbo can't see a change at a provider, such as a
+`AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS`,
+`NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` and
+whether the Docker daemon is running. turbo can't see a change at a provider, such as a
 change to its API. To run every package, set `TURBO_FORCE=true`:
 
 ```
