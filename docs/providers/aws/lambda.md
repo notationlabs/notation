@@ -367,6 +367,14 @@ Each `LambdaGroup` also provisions a `LambdaRolePolicyAttachment` (`AWSLambdaBas
 
 The deploy then sets the log group's retention to the configured value, or removes it when `retentionInDays` isn't set. Notation follows the blueprint, so it accepts a new value in config only after the blueprint lists it.
 
+`retentionInDays: null`, or no `retentionInDays`, means that the log group's events never expire. A log group whose events never expire is read with `retentionInDays: null`, so a deploy compares the retention in AWS with the config even when one side has none:
+
+| Config | Log group in AWS | Deploy |
+| :--- | :--- | :--- |
+| `30` | no retention | Puts a retention of 30 days |
+| not set | `30` | Deletes the retention policy |
+| not set | no retention | Nothing |
+
 ### Trigger builders
 
 `@notation/aws/lambda` exports three trigger builders and an infra mapping helper:

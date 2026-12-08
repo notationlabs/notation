@@ -15,6 +15,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
+import { decideDriftAction } from "@notation/reconciler";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
 import { LambdaLogGroup } from "src/resources/lambda/lambda-log-group";
 
@@ -131,12 +132,12 @@ describe("LambdaLogGroup update", () => {
     ]);
   });
 
-  it("deletes the retention policy when config removes the retention", async () => {
+  it("deletes the retention policy when the patch sets the retention to null", async () => {
     const recorded = recordChanges();
 
     await logGroup.update!(
       key,
-      { retentionInDays: undefined } as any,
+      { retentionInDays: null } as any,
       { logGroupName: key.logGroupName },
       {} as any,
     );
@@ -218,6 +219,73 @@ describe("LambdaLogGroup update", () => {
         {} as any,
       ),
     ).rejects.toSatisfy(ResourceOperationPendingError.is);
+  });
+});
+
+describe("LambdaLogGroup drift", () => {
+  /**
+   * Reads a log group whose retention in AWS is `retentionInDays`, decides
+   * the drift action for the params that `config` gives, and applies an
+   * update that it plans.
+   * Returns the decision and the calls that change the log group.
+   */
+  async function deployDrift(
+    config: { retentionInDays?: 30 },
+    retentionInDays: number | undefined,
+  ) {
+    const calls = mockClient({
+      describeLogGroups: () => ({
+        logGroups: [{ logGroupName: "/aws/lambda/app", retentionInDays }],
+      }),
+    });
+    const key = { logGroupName: "/aws/lambda/app" };
+    const params = { ...key, ...config };
+    const output = await logGroup.read!(key);
+    const action = decideDriftAction({
+      resource: logGroup,
+      params,
+      driftRead: { kind: "present", output: output as any, invalidFields: [] },
+    });
+    if (action.decision === "drift-update") {
+      await logGroup.update!(key, action.patch as any, params, {} as any);
+    }
+    return {
+      decision: action.decision,
+      changes: calls.filter(({ method }) => method !== "describeLogGroups"),
+    };
+  }
+
+  it("puts the configured retention back on a log group whose retention was removed", async () => {
+    await expect(
+      deployDrift({ retentionInDays: 30 }, undefined),
+    ).resolves.toEqual({
+      decision: "drift-update",
+      changes: [
+        {
+          method: "putRetentionPolicy",
+          input: { logGroupName: "/aws/lambda/app", retentionInDays: 30 },
+        },
+      ],
+    });
+  });
+
+  it("deletes a retention policy that config does not set", async () => {
+    await expect(deployDrift({}, 30)).resolves.toEqual({
+      decision: "drift-update",
+      changes: [
+        {
+          method: "deleteRetentionPolicy",
+          input: { logGroupName: "/aws/lambda/app" },
+        },
+      ],
+    });
+  });
+
+  it("plans nothing when neither config nor AWS sets a retention", async () => {
+    await expect(deployDrift({}, undefined)).resolves.toEqual({
+      decision: "noop",
+      changes: [],
+    });
   });
 });
 
@@ -396,7 +464,7 @@ describe("LambdaLogGroup read", () => {
     });
   });
 
-  it("reads a log group whose events never expire without a retention", async () => {
+  it("reads a log group whose events never expire with a null retention", async () => {
     mockClient({
       describeLogGroups: () => ({
         logGroups: [{ logGroupName: "/aws/lambda/app" }],
@@ -405,7 +473,7 @@ describe("LambdaLogGroup read", () => {
 
     await expect(logGroup.read!(key)).resolves.toEqual({
       logGroupName: "/aws/lambda/app",
-      retentionInDays: undefined,
+      retentionInDays: null,
     });
   });
 

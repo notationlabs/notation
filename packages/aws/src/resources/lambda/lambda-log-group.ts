@@ -22,7 +22,7 @@ import { LambdaFunctionInstance } from "../lambda";
 export type LambdaLogGroupSchema = AwsSchema<{
   Key: DeleteLogGroupInput;
   CreateParams: CreateLogGroupInput & {
-    retentionInDays?: LogGroupRetentionInDays;
+    retentionInDays?: LogGroupRetentionInDays | null;
   };
 }>;
 
@@ -51,15 +51,18 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
     value: v.record(v.string(), v.string()),
   },
   /**
-   * The number of days that the log group keeps its events. Without it, the
-   * events never expire. Only the values in the log group blueprint are
-   * accepted. When the log group in AWS has another value, the read warns
-   * about it and deploy sets the retention in AWS to the configured one.
+   * The number of days that the log group keeps its events. `null`, or no
+   * value, means that the events never expire, and a log group in AWS that
+   * has a retention is changed to keep its events forever. Only the values
+   * in the log group blueprint are accepted. When the log group in AWS has
+   * another value, the read warns about it and deploy sets the retention in
+   * AWS to the configured one.
    */
   retentionInDays: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(values.retentionInDays),
+    value: v.nullable(v.picklist(values.retentionInDays)),
+    default: null,
   },
 } as const);
 
@@ -73,7 +76,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       } catch (error) {
         mapToStandardCreateError(error);
       }
-      if (retentionInDays === undefined) return;
+      if (retentionInDays == null) return;
       try {
         await logs.putRetentionPolicy({
           logGroupName: input.logGroupName,
@@ -95,7 +98,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       }
       return {
         logGroupName: key.logGroupName,
-        retentionInDays: logGroup.retentionInDays,
+        retentionInDays: logGroup.retentionInDays ?? null,
       };
     },
     // Each param is set by its own API call, so only the calls for the
@@ -106,7 +109,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       try {
         if ("retentionInDays" in patch) {
           const { retentionInDays } = params;
-          if (retentionInDays === undefined) {
+          if (retentionInDays == null) {
             await logs.deleteRetentionPolicy({ logGroupName });
           } else {
             await logs.putRetentionPolicy({ logGroupName, retentionInDays });
