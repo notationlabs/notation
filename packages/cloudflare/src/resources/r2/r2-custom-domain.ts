@@ -204,17 +204,6 @@ const keyRequest = (key: R2CustomDomainKey) => ({
   domain: key.Domain,
 });
 
-/** Returns `undefined` if the domain or the bucket doesn't exist. */
-async function getDomain(key: R2CustomDomainKey) {
-  try {
-    return await r2.getCustomDomain(keyRequest(key));
-  } catch (error) {
-    const known = matchError(error, r2.getCustomDomain);
-    if (known?.kind === "not found") return undefined;
-    return mapToStandardError(error, { known });
-  }
-}
-
 // Cloudflare activates the certificate within 8 minutes of the attach, so
 // create stops waiting 10 minutes after it. With the default of 30 attempts,
 // a check every 30 seconds keeps the reconciler retrying past that time.
@@ -238,7 +227,7 @@ async function checkActive(
   if (Date.now() - attachedAt >= ACTIVE_WITHIN_MS) return;
   let ssl: string | undefined;
   try {
-    ssl = (await getDomain(key))?.status?.ssl;
+    ssl = (await r2.getCustomDomain(keyRequest(key))).status?.ssl;
   } catch {
     return;
   }
@@ -319,11 +308,14 @@ export const R2CustomDomain = r2CustomDomain
     },
 
     read: async (key) => {
-      const output = await getDomain(key);
-      if (!output) {
-        throw new ResourceNotFoundError("R2 custom domain was not found");
+      try {
+        const domain = await r2.getCustomDomain(keyRequest(key));
+        return { ...key, ...readParams(domain) };
+      } catch (error) {
+        const known = matchError(error, r2.getCustomDomain);
+        if (known?.kind !== "not found") mapToStandardError(error, { known });
       }
-      return { ...key, ...readParams(output) };
+      throw new ResourceNotFoundError("R2 custom domain was not found");
     },
 
     // The PUT sets `enabled` to true when it is left out, and removes the

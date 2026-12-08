@@ -243,6 +243,22 @@ describe("R2LifecycleRule", () => {
     });
   });
 
+  it("fails to update a rule in a bucket that is deleted after the read", async () => {
+    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+
+    await expect(rule.update!(key, {} as any, params, params)).rejects.toThrow(
+      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
+    );
+  });
+
+  it("deletes a rule whose bucket is deleted after the read", async () => {
+    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+
+    await rule.delete(key, {} as any);
+
+    expect(calls.map((call) => call.method)).toEqual(["GET", "PUT"]);
+  });
+
   it("removes only its rule on delete", async () => {
     mockResponses([ok({ rules: [apiRule, defaultRule] }), ok()]);
 

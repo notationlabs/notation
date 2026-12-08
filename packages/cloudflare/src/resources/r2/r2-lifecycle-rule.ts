@@ -356,15 +356,14 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           ],
         });
       } catch (error) {
-        if (matchError(error, r2.getBucketLifecycle)?.kind === "not found") {
+        const known = matchError(error, [
+          r2.getBucketLifecycle,
+          r2.putBucketLifecycle,
+        ]);
+        if (known?.kind === "not found") {
           throw new Error(`The ${bucketOf(key)} doesn't exist.`);
         }
-        mapToStandardError(error, {
-          known: matchError(error, [
-            r2.getBucketLifecycle,
-            r2.putBucketLifecycle,
-          ]),
-        });
+        mapToStandardError(error, { known });
       }
     },
 
@@ -377,15 +376,14 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           rules: rules.filter((rule) => rule.id !== key.RuleId),
         });
       } catch (error) {
-        if (matchError(error, r2.getBucketLifecycle)?.kind === "not found") {
+        const known = matchError(error, [
+          r2.getBucketLifecycle,
+          r2.putBucketLifecycle,
+        ]);
+        if (known?.kind === "not found") {
           return;
         }
-        mapToStandardError(error, {
-          known: matchError(error, [
-            r2.getBucketLifecycle,
-            r2.putBucketLifecycle,
-          ]),
-        });
+        mapToStandardError(error, { known });
       }
     },
   })
