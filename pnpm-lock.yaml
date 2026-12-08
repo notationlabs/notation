@@ -51,8 +51,8 @@ importers:
         specifier: github:djgrant/pok-plugins
         version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/68ca57ef90b1154a5cf79090fd83a6696d8032a0(@pokit/core@1.0.2)
       pokit:
-        specifier: ^0.5.1
-        version: 0.5.1
+        specifier: ^0.5.2
+        version: 0.5.2
       prettier:
         specifier: ^3.9.10
         version: 3.9.10
@@ -4128,8 +4128,8 @@ packages:
     peerDependencies:
       '@pokit/core': '>=0.13.0'
 
-  pokit@0.5.1:
-    resolution: {integrity: sha512-LRUVyusMr/2L+D9lXasDChrSI+SBRtsGEESWydc9WLnRWgcgKLCgTxrZcMXQC385GUkF2n9JmQ8VGWkXiR3PRw==}
+  pokit@0.5.2:
+    resolution: {integrity: sha512-/Ir8DIf8SLBHlSulKnuYUPZq8lIWmtOxW44l4DD2dCj5YNAfYHlpiHlc4Q6LEsfd2yOp356T6xMByeeC+SU7Qg==}
     engines: {bun: '>=1.0.0'}
     hasBin: true
 
@@ -8250,7 +8250,7 @@ snapshots:
     transitivePeerDependencies:
       - magicast
 
-  pokit@0.5.1: {}
+  pokit@0.5.2: {}
 
   postcss-selector-parser@6.1.5:
     dependencies:
