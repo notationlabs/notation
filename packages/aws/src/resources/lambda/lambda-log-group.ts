@@ -139,10 +139,9 @@ export const LambdaLogGroup = lambdaLogGroupSchema
       try {
         await logs.deleteLogGroup(key);
       } catch (error) {
-        if (matchError(error, logs.deleteLogGroup)?.kind === "not found") {
-          return;
-        }
-        mapToStandardError(error);
+        const known = matchError(error, logs.deleteLogGroup);
+        if (known?.kind === "not found") return;
+        mapToStandardError(error, { known });
       }
     },
   })
