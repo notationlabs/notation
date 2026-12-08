@@ -929,6 +929,56 @@ describe("recoverable creates", () => {
     runtime.close();
   });
 
+  it("takes over a resource and updates a param that config leaves unset to its default", async () => {
+    const remote = new Map<string, { name: string; retention?: number }>([
+      ["app", { name: "app", retention: 30 }],
+    ]);
+    const calls: string[] = [];
+    const Retained = resource({
+      type: "test/durable/takeover-default",
+      provider: "test",
+    })
+      .defineSchema({
+        name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          value: v.string(),
+        },
+        retention: {
+          presence: "optional",
+          propertyType: "param",
+          value: v.nullable(v.number()),
+          default: null,
+        },
+      } as any)
+      .defineOperations({
+        create: async (params: any) => {
+          calls.push(`create:${params.name}`);
+          throw new ResourceAlreadyExistsError(`${params.name} already exists`);
+        },
+        read: async (key: any) => ({
+          name: key.name,
+          retention: remote.get(key.name)!.retention ?? null,
+        }),
+        update: async (key: any, patch: any) => {
+          calls.push(`update:${key.name}:${JSON.stringify(patch)}`);
+          if (patch.retention === null) delete remote.get(key.name)!.retention;
+        },
+        delete: async () => undefined,
+      });
+    const runtime = createRuntime(
+      [new Retained("log-group", { config: { name: "app" } as any })],
+      "takeover-default",
+    );
+
+    await runtime.run("deploy-1");
+
+    expect(calls).toEqual(["create:app", 'update:app:{"retention":null}']);
+    expect(remote.get("app")).toEqual({ name: "app" });
+    runtime.close();
+  });
+
   it("updates a param of a resource it took over that the read does not return", async () => {
     const { Named, remote, calls, control } = defineNamed(
       "test/durable/takeover-unread",

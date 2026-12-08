@@ -7,6 +7,7 @@ import {
   type RejectChange,
   type RejectChangeContext,
   type ReplaceField,
+  withDefaults,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import type { ReplaceOrder } from "./events";
@@ -302,11 +303,14 @@ export function decideDriftAction(opts: {
   const output = Object.fromEntries(
     Object.entries(driftRead.output).filter(([name]) => !skip.has(name)),
   );
-  const remote = pick(output, params);
+  // The defaults fill the params before `pick`, so that a field that the
+  // read returns is compared with the default when config leaves it unset.
+  const desired = withDefaults(resource.schema, params);
+  const remote = pick(output, desired);
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
     remote,
-    pick(params, output),
+    pick(desired, output),
     { canUpdate },
   );
 
@@ -336,9 +340,10 @@ export function distrustsInvalidValue(
 }
 
 /**
- * Keeps the fields of `values` that `other` also has. Drift compares only
- * fields present on both sides: a read need not return every param, and the
- * remote reports defaults for params left unset. Neither is drift, and
+ * Keeps the fields of `values` that `other` also has, where `null` counts as
+ * a value. Drift compares only fields present on both sides: a read need not
+ * return every param, and the remote reports defaults for params left unset
+ * that the schema does not declare. Neither is drift, and
  * comparing them would plan the same drift on every deploy, and replace the
  * resource if the field is immutable or a key.
  */

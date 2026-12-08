@@ -71,7 +71,8 @@ export type ParamsDiff = {
  * Keeps the params that take part in a comparison: `param` items that are
  * neither volatile nor hidden. An `undefined` value counts as absent: state
  * is stored as JSON, which drops it, so keeping it would make an unset
- * optional param look changed on every deploy.
+ * optional param look changed on every deploy. A `null` value is kept and
+ * compared: it says that the field is known to be unset, and JSON keeps it.
  */
 export function toComparableParams(
   schema: Schema,
@@ -86,11 +87,30 @@ export function toComparableParams(
 }
 
 /**
+ * Returns a copy of `values` in which each param that is `undefined` or
+ * missing holds the `default` of its schema item, if the item has one.
+ */
+export function withDefaults(
+  schema: Schema,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const filled = { ...values };
+  for (const [key, item] of Object.entries(schema)) {
+    if (item.propertyType !== "param" || item.default === undefined) continue;
+    if (filled[key] === undefined) filled[key] = item.default;
+  }
+  return filled;
+}
+
+/**
  * Compares previous and desired params field by field, and reads the schema
  * to decide which changes no update can apply: a change to an immutable or
- * key param, or any change at all when the resource cannot update. Pure: it
- * reads nothing but its arguments, so any engine planning a Notation resource
- * reaches the same answer as the reconciler.
+ * key param, or any change at all when the resource cannot update. A param
+ * with a `default` that either side leaves unset is compared as the default.
+ * A read leaves out the fields it did not read, so to compare a read, pass
+ * only the fields that both sides hold. Pure: it reads nothing but its
+ * arguments, so any engine planning a Notation resource reaches the same
+ * answer as the reconciler.
  */
 export function diffParams(
   schema: Schema,
@@ -98,8 +118,14 @@ export function diffParams(
   desired: Record<string, unknown>,
   options: { canUpdate: boolean },
 ): ParamsDiff {
-  const previousComparable = toComparableParams(schema, previous);
-  const desiredComparable = toComparableParams(schema, desired);
+  const previousComparable = toComparableParams(
+    schema,
+    withDefaults(schema, previous),
+  );
+  const desiredComparable = toComparableParams(
+    schema,
+    withDefaults(schema, desired),
+  );
   const previousForDiff = nullKindChanges(
     previousComparable,
     desiredComparable,

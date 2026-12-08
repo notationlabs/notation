@@ -148,6 +148,7 @@ export type SchemaItem<T = any> = {
       primaryKey?: true;
       secondaryKey?: true;
       rejectReplace?: (previous: T, desired: T) => string;
+      default?: T;
       collect?(items: CollectItem<T>[], context: CollectContext): T;
       physicalName?: PhysicalNameRule;
     }
@@ -162,7 +163,7 @@ export type SchemaItem<T = any> = {
 );
 ```
 
-Because Notation preserves original values rather than validator outputs, transforming validators or schema-level defaults do not compile. Compute default values in `deriveParams` instead. Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads (see [Validation](../internals/validation.md)).
+Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: it tells diffing what the remote holds when a param is unset, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads (see [Validation](../internals/validation.md)).
 
 ## Schema modifiers
 
@@ -177,11 +178,45 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | `physicalName` | Generates a scoped name and omits the param from `ConfigParams` |
 | `collect` | Makes a `"param"` optional in `config` and enables `contribute()` |
 | `rejectReplace` | Fails `plan` and `deploy` with a returned message if a param change forces replacement |
+| `default` | Compares an unset `"param"` as this value in plan and drift detection |
 | `hidden` | Excludes a field from state records and diffing while still passing it to `create` and `update` |
 | `sensitive` | Masks validator error messages with `"Invalid sensitive value"` while keeping the field path |
 | `volatile` | Persists a field in state records while excluding it from param diffing |
 
 Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. Properties with `propertyType: "credential"` are always treated as `sensitive`.
+
+### `default` and `null`
+
+Diffing treats `undefined` and `null` differently:
+
+| Value | In params or state | In a `read` result |
+| :--- | :--- | :--- |
+| `undefined`, or no key | Not managed: not compared | Not read: not compared |
+| `null` | Known to be unset: compared | Known to be unset: compared |
+
+`null` survives the JSON round trip into state, so a param recorded as `null` compares equal to `null` in the next deploy. A `read` should return `null` for a field that the remote has unset, and `update` should treat `null` in `patch` as a request to unset the field.
+
+A `"param"` item can declare `default` (`T`, which can be `null` when the validator accepts it). Plan and drift detection fill the default into the desired params and the state params wherever they leave the param unset, and then diff. They never fill a `read` result, because a key missing from a read means the read did not observe it. Params without `default` keep the rules in the table above.
+
+For example, a log group's retention is unset in AWS when its events never expire:
+
+```ts
+retentionInDays: {
+  propertyType: "param",
+  presence: "optional",
+  value: v.nullable(v.picklist(values.retentionInDays)),
+  default: null, // unset in config means "never expire"
+},
+```
+
+```ts
+read: async (key) => ({
+  logGroupName: key.logGroupName,
+  retentionInDays: logGroup.retentionInDays ?? null,
+}),
+```
+
+With config `retentionInDays: 30` and no retention in AWS, the read returns `null`, so drift plans an update with `patch` `{ retentionInDays: 30 }`. With no `retentionInDays` in config and a retention of 30 in AWS, drift compares `null` with 30 and plans an update with `patch` `{ retentionInDays: null }`. The default reaches `update` only in `patch`: `params.retentionInDays` stays `undefined`.
 
 ### `physicalName`
 

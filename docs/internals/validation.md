@@ -59,9 +59,13 @@ export function toComparableParams(
 }
 ```
 
-Only `propertyType === "param"` entries that are neither `volatile` nor `hidden` are kept, and `undefined` values are omitted because JSON state drops `undefined` properties.
+Only `propertyType === "param"` entries that are neither `volatile` nor `hidden` are kept, and `undefined` values are omitted because JSON state drops `undefined` properties. A `null` value is kept: it means the field is known to be unset, and JSON keeps it.
 
-`diffParams(schema, previous, desired, { canUpdate })` runs `toComparableParams` on both sides and normalizes kind mismatches before diffing via `deep-object-diff`. Any changed or unknown nested path is promoted to the whole top-level field in `patch`.
+`withDefaults(schema, values)` returns a copy of `values` in which each `"param"` that is `undefined` or missing holds its schema item's `default`. Items without `default` are left as they are.
+
+`diffParams(schema, previous, desired, { canUpdate })` runs `withDefaults` and then `toComparableParams` on both sides, and normalizes kind mismatches before diffing via `deep-object-diff`. Any changed or unknown nested path is promoted to the whole top-level field in `patch`.
+
+Drift detection passes a read to `diffParams`, and a key missing from a read means the read did not observe it. So `decideDriftAction` (`packages/reconciler/src/plan.ts`) fills defaults into the desired params only, and then keeps the fields that both the read and the desired params hold. A read that returns `null` is compared with a `default: null` param that config leaves unset, while a field that the read leaves out is not compared.
 
 `diffParams` flags `replaceFields` (`{ name, known }`) whenever `!canUpdate || forcesReplacement(item)` (`immutable`, `primaryKey`, or `secondaryKey`). Display diffs convert `undefined` values to `null` via `toJsonSafe`.
 

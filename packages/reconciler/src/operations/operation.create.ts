@@ -11,6 +11,7 @@ import {
   credentialNames,
   deployLookup,
   diffParams,
+  withDefaults,
   resolveOutputRefs,
   validateValues,
   type BaseResource,
@@ -419,7 +420,8 @@ function definedKey(
 
 /**
  * The params to record for a resource that create took over: the desired
- * params, each with the value that the read returned.
+ * params, with the defaults of the params that config leaves unset, each
+ * with the value that the read returned.
  *
  * A param that the read did not return is left out, so the comparison with
  * config that follows updates it. It keeps its desired value instead when a
@@ -431,7 +433,7 @@ function observedParams(
   remote: Record<string, unknown>,
   desired: Record<string, unknown>,
 ): Record<string, unknown> {
-  const set = Object.entries(desired).filter(
+  const set = Object.entries(withDefaults(resource.schema, desired)).filter(
     ([, value]) => value !== undefined,
   );
   const unread = Object.fromEntries(
