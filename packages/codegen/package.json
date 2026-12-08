@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/codegen",
-  "version": "0.28.1",
+  "version": "0.29.0",
   "private": true,
   "description": "Drafts notation resources from resource blueprints.",
   "bin": {
