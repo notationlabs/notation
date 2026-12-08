@@ -55,7 +55,8 @@ export function scopeStep(
  * Checkpoints delivery so that replaying a workflow does not re-emit. The key
  * is derived from the event itself, which keeps it deterministic across a
  * replay; the enclosing scope is what keeps it unique, since an operation
- * emits each (operation, status) pair at most once.
+ * emits each (operation, status) pair, and each field's warning, at most
+ * once.
  *
  * Emitters must still tolerate a duplicate: the process can crash after the
  * event is delivered but before the checkpoint is written.
@@ -71,7 +72,13 @@ export function durableEmitter(
 }
 
 function emitKey(event: ReconcilerEvent): string {
-  return event.event === "reconciler.operation.lifecycle"
-    ? `emit:${event.event}:${event.operation}:${event.status}`
-    : `emit:${event.event}`;
+  switch (event.event) {
+    case "reconciler.operation.lifecycle":
+      return `emit:${event.event}:${event.operation}:${event.status}`;
+    // A read can warn about several of its fields.
+    case "reconciler.read.invalid-value":
+      return `emit:${event.event}:${event.field}`;
+    default:
+      return `emit:${event.event}`;
+  }
 }

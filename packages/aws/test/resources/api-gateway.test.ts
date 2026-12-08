@@ -15,7 +15,6 @@ import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
 import { Route } from "src/resources/api-gateway/route";
 import { Stage } from "src/resources/api-gateway/stage";
-import { awsCallMayHaveTakenEffect } from "src/resources/utils/errors";
 
 vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
@@ -363,26 +362,5 @@ describe("API Gateway Lambda integration", () => {
     await expect(
       integration.create({ ApiId: "api-1" } as any),
     ).rejects.toSatisfy(ResourceCreationUnknownError.is);
-  });
-});
-
-describe("awsCallMayHaveTakenEffect", () => {
-  it.each([
-    ["a server error", { $metadata: { httpStatusCode: 503 } }, true],
-    [
-      "a timeout",
-      Object.assign(new Error("t"), { name: "TimeoutError" }),
-      true,
-    ],
-    [
-      "a reset connection",
-      Object.assign(new Error("r"), { code: "ECONNRESET" }),
-      true,
-    ],
-    ["a client error", { $metadata: { httpStatusCode: 400 } }, false],
-    ["an error from Notation code", new Error("hash mismatch"), false],
-    ["a value that is not an object", "boom", false],
-  ])("classifies %s", (_name, error, expected) => {
-    expect(awsCallMayHaveTakenEffect(error)).toBe(expected);
   });
 });

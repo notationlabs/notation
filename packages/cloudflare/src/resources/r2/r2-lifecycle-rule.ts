@@ -1,15 +1,27 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { cloudflareCreate } from "src/api/client";
-import {
-  getLifecycleRules,
-  jurisdictionSchema,
-  putLifecycleRules,
-  type Jurisdiction,
-  type LifecycleCondition,
-  type LifecycleRule,
-} from "src/api/r2";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  GetBucketLifecycleOutput,
+  PutBucketLifecycleInput,
+} from "@notation/blueprints-cloudflare/r2";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { bucketRequest } from "./bucket-request";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
+
+type StoredRule = GetBucketLifecycleOutput["rules"][number];
+
+type StoredCondition = NonNullable<
+  StoredRule["deleteObjectsTransition"]
+>["condition"];
+
+type PutRule = PutBucketLifecycleInput["rules"][number];
+
+type PutCondition = NonNullable<
+  PutRule["deleteObjectsTransition"]
+>["condition"];
 
 // Cloudflare stores any whole number. A delete rule with an age of 0 or less
 // deletes objects in the same pass as one with an age of 1.
@@ -173,7 +185,7 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
   },
 } as const);
 
-function toApiCondition(condition: Condition): LifecycleCondition {
+function toApiCondition(condition: Condition): PutCondition {
   return condition.Type === "Age"
     ? { type: "Age", maxAge: condition.MaxAge }
     : { type: "Date", date: condition.Date };
@@ -183,13 +195,26 @@ function fromApiDate(date: string): string {
   return date.endsWith(MIDNIGHT) ? date.slice(0, 10) : date;
 }
 
-function fromApiCondition(condition: LifecycleCondition): Condition {
-  return condition.type === "Age"
-    ? { Type: "Age", MaxAge: condition.maxAge }
-    : { Type: "Date", Date: fromApiDate(condition.date) };
+// The read returns `maxAge` for an `Age` condition and `date` for a `Date`
+// condition, because the PUT sends them. The client types both as optional. A
+// condition without its member is returned as it is, so the read's value fails
+// the param's validator: the plan warns about it, and deploy sends the
+// configured condition.
+function fromApiCondition(condition: StoredCondition): Condition {
+  return (
+    condition.type === "Age"
+      ? { Type: "Age", MaxAge: condition.maxAge }
+      : {
+          Type: "Date",
+          Date:
+            condition.date === undefined
+              ? undefined
+              : fromApiDate(condition.date),
+        }
+  ) as Condition;
 }
 
-function toApiRule(id: string, params: R2LifecycleRuleParams): LifecycleRule {
+function toApiRule(id: string, params: R2LifecycleRuleParams): PutRule {
   return {
     id,
     enabled: params.Enabled,
@@ -212,10 +237,10 @@ function toApiRule(id: string, params: R2LifecycleRuleParams): LifecycleRule {
   };
 }
 
-function fromApiRule(rule: LifecycleRule): R2LifecycleRuleParams {
+function fromApiRule(rule: StoredRule): R2LifecycleRuleParams {
   return {
     Enabled: rule.enabled,
-    Prefix: rule.conditions?.prefix,
+    Prefix: rule.conditions.prefix,
     DeleteObjectsTransition: rule.deleteObjectsTransition && {
       Condition: fromApiCondition(rule.deleteObjectsTransition.condition),
     },
@@ -256,21 +281,6 @@ function checkHasTransition(
   }
 }
 
-async function rulesOf(key: R2LifecycleRuleKey): Promise<LifecycleRule[]> {
-  const rules = await getLifecycleRules(
-    key.AccountId,
-    key.BucketName,
-    key.Jurisdiction,
-  );
-  if (!rules) {
-    throw new Error(`The ${bucketOf(key)} doesn't exist.`);
-  }
-  return rules;
-}
-
-const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
-  putLifecycleRules(key.AccountId, key.BucketName, key.Jurisdiction, rules);
-
 /**
  * One lifecycle rule of an R2 bucket. Cloudflare stores a bucket's rules as
  * one list, so each operation reads the list, changes this rule, and writes
@@ -286,62 +296,97 @@ const putRules = (key: R2LifecycleRuleKey, rules: LifecycleRule[]) =>
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.5.0.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({
     // Check first, so an existing rule isn't taken as this create's. The
-    // check is outside `cloudflareCreate`: if it throws, nothing was written.
+    // check's errors go to `mapToStandardError`, not the create's mapper: if
+    // the check throws, nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction, RuleId, ...rest } = params;
       const key = { AccountId, BucketName, Jurisdiction, RuleId };
       checkHasTransition(key, rest);
-      const rules = await rulesOf(key);
+      let rules: StoredRule[];
+      try {
+        ({ rules } = await r2.getBucketLifecycle(bucketRequest(key)));
+      } catch (error) {
+        const known = matchError(error, r2.getBucketLifecycle);
+        if (known?.kind === "not found") {
+          throw new Error(`The ${bucketOf(key)} doesn't exist.`);
+        }
+        throw mapToStandardError(error, { known });
+      }
       if (rules.some((rule) => rule.id === RuleId)) {
         throw new Error(
           `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
         );
       }
-      await cloudflareCreate(putRules)(key, [
-        ...rules,
-        toApiRule(RuleId, rest),
-      ]);
+      try {
+        await r2.putBucketLifecycle({
+          ...bucketRequest(key),
+          rules: [...rules, toApiRule(RuleId, rest)],
+        });
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {
-      const rules = await getLifecycleRules(
-        key.AccountId,
-        key.BucketName,
-        key.Jurisdiction,
-      );
-      const rule = rules?.find((rule) => rule.id === key.RuleId);
-      if (!rule) {
-        throw new ResourceNotFoundError("R2 lifecycle rule was not found");
+      try {
+        const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+        const rule = rules.find((rule) => rule.id === key.RuleId);
+        if (rule) return { ...key, ...fromApiRule(rule) };
+      } catch (error) {
+        const known = matchError(error, r2.getBucketLifecycle);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
       }
-      return { ...key, ...fromApiRule(rule) };
+      throw new ResourceNotFoundError("R2 lifecycle rule was not found");
     },
 
     update: async (key, _patch, params) => {
       checkHasTransition(key, params);
-      const rules = await rulesOf(key);
-      const updated = toApiRule(key.RuleId, params);
-      await putRules(key, [
-        ...rules.filter((rule) => rule.id !== key.RuleId),
-        updated,
-      ]);
+      try {
+        const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+        await r2.putBucketLifecycle({
+          ...bucketRequest(key),
+          rules: [
+            ...rules.filter((rule) => rule.id !== key.RuleId),
+            toApiRule(key.RuleId, params),
+          ],
+        });
+      } catch (error) {
+        const known = matchError(error, [
+          r2.getBucketLifecycle,
+          r2.putBucketLifecycle,
+        ]);
+        if (known?.kind === "not found") {
+          throw new Error(`The ${bucketOf(key)} doesn't exist.`);
+        }
+        throw mapToStandardError(error, { known });
+      }
     },
 
     delete: async (key) => {
-      const rules = await getLifecycleRules(
-        key.AccountId,
-        key.BucketName,
-        key.Jurisdiction,
-      );
-      if (!rules?.some((rule) => rule.id === key.RuleId)) return;
-      await putRules(
-        key,
-        rules.filter((rule) => rule.id !== key.RuleId),
-      );
+      try {
+        const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+        if (!rules.some((rule) => rule.id === key.RuleId)) return;
+        await r2.putBucketLifecycle({
+          ...bucketRequest(key),
+          rules: rules.filter((rule) => rule.id !== key.RuleId),
+        });
+      } catch (error) {
+        const known = matchError(error, [
+          r2.getBucketLifecycle,
+          r2.putBucketLifecycle,
+        ]);
+        if (known?.kind === "not found") {
+          return;
+        }
+        throw mapToStandardError(error, { known });
+      }
     },
   })
   .requireDependencies<R2LifecycleRuleDependencies>()

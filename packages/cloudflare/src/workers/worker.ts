@@ -41,7 +41,7 @@ import {
   type DurableObjectContainerConfig,
   type Registered,
 } from "./durable-object";
-import type { Jurisdiction } from "src/api/r2";
+import type { Jurisdiction } from "src/resources/r2/jurisdiction";
 import { isJsonBinding } from "./json";
 import { isWorkerLoaderBinding } from "./worker-loader";
 

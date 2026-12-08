@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as sdk from "@aws-sdk/client-iam";
-import { createPlan } from "@notation/reconciler";
+import { createPlan, type ReconcilerEvent } from "@notation/reconciler";
 import { MemoryStateBackend } from "@notation/state";
 import { iamClient } from "src/resources/utils/aws-clients";
 import {
@@ -105,7 +105,10 @@ describe("LambdaRolePolicy document", () => {
 });
 
 describe("LambdaRolePolicy drift detection", () => {
-  async function planUnchanged(document: unknown) {
+  async function planUnchanged(
+    document: unknown,
+    emit?: (event: ReconcilerEvent) => void,
+  ) {
     vi.spyOn(iamClient(), "send").mockImplementation(async (command) => {
       if (command instanceof sdk.GetRolePolicyCommand) {
         return {
@@ -121,6 +124,7 @@ describe("LambdaRolePolicy drift detection", () => {
     policy.contribute({ PolicyDocument: { Statement: [orders] } });
     const params = await policy.getParams();
     const plan = await createPlan({
+      emit,
       app: "app",
       stage: "test",
       resources: [role, policy],
@@ -174,12 +178,22 @@ describe("LambdaRolePolicy drift detection", () => {
     expect(node).toMatchObject({ decision: "drift-update" });
   });
 
-  it("rejects a statement that has both Action and NotAction", async () => {
-    await expect(
-      planUnchanged({
+  it("warns about a statement that has both Action and NotAction, and plans an update to correct it", async () => {
+    const events: ReconcilerEvent[] = [];
+    const node = await planUnchanged(
+      {
         Version: "2012-10-17",
         Statement: [{ ...orders, NotAction: "sqs:DeleteMessage" }],
+      },
+      (event) => void events.push(event),
+    );
+    expect(node).toMatchObject({ decision: "drift-update" });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.read.invalid-value",
+        resourceId: "app-role-policy",
+        field: "PolicyDocument",
       }),
-    ).rejects.toMatchObject({ _tag: "ValueValidationError" });
+    );
   });
 });

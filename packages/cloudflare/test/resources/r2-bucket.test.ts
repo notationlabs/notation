@@ -3,7 +3,9 @@ import { createPlan } from "@notation/reconciler";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
+import { errorMetadata } from "@notation/blueprints-core";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
 
 type Call = {
@@ -19,7 +21,7 @@ function mockFetch(respond: (call: Call) => Response | Promise<Response>) {
     const call = {
       method: init?.method ?? "GET",
       url: String(url),
-      headers: { ...(init?.headers as Record<string, string>) },
+      headers: Object.fromEntries(new Headers(init?.headers)),
       body: init?.body === undefined ? undefined : JSON.parse(init.body as any),
     };
     calls.push(call);
@@ -85,11 +87,46 @@ describe("R2Bucket", () => {
     ]);
     expect(calls[1]!.body).toEqual({
       name: "app--dev--uploads",
-      locationHint: "weur",
+      locationHint: "WEUR",
       storageClass: "Standard",
     });
     expect(calls[1]!.headers["cf-r2-jurisdiction"]).toBe("default");
   });
+
+  it.each([
+    ["wnam", "WNAM"],
+    ["WNAM", "WNAM"],
+    ["auto", "auto"],
+  ] as const)(
+    "sends the location hint %s as %s",
+    async (LocationHint, sent) => {
+      mockFetch((call) => (call.method === "GET" ? noSuchBucket() : ok({})));
+
+      await bucket.create({ ...params, LocationHint });
+
+      expect(calls[1]!.body).toMatchObject({ locationHint: sent });
+    },
+  );
+
+  it("leaves the location hint out of the create when it isn't set", async () => {
+    mockFetch((call) => (call.method === "GET" ? noSuchBucket() : ok({})));
+
+    await bucket.create(params);
+
+    expect(calls[1]!.body).not.toHaveProperty("locationHint");
+  });
+
+  it.each(["AUTO", "Wnam", "", "us"])(
+    "rejects the location hint %j when it is declared",
+    (LocationHint) => {
+      expect(
+        () =>
+          new R2Bucket("bucket:hint", {
+            config: { ...bucket.config, LocationHint: LocationHint as any },
+          }),
+      ).toThrow("Invalid LocationHint");
+    },
+  );
 
   it("doesn't keep the location hint in state, so a change to it doesn't replace the bucket", () => {
     const output = { ...params, LocationHint: "weur" as const };
@@ -138,8 +175,46 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain(
-      "The specified bucket name is not valid. (10005)",
+    expect(error.message).toBe("The specified bucket name is not valid.");
+    expect(errorMetadata(error)).toEqual({
+      provider: "Cloudflare",
+      call: "POST /accounts/{account_id}/r2/buckets",
+      method: "POST",
+      path: "/accounts/acc/r2/buckets",
+      status: 400,
+      code: "10005",
+    });
+  });
+
+  it("tries a create again while Cloudflare blocks the name after a delete", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? noSuchBucket()
+        : fail(
+            409,
+            10073,
+            "Bucket was deleted at 2026-12-01T00:00:00Z; same-name recreation is blocked until 2026-12-01T00:01:00Z",
+          ),
+    );
+
+    await expect(bucket.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+  });
+
+  it("fails a create that Cloudflare refuses because the bucket exists", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? noSuchBucket()
+        : fail(
+            409,
+            10004,
+            "The bucket you tried to create already exists, and you own it.",
+          ),
+    );
+
+    await expect(bucket.create(params)).rejects.toThrow(
+      "A bucket named app--dev--uploads already exists in the default jurisdiction of the Cloudflare account acc.",
     );
   });
 
@@ -158,7 +233,7 @@ describe("R2Bucket", () => {
 
     const error = await bucket.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("failed with status 502");
+    expect(error).toMatchObject({ status: 502, message: "bad gateway" });
     expect(calls).toHaveLength(1);
   });
 
@@ -178,17 +253,8 @@ describe("R2Bucket", () => {
     });
   });
 
-  it("reads a bucket without a storage class as Standard", async () => {
-    mockFetch(() => ok({ name: "app--dev--uploads" }));
-
-    await expect(bucket.read!(key)).resolves.toEqual({
-      ...key,
-      StorageClass: "Standard",
-    });
-  });
-
-  it("accepts a 64-character bucket name", () => {
-    const BucketName = "a".repeat(64);
+  it("accepts a 63-character bucket name", () => {
+    const BucketName = "a".repeat(63);
     expect(
       () =>
         new R2Bucket("bucket:long", {
@@ -203,14 +269,14 @@ describe("R2Bucket", () => {
     "uploads-",
     "Uploads",
     "up_loads",
-    "a".repeat(65),
+    "a".repeat(64),
   ])("rejects the bucket name %s when it is declared", (BucketName) => {
     expect(
       () =>
         new R2Bucket("bucket:invalid", {
           config: { ...bucket.config, BucketName },
         }),
-    ).toThrow("An R2 bucket name must be 3 to 64 lowercase letters");
+    ).toThrow("An R2 bucket name must be 3 to 63 lowercase letters");
   });
 
   it.each([
@@ -238,10 +304,10 @@ describe("R2Bucket", () => {
 
     const error = await bucket.read!(key).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceNotFoundError);
-    expect(error.message).toContain("No route for that URI (7003)");
-    await expect(bucket.delete(key, {} as any)).rejects.toThrow(
-      "No route for that URI (7003)",
-    );
+    expect(error).toMatchObject({ code: "7003", status: 404 });
+    await expect(bucket.delete(key, {} as any)).rejects.toMatchObject({
+      code: "7003",
+    });
   });
 
   it("sets the storage class in a header", async () => {
@@ -267,12 +333,19 @@ describe("R2Bucket", () => {
 
     await expect(
       bucket.update!(key, {} as any, params, params),
-    ).rejects.toThrow("The specified bucket does not exist. (10006)");
+    ).rejects.toMatchObject({
+      code: "10006",
+      message: "The specified bucket does not exist.",
+    });
   });
 
   it("says to delete the objects when the bucket is not empty", async () => {
     mockFetch(() =>
-      fail(409, undefined, "The bucket you tried to delete is not empty."),
+      fail(
+        409,
+        10008,
+        "The bucket you tried to delete (app--dev--uploads) is not empty (account acc).",
+      ),
     );
 
     await expect(bucket.delete(key, {} as any)).rejects.toThrow(

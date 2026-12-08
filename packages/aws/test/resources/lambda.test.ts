@@ -390,7 +390,7 @@ describe("Lambda environment", () => {
     return decideDriftAction({
       resource: lambda,
       params,
-      driftRead: { kind: "present", output: output as any },
+      driftRead: { kind: "present", output: output as any, invalidFields: [] },
     }).decision;
   }
 

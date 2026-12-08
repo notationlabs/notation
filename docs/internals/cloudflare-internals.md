@@ -4,11 +4,13 @@
 
 ## API client
 
-All REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+
+The R2 resources call the `R2` client of `@notation/blueprints-cloudflare/r2` instead, as described in [R2 client](#r2-client).
 
 ### Timeout handling
 
-Requests enforce `REQUEST_TIMEOUT_MS = 120_000` (120 seconds, sized for maximum Worker uploads) via `AbortSignal.timeout`. Inside the `try` block, the client reads `response.arrayBuffer()` and decodes it with `new TextDecoder("utf-8", { ignoreBOM: true })`. This prevents `Response.text()` from stripping a leading `U+FEFF` from KV values. Timeouts and `TypeError` network errors throw `CloudflareNetworkError`.
+Requests enforce `REQUEST_TIMEOUT_MS = 120_000` (120 seconds, sized for maximum Worker uploads) via `AbortSignal.timeout`. Inside the `try` block, the client reads `response.arrayBuffer()` and decodes it with `new TextDecoder("utf-8", { ignoreBOM: true })`. This prevents `Response.text()` from stripping a leading `U+FEFF` from KV values. Timeouts and `TypeError` network errors throw `CloudflareApiNetworkError`.
 
 ### Rate limits
 
@@ -16,7 +18,58 @@ Cloudflare signals rate limits with HTTP `429`, or with a non-429 status (includ
 
 ### Creation error classification
 
-`cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
+`cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareApiNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
+
+### R2 client
+
+`packages/cloudflare/src/api/r2.ts` constructs the client once, with notation's token function:
+
+```ts [packages/cloudflare/src/api/r2.ts]
+export const r2 = new R2({ token: apiToken });
+```
+
+The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_API_TOKEN` fails with notation's message. Each method of the client returns the `result` of Cloudflare's answer, such as the bucket that `r2.getBucket(...)` returns. `r2.listBuckets(...)` returns `{ result, result_info }`, because `result_info` holds the cursor of the next page.
+
+The client waits and calls again after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
+
+| Error | When |
+| :--- | :--- |
+| `CloudflareError`, or its subclass for the kind of the blueprint error that the answer matched, such as `CloudflareNotFoundError` | Cloudflare answered with an error |
+| `CloudflareNetworkError` | the request failed before Cloudflare answered |
+| `CloudflareTimeoutError`, a `CloudflareNetworkError` | the request had no answer after 120 seconds |
+| `CloudflareCancelledError` | the caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
+
+The message of each error is Cloudflare's message. The error's `metadata` holds the details of the call: `provider`, `call`, `method`, `path`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
+
+```
+✗ read uploads cloudflare/r2/R2Bucket
+    CloudflarePermissionError: Authentication error
+    Cloudflare GET /accounts/abc/r2/buckets/uploads (status 403, code 10000)
+```
+
+`errorMetadata` also reads the details from an error in the chain of `cause`, and from a copy of the error's own enumerable properties, such as the error that a durable step recorded.
+
+Each operation of an R2 resource calls the client and handles the errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call:
+
+```ts [packages/cloudflare/src/resources/r2/r2-bucket.ts]
+try {
+  await r2.deleteBucket(bucketRequest(key));
+} catch (error) {
+  const known = matchError(error, r2.deleteBucket);
+  if (known?.kind === "not found") return;
+  throw mapToStandardError(error, { known });
+}
+```
+
+An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its checks in a `try` of their own, whose `catch` ends with `throw mapToStandardError(error)`, so that an error of a check never counts as an outcome of the create.
+
+The `catch` then throws what one of the mappers of `packages/cloudflare/src/api/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
+
+- `mapToStandardError` returns a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It returns `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It returns every other error unchanged.
+- `mapToStandardCreateError`, for the call that creates the resource, returns `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint's entry for the error sets `callMayHaveApplied`, that value is used. Otherwise the create may have made the resource when the `metadata` that `errorMetadata` reads from the error has a `status` of 500 or more, or has no `status` because no answer arrived, as after a `CloudflareNetworkError` or a `CloudflareCancelledError`, and the blueprint has no entry for the error, or its entry has the kind `retry` or `unknown`. A `CloudflareInvalidInputError` or a `CloudflarePermissionError` never counts, because the client throws it without a status before it sends the request, such as for an empty path value or a missing token. It returns `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise returns what `mapToStandardError` returns. A rate-limited create made nothing, so the rate limit check runs first.
+- `mapToCreatedError`, for a call that the create makes after the resource exists, returns `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
+
+The mappers are only for the errors of a Blueprints client. An error of `cloudflare()` never matches a blueprint error, and `mapToStandardCreateError` doesn't count its network failure as a create that may have made the resource.
 
 ### Account key tracking
 
@@ -162,11 +215,11 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Request headers
 
-Every request in `packages/cloudflare/src/api/r2.ts` sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp" | "fedramp-high"`). `setBucketStorageClass` updates `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
+Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" | "us" | "fedramp" | "fedramp-high"`). `R2Bucket.update` calls `updateBucket`, which sets `StorageClass` (`"Standard" | "InfrequentAccess"`) via `PATCH` with the `"cf-r2-storage-class"` header.
 
 ### Location hint handling
 
-`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first, `delete` handles `NO_SUCH_BUCKET = 10006` and `409` `/is not empty/` (`isBucketNotEmpty`), and `rejectChange` uses `refuseReplace`.
+`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 

@@ -1,6 +1,11 @@
+import { errorMetadata } from "@notation/blueprints-core";
 import {
+  createdError,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
+  standardCreateError,
+  standardError,
+  type StandardErrorOptions,
 } from "@notation/resource";
 
 const NETWORK_ERROR_CODES = new Set([
@@ -12,10 +17,21 @@ const NETWORK_ERROR_CODES = new Set([
 
 /**
  * Returns true when an AWS call may have taken effect without a response
- * reaching the caller: the request timed out, the connection broke, or the
- * service answered with a server error.
+ * reaching the caller: the request timed out, the connection broke, the call
+ * was cancelled, or the service answered with a server error. It reads the
+ * errors of the Blueprints clients and of the AWS SDK's clients. A missing
+ * region or missing credentials is thrown without metadata, so it is false.
+ * A Blueprints client wraps every other SDK error without an answer as
+ * `AwsNetworkError`, including one that the SDK throws before it sends the
+ * request, such as a serialization or endpoint error, so such an error is
+ * true even though the call made no change.
  */
 export function awsCallMayHaveTakenEffect(error: unknown): boolean {
+  // Each AWS service package has its own error classes, so the check reads
+  // the metadata that they share. The metadata has no status when no answer
+  // arrived.
+  const metadata = errorMetadata(error);
+  if (metadata) return metadata.status === undefined || metadata.status >= 500;
   if (typeof error !== "object" || error === null) return false;
   const { name, code, $metadata } = error as {
     name?: unknown;
@@ -56,4 +72,40 @@ export function awsCreate<Args extends unknown[], Result>(
       );
     }
   };
+}
+
+/**
+ * Returns the error to throw for an error of an AWS call that the resource
+ * doesn't handle itself. See `standardError` in `@notation/resource`.
+ */
+export function mapToStandardError(
+  error: unknown,
+  options: StandardErrorOptions = {},
+): unknown {
+  return standardError(error, options);
+}
+
+/**
+ * Returns the error to throw for an error of the call that creates a
+ * resource, with the create's outcome unknown when the call may have taken
+ * effect. See `standardCreateError` in `@notation/resource`.
+ */
+export function mapToStandardCreateError(
+  error: unknown,
+  options: StandardErrorOptions = {},
+): unknown {
+  return standardCreateError(error, {
+    ...options,
+    outcomeUnknown: awsCallMayHaveTakenEffect(error),
+  });
+}
+
+/**
+ * Returns the error to throw for an error of a call that a create makes after
+ * the resource exists. See `createdError` in `@notation/resource`.
+ */
+export function mapToCreatedError(
+  error: unknown,
+): ResourceCreationUnknownError {
+  return createdError(error);
 }

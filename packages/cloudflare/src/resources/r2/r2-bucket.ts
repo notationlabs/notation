@@ -1,21 +1,35 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { accountId, cloudflareCreate } from "src/api/client";
-import { refuseReplace } from "src/resources/refuse-replace";
+import { matchError } from "@notation/blueprints-core";
 import {
-  createBucket,
-  deleteBucket,
-  getBucket,
-  isBucketNotEmpty,
-  isNoSuchBucket,
-  jurisdictionSchema,
-  locationHintSchema,
-  setBucketStorageClass,
-  storageClassSchema,
-  type Jurisdiction,
-  type LocationHint,
-  type StorageClass,
-} from "src/api/r2";
+  values,
+  type BucketLocation,
+} from "@notation/blueprints-cloudflare/r2/bucket";
+import { accountId } from "src/api/client";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { refuseReplace } from "src/resources/refuse-replace";
+import { bucketRequest } from "./bucket-request";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
+
+// Cloudflare accepts each region in either case, and `auto` only in
+// lowercase. With `auto`, Cloudflare chooses, as it does when the hint is
+// left out.
+const locationHintSchema = v.picklist(
+  [
+    ...values.location,
+    ...values.location.map(
+      (location) => location.toLowerCase() as Lowercase<BucketLocation>,
+    ),
+  ],
+  `Invalid location hint: expected one of ${values.location.filter((location) => location !== "auto").join(", ")} in uppercase or lowercase, or auto`,
+);
+
+type LocationHint = v.InferOutput<typeof locationHintSchema>;
+
+const storageClassSchema = v.picklist(values.storage_class);
+
+type StorageClass = v.InferOutput<typeof storageClassSchema>;
 
 type R2BucketKey = {
   AccountId: string;
@@ -51,7 +65,7 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: v.string(),
   },
   /**
-   * 3 to 64 lowercase letters, digits and hyphens. The name can't start or
+   * 3 to 63 lowercase letters, digits and hyphens. The name can't start or
    * end with a hyphen.
    */
   BucketName: {
@@ -64,8 +78,8 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: v.pipe(
       v.string(),
       v.regex(
-        /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/,
-        "An R2 bucket name must be 3 to 64 lowercase letters, digits and hyphens, and can't start or end with a hyphen.",
+        /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+        "An R2 bucket name must be 3 to 63 lowercase letters, digits and hyphens, and can't start or end with a hyphen.",
       ),
     ),
   },
@@ -83,7 +97,8 @@ const r2BucketSchema = r2Bucket.defineSchema({
     value: jurisdictionSchema,
   },
   /**
-   * Where Cloudflare places the bucket when it creates it. Cloudflare can
+   * Where Cloudflare places the bucket when it creates it: `apac`, `eeur`,
+   * `enam`, `weur`, `wnam` or `oc`, in either case, or `auto`. Cloudflare can
    * place it elsewhere, so the read doesn't return the hint. A change to the
    * hint doesn't move a bucket that exists.
    */
@@ -104,63 +119,107 @@ const r2BucketSchema = r2Bucket.defineSchema({
 const inAccount = (key: R2BucketKey) =>
   `the ${key.Jurisdiction} jurisdiction of the Cloudflare account ${key.AccountId}`;
 
+const alreadyExists = (key: R2BucketKey) =>
+  `A bucket named ${key.BucketName} already exists in ${inAccount(key)}. Give the bucket another name, or delete the existing bucket and deploy again.`;
+
+/**
+ * An R2 bucket. Create fails when a bucket with the name already exists in
+ * the account and jurisdiction. Cloudflare blocks the name of a deleted
+ * bucket for 60 seconds, and a create in that time is tried again. A bucket
+ * created again with the name of a deleted bucket keeps the old bucket's
+ * location. Cloudflare deletes only an empty bucket.
+ *
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.5.0.
+ */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
-  // check is outside `cloudflareCreate`: if it throws, nothing was created.
+  // check's errors go to `mapToStandardError`, not the create's mapper: if
+  // the check throws, nothing was created.
   create: async (params) => {
-    const { AccountId, BucketName, Jurisdiction } = params;
-    if (await getBucket(AccountId, BucketName, Jurisdiction)) {
-      throw new Error(
-        `A bucket named ${BucketName} already exists in ${inAccount(params)}. Give the bucket another name, or delete the existing bucket and deploy again.`,
-      );
+    let found = true;
+    try {
+      await r2.getBucket(bucketRequest(params));
+    } catch (error) {
+      const known = matchError(error, r2.getBucket);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
+      found = false;
     }
-    await cloudflareCreate(createBucket)(AccountId, BucketName, Jurisdiction, {
-      locationHint: params.LocationHint,
-      storageClass: params.StorageClass,
-    });
+    if (found) throw new Error(alreadyExists(params));
+    try {
+      await r2.createBucket({
+        account_id: params.AccountId,
+        "cf-r2-jurisdiction": params.Jurisdiction,
+        name: params.BucketName,
+        // The client types the regions in uppercase, as Cloudflare returns
+        // them.
+        locationHint:
+          params.LocationHint === "auto"
+            ? "auto"
+            : (params.LocationHint?.toUpperCase() as
+                BucketLocation | undefined),
+        storageClass: params.StorageClass,
+      });
+    } catch (error) {
+      // A plain error, so that deploy doesn't take the bucket over: the
+      // bucket may belong to something that notation doesn't manage.
+      if (matchError(error, r2.createBucket)?.kind === "already exists") {
+        throw new Error(alreadyExists(params), { cause: error });
+      }
+      throw mapToStandardCreateError(error);
+    }
   },
 
   read: async (key) => {
-    const bucket = await getBucket(
-      key.AccountId,
-      key.BucketName,
-      key.Jurisdiction,
-    );
-    if (!bucket) {
-      throw new ResourceNotFoundError("R2 bucket was not found");
+    try {
+      const bucket = await r2.getBucket(bucketRequest(key));
+      return {
+        AccountId: key.AccountId,
+        BucketName: key.BucketName,
+        Jurisdiction: key.Jurisdiction,
+        // Cloudflare can leave the storage class out of the answer. Without
+        // the default, the read would differ from the config on every deploy
+        // and plan an update.
+        StorageClass: bucket.storage_class ?? "Standard",
+      };
+    } catch (error) {
+      const known = matchError(error, r2.getBucket);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
     }
-    return {
-      AccountId: key.AccountId,
-      BucketName: key.BucketName,
-      Jurisdiction: key.Jurisdiction,
-      // Cloudflare can leave out the storage class. The default is Standard.
-      StorageClass: bucket.storage_class ?? "Standard",
-    };
+    throw new ResourceNotFoundError("R2 bucket was not found");
   },
 
   // StorageClass is the only param that an update can change, so the update
-  // always sends the PATCH.
+  // always sends the PATCH. Objects that the bucket has keep their storage
+  // class.
   update: async (key, _patch, params) => {
-    await setBucketStorageClass(
-      key.AccountId,
-      key.BucketName,
-      key.Jurisdiction,
-      params.StorageClass,
-    );
+    try {
+      await r2.updateBucket({
+        ...bucketRequest(key),
+        "cf-r2-storage-class": params.StorageClass,
+      });
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
   },
 
   delete: async (key) => {
     try {
-      await deleteBucket(key.AccountId, key.BucketName, key.Jurisdiction);
+      await r2.deleteBucket(bucketRequest(key));
     } catch (error) {
-      if (isNoSuchBucket(error)) return;
-      if (isBucketNotEmpty(error)) {
+      const known = matchError(error, r2.deleteBucket);
+      if (known?.kind === "not found") return;
+      // Cloudflare refuses to delete a bucket that has objects.
+      if (known?.code === "10008") {
         throw new Error(
           `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
           { cause: error },
         );
       }
-      throw error;
+      throw mapToStandardError(error, { known });
     }
   },
 

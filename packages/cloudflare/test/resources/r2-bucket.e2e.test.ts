@@ -5,7 +5,7 @@ type BucketConfig = {
   BucketName: string;
   Jurisdiction: "default" | "eu";
   StorageClass: "Standard" | "InfrequentAccess";
-  LocationHint?: "weur" | "enam";
+  LocationHint?: "weur" | "ENAM";
 };
 
 // An InfrequentAccess bucket has a monthly minimum charge, so the test that
@@ -99,7 +99,7 @@ describeE2e("R2Bucket", () => {
 
   it("ignores a change to the location hint", async () => {
     writeProject({
-      "bucket:uploads": { ...uploadsConfig, LocationHint: "enam" },
+      "bucket:uploads": { ...uploadsConfig, LocationHint: "ENAM" },
       "bucket:archive": archiveConfig,
     });
     await project.notation("deploy");

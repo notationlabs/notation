@@ -10,6 +10,7 @@ import {
 } from "@notation/resource";
 import { MemoryStateBackend } from "@notation/state";
 import { describe, expect, it } from "vitest";
+import type { ReconcilerEvent } from "../src/events";
 import { createPlan } from "../src/planner";
 import { ResourceTypeChangedError } from "../src/resource-type";
 
@@ -1646,20 +1647,87 @@ describe("createPlan", () => {
       });
     });
 
-    it("rejects a malformed read rather than planning drift from it", async () => {
+    it("warns on a malformed read, and plans drift from it", async () => {
       memory = 128;
       remote = { name: "fn", memory: "128" };
-      const plan = createPlan({
+      const events: ReconcilerEvent[] = [];
+      const plan = await createPlan({
+        app: "app",
+        stage: "test",
+        resources: [new Fn("fn", { config: { name: "fn" } })],
+        state: state(),
+        emit: (event) => void events.push(event),
+      });
+      expect(events).toContainEqual({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: "fn",
+        resourceType: Fn.type,
+        field: "memory",
+        issues: [expect.stringMatching(/^Invalid type/)],
+      });
+      expect(plan.nodes).toMatchObject([
+        { id: "fn", decision: "drift-update" },
+      ]);
+    });
+
+    it("warns on a malformed read of an immutable field, and skips its drift", async () => {
+      memory = 128;
+      remote = { name: 7, memory: 128 };
+      const events: ReconcilerEvent[] = [];
+      const plan = await createPlan({
+        app: "app",
+        stage: "test",
+        resources: [new Fn("fn", { config: { name: "fn" } })],
+        state: state(),
+        emit: (event) => void events.push(event),
+      });
+      expect(events).toContainEqual({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: "fn",
+        resourceType: Fn.type,
+        field: "name",
+        issues: [expect.stringMatching(/^Invalid type/)],
+      });
+      expect(plan.nodes).toMatchObject([{ id: "fn", decision: "noop" }]);
+    });
+
+    it("still plans drift in the other fields of a read with a malformed immutable field", async () => {
+      memory = 128;
+      remote = { name: 7, memory: 256 };
+      const plan = await createPlan({
         app: "app",
         stage: "test",
         resources: [new Fn("fn", { config: { name: "fn" } })],
         state: state(),
       });
-      await expect(plan).rejects.toMatchObject({
-        name: "ValueValidationError",
-        field: "memory",
-        point: "read",
+      expect(plan.nodes).toMatchObject([
+        { id: "fn", decision: "drift-update", params: { memory: 128 } },
+      ]);
+    });
+
+    it("replaces on valid drift in an immutable field", async () => {
+      memory = 128;
+      remote = { name: "other", memory: 128 };
+      const events: ReconcilerEvent[] = [];
+      const plan = await createPlan({
+        app: "app",
+        stage: "test",
+        resources: [new Fn("fn", { config: { name: "fn" } })],
+        state: state(),
+        emit: (event) => void events.push(event),
       });
+      expect(events).not.toContainEqual(
+        expect.objectContaining({ event: "reconciler.read.invalid-value" }),
+      );
+      expect(plan.nodes).toMatchObject([
+        {
+          id: "fn",
+          decision: "drift-replace",
+          replaceFields: [{ name: "name", known: true }],
+        },
+      ]);
     });
   });
 });

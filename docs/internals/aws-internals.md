@@ -26,16 +26,39 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient` returns the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`. The other factories return AWS SDK clients.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
+### CloudWatch Logs client
+
+`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
+
+The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
+
+```
+✗ delete lambda:orders:log-group aws/lambda/LambdaLogGroup
+    AwsNetworkError: connect ETIMEDOUT
+    AWS cloudwatch-logs DeleteLogGroupCommand
+```
+
+`LambdaLogGroup` handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
+
+- `mapToStandardError` returns `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. It returns every other error unchanged.
+- `mapToStandardCreateError`, for `CreateLogGroup`, returns `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it returns what `mapToStandardError` returns.
+- `mapToCreatedError`, for `PutRetentionPolicy` after `CreateLogGroup`, returns `ResourceCreationUnknownError`, so deploy reads the log group and updates it to match the config.
+
 ### Error classification
 
-`awsCreate` (`packages/aws/src/resources/utils/errors.ts`) wraps resource `create` handlers to classify ambiguous failures:
+`awsCallMayHaveTakenEffect` (`packages/aws/src/resources/utils/errors.ts`) returns true when a call may have taken effect without a response reaching the caller. It reads the errors of the Blueprints clients and of the AWS SDK clients:
+
+- **Blueprints client errors** – an error whose `metadata`, which `errorMetadata` from `@notation/blueprints-core` reads, has a `status` of `500` or more, or has no `status` because no answer arrived, as for `AwsNetworkError` and `AwsCancelledError`. A missing region or missing credentials is thrown without `metadata`, and doesn't count. The client wraps every other SDK error that has no answer as `AwsNetworkError`, including one that the SDK throws before it sends the request, such as a serialization or endpoint error. Such an error counts, even though the call made no change, because it can't be told apart from a request whose answer was lost.
+- **AWS SDK errors** – HTTP `5xx` statuses (`$metadata.httpStatusCode >= 500`), `TimeoutError`, or network error codes (`ECONNABORTED`, `ECONNRESET`, `EPIPE`, `ETIMEDOUT`).
+
+`awsCreate` wraps the `create` handlers of the resources that call AWS SDK clients:
 
 - **Existing resource** – Errors matching an `alreadyExists` predicate become `ResourceAlreadyExistsError`.
-- **Uncertain creation** – HTTP `5xx` statuses (`$metadata.httpStatusCode >= 500`), `TimeoutError`, or network error codes (`ECONNABORTED`, `ECONNRESET`, `EPIPE`, `ETIMEDOUT`) become `ResourceCreationUnknownError`. [Recovery](./recovery.md) then triggers `find` or `read` before retrying.
+- **Uncertain creation** – Errors for which `awsCallMayHaveTakenEffect` returns true become `ResourceCreationUnknownError`. [Recovery](./recovery.md) then triggers `find` or `read` before retrying.
 
 ## Compiler stubs
 

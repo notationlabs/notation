@@ -11,11 +11,11 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import * as logs from "@aws-sdk/client-cloudwatch-logs";
 import * as eventBridge from "@aws-sdk/client-eventbridge";
 import * as iam from "@aws-sdk/client-iam";
 import * as lambda from "@aws-sdk/client-lambda";
 import * as sqs from "@aws-sdk/client-sqs";
+import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
 export const region = process.env.AWS_REGION;
@@ -56,7 +56,7 @@ export const clients = {
   lambda: new lambda.LambdaClient({ region }),
   eventBridge: new eventBridge.EventBridgeClient({ region }),
   sqs: new sqs.SQSClient({ region }),
-  logs: new logs.CloudWatchLogsClient({ region }),
+  logs: new CloudWatchLogs({ region }),
 };
 
 // Inside this package, so that the project's imports of @notation packages
@@ -250,9 +250,7 @@ export async function deleteResourcesWithPrefix(prefix: string): Promise<void> {
     await clients.sqs.send(new sqs.DeleteQueueCommand({ QueueUrl: url }));
   }
   for (const name of found.logGroups) {
-    await clients.logs.send(
-      new logs.DeleteLogGroupCommand({ logGroupName: name }),
-    );
+    await clients.logs.deleteLogGroup({ logGroupName: name });
   }
 }
 
@@ -337,13 +335,11 @@ export async function logGroupsWithPrefix(prefix: string): Promise<string[]> {
   const names: string[] = [];
   let nextToken: string | undefined;
   do {
-    const page = await clients.logs.send(
-      new logs.DescribeLogGroupsCommand({
-        logGroupNamePrefix: prefix,
-        nextToken,
-      }),
-    );
-    for (const group of page.logGroups ?? []) names.push(group.logGroupName!);
+    const page = await clients.logs.describeLogGroups({
+      logGroupNamePrefix: prefix,
+      nextToken,
+    });
+    for (const group of page.logGroups) names.push(group.logGroupName);
     nextToken = page.nextToken;
   } while (nextToken);
   return names.sort();

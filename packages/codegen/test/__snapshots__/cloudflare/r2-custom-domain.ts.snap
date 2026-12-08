@@ -1,0 +1,356 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCustomDomainInput,
+  UpdateCustomDomainInput,
+  GetCustomDomainOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/custom-domain";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2CustomDomainKey = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Domain: string;
+};
+
+export type R2CustomDomainCreateParams = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Domain: string;
+  ZoneId: string;
+  Enabled: boolean;
+  MinTLS?: (typeof values)["minTLS"][number];
+  Ciphers?: Array<string>;
+};
+
+export type R2CustomDomainUpdateParams = {
+  Enabled: boolean;
+  MinTLS?: (typeof values)["minTLS"][number];
+  Ciphers?: Array<string>;
+};
+
+export type R2CustomDomainReadResult = {
+  ZoneName?: string;
+  Status?: v.InferOutput<(typeof r2CustomDomainItems)["Status"]["value"]>;
+};
+
+export type R2CustomDomainSchema = {
+  Key: R2CustomDomainKey;
+  CreateParams: R2CustomDomainCreateParams;
+  UpdateParams: R2CustomDomainUpdateParams;
+  ReadResult: R2CustomDomainReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2CustomDomainDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: Within one jurisdiction, a domain can be attached to only one bucket of
+//   the account. An attach to another bucket fails with code 10052. A bucket in
+//   another jurisdiction accepts the same domain; see `status`.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
+const r2CustomDomain = resource<R2CustomDomainSchema>({
+  type: "cloudflare/r2/R2CustomDomain",
+  provider: "@notation/cloudflare/resources",
+  // The bucket can be deleted while custom domains are attached. The delete
+  // detaches them, and the domain can be attached to another bucket at once.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const r2CustomDomainItems = {
+  /** The account that owns the bucket. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A call without the `cf-r2-jurisdiction` header addresses the bucket
+  //   in the default jurisdiction. For a bucket in another jurisdiction, a call
+  //   without the header fails with code 10006.
+  // TODO: Buckets of the same name in the default and the `eu` jurisdiction
+  //   have separate lists of custom domains.
+  /** The jurisdiction of the bucket. It is sent in the `cf-r2-jurisdiction` header of every call. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 10006 not found.
+  /** The bucket that the domain serves. It is a path parameter of every call. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A lower-case host name below the zone given by `zoneId`.
+  // TODO: Cloudflare refuses with 10040 invalid input: a value that is not a
+  //   string.
+  // TODO: Cloudflare refuses with 10074 invalid input: an empty string or a
+  //   string with a space.
+  // TODO: Cloudflare refuses with 10051 invalid input: a name with upper-case
+  //   letters.
+  // TODO: Cloudflare refuses with 10051 invalid input: a name with a trailing
+  //   dot.
+  // TODO: Cloudflare refuses with 10051 invalid input: a name outside the zone
+  //   given by `zoneId`, including when `zoneId` is another zone of the account.
+  // TODO: Cloudflare refuses with 10001 invalid input: a wildcard name such as
+  //   `*.example.com`.
+  // TODO: A domain three labels below the zone, such as `a.b.c.example.com`, is
+  //   accepted.
+  // TODO: The attach adds a DNS record for the domain to the zone. Within 30
+  //   seconds the name answers with A and AAAA records. Removing the domain
+  //   removes the record within 30 seconds, and so does deleting the bucket while
+  //   the domain is attached.
+  // TODO: The `{domain}` path parameter is matched case-sensitively. A program
+  //   should lower-case the domain before every call.
+  /**
+   * The host name at which the bucket's objects are served.
+   *
+   * Constraint: A lower-case host name below the zone given by `zoneId`.
+   */
+  Domain: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: The ID of a zone in the same account as the bucket, which
+  //   contains `domain`.
+  // TODO: Cloudflare refuses with 10040 invalid input: a value that is not a
+  //   string.
+  // TODO: when the cloudflare/zones/zone doesn't exist, Cloudflare refuses the
+  //   call with 10057 invalid input.
+  /**
+   * The zone that contains the domain.
+   *
+   * Constraint: The ID of a zone in the same account as the bucket, which contains `domain`.
+   */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The name of the zone that contains the domain. */
+  ZoneName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses with 10040 invalid input: a value that is not a
+  //   boolean, such as `"true"`, `1` or `null`.
+  // TODO: A PUT that leaves out `enabled` sets it to `true`. To keep a domain
+  //   disabled, every PUT must send `enabled: false`.
+  // TODO: A request for an object at a disabled domain gets status 401. The
+  //   change took effect within two minutes of the PUT.
+  // TODO: A disabled domain stays attached to the bucket until it is removed or
+  //   the bucket is deleted.
+  // TODO: The domain serves the bucket's objects whether or not the bucket's
+  //   r2.dev domain is enabled.
+  /** Whether the bucket's objects are served at the domain. */
+  Enabled: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: Cloudflare refuses with 10040 invalid input: any other value, such as
+  //   `"1.4"`, `"TLSv1.2"`, `1.2`, `""` or `null`.
+  // TODO: Once set, the value can't be removed. A PUT that leaves it out keeps
+  //   it. To go back to the default, remove the domain and attach it again.
+  // TODO: A set value makes the domain refuse a TLS handshake with a lower
+  //   version, with a protocol_version alert. A change took effect within 60
+  //   seconds of the PUT.
+  // TODO: The domain's value replaces the zone setting `min_tls_version`, also
+  //   when it is lower than the zone setting. With the zone setting at 1.2, a
+  //   domain with `minTLS` 1.0 accepted TLS 1.0 and 1.1. Other names in the zone
+  //   refused them with a protocol_version alert within 6 seconds of the zone
+  //   change. Until the edge serves the domain's own certificate, the edge
+  //   answers the name with the zone's certificate and uses the zone setting. For
+  //   a domain attached while the zone setting was 1.2, this lasted about 145
+  //   seconds, until the API reported the domain active.
+  /**
+   * The lowest TLS version that the domain accepts.
+   *
+   * Default: the read leaves it out.
+   */
+  MinTLS: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.minTLS),
+  },
+  // TODO: check: Names of TLS 1.2 and earlier cipher suites that Cloudflare
+  //   supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.
+  // TODO: Cloudflare refuses with 10040 invalid input: a value that is not a
+  //   list of strings, including `null`.
+  // TODO: Cloudflare refuses with 10001 invalid input: an unknown name, or a
+  //   TLS 1.3 name such as `TLS_AES_128_GCM_SHA256`.
+  // TODO: Cloudflare refuses when minTLS is 1.3 in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}
+  //   with 10001 invalid input: any list that isn't empty.
+  // TODO: Cloudflare refuses when minTLS is 1.3 in POST
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom with 10040
+  //   invalid input: any list that isn't empty.
+  // TODO: A PUT that sends `minTLS` without `ciphers` removes the stored
+  //   ciphers, even when `minTLS` is unchanged. A PUT that leaves out both keeps
+  //   them. To keep the ciphers, every PUT that sends `minTLS` must also send
+  //   `ciphers`.
+  // TODO: The list is stored in the order sent. The read drops duplicate names
+  //   and returns names in upper case. The PUT response shows the list as sent.
+  /**
+   * The cipher suites that the domain allows for TLS connections, in BoringSSL format.
+   *
+   * Constraint: Names of TLS 1.2 and earlier cipher suites that Cloudflare supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.
+   *
+   * Default: the read leaves it out.
+   */
+  Ciphers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: When the same domain is attached to a bucket in another jurisdiction,
+  //   `ssl` and `ownership` of this attachment become `unknown`. It stays listed
+  //   until it is removed.
+  // TODO: status.ssl: After an attach the value was only `initializing` or
+  //   `pending` before it became `active`, within 8 minutes.
+  // TODO: status.ownership: After an attach the value was only `pending` before
+  //   it became `active`. It became `active` no later than `ssl`.
+  /** The progress of the domain's DNS record and certificate. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The state of the domain's certificate. */
+      ssl: v.optional(v.picklist(values["status.ssl"])),
+      /** The state of the domain's hostname. */
+      ownership: v.optional(v.picklist(values["status.ownership"])),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: R2CustomDomainCreateParams,
+): CreateCustomDomainInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  domain: params.Domain,
+  zoneId: params.ZoneId,
+  enabled: params.Enabled,
+  minTLS: params.MinTLS,
+  ciphers: params.Ciphers,
+});
+
+const updateRequest = (
+  key: R2CustomDomainKey,
+  params: R2CustomDomainUpdateParams,
+): UpdateCustomDomainInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  domain: key.Domain,
+  enabled: params.Enabled,
+  minTLS: params.MinTLS,
+  ciphers: params.Ciphers ?? [],
+});
+
+const keyRequest = (key: R2CustomDomainKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  domain: key.Domain,
+});
+
+const readParams = (output: GetCustomDomainOutput) => ({
+  ZoneId: output.zoneId,
+  ZoneName: output.zoneName,
+  Enabled: output.enabled,
+  MinTLS: output.minTLS,
+  Ciphers: output.ciphers,
+  Status: output.status,
+});
+
+/**
+ * A host name in one of the account's zones that serves the objects of one R2
+ * bucket.
+ *
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 2.7.0.
+ */
+export const R2CustomDomain = r2CustomDomain
+  .defineSchema(r2CustomDomainItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10052
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await r2.createCustomDomain(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCustomDomainOutput | undefined;
+      try {
+        output = await r2.getCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getCustomDomain);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2CustomDomain was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PUT
+    //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}
+    //   only when enabled, minTLS or ciphers change.
+    update: async (key, _patch, params) => {
+      try {
+        await r2.updateCustomDomain(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await r2.deleteCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteCustomDomain);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2CustomDomainDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2CustomDomainInstance = InstanceType<typeof R2CustomDomain>;

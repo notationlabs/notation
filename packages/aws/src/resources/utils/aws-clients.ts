@@ -1,5 +1,5 @@
 import { STSClient } from "@aws-sdk/client-sts";
-import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
+import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { ApiGatewayV2Client } from "@aws-sdk/client-apigatewayv2";
 import { LambdaClient } from "@aws-sdk/client-lambda";
 import { IAMClient } from "@aws-sdk/client-iam";
@@ -17,7 +17,7 @@ function lazy<T>(create: () => T): () => T {
 
 export const stsClient = lazy(() => new STSClient({ region: region() }));
 export const cloudWatchLogsClient = lazy(
-  () => new CloudWatchLogsClient({ region: region() }),
+  () => new CloudWatchLogs({ region: region() }),
 );
 export const lambdaClient = lazy(() => new LambdaClient({ region: region() }));
 export const apiGatewayClient = lazy(

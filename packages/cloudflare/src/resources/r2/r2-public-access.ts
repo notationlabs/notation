@@ -1,13 +1,11 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { cloudflareCreate } from "src/api/client";
-import {
-  getManagedDomain,
-  isNoSuchBucket,
-  jurisdictionSchema,
-  setManagedDomain,
-  type Jurisdiction,
-} from "src/api/r2";
+import { matchError } from "@notation/blueprints-core";
+import type { GetManagedDomainOutput } from "@notation/blueprints-cloudflare/r2";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { bucketRequest } from "./bucket-request";
+import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
 type R2PublicAccessKey = {
@@ -79,63 +77,65 @@ const outputs = (domain: string) => ({
 /**
  * Lets anyone read the bucket's objects through its r2.dev domain. Delete
  * turns the access off. Create fails when the access is already on, so
- * access turned on elsewhere is never turned off by notation. Cloudflare rate-limits the r2.dev domain and means it
- * for development. Public requests can take up to 60 seconds to start to
- * succeed after the create.
+ * access turned on elsewhere is never turned off by notation. Cloudflare
+ * rate-limits the r2.dev domain and means it for development. Public
+ * requests can take up to 60 seconds to start to succeed after the create.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.5.0.
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
     // Check first, so access turned on elsewhere isn't taken as this
-    // create's. Delete would turn it off. The check is outside
-    // `cloudflareCreate`: if it throws, nothing was written.
+    // create's. Delete would turn it off. The check's errors go to
+    // `mapToStandardError`, not the create's mapper: if the check throws,
+    // nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
-      const domain = await getManagedDomain(
-        AccountId,
-        BucketName,
-        Jurisdiction,
-      );
-      if (!domain) throw new Error(`${bucket} doesn't exist.`);
+      let domain: GetManagedDomainOutput;
+      try {
+        domain = await r2.getManagedDomain(bucketRequest(params));
+      } catch (error) {
+        const known = matchError(error, r2.getManagedDomain);
+        if (known?.kind === "not found") {
+          throw new Error(`${bucket} doesn't exist.`);
+        }
+        throw mapToStandardError(error, { known });
+      }
       if (domain.enabled) {
         throw new Error(
           `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
         );
       }
-      await cloudflareCreate(setManagedDomain)(
-        AccountId,
-        BucketName,
-        Jurisdiction,
-        true,
-      );
+      try {
+        await r2.putManagedDomain({ ...bucketRequest(params), enabled: true });
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {
-      const domain = await getManagedDomain(
-        key.AccountId,
-        key.BucketName,
-        key.Jurisdiction,
-      );
-      if (!domain?.enabled) {
-        throw new ResourceNotFoundError(
-          "The bucket's r2.dev domain is not public",
-        );
+      try {
+        const domain = await r2.getManagedDomain(bucketRequest(key));
+        if (domain.enabled) return { ...key, ...outputs(domain.domain) };
+      } catch (error) {
+        const known = matchError(error, r2.getManagedDomain);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
       }
-      return { ...key, ...outputs(domain.domain) };
+      throw new ResourceNotFoundError(
+        "The bucket's r2.dev domain is not public",
+      );
     },
 
     delete: async (key) => {
       try {
-        await setManagedDomain(
-          key.AccountId,
-          key.BucketName,
-          key.Jurisdiction,
-          false,
-        );
+        await r2.putManagedDomain({ ...bucketRequest(key), enabled: false });
       } catch (error) {
-        if (!isNoSuchBucket(error)) throw error;
+        const known = matchError(error, r2.putManagedDomain);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })

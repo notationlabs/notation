@@ -3,6 +3,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
   validateValues,
+  ValueValidationError,
   type BaseResource,
   type DurableObject,
 } from "@notation/resource";
@@ -39,7 +40,8 @@ export async function* readResourceOperation(
 /**
  * Reads the resource. `output` is the read merged over the desired params.
  * `remote` holds only what the read returned. It is undefined in a dry run,
- * and for a class with no read.
+ * and for a class with no read. `invalidFields` lists the fields of the read
+ * that failed their validator.
  */
 export async function* readRemoteOperation(
   step: StepRunner,
@@ -47,14 +49,18 @@ export async function* readRemoteOperation(
   options?: ReadOptions,
 ): AsyncGenerator<
   unknown,
-  { output: Record<string, unknown>; remote?: Record<string, unknown> },
+  {
+    output: Record<string, unknown>;
+    remote?: Record<string, unknown>;
+    invalidFields: string[];
+  },
   unknown
 > {
   yield* emitLifecycleEvent(params, "read", "start");
 
   if (params.dryRun) {
     yield* emitLifecycleEvent(params, "read", "dry-run");
-    return { output: {} };
+    return { output: {}, invalidFields: [] };
   }
 
   try {
@@ -66,7 +72,7 @@ export async function* readRemoteOperation(
       yield* emitLifecycleEvent(params, "read", "skip", {
         reason: "read-not-implemented",
       });
-      return { output: merged as Record<string, unknown> };
+      return { output: merged as Record<string, unknown>, invalidFields: [] };
     }
 
     const remote = yield* runPendingOperation(
@@ -99,14 +105,9 @@ export async function* readRemoteOperation(
       },
       params.maxOperationAttempts,
     );
-    // RFC 0009 will keep a resource whose read is malformed as it is. Until
-    // then the read fails, so that a malformed read is never compared with
-    // params, where it could plan a replacement.
-    // A read can return the credential markers of the params it received,
-    // for the part of a param that the remote still holds.
-    if (remote) {
-      await validateValues(params.resource, remote, "read", isCredentialMarker);
-    }
+    const invalidFields = remote
+      ? yield* warnInvalidValues(params, remote)
+      : [];
 
     const mergedOutput = {
       ...params.resourceParams,
@@ -114,11 +115,54 @@ export async function* readRemoteOperation(
     };
 
     yield* emitLifecycleEvent(params, "read", "success");
-    return { output: mergedOutput, remote: remote ?? undefined };
+    return {
+      output: mergedOutput,
+      remote: remote ?? undefined,
+      invalidFields,
+    };
   } catch (err) {
     yield* emitErrorEvent(params, "read", err);
     throw err;
   }
+}
+
+/**
+ * Emits a warning for each field of `remote` that fails its validator, and
+ * returns those fields. The read is what the provider holds, so it stands
+ * rather than failing. Drift compares such a field with the params, and
+ * deploy updates it, unless changing the field would replace the resource:
+ * then drift skips it, and a takeover records the desired value. See
+ * `distrustsInvalidValue`.
+ */
+async function* warnInvalidValues(
+  params: ResolvedResourceParams,
+  remote: Record<string, unknown>,
+): AsyncGenerator<unknown, string[], unknown> {
+  const invalid: string[] = [];
+  for (const [field, value] of Object.entries(remote)) {
+    try {
+      // A read can return the credential markers of the params it received,
+      // for the part of a param that the remote still holds.
+      await validateValues(
+        params.resource,
+        { [field]: value },
+        "read",
+        isCredentialMarker,
+      );
+    } catch (error) {
+      if (!ValueValidationError.is(error)) throw error;
+      invalid.push(field);
+      yield* params.emit({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: params.resource.id,
+        resourceType: params.resource.type,
+        field,
+        issues: error.issues,
+      });
+    }
+  }
+  return invalid;
 }
 
 /**
@@ -147,8 +191,8 @@ export async function* readDriftOperation(
   params: ResolvedResourceParams,
 ): AsyncGenerator<unknown, DriftRead, unknown> {
   try {
-    const output = yield* readResourceOperation(step, params);
-    return { kind: "present", output };
+    const { output, invalidFields } = yield* readRemoteOperation(step, params);
+    return { kind: "present", output, invalidFields };
   } catch (error) {
     if (ResourceNotFoundError.is(error)) return { kind: "absent" };
     throw error;

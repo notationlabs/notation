@@ -116,6 +116,69 @@ describe("formatPrettyEvent", () => {
     );
   });
 
+  it("prints the call of a Cloudflare client's error below the error", () => {
+    expect(
+      formatPrettyEvent({
+        ...lifecycle,
+        operation: "create",
+        level: "error",
+        status: "error",
+        errorName: "CloudflareAlreadyExistsError",
+        errorMessage: "The bucket you tried to create already exists",
+        errorCall: {
+          provider: "Cloudflare",
+          call: "POST /accounts/{account_id}/r2/buckets",
+          method: "POST",
+          path: "/accounts/abc/r2/buckets",
+          status: 409,
+          code: "10004",
+        },
+      }),
+    ).toBe(
+      "✗ create router-kv cloudflare/kv/namespace\n" +
+        "    CloudflareAlreadyExistsError: The bucket you tried to create already exists\n" +
+        "    Cloudflare POST /accounts/abc/r2/buckets (status 409, code 10004)",
+    );
+  });
+
+  it("prints the call of an AWS client's error, with no status when no answer arrived", () => {
+    expect(
+      formatPrettyEvent({
+        ...lifecycle,
+        level: "error",
+        status: "error",
+        errorName: "AwsNetworkError",
+        errorMessage: "connect ETIMEDOUT",
+        errorCall: {
+          provider: "AWS",
+          service: "cloudwatch-logs",
+          call: "DeleteLogGroup",
+          command: "DeleteLogGroupCommand",
+        },
+      }),
+    ).toBe(
+      "✗ delete router-kv cloudflare/kv/namespace\n" +
+        "    AwsNetworkError: connect ETIMEDOUT\n" +
+        "    AWS cloudwatch-logs DeleteLogGroupCommand",
+    );
+  });
+
+  it("warns about a field of a read that fails its validator", () => {
+    expect(
+      formatPrettyEvent({
+        level: "warn",
+        event: "reconciler.read.invalid-value",
+        resourceId: "logs",
+        resourceType: "aws/cloudwatch-logs/log-group",
+        field: "retentionInDays",
+        issues: ["Invalid type: Expected 1 | 3 but received 2"],
+      }),
+    ).toBe(
+      "! read logs aws/cloudwatch-logs/log-group returned an invalid retentionInDays " +
+        "(Invalid type: Expected 1 | 3 but received 2)",
+    );
+  });
+
   it("describes a create that took over a resource", () => {
     expect(
       formatPrettyEvent({

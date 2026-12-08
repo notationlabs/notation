@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import {
+  api,
+  bucketsWithPrefix,
+  describeE2e,
+  runPrefix,
+  useProject,
+} from "../e2e";
+
+// A zone in the test account. The tests attach names under it, and never its
+// apex.
+const zoneName = process.env.NOTATION_E2E_CLOUDFLARE_ZONE_NAME!;
+const zoneId = process.env.NOTATION_E2E_CLOUDFLARE_ZONE_ID!;
+const describeWithZone = zoneName && zoneId ? describeE2e : describe.skip;
+
+type CustomDomain = {
+  domain: string;
+  enabled: boolean;
+  zoneId: string;
+  minTLS?: string;
+  ciphers?: string[];
+  status?: { ssl?: string; ownership?: string };
+};
+
+const cipher = "ECDHE-RSA-AES128-GCM-SHA256";
+
+describeWithZone("R2CustomDomain", () => {
+  const project = useProject();
+  const assets = `${project.scope}assets`;
+  const domain = `${runPrefix}-cdn.${zoneName}`;
+
+  function writeProject(custom: object) {
+    project.write(
+      "infra/main.ts",
+      `
+      import { r2 } from "@notation/cloudflare/resources";
+
+      const assets = new r2.R2Bucket("bucket:assets", {
+        config: { BucketName: ${JSON.stringify(assets)}, Jurisdiction: "default", StorageClass: "Standard" },
+      });
+      new r2.R2CustomDomain("bucket:assets:cdn", {
+        config: ${JSON.stringify({ Domain: domain, ZoneId: zoneId, ...custom })},
+        dependencies: { bucket: assets },
+      });
+      `,
+    );
+  }
+
+  async function customDomain(): Promise<CustomDomain | undefined> {
+    const response = await api<CustomDomain>(
+      "GET",
+      `/r2/buckets/${assets}/domains/custom/${domain}`,
+    );
+    if (response.status === 404) return undefined;
+    if (!response.success) {
+      throw new Error(
+        `Reading the custom domain ${domain} failed: ${JSON.stringify(response.errors)}`,
+      );
+    }
+    return response.result;
+  }
+
+  it("attaches the domain to the bucket, and waits until its certificate is active", async () => {
+    writeProject({ Enabled: true, MinTLS: "1.2", Ciphers: [cipher] });
+    await project.notation("deploy");
+
+    expect(await customDomain()).toMatchObject({
+      domain,
+      enabled: true,
+      zoneId,
+      minTLS: "1.2",
+      ciphers: [cipher],
+      status: { ssl: "active", ownership: "active" },
+    });
+  }, 600_000);
+
+  it("plans no change after the deploy, so the read matches the config", async () => {
+    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const decisions = Object.fromEntries(
+      plan.nodes.map((node: { id: string; decision: string }) => [
+        node.id,
+        node.decision,
+      ]),
+    );
+    expect(decisions).toEqual({
+      "bucket:assets": "noop",
+      "bucket:assets:cdn": "noop",
+    });
+  });
+
+  it("disables the domain and removes its ciphers in place", async () => {
+    writeProject({ Enabled: false, MinTLS: "1.3" });
+    await project.notation("deploy");
+
+    const updated = await customDomain();
+    expect(updated).toMatchObject({ enabled: false, minTLS: "1.3" });
+    expect(updated?.ciphers ?? []).toEqual([]);
+  });
+
+  it("fails to deploy a config without MinTLS, which Cloudflare can't remove", async () => {
+    writeProject({ Enabled: false });
+
+    await expect(project.notation("deploy")).rejects.toThrow(
+      `Cloudflare can't remove MinTLS from the custom domain ${domain}.`,
+    );
+    expect(await customDomain()).toMatchObject({ minTLS: "1.3" });
+  });
+
+  it("attaches the domain again when it was removed outside notation", async () => {
+    writeProject({ Enabled: false, MinTLS: "1.3" });
+    const removed = await api(
+      "DELETE",
+      `/r2/buckets/${assets}/domains/custom/${domain}`,
+    );
+    expect(removed.errors).toEqual([]);
+
+    await project.notation("deploy");
+
+    expect(await customDomain()).toMatchObject({
+      domain,
+      enabled: false,
+      minTLS: "1.3",
+    });
+  }, 600_000);
+
+  it("removes the domain and deletes the bucket on destroy", async () => {
+    await project.notation("destroy");
+
+    expect(await bucketsWithPrefix(project.scope)).toEqual([]);
+  });
+});

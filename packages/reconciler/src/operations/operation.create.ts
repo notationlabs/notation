@@ -11,6 +11,7 @@ import {
   credentialNames,
   deployLookup,
   diffParams,
+  withDefaults,
   resolveOutputRefs,
   validateValues,
   type BaseResource,
@@ -38,6 +39,7 @@ import {
   readResourceOperation,
 } from "./operation.read";
 import { firstDeferredError } from "./deferred-checks";
+import { distrustsInvalidValue } from "../plan";
 import {
   holdCreated,
   setRecordedOutput,
@@ -277,7 +279,7 @@ async function* takeOver(
   const { resource, resourceParams } = params;
   if (!resource.read) throw noReadError(resource);
   resource.setOutput({ ...resourceParams, ...key });
-  const { output, remote } = yield* readRemoteOperation(
+  const { output, remote, invalidFields } = yield* readRemoteOperation(
     step.scope("create:takeover"),
     {
       resource,
@@ -294,7 +296,11 @@ async function* takeOver(
     resourceRecord(params, {
       lastOperation: "create",
       params: resource.toState(
-        observedParams(resource, remote ?? {}, resourceParams),
+        observedParams(
+          resource,
+          trustedValues(resource, remote ?? {}, invalidFields),
+          resourceParams,
+        ),
       ),
       output: resource.toState(resource.output),
     }),
@@ -414,7 +420,8 @@ function definedKey(
 
 /**
  * The params to record for a resource that create took over: the desired
- * params, each with the value that the read returned.
+ * params, with the defaults of the params that config leaves unset, each
+ * with the value that the read returned.
  *
  * A param that the read did not return is left out, so the comparison with
  * config that follows updates it. It keeps its desired value instead when a
@@ -426,7 +433,7 @@ function observedParams(
   remote: Record<string, unknown>,
   desired: Record<string, unknown>,
 ): Record<string, unknown> {
-  const set = Object.entries(desired).filter(
+  const set = Object.entries(withDefaults(resource.schema, desired)).filter(
     ([, value]) => value !== undefined,
   );
   const unread = Object.fromEntries(
@@ -444,6 +451,25 @@ function observedParams(
         name,
         remote[name] !== undefined ? remote[name] : value,
       ]),
+  );
+}
+
+/**
+ * Removes from `remote` each invalid field that would replace the resource
+ * if it differed from the params, so that the field is recorded with its
+ * desired value. Recording the invalid value would make the next plan
+ * replace the resource over it.
+ */
+function trustedValues(
+  resource: BaseResource,
+  remote: Record<string, unknown>,
+  invalidFields: string[],
+): Record<string, unknown> {
+  const distrusted = new Set(
+    invalidFields.filter((name) => distrustsInvalidValue(resource, name)),
+  );
+  return Object.fromEntries(
+    Object.entries(remote).filter(([name]) => !distrusted.has(name)),
   );
 }
 
