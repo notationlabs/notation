@@ -245,7 +245,7 @@ When unit testing handlers that call `fn.env()`, pass `--conditions=notation-run
 
 ## IAM policies
 
-Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and `AWSLambdaBasicExecutionRole` for CloudWatch Logs access. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs:
+Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that grants permission to write to the function's log group. The policy doesn't grant `logs:CreateLogGroup`: when a role granted it, the log group was sometimes created again a few seconds after destroy deleted it. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs:
 
 ```ts [runtime/publish-order.ts]
 import { $lambda, apiGateway } from "@notation/aws/lambda";
@@ -355,9 +355,12 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 | :--- | :--- |
 | `fn` | Underlying `LambdaFunction` resource accepting `.contribute()` |
 | `role` | Underlying `LambdaIamRole` execution role resource |
-| `policy` | Lazy `LambdaRolePolicy` created when accessed to contribute statements |
+| `policy` | `LambdaRolePolicy`, the role's inline policy, accepting `.contribute()` |
+| `logGroup` | Underlying `LambdaLogGroup` resource |
 
-Each `LambdaGroup` also provisions a `LambdaRolePolicyAttachment` (`AWSLambdaBasicExecutionRole`) and a `LambdaLogGroup` (`/aws/lambda/<FunctionName>`, `retentionInDays: 30`).
+Deploy generates the log group's name, such as `/aws/lambda/<app>--<stage>--<id>-log-group-1a2b3c4d`, and sets the function's `LoggingConfig.LogGroup` to it. The log group has `retentionInDays: 30`. A log group that a deployment already has keeps its name, which may be `/aws/lambda/<FunctionName>`.
+
+Deploy creates the log group and the inline policy before the function, so the function can't run before it is allowed to write its logs. Destroy deletes the function before the log group and the policy.
 
 `LambdaLogGroup` accepts as `retentionInDays` only the values in the CloudWatch Logs log group blueprint: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 and 3653. A deploy reads each log group from AWS. When a log group has a retention that isn't in this list, such as one set outside notation to a value that AWS added after the blueprint, the deploy warns:
 

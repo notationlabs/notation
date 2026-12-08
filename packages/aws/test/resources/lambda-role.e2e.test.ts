@@ -14,9 +14,6 @@ import {
   useProject,
 } from "../e2e";
 
-const basicExecutionPolicy =
-  "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole";
-
 // The trust policy that the provider sets, with a Sid added. The trust policy
 // is immutable in the role's schema, so drift in it replaces the role.
 const driftedTrustPolicy = JSON.stringify({
@@ -47,10 +44,10 @@ describeE2e("LambdaIamRole", () => {
 
   async function expectRoleWithPolicies(role: string) {
     expect(await inlinePolicyNames(role)).toEqual(["fn-role-policy"]);
-    expect(await attachedPolicyArns(role)).toEqual([basicExecutionPolicy]);
+    expect(await attachedPolicyArns(role)).toEqual([]);
   }
 
-  it("creates a function with a role that has an inline and a managed policy", async () => {
+  it("creates a function with a role that has only an inline policy", async () => {
     project.write(
       "runtime/fn.ts",
       `
@@ -77,7 +74,7 @@ describeE2e("LambdaIamRole", () => {
     await expectRoleWithPolicies(oldRole);
   });
 
-  it("replaces the role when its trust policy drifts, moves the function and the policies to the new role, and deletes the old role", async () => {
+  it("replaces the role when its trust policy drifts, moves the function and the policy to the new role, and deletes the old role", async () => {
     await clients.iam.send(
       new iam.UpdateAssumeRolePolicyCommand({
         RoleName: oldRole,

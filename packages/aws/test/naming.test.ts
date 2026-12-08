@@ -130,6 +130,7 @@ test("the policy's role name is the role's RoleName output", async () => {
   });
 
   fn.role.setOutput({ RoleName: "orders-app--prod--role-1a2b3c4d" } as any);
+  fn.logGroup.setOutput({ logGroupName: "/aws/lambda/get-orders" } as any);
   expect(await fn.policy.getParams()).toMatchObject({
     RoleName: "orders-app--prod--role-1a2b3c4d",
   });
@@ -184,6 +185,8 @@ test("a generated AWS name leaves out the type prefix of the resource id", async
   expect(names).toEqual({
     "lambda:orders": "shop--prod--orders-1a2b3c4d",
     "lambda:orders:role": "shop--prod--orders-role-1a2b3c4d",
+    "lambda:orders:log-group":
+      "/aws/lambda/shop--prod--orders-log-group-1a2b3c4d",
     "sqs-queue:orders": "shop--prod--orders-1a2b3c4d",
     "sqs-queue:ledger": "shop--prod--ledger-1a2b3c4d.fifo",
     "api:orders": "shop--prod--orders-1a2b3c4d",

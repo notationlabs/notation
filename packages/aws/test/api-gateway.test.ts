@@ -16,7 +16,7 @@ import {
   type LambdaHandler,
 } from "src/lambda";
 import { queue } from "src/sqs";
-import { inModule, lambdaGroup, Unknown } from "./declare";
+import { deployLogGroup, inModule, lambdaGroup, Unknown } from "./declare";
 
 const declareLambda = () =>
   lambda({
@@ -375,6 +375,7 @@ test("a route to a lambda group from lambda() sets no environment", async () => 
   });
 
   fn.role.setOutput({ Arn: "arn:role" } as any);
+  deployLogGroup(fn);
   fn.fn.dependencies.zipFile.setOutput({
     filePath: "hello.zip",
     fileSha256: "sha",

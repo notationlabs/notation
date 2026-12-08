@@ -17,7 +17,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
-import { LambdaFunctionInstance } from "../lambda";
+import { nameBase } from "src/id";
 
 export type LambdaLogGroupSchema = AwsSchema<{
   Key: DeleteLogGroupInput;
@@ -25,8 +25,6 @@ export type LambdaLogGroupSchema = AwsSchema<{
     retentionInDays?: LogGroupRetentionInDays | null;
   };
 }>;
-
-export type LambdaLogGroupDependencies = { lambda: LambdaFunctionInstance };
 
 const lambdaLogGroup = resource<LambdaLogGroupSchema>({
   type: "aws/lambda/LambdaLogGroup",
@@ -39,6 +37,8 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
     presence: "required",
     value: v.string(),
     primaryKey: true,
+    // [.-_/#A-Za-z0-9]
+    physicalName: { maxLength: 512, prefix: "/aws/lambda/", base: nameBase },
   },
   kmsKeyId: {
     propertyType: "param",
@@ -67,8 +67,9 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
 } as const);
 
 /**
- * The CloudWatch Logs log group of a Lambda function, named after the
- * function. Delete succeeds when the log group is already gone.
+ * The CloudWatch Logs log group of a Lambda function. Deploy generates its
+ * name, which starts with `/aws/lambda/`. The function's `LoggingConfig`
+ * names the log group. Delete succeeds when the log group is already gone.
  *
  * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 2.0.1.
  */
@@ -144,11 +145,7 @@ export const LambdaLogGroup = lambdaLogGroupSchema
         throw mapToStandardError(error, { known });
       }
     },
-  })
-  .requireDependencies<LambdaLogGroupDependencies>()
-  .deriveParams(({ deps }) => ({
-    logGroupName: `/aws/lambda/${deps.lambda.output.FunctionName}`,
-  }));
+  });
 
 type LogGroup = DescribeLogGroupsOutput["logGroups"][number];
 
