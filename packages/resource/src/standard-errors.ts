@@ -10,7 +10,9 @@ const RETRY_AFTER_MS = 10_000;
 export interface StandardErrorOptions {
   /**
    * The blueprint error that `error` matched, such as the result of
-   * `matchError(error, client.method)`. `matchError(error)` by default.
+   * `matchError(error, client.method)`. Passing it, even as `undefined`, is
+   * authoritative: `undefined` means the call's blueprint doesn't list the
+   * error. `matchError(error)` when it isn't passed.
    */
   readonly known?: ErrorEntry;
 }
@@ -34,7 +36,7 @@ export function standardError(
   error: unknown,
   options: StandardErrorOptions = {},
 ): never {
-  const known = options.known ?? matchError(error);
+  const known = "known" in options ? options.known : matchError(error);
   if (known?.kind === "retry") {
     throw new ResourceOperationPendingError(messageOf(error), {
       retryAfterMs: RETRY_AFTER_MS,
@@ -62,7 +64,7 @@ export function standardCreateError(
   error: unknown,
   options: StandardCreateErrorOptions,
 ): never {
-  const known = options.known ?? matchError(error);
+  const known = "known" in options ? options.known : matchError(error);
   const mayHaveApplied =
     known?.callMayHaveApplied ??
     (options.outcomeUnknown &&

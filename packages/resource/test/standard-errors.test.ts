@@ -61,6 +61,14 @@ describe("standardError", () => {
     expect(thrown).toBeInstanceOf(ResourceOperationPendingError);
     expect((thrown as Error).cause).toBe(retry);
   });
+
+  it("takes a known of undefined as the call's answer, without reading the client's error", () => {
+    const retry = clientError({ kind: "retry", code: "10001" });
+
+    expect(thrownBy(() => standardError(retry, { known: undefined }))).toBe(
+      retry,
+    );
+  });
 });
 
 describe("standardCreateError", () => {
@@ -144,6 +152,19 @@ describe("standardCreateError", () => {
     expect(
       thrownBy(() => standardCreateError(exists, { outcomeUnknown: true })),
     ).toBeInstanceOf(ResourceAlreadyExistsError);
+  });
+
+  it("takes a known of undefined as the call's answer, without reading the client's error", () => {
+    const exists = clientError({ kind: "already exists" });
+
+    expect(
+      thrownBy(() =>
+        standardCreateError(exists, {
+          outcomeUnknown: false,
+          known: undefined,
+        }),
+      ),
+    ).toBe(exists);
   });
 });
 
