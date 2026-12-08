@@ -51,7 +51,7 @@ export type SchemaItem<T = any> = {
       rejectReplace?: (previous: T, desired: T) => string;
       /**
        * The value that the remote has when the param is not set. Plan and
-       * drift detection compare it in place of a param that config leaves
+       * drift detection use it as the value of a param that config leaves
        * unset, or that state does not hold, so a remote that differs from it
        * is changed back to it. A read is never filled with it: a field that
        * a read leaves out was not read.

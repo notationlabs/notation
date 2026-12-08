@@ -162,8 +162,8 @@ export const R2Bucket = r2BucketSchema.defineOperations({
         storageClass: params.StorageClass,
       });
     } catch (error) {
-      // Taking the bucket over could adopt a bucket that notation doesn't
-      // manage.
+      // A plain error, so that deploy doesn't take the bucket over: the
+      // bucket may belong to something that notation doesn't manage.
       if (matchError(error, r2.createBucket)?.kind === "already exists") {
         throw new Error(alreadyExists(params), { cause: error });
       }

@@ -272,8 +272,8 @@ export const R2CustomDomain = r2CustomDomain
             { cause: error },
           );
         }
-        // Taking the domain over could detach it from a bucket that
-        // notation doesn't manage.
+        // A plain error, so that deploy doesn't take the domain over, which
+        // could detach it from a bucket that notation doesn't manage.
         if (known?.code === "10052") {
           throw new Error(
             "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",

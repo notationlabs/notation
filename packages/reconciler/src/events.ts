@@ -85,7 +85,6 @@ export type ReadInvalidValueEvent = {
   issues: string[];
 };
 
-/** The events an operation emits. */
 export type OperationEvent = OperationLifecycleEvent | ReadInvalidValueEvent;
 
 export type DeployDecisionEvent = {

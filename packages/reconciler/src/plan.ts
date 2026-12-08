@@ -294,7 +294,8 @@ export function decideDriftAction(opts: {
   }
 
   const canUpdate = Boolean(resource.update);
-  // The read has warned about each invalid field.
+  // The read has already warned about each invalid field, so the fields
+  // that drift can't trust are dropped here without another warning.
   const skip = new Set(
     driftRead.invalidFields.filter((name) =>
       distrustsInvalidValue(resource, name),
