@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
+import type { GetManagedDomainOutput } from "@notation/blueprints-cloudflare/r2";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketRequest } from "./bucket-request";
@@ -68,17 +69,6 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
   },
 } as const);
 
-/** Returns `undefined` if the bucket doesn't exist. */
-async function getDomain(key: R2PublicAccessKey) {
-  try {
-    return await r2.getManagedDomain(bucketRequest(key));
-  } catch (error) {
-    const known = matchError(error, r2.getManagedDomain);
-    if (known?.kind === "not found") return undefined;
-    return mapToStandardError(error, { known });
-  }
-}
-
 const outputs = (domain: string) => ({
   Domain: domain,
   Url: `https://${domain}`,
@@ -96,13 +86,22 @@ const outputs = (domain: string) => ({
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
     // Check first, so access turned on elsewhere isn't taken as this
-    // create's. Delete would turn it off. The check is outside the create's
-    // `try`: if it throws, nothing was written.
+    // create's. Delete would turn it off. The check's errors go to
+    // `mapToStandardError`, not the create's mapper: if the check throws,
+    // nothing was written.
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
-      const domain = await getDomain(params);
-      if (!domain) throw new Error(`${bucket} doesn't exist.`);
+      let domain: GetManagedDomainOutput;
+      try {
+        domain = await r2.getManagedDomain(bucketRequest(params));
+      } catch (error) {
+        const known = matchError(error, r2.getManagedDomain);
+        if (known?.kind === "not found") {
+          throw new Error(`${bucket} doesn't exist.`);
+        }
+        return mapToStandardError(error, { known });
+      }
       if (domain.enabled) {
         throw new Error(
           `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
@@ -116,13 +115,16 @@ export const R2PublicAccess = r2PublicAccessSchema
     },
 
     read: async (key) => {
-      const domain = await getDomain(key);
-      if (!domain?.enabled) {
-        throw new ResourceNotFoundError(
-          "The bucket's r2.dev domain is not public",
-        );
+      try {
+        const domain = await r2.getManagedDomain(bucketRequest(key));
+        if (domain.enabled) return { ...key, ...outputs(domain.domain) };
+      } catch (error) {
+        const known = matchError(error, r2.getManagedDomain);
+        if (known?.kind !== "not found") mapToStandardError(error, { known });
       }
-      return { ...key, ...outputs(domain.domain) };
+      throw new ResourceNotFoundError(
+        "The bucket's r2.dev domain is not public",
+      );
     },
 
     delete: async (key) => {

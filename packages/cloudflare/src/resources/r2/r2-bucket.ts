@@ -122,16 +122,6 @@ const inAccount = (key: R2BucketKey) =>
 const alreadyExists = (key: R2BucketKey) =>
   `A bucket named ${key.BucketName} already exists in ${inAccount(key)}. Give the bucket another name, or delete the existing bucket and deploy again.`;
 
-async function getBucketOrUndefined(key: R2BucketKey) {
-  try {
-    return await r2.getBucket(bucketRequest(key));
-  } catch (error) {
-    const known = matchError(error, r2.getBucket);
-    if (known?.kind === "not found") return undefined;
-    return mapToStandardError(error, { known });
-  }
-}
-
 /**
  * An R2 bucket. Create fails when a bucket with the name already exists in
  * the account and jurisdiction. Cloudflare blocks the name of a deleted
@@ -143,11 +133,18 @@ async function getBucketOrUndefined(key: R2BucketKey) {
  */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
-  // check is outside the create's `try`: if it throws, nothing was created.
+  // check's errors go to `mapToStandardError`, not the create's mapper: if
+  // the check throws, nothing was created.
   create: async (params) => {
-    if (await getBucketOrUndefined(params)) {
-      throw new Error(alreadyExists(params));
+    let found = true;
+    try {
+      await r2.getBucket(bucketRequest(params));
+    } catch (error) {
+      const known = matchError(error, r2.getBucket);
+      if (known?.kind !== "not found") mapToStandardError(error, { known });
+      found = false;
     }
+    if (found) throw new Error(alreadyExists(params));
     try {
       await r2.createBucket({
         account_id: params.AccountId,
@@ -173,19 +170,22 @@ export const R2Bucket = r2BucketSchema.defineOperations({
   },
 
   read: async (key) => {
-    const bucket = await getBucketOrUndefined(key);
-    if (!bucket) {
-      throw new ResourceNotFoundError("R2 bucket was not found");
+    try {
+      const bucket = await r2.getBucket(bucketRequest(key));
+      return {
+        AccountId: key.AccountId,
+        BucketName: key.BucketName,
+        Jurisdiction: key.Jurisdiction,
+        // Cloudflare can leave the storage class out of the answer. Without
+        // the default, the read would differ from the config on every deploy
+        // and plan an update.
+        StorageClass: bucket.storage_class ?? "Standard",
+      };
+    } catch (error) {
+      const known = matchError(error, r2.getBucket);
+      if (known?.kind !== "not found") mapToStandardError(error, { known });
     }
-    return {
-      AccountId: key.AccountId,
-      BucketName: key.BucketName,
-      Jurisdiction: key.Jurisdiction,
-      // Cloudflare can leave the storage class out of the answer. Without the
-      // default, the read would differ from the config on every deploy and
-      // plan an update.
-      StorageClass: bucket.storage_class ?? "Standard",
-    };
+    throw new ResourceNotFoundError("R2 bucket was not found");
   },
 
   // StorageClass is the only param that an update can change, so the update

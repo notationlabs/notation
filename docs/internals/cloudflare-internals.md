@@ -49,16 +49,19 @@ The message of each error is Cloudflare's message. The error's `metadata` holds 
 
 `errorMetadata` also reads the details from an error in the chain of `cause`, and from a copy of the error's own enumerable properties, such as the error that a durable step recorded.
 
-Each R2 resource handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call:
+Each operation of an R2 resource calls the client and handles the errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call:
 
 ```ts [packages/cloudflare/src/resources/r2/r2-bucket.ts]
 try {
-  return await r2.getBucket(bucketRequest(key));
+  await r2.deleteBucket(bucketRequest(key));
 } catch (error) {
-  if (matchError(error, r2.getBucket)?.kind === "not found") return undefined;
-  return mapToStandardError(error);
+  const known = matchError(error, r2.deleteBucket);
+  if (known?.kind === "not found") return;
+  mapToStandardError(error, { known });
 }
 ```
+
+An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its checks in a `try` of their own, whose `catch` ends with `mapToStandardError`, so that an error of a check never counts as an outcome of the create.
 
 The `catch` then ends with one of the mappers of `packages/cloudflare/src/api/errors.ts`, which delegate to `@notation/resource`:
 
