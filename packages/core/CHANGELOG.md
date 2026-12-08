@@ -1,5 +1,22 @@
 # @notation/core
 
+## 0.30.0
+
+### Minor Changes
+
+- 54814df: Add `createNotationRouter`, which returns one router with the `deploy` and `destroy` workflows. The router takes the resources, the state backend, the registry and the event emitter from the host, and does not depend on `NodeDurableRuntime`. `deployApp` and `destroyApp` use it. The options of a run (`dryRun`, `driftDetection`, `maxOperationAttempts` and `overrides`) are now saved with the execution, and a resume reads them from the execution record. `deployApp` and `destroyApp` save the default value of an option that is not set. A resume that passes another value for one of them fails. `assertResumable` does this check, and a host can call it from the `assertResumable` option of `NodeDurableRuntime.run`. `destroyApp` now also accepts `dryRun`. Remove `runDurableWorkflow`: run the router with `NodeDurableRuntime.run` instead. A deploy that started before this change has no saved options, so it resumes with the default options: no dry run, drift detection on and the default number of operation attempts.
+
+### Patch Changes
+
+- Updated dependencies [047890f]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+  - @notation/resource@0.30.0
+  - @notation/reconciler@0.30.0
+  - @notation/state@0.30.0
+  - @notation/utils@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes

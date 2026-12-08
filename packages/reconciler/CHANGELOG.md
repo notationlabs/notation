@@ -1,5 +1,26 @@
 # @notation/reconciler
 
+## 0.30.0
+
+### Minor Changes
+
+- 91cae50: A `"param"` schema item can declare `default`: the value that the remote holds when the param is unset. Plan and drift detection fill it into the desired params and the state params wherever they leave the param unset, and never into a read. With `default: null`, a param left unset in config is compared with a read that returns `null`, so drift notices a field that was set outside Notation, and plans an update whose `patch` holds `null`. The params that operations receive are not filled.
+
+  Diffing compares a `null` param, and still skips an `undefined` one. `null` means that the field is known to be unset, and `undefined`, or a missing key, means that the param is not managed, or that the read did not return it. A read should return `null` for a field that the remote has unset.
+
+- 91cae50: A read whose field fails the resource's schema no longer fails the plan or the deploy. Deploy warns about each such field, such as `! read lambda:orders:log-group aws/lambda/LambdaLogGroup returned an invalid retentionInDays (...)`, and emits a `reconciler.read.invalid-value` event. Drift then compares the field with the config. When the resource can update the field, deploy plans an update that sets it to the config's value. When changing the field would replace the resource, drift skips the field, so an invalid value never replaces a resource. The read's value is saved in the state's output.
+
+  When an operation fails with an error of a Blueprints client, or an error whose chain of `cause` has one, deploy prints the call that failed below the error, such as `Cloudflare POST /accounts/abc/r2/buckets (status 409, code 10004)`. The `reconciler.operation.lifecycle` event of the error has the call's details in `errorCall`.
+
+### Patch Changes
+
+- Updated dependencies [047890f]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+  - @notation/resource@0.30.0
+  - @notation/state@0.30.0
+  - @notation/utils@0.30.0
+
 ## 0.29.0
 
 ### Minor Changes

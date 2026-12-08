@@ -1,5 +1,14 @@
 # @notation/cli
 
+## 0.30.0
+
+### Patch Changes
+
+- Updated dependencies [54814df]
+  - @notation/core@0.30.0
+  - @notation/build@0.30.0
+  - @notation/dashboard@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes

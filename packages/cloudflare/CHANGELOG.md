@@ -1,5 +1,30 @@
 # @notation/cloudflare
 
+## 0.30.0
+
+### Minor Changes
+
+- 91cae50: Add `r2.R2CustomDomain`, which serves an R2 bucket's objects at a host name in one of the account's zones. It takes `Domain`, `ZoneId`, `Enabled`, `MinTLS` and `Ciphers`, and outputs `ZoneName` and `Status`. The deploy waits up to 10 minutes for the domain's certificate to become active. Deploy fails when the domain is already attached to a bucket, and when `MinTLS` is removed from the config, since Cloudflare can't remove it. Cloudflare answers a wildcard domain, and a cipher name that it doesn't support, with the internal error 10001, and fails it on every attempt. Deploy fails at once on that error, and names those causes.
+
+### Patch Changes
+
+- 91cae50: The R2 resources call Cloudflare through the `R2` client of `@notation/blueprints-cloudflare`, and act on each error as its blueprint describes it. `R2Bucket` now tries a create again while Cloudflare blocks a name that was deleted less than a minute ago. A create fails at once when Cloudflare answers it with an error after which Cloudflare has made no change (as recorded in the blueprint).
+
+  An error of an R2 call has Cloudflare's message. Deploy prints the method, the path that the request was sent to, the status and Cloudflare's code below it, such as `Cloudflare GET /accounts/123/r2/buckets/photos (status 403, code 10000)`. The path names the bucket or the domain that failed. A rate-limited R2 call is tried again after 5 seconds, and keeps Cloudflare's message.
+
+  The error that asks for `CLOUDFLARE_API_TOKEN` no longer says that the token needs only the Workers Scripts: Edit permission. It says that the token needs the permissions of the resources that the deploy changes.
+
+- 91cae50: `R2Bucket` follows the R2 bucket blueprint at 2.5.0. `BucketName` accepts at most 63 characters, since Cloudflare refuses a name of 64. `LocationHint` accepts each region in uppercase too, such as `"WNAM"`, and `"auto"`, which lets Cloudflare choose.
+- Updated dependencies [047890f]
+- Updated dependencies [54814df]
+- Updated dependencies [91cae50]
+- Updated dependencies [91cae50]
+  - @notation/resource@0.30.0
+  - @notation/core@0.30.0
+  - @notation/build@0.30.0
+  - @notation/std@0.30.0
+  - @notation/utils@0.30.0
+
 ## 0.29.0
 
 ### Minor Changes
