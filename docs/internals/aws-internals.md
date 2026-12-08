@@ -136,7 +136,7 @@ lambda:<id>:role-policy -> lambda:<id>:role, lambda:<id>:log-group
 lambda:<id>             -> lambda:<id>:role, lambda:<id>:zip, lambda:<id>:log-group, lambda:<id>:role-policy
 ```
 
-So deploy creates the log group and the policy before the function, and destroy deletes the function first. In tests on AWS, an execution environment that started while its log group was missing kept dropping its logs after the log group was created. The role doesn't grant `logs:CreateLogGroup`: in tests on AWS, when the role granted it, the log group was sometimes created again a few seconds after destroy deleted it. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
+So deploy creates the log group and the policy before the function, and destroy deletes the function first. An execution environment that starts before the function can write to its log group drops its logs for as long as it runs. The role doesn't grant `logs:CreateLogGroup`, because with it, a function's logs that are delivered after destroy can create the log group again. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
 
 ### API Gateway child resources
 

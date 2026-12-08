@@ -71,9 +71,8 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
         { config: { retentionInDays: 30 } },
       ),
     );
-    // The policy doesn't grant logs:CreateLogGroup. In tests on AWS, when the
-    // role granted it, the log group was sometimes created again a few
-    // seconds after destroy deleted it.
+    // The policy doesn't grant logs:CreateLogGroup. With it, a function's logs
+    // that are delivered after destroy can create the log group again.
     this.policy.contribute({
       PolicyDocument: {
         Statement: [
@@ -193,9 +192,8 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
     }),
   );
   // The function is created after its log group and the policy, and deleted
-  // before them. In tests on AWS, an execution environment that started
-  // while the log group was missing kept dropping its logs after the log
-  // group was created.
+  // before them. An execution environment that starts before the function
+  // can write to its log group drops its logs for as long as it runs.
   lambdaResource.dependOn(functionGroup.policy);
 
   if (config.concurrency !== undefined) {

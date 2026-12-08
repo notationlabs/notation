@@ -101,9 +101,9 @@ export function generatedPhysicalName(
  * `<app>--<stage>--<base>` after `rule.prefix`. The base is the result of
  * `rule.base` for the resource ID, or the resource ID without `rule.base`.
  * It is put in lower case, with each run of characters other than `a-z` and
- * `0-9` replaced by one `-`. So the base holds no `--`, and the name is valid where only
- * lower-case letters, digits and hyphens are allowed, if the prefix, the
- * app, the stage and the instance are.
+ * `0-9` replaced by one `-`. So the base holds no `--`, and the name is valid
+ * where only lower-case letters, digits and hyphens are allowed, if the
+ * prefix, the app, the stage and the instance are.
  *
  * The result is cut short to leave room for `suffixLength` characters
  * within `rule.maxLength`.
