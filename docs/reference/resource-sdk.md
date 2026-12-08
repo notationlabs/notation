@@ -218,6 +218,17 @@ read: async (key) => ({
 
 With config `retentionInDays: 30` and no retention in AWS, the read returns `null`, so drift plans an update with `patch` `{ retentionInDays: 30 }`. With no `retentionInDays` in config and a retention of 30 in AWS, drift compares `null` with 30 and plans an update with `patch` `{ retentionInDays: null }`. The default reaches `update` only in `patch`: `params.retentionInDays` stays `undefined`.
 
+`withDefaults(schema, values)` fills the defaults in the same way for a provider or an engine that plans a resource itself. It returns a copy of `values` in which each `"param"` that is `undefined` or missing holds its schema item's `default`. It leaves an item without `default` as it is:
+
+```ts [@notation/resource]
+export function withDefaults(
+  schema: Schema,
+  values: Record<string, unknown>,
+): Record<string, unknown>;
+```
+
+For the log group above, `withDefaults(schema, { logGroupName: "/aws/lambda/app" })` returns `{ logGroupName: "/aws/lambda/app", retentionInDays: null }`.
+
 ### `physicalName`
 
 Valid on `"param"` (`PhysicalNameRule`). Marks the param as an engine-generated scoped name (`<app>--<stage>--<base>-<instance><ending>`) and omits it from `ConfigParams`:
@@ -572,6 +583,43 @@ export class ResourceOperationPendingError extends Error {
 ```
 
 `retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` when the provider answers that the same call can succeed later, such as for a rate limit, so that such an answer to a `read` is not taken as absence. `standardError` sets it for every error that the blueprint gives the kind `retry`.
+
+### `standardError`, `standardCreateError` and `createdError`
+
+These three functions turn an error of a provider call into the error that deploy expects, and throw it. A provider package wraps each one in an error mapper of its own, such as `mapToStandardError` in `@notation/cloudflare`, and a resource ends the `catch` of each call with a mapper:
+
+```ts [@notation/resource]
+export interface StandardErrorOptions {
+  readonly known?: ErrorEntry;
+}
+
+export function standardError(
+  error: unknown,
+  options?: StandardErrorOptions,
+): never;
+
+export function standardCreateError(
+  error: unknown,
+  options: StandardErrorOptions & { readonly outcomeUnknown: boolean },
+): never;
+
+export function createdError(error: unknown): never;
+```
+
+| Function | Use it for an error of | Throws |
+| :--- | :--- | :--- |
+| `standardError` | any call that the two rows below don't cover | `ResourceOperationPendingError` with `throttled: true` and `retryAfterMs: 10_000` for a `retry` error. The error itself otherwise |
+| `standardCreateError` | the call that creates the resource | `ResourceCreationUnknownError` when the create may have made the resource. `ResourceAlreadyExistsError` for an `already exists` error. What `standardError` throws otherwise |
+| `createdError` | a call that `create` makes after the resource exists, such as one that sets a log group's retention | `ResourceCreationUnknownError`, so that deploy reads the resource and updates it to match the config |
+
+`known` is the blueprint error (`ErrorEntry` from `@notation/blueprints-core`) that the error matched. Without `known`, the functions call `matchError(error)`, which reads the blueprint error from an error that a Blueprints client threw. A `catch` that has already called `matchError(error, client.method)` passes the result on as `known`. **Passing `known` is authoritative, even as `undefined`**: `undefined` then means that the call's blueprint doesn't list the error, and the functions don't fall back to `matchError(error)`.
+
+`standardCreateError` decides whether the create may have made the resource as follows:
+
+- The blueprint error's `callMayHaveApplied` decides when the blueprint gives one.
+- Otherwise, the create may have made the resource when `outcomeUnknown` is `true` and the error has no blueprint error, or has the kind `retry` or `unknown`.
+
+The provider package sets `outcomeUnknown` from the error alone: it is `true` for a network failure, a timeout, a cancelled call or a server error.
 
 ### `ContributionConflictError`
 
