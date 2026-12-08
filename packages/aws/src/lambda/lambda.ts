@@ -66,10 +66,13 @@ export class LambdaGroup extends AwsResourceGroup<LambdaConfig> {
     this.fn = fn;
     this.role = role;
     this.logGroup = logGroup;
-    // The role can write to the log group but not create it. Lambda delivers
-    // an invocation's logs some seconds after it returns, even after the
-    // function is deleted, and with logs:CreateLogGroup a late delivery would
-    // create the log group again after destroy deleted it.
+    // The role can write to the log group but not create log groups. AWS
+    // documents that Lambda sends a function's logs when the execution role
+    // has the permissions for it, and lists logs:CreateLogGroup among them:
+    // https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs.html
+    // In tests against AWS, when the role had logs:CreateLogGroup, the log
+    // group was created again in some runs, some seconds after destroy
+    // deleted it. Without that permission, it wasn't.
     this.policy.contribute({
       PolicyDocument: {
         Statement: [

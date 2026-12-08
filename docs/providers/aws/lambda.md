@@ -245,7 +245,7 @@ When unit testing handlers that call `fn.env()`, pass `--conditions=notation-run
 
 ## IAM policies
 
-Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that lets the function write to its own log group. The role can't create log groups, so logs that Lambda delivers after a destroy don't create the log group again. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs:
+Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that lets the function write to its own log group. The role can't create log groups. With `logs:CreateLogGroup`, the log group could be created again some seconds after a destroy deleted it. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs:
 
 ```ts [runtime/publish-order.ts]
 import { $lambda, apiGateway } from "@notation/aws/lambda";
