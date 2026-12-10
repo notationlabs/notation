@@ -2501,7 +2501,6 @@ describe("deployment hold", () => {
       deploymentId: "hold-waiting",
       executionId: "waiter-execution",
       holderExecutionId: "holder-execution",
-      leaseDuration: durable.DEPLOYMENT_HOLD_LEASE_DURATION,
     });
 
     unblockCreate();
@@ -2550,7 +2549,6 @@ describe("deployment hold lease", () => {
       expect.objectContaining({
         executionId: "rerun",
         holderExecutionId: "killed",
-        leaseDuration: LEASE,
       }),
     ]);
 

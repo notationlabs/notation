@@ -50,7 +50,6 @@ A second run on the same stage waits while another execution holds it, and print
 
 ```txt [Terminal]
 ! waiting for execution 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c to finish
-  If that run has stopped, this run starts within 60s.
 ```
 
 The waiting run takes the hold when the holder clears it, or when the lease that it read expires without a renewal. A live holder keeps renewing, so the waiting run waits for as long as the holder runs. Nothing needs to be cleared by hand.

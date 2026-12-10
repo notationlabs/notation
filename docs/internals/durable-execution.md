@@ -277,7 +277,7 @@ yield* hold.when(
 - **Released lease** – A run whose lease was released while it waited, such as after Ctrl-C in a host that goes on running it, fails with `DeploymentHoldLostError` in its next `now` step instead of taking the hold. The check runs inside the step, so a replay takes the same branch.
 - **Journal growth** – Each wait behind a live holder adds three steps (`inspect`, `now`, `wait`), about one cycle per lease duration. A holder that runs for an hour adds about 200 steps, which a replay reads back without waiting.
 - **Old format** – `leaseEnd` returns `0` for a string holder, so the first attempt takes it.
-- **Waiting event** – `reconciler.hold.waiting` is emitted once per run under scope `notation:hold`, with `holderExecutionId` and `leaseDuration`. The CLI prints `If that run has stopped, this run starts within 60s.`, without the time left on the lease, because a live holder keeps extending it.
+- **Waiting event** – `reconciler.hold.waiting` is emitted once per run under scope `notation:hold`, with `holderExecutionId`.
 
 ### Lease Renewal
 

@@ -266,7 +266,6 @@ async function* acquireDeploymentHold(
         deploymentId: opts.state.deploymentId,
         executionId,
         holderExecutionId,
-        leaseDuration: lease.duration,
       });
     }
     yield* hold.when(

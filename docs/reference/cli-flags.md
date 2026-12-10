@@ -182,7 +182,7 @@ Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one o
 | `reconciler.operation.lifecycle` | Tracks `create`, `read`, `update`, `delete`, `rotate`, and `load` steps |
 | `reconciler.deploy.decision` | Reports the planned decision and replace order for a resource |
 | `reconciler.drift.detected` | Emits the live `diff` record for a drifted resource |
-| `reconciler.hold.waiting` | Warns that `executionId` is waiting on `holderExecutionId`, and gives the lease length in `leaseDuration` (ms) |
+| `reconciler.hold.waiting` | Warns that `executionId` is waiting on `holderExecutionId` |
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when loading a `provider` package fails |
 | `reconciler.source.warning` | Forwards a warning `message` from a credential source |

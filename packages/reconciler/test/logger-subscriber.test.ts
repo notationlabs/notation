@@ -25,7 +25,6 @@ describe("logger reconciler subscriber", () => {
       deploymentId: "deployment-1",
       executionId: "execution-2",
       holderExecutionId: "execution-1",
-      leaseDuration: 60_000,
     });
     await emit({
       level: "error",
@@ -42,7 +41,7 @@ describe("logger reconciler subscriber", () => {
       "… create resource-1 test/service/subscriber",
     );
     expect(warn).toHaveBeenCalledWith(
-      "! waiting for execution execution-1 to finish\n  If that run has stopped, this run starts within 60s.",
+      "! waiting for execution execution-1 to finish",
     );
     expect(error).toHaveBeenCalledWith(
       "✗ delete resource-3 test/service/subscriber\n    DeleteFailed: boom",
