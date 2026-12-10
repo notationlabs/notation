@@ -3,15 +3,15 @@ import {
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
-import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
+import type { NodeDurableRuntime } from "../durable-runtime";
 import {
   createNotationRouter,
   resolveDeployRunOptions,
   type DeployRunOptions,
 } from "../router";
+import { runHoldingDeployment } from "./hold-deployment";
 
 export type DeployAppOptions = DeployRunOptions & {
   deployment: Deployment;
@@ -22,6 +22,11 @@ export type DeployAppOptions = DeployRunOptions & {
   executionId: string;
   databasePath?: string;
   emit?: ReconcilerEventEmitter;
+  /**
+   * Aborting it releases the deployment hold, and then rejects with the
+   * signal's reason. The CLI aborts it on SIGINT and SIGTERM.
+   */
+  signal?: AbortSignal;
 };
 
 export async function deployApp({
@@ -30,6 +35,7 @@ export async function deployApp({
   runtime,
   executionId,
   databasePath,
+  signal,
   emit = createLoggerReconcilerSubscriber(),
   dryRun,
   driftDetection,
@@ -47,30 +53,22 @@ export async function deployApp({
     maxOperationAttempts,
     overrides,
   };
-  await withRuntime(
-    { deployment, runtime, databasePath },
-    async (activeRuntime) => {
-      const lease = keepDeploymentHold({
-        storeClient: activeRuntime.storeClient,
-        deploymentId: activeRuntime.deploymentId,
-        executionId,
-      });
-      try {
-        const router = createNotationRouter({
+  await runHoldingDeployment(
+    { deployment, runtime, databasePath, executionId, signal },
+    (activeRuntime, lease) =>
+      activeRuntime.run(
+        createNotationRouter({
           resources: graph.resources,
           state: activeRuntime.state,
           lease,
           registry,
           emit,
-        });
-        await activeRuntime.run(router, {
+        }),
+        {
           workflowId: "deploy",
           executionId,
           params: resolveDeployRunOptions(options),
-        });
-      } finally {
-        await lease.stop();
-      }
-    },
+        },
+      ),
   );
 }
