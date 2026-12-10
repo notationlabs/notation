@@ -109,7 +109,7 @@ export async function* reconcileSource(
  * Calls the source's `loadCredential`, and holds the value under the
  * version of its credential, which does not change. Nothing records the
  * value. The source's output holds the params and the revision that deploy
- * reconciled it with, so a resumed deploy, which replays the reconcile, loads
+ * reconciled it with, so a redelivery, which replays the reconcile, loads
  * the same value.
  */
 export async function* loadSourceCredential(

@@ -2,7 +2,7 @@
  * The durable reconciler driver: `deploy` and `destroy` as generators that a
  * @notation/durable workflow composes, and the store-backed state they run against.
  *
- * Step keys are persisted: a resumed execution matches its cached work by
+ * Step keys are persisted: a redelivery matches its cached work by
  * key, so changing one re-executes the work behind it. The shapes in use are:
  *
  *   notation:providers         @notation/core's list of provider

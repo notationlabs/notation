@@ -143,8 +143,9 @@ export async function* mintNeededCredentials(
 
 /**
  * Makes sure that deploy holds the value of every credential in `markers`,
- * the credentials that an operation of `consumer` is about to receive. Deploy holds none for a credential that was made in an earlier
- * deploy, or before this deploy was resumed.
+ * the credentials that an operation of `consumer` is about to receive.
+ * Deploy holds none for a credential that was made in an earlier deploy, or
+ * in an earlier delivery of this one.
  *
  * 1. A source's credential is loaded with `loadCredential`. Its version
  *    stays the same, so no other resource is updated.
@@ -181,8 +182,8 @@ export async function* obtainCredentials(
     }
     if (!producer.rotate?.[name]) {
       // The operation throws this error when it reveals the credential. An
-      // operation replayed from the journal reveals nothing, so a resumed
-      // deploy does not fail for a value that it no longer needs.
+      // operation replayed from the journal reveals nothing, so a redelivery
+      // does not fail for a value that it no longer needs.
       const session = yield* openStateSession(base, opts, producer);
       deferUnobtainable(
         consumer,
@@ -206,8 +207,8 @@ export async function* obtainCredentials(
     }
 
     rotated = true;
-    // A resumed deploy finds the version of an earlier attempt in the
-    // journal, without its value, so it rotates again.
+    // A redelivery finds the version of an earlier attempt in the journal,
+    // without its value, so it rotates again.
     for (let attempt = 0; ; attempt += 1) {
       const scope = base.scope(String(attempt));
       const version = yield* rotateStep(scope, opts, producer, name);

@@ -90,7 +90,7 @@ export const InfisicalSecret = credentialSourceResource<InfisicalSecretSchema>({
     // `hmac:` or `scrypt:` hash with `track`. With `exec:`, `loadCredential`
     // fetches the current value with each reference replaced, so the value
     // is not fixed for the revision: consumers written before and after a
-    // resumed deploy can get different values.
+    // redelivery of the deploy can get different values.
     read: async (params, context) => {
       if (params.track) {
         assertTrackKey(params.track);

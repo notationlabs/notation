@@ -81,7 +81,7 @@ export class NodeDurableRuntime {
 
   /**
    * Runs one execution until it ends and returns its result. The dispatcher
-   * delivers only this execution, so this process never resumes another
+   * delivers only this execution, so this process never runs another
    * execution in the same database against its own resources.
    */
   async run(
