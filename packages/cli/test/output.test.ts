@@ -41,10 +41,11 @@ describe("createEventRenderer", () => {
       deploymentId: "app:test",
       executionId: "exec-2",
       holderExecutionId: "exec-1",
+      leaseDuration: 60_000,
     });
 
     expect(logger.warn).toHaveBeenCalledWith(
-      "! waiting for execution exec-1, which holds app:test",
+      "! waiting for execution exec-1, which holds app:test\n  If that run has stopped, this run starts within 60s.",
     );
   });
 });
