@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   resource,
   ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type ResourceType,
@@ -590,6 +591,104 @@ describe("operation workflows", () => {
         expect.objectContaining({ lastOperation: "create" }),
         "restored",
       );
+    });
+
+    it("keeps the creating record when a create that applied is still pending after its last attempt, and the next deploy records the resource", async () => {
+      const type = "test/service/creating-applied-pending" as ResourceType;
+      const { Named, remote, create, read } = defineNamed(type);
+      // The provider makes the resource, then waits for it, as R2CustomDomain
+      // waits for its certificate.
+      create.mockImplementation(async (params: any, context?: any) => {
+        if (!context) remote.set(params.name, { ...params });
+        throw new ResourceOperationPendingError("certificate is pending", {
+          retryAfterMs: 10,
+          callbackContext: { attachedAt: 1 },
+        });
+      });
+      const records: unknown[] = [];
+      const persist = vi.fn(async function* (record: unknown) {
+        records.push(record);
+      });
+
+      const failure = runOperation(
+        createResourceOperation(createStepRunnerDouble(), {
+          executionId: "deploy-1",
+          resource: new Named("named", { config: params as any }),
+          resourceParams: params,
+          dependsOn: [],
+          persist,
+          emit: toEmitStep(),
+          maxOperationAttempts: 2,
+        }),
+      );
+
+      await expect(failure).rejects.toThrow(ResourceCreationUnknownError);
+      await expect(failure).rejects.toThrow(
+        "The create of named remained pending after 2 attempts, so the " +
+          "resource may exist. The next deploy checks for it, and records it " +
+          "if it exists. The last attempt ended with: certificate is pending",
+      );
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(persist).toHaveBeenCalledOnce();
+      expect(persist).toHaveBeenCalledWith(
+        expect.objectContaining({ lastOperation: "creating" }),
+        "creating",
+      );
+
+      // The next deploy starts from the creating record.
+      const prior = { version: 1, ...(records[0] as object) } as StateNode;
+      const next = vi.fn(async function* () {});
+      const result = await runOperation(
+        createResourceOperation(createStepRunnerDouble(), {
+          executionId: "deploy-2",
+          resource: new Named("named", { config: params as any }),
+          resourceParams: params,
+          dependsOn: [],
+          persist: next,
+          emit: toEmitStep(),
+          prior,
+        }),
+      );
+
+      expect(result).toEqual({ tookOver: true });
+      expect(create).toHaveBeenCalledTimes(2);
+      // The read before the create, and the read of the takeover.
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(next).toHaveBeenCalledOnce();
+      expect(next).toHaveBeenCalledWith(
+        expect.objectContaining({ lastOperation: "create", params }),
+        "taken-over",
+      );
+    });
+
+    it("writes back the record the create started from when a create that made nothing is still pending after its last attempt", async () => {
+      const type = "test/service/creating-refused-pending" as ResourceType;
+      const { Named, create } = defineNamed(type);
+      // A refusal that can succeed later, such as a rate limit, carries no
+      // callback context.
+      create.mockImplementation(async () => {
+        throw new ResourceOperationPendingError("rate limited", {
+          retryAfterMs: 10,
+          throttled: true,
+        });
+      });
+      const persist = vi.fn(async function* () {});
+
+      await expect(
+        runOperation(
+          createResourceOperation(createStepRunnerDouble(), {
+            executionId: "deploy-1",
+            resource: new Named("named", { config: params as any }),
+            resourceParams: params,
+            dependsOn: [],
+            persist,
+            emit: toEmitStep(),
+            maxOperationAttempts: 2,
+          }),
+        ),
+      ).rejects.toThrow("rate limited after 2 attempts");
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(persist).toHaveBeenLastCalledWith(null, "restored");
     });
 
     it("does not read first, and refuses the takeover, for a class with no read", async () => {

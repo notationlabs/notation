@@ -209,8 +209,9 @@ async function keyExists(key: KVKey): Promise<boolean> {
  * find no key and fail the deploy, and the read after an update could record
  * the old value in the outputs.
  *
- * If the read never returns the written text, a create fails with no state
- * record, and the key stays in KV with the written text.
+ * If the read never returns the written text, a create fails and keeps its
+ * "creating" record, as the key stays in KV with the written text. The next
+ * deploy reads the key and records it.
  */
 async function confirmWrite(
   className: string,

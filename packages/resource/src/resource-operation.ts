@@ -58,7 +58,14 @@ export class ResourceOperationPendingError extends Error {
   /** Milliseconds to wait before the next attempt. */
   readonly retryAfterMs: number;
 
-  /** Plain data passed to the next attempt of the same operation. */
+  /**
+   * Plain data passed to the next attempt of the same operation.
+   *
+   * A `create` sets it only once its call to the provider has applied, and
+   * the next attempt then only waits or checks. When the attempts run out
+   * after such an attempt, the reconciler treats the create's outcome as
+   * unknown, and keeps the "creating" record for the next deploy to check.
+   */
   readonly callbackContext?: ResourceOperationContext;
 
   /**

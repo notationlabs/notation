@@ -584,6 +584,8 @@ export class ResourceOperationPendingError extends Error {
 
 `retryAfterMs` must be a finite non-negative number (throws `RangeError` otherwise). Set `throttled: true` when the provider answers that the same call can succeed later, such as for a rate limit, so that such an answer to a `read` is not taken as absence. `standardError` sets it for every error whose blueprint entry has the kind `retry`.
 
+A `create` sets `callbackContext` only once its call to the provider has applied, and an attempt with the context then only waits or checks. When the attempts run out after an attempt with a context, the reconciler treats the create's outcome as unknown: it keeps the "creating" record, and the next deploy looks the resource up before it creates it again. When the attempts run out after an attempt with no context, the create made nothing, and the reconciler writes back the record that the create started from.
+
 ### `standardError`, `standardCreateError` and `createdError`
 
 These three functions map an error of a provider call to the error that deploy expects, and return it for the caller to throw. A provider package wraps each one in an error mapper of its own, such as `mapToStandardError` in `@notation/cloudflare`, and a resource ends the `catch` of each call with `throw` and a mapper, such as `throw mapToStandardError(error)`:

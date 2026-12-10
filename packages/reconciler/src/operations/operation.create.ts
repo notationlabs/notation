@@ -32,6 +32,7 @@ import {
 } from "./operation.types";
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
+  PendingAttemptsExhaustedError,
   retryPending,
   runPendingOperation,
 } from "./operation.pending";
@@ -93,7 +94,9 @@ const READ_AFTER_CREATE_RETRY_MS = 2_000;
  * listed, or the record is cleared if it started from none. When the
  * resource exists and deploy cannot take it over, the create of a replacement writes back the
  * record of the replaced resource instead. An unknown outcome keeps the
- * "creating" record.
+ * "creating" record. A create that is still pending after its last attempt
+ * has an unknown outcome when that attempt carried a callback context, as
+ * the provider's call had then applied. See `appliedPendingError`.
  */
 export async function* createResourceOperation(
   step: StepRunner,
@@ -139,7 +142,8 @@ export async function* createResourceOperation(
         (attempt, context) => createAttempt(step, params, attempt, context),
         params.maxOperationAttempts,
       );
-    } catch (error) {
+    } catch (caught) {
+      const error = appliedPendingError(resource, caught) ?? caught;
       if (!ResourceAlreadyExistsError.is(error)) {
         if (!isOutcomeUnknown(error) && !isHoldLost(error)) {
           yield* restoreRecord(params);
@@ -452,6 +456,32 @@ function isHoldLost(error: unknown): boolean {
 }
 
 /**
+ * Returns `ResourceCreationUnknownError` for a create that is still pending
+ * after its last attempt, when that attempt carried a callback context. A
+ * provider sets the context only once its call has applied, so the resource
+ * may exist, and the "creating" record is kept for the next deploy to check.
+ * A pending attempt with no context made nothing, as after a rate limit, and
+ * this returns `undefined`.
+ */
+function appliedPendingError(
+  resource: BaseResource,
+  error: unknown,
+): ResourceCreationUnknownError | undefined {
+  if (!(error instanceof PendingAttemptsExhaustedError)) return undefined;
+  if (!error.pending.callbackContext) return undefined;
+  const next =
+    resource.find || readsKeyFromParams(resource)
+      ? "The next deploy checks for it, and records it if it exists."
+      : "The next deploy can't look it up, so check for it before you deploy again.";
+  return new ResourceCreationUnknownError(
+    `The create of ${resource.id} remained pending after ` +
+      `${error.attempts} attempts, so the resource may exist. ${next} The ` +
+      `last attempt ended with: ${error.pending.message}`,
+    { cause: error.pending },
+  );
+}
+
+/**
  * True for an error after which the create may have made the resource:
  * `perform` ran, and neither it nor a lookup settled the outcome.
  */
@@ -584,8 +614,10 @@ type CreateAttemptResult = {
  * stops before the attempt is recorded, or when create throws
  * `ResourceCreationUnknownError`. Every other error fails the attempt,
  * including `ResourceAlreadyExistsError`, which `createResourceOperation`
- * answers with a takeover, and `ResourceOperationPendingError`, which proves
- * that the attempt made nothing and sends the caller to the next attempt.
+ * answers with a takeover, and `ResourceOperationPendingError`, which sends
+ * the caller to the next attempt. A pending attempt with no callback context
+ * made nothing. One with a context applied, and the next attempt only waits
+ * or checks; see `appliedPendingError`.
  *
  * Each attempt has its own effect ID, because a pending attempt fails its
  * effect and the next attempt calls create again with a new callback

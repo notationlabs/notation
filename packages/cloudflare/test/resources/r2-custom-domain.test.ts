@@ -1,10 +1,20 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import {
+  createResourceRegistry,
+  type ReconcilerEvent,
+} from "@notation/reconciler";
+import {
+  collectResourceGraph,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
 import { CloudflareInvalidInputError } from "@notation/blueprints-cloudflare";
+import { R2Bucket } from "src/resources/r2/r2-bucket";
 import { R2CustomDomain } from "src/resources/r2/r2-custom-domain";
 
 type Call = {
@@ -341,5 +351,125 @@ describe("R2CustomDomain", () => {
     expect(
       rejectChange(previous, undefined, { replace: false }),
     ).toBeUndefined();
+  });
+});
+
+describe("an R2CustomDomain create whose certificate wait runs out of attempts", () => {
+  let directory: string;
+  let runtime: NodeDurableRuntime;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), "notation-cf-r2-domain-"));
+    runtime = new NodeDurableRuntime({
+      deployment: { app: "app", stage: "dev" },
+      databasePath: path.join(directory, "workflows.db"),
+    });
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+  });
+
+  afterEach(async () => {
+    runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const BUCKETS_URL =
+    "https://api.cloudflare.com/client/v4/accounts/acc/r2/buckets";
+
+  // The bucket and the domain exist once they are created, and the domain's
+  // certificate is in the state that `ssl` returns.
+  function fakeR2(ssl: () => string) {
+    let bucket = false;
+    let attached = false;
+    mockFetch((call) => {
+      if (call.url === BUCKETS_URL && call.method === "POST") {
+        bucket = true;
+        return ok({});
+      }
+      if (call.url === `${BUCKETS_URL}/assets`) {
+        return bucket
+          ? ok({ name: "assets", storage_class: "Standard" })
+          : fail(404, 10006);
+      }
+      if (call.url === CUSTOM_URL && call.method === "POST") {
+        attached = true;
+        return ok({ domain: "cdn.example.com" });
+      }
+      if (call.url === `${CUSTOM_URL}/cdn.example.com`) {
+        if (!attached) return fail(404, 10053);
+        return ok({
+          domain: "cdn.example.com",
+          enabled: true,
+          zoneId: "zone",
+          zoneName: "example.com",
+          status: { ssl: ssl(), ownership: "active" },
+        });
+      }
+      throw new Error(`Unexpected call: ${call.method} ${call.url}`);
+    });
+  }
+
+  async function deploy(
+    executionId: string,
+    events: ReconcilerEvent[],
+    params: { maxOperationAttempts?: number } = {},
+  ) {
+    const { resources } = await collectResourceGraph(
+      () => {
+        const bucket = new R2Bucket("bucket", {
+          config: {
+            BucketName: "assets",
+            Jurisdiction: "eu",
+            StorageClass: "Standard",
+          },
+        });
+        new R2CustomDomain("cdn", { config, dependencies: { bucket } });
+      },
+      { scope: { app: "app", stage: "dev" } },
+    );
+    await runtime.run(
+      createNotationRouter({
+        resources,
+        registry: createResourceRegistry([R2Bucket, R2CustomDomain]),
+        emit: (event) => void events.push(event),
+        state: runtime.state,
+      }),
+      { workflowId: "deploy", executionId, params },
+    );
+  }
+
+  it("keeps the creating record, and the next deploy records the domain without attaching it again", async () => {
+    let ssl = "pending";
+    fakeR2(() => ssl);
+
+    await expect(
+      deploy("first", [], { maxOperationAttempts: 1 }),
+    ).rejects.toThrow(
+      "remained pending after 1 attempts, so the resource may exist. The next deploy checks for it",
+    );
+    expect(await runtime.state.get("cdn")).toMatchObject({
+      lastOperation: "creating",
+    });
+
+    ssl = "active";
+    calls = [];
+    const events: ReconcilerEvent[] = [];
+    await deploy("second", events);
+
+    // An attach would fail, as the domain is attached already.
+    expect(calls).not.toContainEqual(
+      expect.objectContaining({ method: "POST", url: CUSTOM_URL }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        resourceId: "cdn",
+        operation: "create",
+        status: "success",
+        reason: "taken-over",
+      }),
+    );
+    expect(await runtime.state.get("cdn")).toMatchObject({
+      lastOperation: "create",
+      output: { Domain: "cdn.example.com", ZoneName: "example.com" },
+    });
   });
 });
