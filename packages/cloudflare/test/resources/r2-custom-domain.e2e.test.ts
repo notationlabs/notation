@@ -46,6 +46,11 @@ describeWithZone("R2CustomDomain", () => {
     );
   }
 
+  // For a few seconds after an update, Cloudflare can read a domain's
+  // `enabled` as it was, next to its other settings as they are now, so the
+  // tests poll until the domain shows what deploy sent.
+  const settled = { timeout: 20_000, interval: 1_000 };
+
   async function customDomain(): Promise<CustomDomain | undefined> {
     const response = await api<CustomDomain>(
       "GET",
@@ -64,7 +69,7 @@ describeWithZone("R2CustomDomain", () => {
     writeProject({ Enabled: true, MinTLS: "1.2", Ciphers: [cipher] });
     await project.notation("deploy");
 
-    expect(await customDomain()).toMatchObject({
+    await expect.poll(customDomain, settled).toMatchObject({
       domain,
       enabled: true,
       zoneId,
@@ -92,9 +97,10 @@ describeWithZone("R2CustomDomain", () => {
     writeProject({ Enabled: false, MinTLS: "1.3" });
     await project.notation("deploy");
 
-    const updated = await customDomain();
-    expect(updated).toMatchObject({ enabled: false, minTLS: "1.3" });
-    expect(updated?.ciphers ?? []).toEqual([]);
+    await expect
+      .poll(customDomain, settled)
+      .toMatchObject({ enabled: false, minTLS: "1.3" });
+    expect((await customDomain())?.ciphers ?? []).toEqual([]);
   });
 
   it("fails to deploy a config without MinTLS, which Cloudflare can't remove", async () => {
@@ -116,7 +122,7 @@ describeWithZone("R2CustomDomain", () => {
 
     await project.notation("deploy");
 
-    expect(await customDomain()).toMatchObject({
+    await expect.poll(customDomain, settled).toMatchObject({
       domain,
       enabled: false,
       minTLS: "1.3",
