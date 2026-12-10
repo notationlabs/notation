@@ -26,13 +26,13 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. The other factories return AWS SDK clients.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. The other factories return AWS SDK clients.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
-### CloudWatch Logs client
+### Blueprints clients
 
-`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
+`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. `LambdaFunction`, `LambdaFunctionConcurrency`, `LambdaPermission` and `LambdaEventSourceMapping` call the methods of the `Lambda` client in the same way, such as `lambdaClient().addPermission(params)`. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
 
 The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
@@ -42,7 +42,7 @@ The message of each error is AWS's message. The error's `metadata` holds the det
     AWS cloudwatch-logs DeleteLogGroupCommand
 ```
 
-`LambdaLogGroup` handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
+Each of these resources handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
 
 - `mapToStandardError` returns `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. It returns every other error unchanged.
 - `mapToStandardCreateError`, for `CreateLogGroup`, returns `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it returns what `mapToStandardError` returns.
@@ -193,8 +193,9 @@ IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttac
 
 ### Function deployment
 
-- **IAM propagation** – `runLambdaMutation` (`packages/aws/src/resources/utils/lambda-mutation.ts`) catches `InvalidParameterValueException` errors indicating an un-assumable or un-propagated execution role and throws `ResourceOperationPendingError` (`retryAfterMs: 1_000`).
-- **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State === "Active"` and `Configuration.RevisionId` is present.
+- **IAM propagation** – `iamPropagationError` (`packages/aws/src/resources/utils/lambda-mutation.ts`) returns `ResourceOperationPendingError` (`retryAfterMs: 1_000`) for an `InvalidParameterValueException` that says the execution role can't be assumed or lacks a permission, which IAM may not have propagated yet. `LambdaFunction` create and update and `LambdaEventSourceMapping` create and update throw it before their mapper.
+- **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State === "Active"` and `LastUpdateStatus` isn't `InProgress`. It fails when `State` or `LastUpdateStatus` is `Failed`, with Lambda's reason.
+- **Update order** – Lambda refuses `UpdateFunctionCode` while the `UpdateFunctionConfiguration` before it is in progress. `LambdaFunction.update` then throws `ResourceOperationPendingError` with `{ ConfigurationSent: true }` as its callback context, and the next attempt sends only the code. An `Architectures` change is sent with the code, as Lambda takes it only there. Tags change with `TagResource` and `UntagResource`, and `CodeSigningConfigArn` with `PutFunctionCodeSigningConfig` and `DeleteFunctionCodeSigningConfig`.
 - **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so a deploy detects build artifacts that changed since the plan.
 - **Environment variables** – `encodeEnvironment` enforces `LAMBDA_ENVIRONMENT_MAX_BYTES = 4096`. On update, removed variables are cleared by sending `Environment: { Variables: {} }`.
 - **Reserved concurrency** – `LambdaFunctionConcurrency` sets `blocksDeleteOf: [LambdaFunction.type]` so replacements delete the reservation before replacing the function.
@@ -242,7 +243,7 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 
 `LambdaEventSourceMapping` (`packages/aws/src/resources/lambda/lambda-event-source-mapping.ts`) coordinates transitional states and update resets:
 
-- **Mutations** – `runMappingMutation` converts `ResourceInUseException` to `ResourceOperationPendingError` (`retryAfterMs: 1_000`).
+- **Mutations** – The blueprint gives `ResourceInUseException` and `ResourceConflictException` of an update or delete the kind `retry`, so `mapToStandardError` turns them into `ResourceOperationPendingError`.
 - **Polling** – `read` polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) while `State` is in `TRANSITIONAL_STATES` (`Creating`, `Enabling`, `Disabling`, `Updating`, `Deleting`). `find` filters out mappings in `"Deleting"` state.
 - **Update resets** – Omitted fields reset to defaults: `BatchSize` (`10` for SQS/MQ or `100` for streams), `MaximumBatchingWindowInSeconds: 0`, `Enabled: true`, `FunctionResponseTypes: []`, and `ScalingConfig: {}`.
 

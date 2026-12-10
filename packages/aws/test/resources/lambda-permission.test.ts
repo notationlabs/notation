@@ -1,17 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-lambda";
+import {
+  AwsAlreadyExistsError,
+  AwsError,
+  AwsNetworkError,
+  AwsUnavailableError,
+} from "@notation/blueprints-aws-lambda";
 import {
   collectResourceGraph,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   SchemaStructureError,
   validateParams,
 } from "@notation/resource";
-import { lambdaClient } from "src/resources/utils/aws-clients";
 import { LambdaPermission } from "src/resources/lambda/lambda-permission";
 import { Api } from "src/resources/api-gateway/api";
 import { statementId } from "src/resources/utils/statement-id";
+import { lambdaError, mockLambda } from "./utils/lambda-client";
 
 vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
@@ -35,11 +41,17 @@ const permission = (config: Record<string, unknown> = {}) =>
     dependencies: { lambda: fn },
   });
 
-function mockSend(respond: (command: unknown) => unknown) {
-  return vi
-    .spyOn(lambdaClient(), "send")
-    .mockImplementation(async (command) => respond(command));
-}
+const notFound = (call: string) =>
+  lambdaError(
+    AwsError,
+    call,
+    {
+      code: "ResourceNotFoundException",
+      message: "The resource you requested does not exist.",
+      status: 404,
+    },
+    { kind: "not found", code: "ResourceNotFoundException" },
+  );
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -109,26 +121,28 @@ describe("LambdaPermission", () => {
   });
 
   it("reads its statement from the function's policy", async () => {
-    mockSend(() => ({
-      Policy: JSON.stringify({
-        Statement: [
-          { Sid: "other", Action: "lambda:InvokeFunction" },
-          {
-            Sid: "events-daily",
-            Effect: "Allow",
-            Principal: { Service: "events.amazonaws.com" },
-            Action: "lambda:InvokeFunction",
-            Resource: "arn:aws:lambda:us-west-2:123456789012:function:orders",
-            Condition: {
-              ArnLike: {
-                "AWS:SourceArn":
-                  "arn:aws:events:us-west-2:123456789012:rule/daily",
+    mockLambda({
+      getPolicy: () => ({
+        Policy: JSON.stringify({
+          Statement: [
+            { Sid: "other", Action: "lambda:InvokeFunction" },
+            {
+              Sid: "events-daily",
+              Effect: "Allow",
+              Principal: { Service: "events.amazonaws.com" },
+              Action: "lambda:InvokeFunction",
+              Resource: "arn:aws:lambda:us-west-2:123456789012:function:orders",
+              Condition: {
+                ArnLike: {
+                  "AWS:SourceArn":
+                    "arn:aws:events:us-west-2:123456789012:rule/daily",
+                },
               },
             },
-          },
-        ],
+          ],
+        }),
       }),
-    }));
+    });
 
     expect(await permission().read!(key)).toMatchObject({
       Action: "lambda:InvokeFunction",
@@ -138,18 +152,19 @@ describe("LambdaPermission", () => {
   });
 
   it("reads a statement that is not in the policy as not found", async () => {
-    mockSend(() => ({ Policy: JSON.stringify({ Statement: [] }) }));
+    mockLambda({
+      getPolicy: () => ({ Policy: JSON.stringify({ Statement: [] }) }),
+    });
     await expect(permission().read!(key)).rejects.toSatisfy(
       ResourceNotFoundError.is,
     );
   });
 
   it("reads a function with no policy as not found", async () => {
-    mockSend(() => {
-      throw new sdk.ResourceNotFoundException({
-        message: "The resource you requested does not exist.",
-        $metadata: {},
-      });
+    mockLambda({
+      getPolicy: () => {
+        throw notFound("GetPolicy");
+      },
     });
     await expect(permission().read!(key)).rejects.toSatisfy(
       ResourceNotFoundError.is,
@@ -157,15 +172,23 @@ describe("LambdaPermission", () => {
   });
 
   it("deletes a statement that is already gone", async () => {
-    mockSend(() => {
-      throw new sdk.ResourceNotFoundException({ message: "", $metadata: {} });
+    mockLambda({
+      removePermission: () => {
+        throw notFound("RemovePermission");
+      },
     });
     await expect(permission().delete(key, {} as any)).resolves.toBeUndefined();
   });
 
-  it("reports a create that gets a server error as unknown", async () => {
-    mockSend(() => {
-      throw { $metadata: { httpStatusCode: 503 } };
+  it("reports a create that gets no answer as unknown", async () => {
+    mockLambda({
+      addPermission: () => {
+        throw new AwsNetworkError({
+          service: "lambda",
+          call: "AddPermission",
+          message: "AddPermission failed before AWS answered: socket hang up",
+        });
+      },
     });
     await expect(
       permission().create(await permission().getParams()),
@@ -173,28 +196,53 @@ describe("LambdaPermission", () => {
   });
 
   it("reports a statement that already exists as ResourceAlreadyExistsError", async () => {
-    mockSend(() => {
-      throw new sdk.ResourceConflictException({
-        message:
-          "The statement id (api-permission) provided already exists. Please provide a new statement id, or remove the existing statement.",
-        $metadata: {},
-      });
+    mockLambda({
+      addPermission: () => {
+        throw lambdaError(
+          AwsAlreadyExistsError,
+          "AddPermission",
+          {
+            code: "ResourceConflictException",
+            message:
+              "The statement id (api-permission) provided already exists. Please provide a new statement id, or remove the existing statement.",
+            status: 409,
+          },
+          { kind: "already exists", code: "ResourceConflictException" },
+        );
+      },
     });
     await expect(
       permission().create(await permission().getParams()),
     ).rejects.toSatisfy(ResourceAlreadyExistsError.is);
   });
 
-  it("keeps a conflict that is not about an existing statement as it is", async () => {
-    mockSend(() => {
-      throw new sdk.ResourceConflictException({
-        message: "The operation cannot be performed at this time.",
-        $metadata: {},
-      });
+  it("retries a create while the function is being changed", async () => {
+    mockLambda({
+      addPermission: () => {
+        throw lambdaError(
+          AwsUnavailableError,
+          "AddPermission",
+          {
+            code: "ResourceConflictException",
+            message: "The operation cannot be performed at this time.",
+            status: 409,
+          },
+          { kind: "retry", code: "ResourceConflictException" },
+        );
+      },
     });
     await expect(
       permission().create(await permission().getParams()),
-    ).rejects.toBeInstanceOf(sdk.ResourceConflictException);
+    ).rejects.toSatisfy(ResourceOperationPendingError.is);
+  });
+
+  it("adds the statement to the function's policy with the params", async () => {
+    const calls = mockLambda();
+    const params = await permission().getParams();
+
+    await permission().create(params);
+
+    expect(calls).toEqual([{ method: "addPermission", input: params }]);
   });
 });
 

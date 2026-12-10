@@ -4,13 +4,15 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-lambda";
+import { matchError } from "@notation/blueprints-core";
+import type { GetEventSourceMappingOutput } from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/event-source-mapping";
 import { lambdaClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
 import {
-  isLambdaAlreadyExists,
-  runLambdaMutation,
-} from "src/resources/utils/lambda-mutation";
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamPropagationError } from "src/resources/utils/lambda-mutation";
 import { findOnlyInPages } from "src/resources/utils/paginate";
 import { AwsSchema } from "src/resources/utils/types";
 import type { LambdaRolePolicyInstance } from "./lambda-role-policy";
@@ -36,7 +38,7 @@ export type LambdaEventSourceMappingSchema = AwsSchema<{
   UpdateParams: Omit<EventSourceMappingParams, "EventSourceArn">;
   ReadResult: Required<
     Pick<
-      sdk.EventSourceMappingConfiguration,
+      GetEventSourceMappingOutput,
       | "UUID"
       | "EventSourceArn"
       | "EventSourceMappingArn"
@@ -128,12 +130,12 @@ const lambdaEventSourceMappingSchema = lambdaEventSourceMapping.defineSchema({
   State: {
     propertyType: "computed",
     presence: "required",
-    value: v.string(),
+    value: v.picklist(values.State),
     volatile: true,
   },
 } as const);
 
-const TRANSITIONAL_STATES = new Set([
+const TRANSITIONAL_STATES = new Set<(typeof values.State)[number]>([
   "Creating",
   "Enabling",
   "Disabling",
@@ -141,19 +143,27 @@ const TRANSITIONAL_STATES = new Set([
   "Deleting",
 ]);
 
+/**
+ * A mapping that has Lambda read batches of records from an event source,
+ * such as an SQS queue, and invoke a function with them. Lambda assigns its
+ * UUID, so a create whose outcome is unknown is found by the function and the
+ * event source. Delete succeeds when the mapping is already gone.
+ *
+ * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.0.0.
+ */
 export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
   .defineOperations({
     // Lambda refuses a second mapping of an SQS queue to the same function.
-    create: awsCreate(
-      async (params) => {
-        const command = new sdk.CreateEventSourceMappingCommand(params);
-        const result = await runMappingMutation(() =>
-          lambdaClient().send(command),
-        );
-        return { UUID: result.UUID! };
-      },
-      { alreadyExists: isLambdaAlreadyExists },
-    ),
+    // AWS checks the role's permissions on the event source when the mapping
+    // is created, so the create waits for IAM to apply a new policy.
+    create: async (params) => {
+      try {
+        const { UUID } = await lambdaClient().createEventSourceMapping(params);
+        return { UUID };
+      } catch (error) {
+        throw iamPropagationError(error) ?? mapToStandardCreateError(error);
+      }
+    },
 
     // AWS assigns the UUID, so `find` matches on the function and the event
     // source. This class supports one mapping per function and source.
@@ -164,65 +174,67 @@ export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
     find: async (params) => {
       const mapping = await findOnlyInPages(
         async (Marker) => {
-          const page = await lambdaClient().send(
-            new sdk.ListEventSourceMappingsCommand({
+          try {
+            const page = await lambdaClient().listEventSourceMappings({
               EventSourceArn: params.EventSourceArn,
               FunctionName: params.FunctionName,
               Marker,
-            }),
-          );
-          return {
-            Items: page.EventSourceMappings,
-            NextToken: page.NextMarker,
-          };
+            });
+            return {
+              Items: page.EventSourceMappings,
+              NextToken: page.NextMarker,
+            };
+          } catch (error) {
+            throw mapToStandardError(error);
+          }
         },
         (item) => item.State !== "Deleting",
         `event source mapping from ${params.EventSourceArn} to the ` +
           `function ${params.FunctionName}`,
-        (item) => item.UUID!,
+        (item) => item.UUID,
       );
-      return { UUID: mapping.UUID! };
+      return { UUID: mapping.UUID };
     },
 
     read: async (key) => {
+      const lambda = lambdaClient();
+      let result: GetEventSourceMappingOutput;
       try {
-        const result = await lambdaClient().send(
-          new sdk.GetEventSourceMappingCommand(key),
-        );
-        if (TRANSITIONAL_STATES.has(result.State!)) {
-          throw new ResourceOperationPendingError(
-            `Waiting for event source mapping to leave the ${result.State} state`,
-            { retryAfterMs: 1_000 },
-          );
-        }
-        return {
-          UUID: result.UUID!,
-          EventSourceArn: result.EventSourceArn!,
-          EventSourceMappingArn: result.EventSourceMappingArn!,
-          FunctionArn: result.FunctionArn!,
-          BatchSize: result.BatchSize!,
-          MaximumBatchingWindowInSeconds:
-            result.MaximumBatchingWindowInSeconds!,
-          State: result.State!,
-          Enabled: result.State === "Enabled",
-          FunctionResponseTypes: (result.FunctionResponseTypes ??
-            []) as "ReportBatchItemFailures"[],
-          ScalingConfig: result.ScalingConfig ?? {},
-        };
+        result = await lambda.getEventSourceMapping(key);
       } catch (error) {
-        if (error instanceof sdk.ResourceNotFoundException) {
+        const known = matchError(error, lambda.getEventSourceMapping);
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError(
             "Event source mapping was not found",
             { cause: error },
           );
         }
-        throw error;
+        throw mapToStandardError(error, { known });
       }
+      if (TRANSITIONAL_STATES.has(result.State)) {
+        throw new ResourceOperationPendingError(
+          `Waiting for event source mapping to leave the ${result.State} state`,
+          { retryAfterMs: 1_000 },
+        );
+      }
+      return {
+        UUID: result.UUID,
+        EventSourceArn: result.EventSourceArn!,
+        EventSourceMappingArn: result.EventSourceMappingArn,
+        FunctionArn: result.FunctionArn,
+        BatchSize: result.BatchSize,
+        MaximumBatchingWindowInSeconds: result.MaximumBatchingWindowInSeconds,
+        State: result.State,
+        Enabled: result.State === "Enabled",
+        FunctionResponseTypes: result.FunctionResponseTypes ?? [],
+        ScalingConfig: result.ScalingConfig ?? {},
+      };
     },
 
     // UpdateEventSourceMapping leaves an omitted field as it was, so a field
     // removed from config is reset to the API's default. An empty
-    // FunctionResponseTypes or ScalingConfig removes the setting.
+    // FunctionResponseTypes or ScalingConfig removes the setting. A mapping
+    // in a transitional state refuses the update, which is retried.
     update: async (key, patch, params) => {
       const defaults: Omit<EventSourceMappingParams, "EventSourceArn"> = {
         FunctionName: params.FunctionName,
@@ -238,20 +250,22 @@ export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
           patch[name] ?? defaults[name],
         ]),
       );
-      await runMappingMutation(() =>
-        lambdaClient().send(
-          new sdk.UpdateEventSourceMappingCommand({ ...key, ...changes }),
-        ),
-      );
+      try {
+        await lambdaClient().updateEventSourceMapping({ ...key, ...changes });
+      } catch (error) {
+        throw iamPropagationError(error) ?? mapToStandardError(error);
+      }
     },
 
+    // A mapping in a transitional state refuses the delete, which is retried.
     delete: async (key) => {
+      const lambda = lambdaClient();
       try {
-        await runMappingMutation(() =>
-          lambdaClient().send(new sdk.DeleteEventSourceMappingCommand(key)),
-        );
+        await lambda.deleteEventSourceMapping(key);
       } catch (error) {
-        if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+        const known = matchError(error, lambda.deleteEventSourceMapping);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
@@ -265,19 +279,4 @@ export type LambdaEventSourceMappingInstance = InstanceType<
 // SQS and Amazon MQ sources default to 10 records a batch; streams to 100.
 function defaultBatchSize(eventSourceArn: string): number {
   return /^arn:[^:]+:(sqs|mq):/.test(eventSourceArn) ? 10 : 100;
-}
-
-// A mapping in a transitional state rejects changes until the state settles.
-async function runMappingMutation<T>(mutation: () => Promise<T>): Promise<T> {
-  try {
-    return await runLambdaMutation(mutation);
-  } catch (error) {
-    if (error instanceof sdk.ResourceInUseException) {
-      throw new ResourceOperationPendingError(
-        "Waiting for event source mapping to finish changing",
-        { retryAfterMs: 1_000, cause: error },
-      );
-    }
-    throw error;
-  }
 }

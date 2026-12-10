@@ -1,8 +1,8 @@
 import { STSClient } from "@aws-sdk/client-sts";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { ApiGatewayV2Client } from "@aws-sdk/client-apigatewayv2";
-import { LambdaClient } from "@aws-sdk/client-lambda";
 import { IAM } from "@notation/blueprints-aws-iam";
+import { Lambda } from "@notation/blueprints-aws-lambda";
 import { region } from "src/resources/config";
 import { EventBridge } from "@notation/blueprints-aws-eventbridge";
 import { SQS } from "@notation/blueprints-aws-sqs";
@@ -19,7 +19,7 @@ export const stsClient = lazy(() => new STSClient({ region: region() }));
 export const cloudWatchLogsClient = lazy(
   () => new CloudWatchLogs({ region: region() }),
 );
-export const lambdaClient = lazy(() => new LambdaClient({ region: region() }));
+export const lambdaClient = lazy(() => new Lambda({ region: region() }));
 export const apiGatewayClient = lazy(
   () => new ApiGatewayV2Client({ region: region() }),
 );

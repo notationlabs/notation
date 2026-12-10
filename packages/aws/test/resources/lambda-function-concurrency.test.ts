@@ -3,15 +3,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-lambda";
+import { AwsInvalidInputError } from "@notation/blueprints-aws-lambda";
 import { ResourceNotFoundError, type DurableObject } from "@notation/resource";
 import { createPlan } from "@notation/reconciler";
 import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { fs } from "@notation/std/resources";
-import { lambdaClient } from "src/resources/utils/aws-clients";
 import { LambdaFunctionConcurrency } from "src/resources/lambda/lambda-function-concurrency";
 import { LambdaFunction } from "src/resources/lambda/lambda";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
+import { lambdaError, mockLambda } from "./utils/lambda-client";
 
 const fn = {
   output: { FunctionName: "app--prod--orders" },
@@ -25,12 +25,6 @@ const concurrency = (ReservedConcurrentExecutions = 10) =>
     config: { ReservedConcurrentExecutions },
     dependencies: { lambda: fn },
   });
-
-function mockSend(respond: (command: unknown) => unknown = () => ({})) {
-  return vi
-    .spyOn(lambdaClient(), "send")
-    .mockImplementation(async (command) => respond(command));
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -50,37 +44,71 @@ describe("LambdaFunctionConcurrency", () => {
   });
 
   it("puts the reserved concurrency on create and update", async () => {
-    const send = mockSend();
+    const calls = mockLambda();
     const resource = concurrency();
     const params = await resource.getParams();
 
     await resource.create(params);
     await resource.update!(key, params, params, {} as any);
 
-    expect(send).toHaveBeenCalledTimes(2);
-    for (const [command] of send.mock.calls) {
-      expect(command).toBeInstanceOf(sdk.PutFunctionConcurrencyCommand);
-      expect((command as sdk.PutFunctionConcurrencyCommand).input).toEqual({
-        FunctionName: "app--prod--orders",
-        ReservedConcurrentExecutions: 10,
-      });
-    }
+    const input = {
+      FunctionName: "app--prod--orders",
+      ReservedConcurrentExecutions: 10,
+    };
+    expect(calls).toEqual([
+      { method: "putFunctionConcurrency", input },
+      { method: "putFunctionConcurrency", input },
+    ]);
   });
 
   it("deletes the reserved concurrency", async () => {
-    const send = mockSend();
+    const calls = mockLambda();
 
     await concurrency().delete(key, {} as any);
 
-    const command = send.mock.calls[0]![0];
-    expect(command).toBeInstanceOf(sdk.DeleteFunctionConcurrencyCommand);
-    expect((command as sdk.DeleteFunctionConcurrencyCommand).input).toEqual(
-      key,
+    expect(calls).toEqual([
+      { method: "deleteFunctionConcurrency", input: key },
+    ]);
+  });
+
+  const functionNotFound = (call: string) =>
+    lambdaError(
+      AwsInvalidInputError,
+      call,
+      {
+        code: "ResourceNotFoundException",
+        message: "Function not found",
+        status: 404,
+      },
+      { kind: "not found", code: "ResourceNotFoundException" },
+    );
+
+  it("deletes the reservation of a function that is gone without an error", async () => {
+    mockLambda({
+      deleteFunctionConcurrency: () => {
+        throw functionNotFound("DeleteFunctionConcurrency");
+      },
+    });
+
+    await expect(concurrency().delete(key, {} as any)).resolves.toBeUndefined();
+  });
+
+  it("reads a function that is gone as not found", async () => {
+    mockLambda({
+      getFunctionConcurrency: () => {
+        throw functionNotFound("GetFunctionConcurrency");
+      },
+    });
+
+    await expect(concurrency().read!(key, {} as any)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
     );
   });
 
   it("reads the reserved concurrency", async () => {
-    mockSend(() => ({ ReservedConcurrentExecutions: 10 }));
+    mockLambda({
+      getFunctionConcurrency: () => ({ ReservedConcurrentExecutions: 10 }),
+    });
 
     expect(await concurrency().read!(key, {} as any)).toEqual({
       FunctionName: "app--prod--orders",
@@ -89,7 +117,7 @@ describe("LambdaFunctionConcurrency", () => {
   });
 
   it("is not found when the function reserves nothing, so drift recreates it", async () => {
-    mockSend(() => ({}));
+    mockLambda();
     const resource = concurrency();
 
     await expect(resource.read!(key, {} as any)).rejects.toBeInstanceOf(
@@ -137,7 +165,6 @@ describe("LambdaFunctionConcurrency", () => {
       const role = new LambdaIamRole("role");
       role.setOutput({ Arn: "arn:aws:iam::123456789012:role/orders" } as any);
       const lambda = new LambdaFunction("lambda:orders", {
-        config: { Tags: { team: "web" } },
         dependencies: { role, zipFile },
       });
       const resource = new LambdaFunctionConcurrency(
@@ -151,7 +178,7 @@ describe("LambdaFunctionConcurrency", () => {
       const lambdaParams = {
         ...(await lambda.getParams()),
         FunctionName: "app--prod--orders",
-        Tags: { team: "api" },
+        PackageType: "Image",
       };
       const concurrencyParams = {
         FunctionName: "app--prod--orders",
@@ -202,7 +229,7 @@ describe("LambdaFunctionConcurrency", () => {
         {
           id: "lambda:orders",
           decision: "replace",
-          replaceFields: [{ name: "Tags" }],
+          replaceFields: [{ name: "PackageType" }],
           replaceOrder: "create-first",
         },
         {
