@@ -282,8 +282,8 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
  * removes the rule's targets first, and succeeds when the rule is already
  * gone.
  *
- * Follows the blueprints `aws/eventbridge/rule` and `aws/eventbridge/target`
- * at version 2.0.0.
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.0.0 and
+ * `aws/eventbridge/target` at version 2.1.0.
  */
 export const EventBridgeRule = eventBridgeRuleSchema
   .defineOperations({
