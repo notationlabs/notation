@@ -75,6 +75,31 @@ it("reads VPC and SnapStart config in the shape they are configured in", async (
   expect(result.SnapStart).toEqual({ ApplyOn: "PublishedVersions" });
 });
 
+it("reads no VPC when the VpcConfig that Lambda returns after a removal has empty lists", async () => {
+  mockLambda({
+    getFunction: () =>
+      settled({
+        VpcConfig: {
+          SubnetIds: [],
+          SecurityGroupIds: [],
+          VpcId: "",
+          Ipv6AllowedForDualStack: false,
+        },
+      }),
+  });
+
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+  const result = (await lambda.read!(
+    { FunctionName: "app" },
+    {} as any,
+  )) as Record<string, unknown>;
+
+  expect(result.VpcConfig).toBeUndefined();
+});
+
 it("reads each layer's ARN, its tags and its code signing configuration", async () => {
   const layer = "arn:aws:lambda:eu-west-2:123456789012:layer:deps:1";
   const signing =
@@ -604,6 +629,22 @@ describe("Lambda environment", () => {
     );
 
     expect(calls[0]!.input.Environment).toEqual({ Variables: {} });
+  });
+
+  it("sends empty lists to remove the function from its VPC when VpcConfig is removed", async () => {
+    const calls = mockLambda();
+
+    await createLambda().update!(
+      { FunctionName: "app" },
+      { VpcConfig: undefined } as any,
+      {} as any,
+      {} as any,
+    );
+
+    expect(calls[0]!.input.VpcConfig).toEqual({
+      SubnetIds: [],
+      SecurityGroupIds: [],
+    });
   });
 
   it("sends the variables on update", async () => {

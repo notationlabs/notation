@@ -369,11 +369,15 @@ export const LambdaFunction = lambdaFunctionSchema
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
         SnapStart: { ApplyOn: SnapStart.ApplyOn },
         TracingConfig: Configuration.TracingConfig,
-        VpcConfig: VpcConfig && {
-          SubnetIds: VpcConfig.SubnetIds,
-          SecurityGroupIds: VpcConfig.SecurityGroupIds,
-          Ipv6AllowedForDualStack: VpcConfig.Ipv6AllowedForDualStack,
-        },
+        // A function whose VPC was removed still reads a VpcConfig, with
+        // empty lists, so that reads as no VPC.
+        VpcConfig: hasVpc(VpcConfig)
+          ? {
+              SubnetIds: VpcConfig.SubnetIds,
+              SecurityGroupIds: VpcConfig.SecurityGroupIds,
+              Ipv6AllowedForDualStack: VpcConfig.Ipv6AllowedForDualStack,
+            }
+          : undefined,
         Tags,
         CodeSigningConfigArn: codeSigningConfigArn,
       };
@@ -540,7 +544,23 @@ function configurationChanges(
     const encoded = encodeEnvironment(functionName, patch.Environment);
     changes.Environment = { Variables: encoded?.Variables ?? {} };
   }
+  // Leaving VpcConfig out changes nothing, so empty lists are sent to remove
+  // the function from its VPC.
+  if ("VpcConfig" in patch && !patch.VpcConfig) {
+    changes.VpcConfig = { SubnetIds: [], SecurityGroupIds: [] };
+  }
   return changes;
+}
+
+/** Whether a read VpcConfig puts the function in a VPC. */
+function hasVpc(
+  vpcConfig: GetFunctionOutput["Configuration"]["VpcConfig"],
+): vpcConfig is NonNullable<typeof vpcConfig> {
+  return (
+    !!vpcConfig &&
+    ((vpcConfig.SubnetIds?.length ?? 0) > 0 ||
+      (vpcConfig.SecurityGroupIds?.length ?? 0) > 0)
+  );
 }
 
 /** Makes the function's tags equal to `tags`. */
