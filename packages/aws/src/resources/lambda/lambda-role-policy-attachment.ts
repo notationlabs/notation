@@ -1,9 +1,10 @@
 import * as v from "valibot";
-import { resource } from "@notation/resource";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   AttachRolePolicyInput,
   DetachRolePolicyInput,
+  ListAttachedRolePoliciesOutput,
 } from "@notation/blueprints-aws-iam";
 import { iamClient } from "src/resources/utils/aws-clients";
 import {
@@ -16,6 +17,7 @@ import { LambdaIamRoleInstance } from ".";
 export type LambdaRolePolicyAttachmentSchema = AwsSchema<{
   Key: DetachRolePolicyInput;
   CreateParams: AttachRolePolicyInput;
+  ReadResult: AttachRolePolicyInput;
 }>;
 
 export type LambdaRolePolicyAttachmentDependencies = {
@@ -45,8 +47,9 @@ const lambdaRolePolicyAttachmentSchema =
 
 /**
  * Attaches `AWSLambdaBasicExecutionRole` to a Lambda function's execution
- * role. Delete succeeds when the policy is already detached or the role is
- * gone.
+ * role. Read finds the attachment gone when the policy was detached or the
+ * role was deleted, so deploy attaches it again. Delete succeeds when the
+ * policy is already detached or the role is gone.
  *
  * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.0.0.
  */
@@ -58,6 +61,14 @@ export const LambdaRolePolicyAttachment = lambdaRolePolicyAttachmentSchema
       } catch (error) {
         throw mapToStandardCreateError(error);
       }
+    },
+    read: async (key) => {
+      if (!(await isAttached(key))) {
+        throw new ResourceNotFoundError(
+          `Role ${key.RoleName} has no attached policy ${key.PolicyArn}`,
+        );
+      }
+      return key;
     },
     delete: async (key) => {
       const iam = iamClient();
@@ -80,3 +91,28 @@ export const LambdaRolePolicyAttachment = lambdaRolePolicyAttachmentSchema
 export type LambdaRolePolicyAttachmentInstance = InstanceType<
   typeof LambdaRolePolicyAttachment
 >;
+
+// No call reads one attachment, so this pages through every policy attached
+// to the role. A role that is gone has no attachments.
+async function isAttached(key: AttachRolePolicyInput): Promise<boolean> {
+  const iam = iamClient();
+  let Marker: string | undefined;
+  do {
+    let page: ListAttachedRolePoliciesOutput;
+    try {
+      page = await iam.listAttachedRolePolicies({
+        RoleName: key.RoleName,
+        Marker,
+      });
+    } catch (error) {
+      const known = matchError(error, iam.listAttachedRolePolicies);
+      if (known?.kind === "not found") return false;
+      throw mapToStandardError(error, { known });
+    }
+    if (page.AttachedPolicies.some((p) => p.PolicyArn === key.PolicyArn)) {
+      return true;
+    }
+    Marker = page.IsTruncated ? page.Marker : undefined;
+  } while (Marker);
+  return false;
+}

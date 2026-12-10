@@ -189,6 +189,8 @@ IAM rejects an inline role policy with an empty `Statement` array as malformed. 
 
 On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalizes single-object `Statement` values into arrays. `LambdaIamRole` re-serializes `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`.
 
+IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttachment.read` (`packages/aws/src/resources/lambda/lambda-role-policy-attachment.ts`) pages through `ListAttachedRolePolicies` by `Marker` and looks for the attachment's `PolicyArn`. It throws `ResourceNotFoundError` when no page lists the policy or the role is gone, so deploy attaches the policy again. A deploy needs `iam:ListAttachedRolePolicies` on the role.
+
 ### Function deployment
 
 - **IAM propagation** – `runLambdaMutation` (`packages/aws/src/resources/utils/lambda-mutation.ts`) catches `InvalidParameterValueException` errors indicating an un-assumable or un-propagated execution role and throws `ResourceOperationPendingError` (`retryAfterMs: 1_000`).

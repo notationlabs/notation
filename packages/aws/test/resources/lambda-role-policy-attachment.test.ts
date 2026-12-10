@@ -6,6 +6,7 @@ import {
 } from "@notation/blueprints-aws-iam";
 import {
   ResourceCreationUnknownError,
+  ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
 import { iamClient } from "src/resources/utils/aws-clients";
@@ -47,6 +48,84 @@ describe("LambdaRolePolicyAttachment", () => {
 
     await expect(attachment.create(key)).rejects.toSatisfy(
       ResourceCreationUnknownError.is,
+    );
+  });
+
+  it("reads an attachment that a later page lists", async () => {
+    const list = vi
+      .spyOn(iamClient(), "listAttachedRolePolicies")
+      .mockResolvedValueOnce({
+        AttachedPolicies: [
+          { PolicyArn: "arn:aws:iam::aws:policy/Other", PolicyName: "Other" },
+        ],
+        IsTruncated: true,
+        Marker: "page-2",
+      })
+      .mockResolvedValueOnce({
+        AttachedPolicies: [
+          {
+            PolicyArn: key.PolicyArn,
+            PolicyName: "AWSLambdaBasicExecutionRole",
+          },
+        ],
+        IsTruncated: false,
+      });
+
+    await expect(attachment.read!(key)).resolves.toEqual(key);
+    expect(list).toHaveBeenNthCalledWith(1, {
+      RoleName: key.RoleName,
+      Marker: undefined,
+    });
+    expect(list).toHaveBeenNthCalledWith(2, {
+      RoleName: key.RoleName,
+      Marker: "page-2",
+    });
+  });
+
+  it("reads a policy that no page lists as not found", async () => {
+    vi.spyOn(iamClient(), "listAttachedRolePolicies").mockResolvedValue({
+      AttachedPolicies: [
+        { PolicyArn: "arn:aws:iam::aws:policy/Other", PolicyName: "Other" },
+      ],
+      IsTruncated: false,
+    });
+
+    await expect(attachment.read!(key)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
+
+  it("reads the attachment of a role that is gone as not found", async () => {
+    vi.spyOn(iamClient(), "listAttachedRolePolicies").mockRejectedValue(
+      new AwsNotFoundError({
+        service: "iam",
+        call: "ListAttachedRolePolicies",
+        status: 404,
+        code: "NoSuchEntityException",
+        message: `The role with name ${key.RoleName} cannot be found.`,
+        matched: { kind: "not found", code: "NoSuchEntityException" },
+      }),
+    );
+
+    await expect(attachment.read!(key)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
+
+  it("reports a list that AWS asks to retry as pending", async () => {
+    vi.spyOn(iamClient(), "listAttachedRolePolicies").mockRejectedValue(
+      new AwsUnavailableError({
+        service: "iam",
+        call: "ListAttachedRolePolicies",
+        status: 500,
+        code: "ServiceFailureException",
+        message: "Internal failure",
+        matched: { kind: "retry", code: "ServiceFailureException" },
+      }),
+    );
+
+    await expect(attachment.read!(key)).rejects.toSatisfy(
+      ResourceOperationPendingError.is,
     );
   });
 
