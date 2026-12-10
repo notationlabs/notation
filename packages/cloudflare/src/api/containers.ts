@@ -85,18 +85,22 @@ export const configurationSchema = v.pipe(
         configuration.memory_mib === undefined),
     "Set either instance_type, or vcpu and memory_mib, not both",
   ),
-  // Cloudflare refuses `disk` next to an instance type in a create, and
-  // ignores it in a rollout.
+  // Cloudflare refuses `disk` next to an instance type in a create, and a
+  // rollout accepts it and ignores it, as the blueprint
+  // `cloudflare/containers/application` 1.3.0 records.
   v.check(
     (configuration) =>
       configuration.disk === undefined ||
       configuration.instance_type === undefined,
     "Set disk only with vcpu and memory_mib. An instance type sets its own disk size",
   ),
-  // Without vcpu and memory_mib, Cloudflare uses those of `lite`, which
-  // can't take a custom disk size. Not yet backed by a blueprint. The
-  // application blueprint only proves that `disk` and `instance_type` can't
-  // be set together.
+  // The blueprint `cloudflare/containers/application` 1.3.0 records that a
+  // create with `disk` but without `vcpu` or `memory_mib` is refused with 400
+  // 1602, by an error that names the vCPU or the memory, not the disk. A
+  // rollout takes the missing sizes from the application's current ones. It
+  // is refused when they are the defaults, but accepted when they are custom
+  // sizes: it applies the disk and silently keeps the old `vcpu` and
+  // `memory_mib`, which the config no longer sets. So the check stays.
   v.check(
     (configuration) =>
       configuration.disk === undefined ||

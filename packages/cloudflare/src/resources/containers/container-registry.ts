@@ -1,11 +1,11 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import type { ListImageRegistriesOutput } from "@notation/blueprints-cloudflare/containers";
-import {
-  values,
-  type ImageRegistryKind,
-} from "@notation/blueprints-cloudflare/containers/registry";
+import type {
+  CreateImageRegistryInput,
+  ListImageRegistriesOutput,
+} from "@notation/blueprints-cloudflare/containers";
+import { values } from "@notation/blueprints-cloudflare/containers/registry";
 import { accountId } from "src/api/client";
 import { containers } from "src/api/containers";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
@@ -27,13 +27,13 @@ const authSchema = v.strictObject({
 
 type RegistryAuth = v.InferOutput<typeof authSchema>;
 
-// Cloudflare lists `default` for the account's Cloudflare registry. No call
-// configures that registry, and the create refuses `default`.
-const configurableKinds = values.kind.filter(
-  (kind): kind is Exclude<ImageRegistryKind, "default"> => kind !== "default",
-);
+type ConfigurableKind = CreateImageRegistryInput["kind"];
 
-type ConfigurableKind = (typeof configurableKinds)[number];
+// Cloudflare lists `default` for the account's Cloudflare registry. No call
+// configures that registry, so the create's input leaves `default` out.
+const configurableKinds = values.kind.filter(
+  (kind): kind is ConfigurableKind => kind !== "default",
+);
 
 export type ContainerRegistrySchema = {
   Key: { AccountId: string; Domain: string };
@@ -105,7 +105,7 @@ const alreadyConfigured = (account: string, domain: string) =>
  * registry. The read doesn't return `Auth`, so a change made outside notation
  * to it is not seen. A delete leaves the Secrets Store secret.
  *
- * Follows the blueprint `cloudflare/containers/registry` at version 1.4.0.
+ * Follows the blueprint `cloudflare/containers/registry` at version 1.5.0.
  */
 export const ContainerRegistry = containerRegistrySchema
   .defineOperations({

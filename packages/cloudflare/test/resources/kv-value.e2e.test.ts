@@ -22,7 +22,8 @@ async function getText(namespaceId: string, key: string) {
     });
     return new TextDecoder().decode(body);
   } catch (error) {
-    if (matchError(error, kv.getValue)?.code === "10009") return undefined;
+    const known = matchError(error, kv.getValue);
+    if (known?.kind === "not found" && known.code === "10009") return undefined;
     throw error;
   }
 }

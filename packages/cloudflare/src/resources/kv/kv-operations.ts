@@ -45,8 +45,9 @@ function percentEncodedLength(key: string): number {
       const utf8Bytes = code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
       length += 3 * utf8Bytes;
     } else if (code < 0x20 || code === 0x7f || ENCODED_ASCII.has(char)) {
-      // The blueprint doesn't say how Cloudflare counts a control character.
-      // Counting it as percent-encoded can only refuse a key that fits.
+      // A control character counts as 3, as the blueprint
+      // `cloudflare/kv/value` 1.2.0 records. A NUL, a LF and a CR also count
+      // as 3 here, but Cloudflare refuses them, and so does the key's check.
       length += 3;
     } else {
       length += 1;
@@ -77,9 +78,11 @@ export const kvKeyParams = {
    * bytes for each of its UTF-8 bytes, so `é` is 6 and `😀` is 12. A space,
    * a backtick and each of `"`, `#`, `%`, `/`, `<`, `>`, `?`, `\`, `^`, `{`
    * and `}` is 3. Any other printable ASCII character, such as `+` or `&`,
-   * is 1. A change writes the new key, then deletes the old key at the end
-   * of the deploy. If the new key already exists, the deploy fails and the
-   * old key stays as it was.
+   * is 1. A control character other than a NUL, a line feed or a carriage
+   * return is 3. Cloudflare refuses a NUL, a line feed and a carriage return
+   * in the calls that read, write and delete a key. A change writes the new
+   * key, then deletes the old key at the end of the deploy. If the new key
+   * already exists, the deploy fails and the old key stays as it was.
    */
   Key: {
     propertyType: "param",
@@ -89,6 +92,10 @@ export const kvKeyParams = {
     value: v.pipe(
       v.string(),
       v.minLength(1),
+      v.check(
+        (key) => !/[\0\n\r]/.test(key),
+        "A KV key can't contain a NUL, a line feed or a carriage return, which Cloudflare refuses",
+      ),
       v.check(
         (key) => percentEncodedLength(key) <= 512,
         "A KV key can be at most 512 bytes once percent-encoded, in which a character such as é is 6 bytes, and a space or / is 3",
@@ -161,8 +168,10 @@ async function getText(
     return decoder.decode(body);
   } catch (error) {
     const known = matchError(error, kv.getValue);
-    if (known?.code === KEY_NOT_FOUND) return undefined;
-    if (known?.code === NAMESPACE_NOT_FOUND) {
+    if (known?.kind === "not found" && known.code === KEY_NOT_FOUND) {
+      return undefined;
+    }
+    if (known?.kind === "not found" && known.code === NAMESPACE_NOT_FOUND) {
       throw new NamespaceNotFound(undefined, { cause: error });
     }
     throw mapToError(error);
@@ -267,7 +276,10 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
             await kv.putValue(putRequest(params, text));
           } catch (error) {
             const known = matchError(error, kv.putValue);
-            if (known?.code === NAMESPACE_NOT_FOUND) {
+            if (
+              known?.kind === "not found" &&
+              known.code === NAMESPACE_NOT_FOUND
+            ) {
               throw new NamespaceNotFound(undefined, { cause: error });
             }
             throw mapToStandardCreateError(error, { known });
@@ -277,10 +289,11 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
         await confirmWrite(className, params, text, mapToCreatedError);
       } catch (error) {
         if (!(error instanceof NamespaceNotFound)) throw error;
-        // A namespace created in the same deploy can be missing from the KV
-        // calls for some seconds after the namespace calls return it. This
-        // is not yet backed by a blueprint. `cloudflare/kv/value` 1.1.0
-        // dropped this behaviour until it is proved.
+        // The blueprint `cloudflare/kv/value` 1.2.0 records that a new
+        // namespace can refuse the key calls with 404 10013 for about 20
+        // seconds after its create, in a soak of 960 namespaces. A retry
+        // every 2 seconds, with the reconciler's default of 30 attempts,
+        // waits about a minute, which covers it.
         throw new ResourceOperationPendingError(
           `The KV namespace ${params.NamespaceId} in the Cloudflare account ${params.AccountId} isn't found yet. If it is still missing after about a minute, it may have been deleted outside notation.`,
           {
@@ -337,7 +350,9 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
         await kv.deleteValue(keyRequest(key));
       } catch (error) {
         const known = matchError(error, kv.deleteValue);
-        if (known?.code === NAMESPACE_NOT_FOUND) return;
+        if (known?.kind === "not found" && known.code === NAMESPACE_NOT_FOUND) {
+          return;
+        }
         throw mapToStandardError(error, { known });
       }
     },

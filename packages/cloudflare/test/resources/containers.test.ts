@@ -564,11 +564,16 @@ describe("ContainerApplication", () => {
 
     /**
      * Answers the rollout POST, and each read of the application with the
-     * next ID in `rollouts` as its `active_rollout_id`.
+     * next ID in `rollouts` as its `active_rollout_id`. A read of the rollout
+     * gets `rolloutRead`.
      */
-    function mockRollout(rollouts: (string | undefined)[]) {
+    function mockRollout(
+      rollouts: (string | undefined)[],
+      rolloutRead: () => Response = () => fail(404, 1000, "Not found"),
+    ) {
       mockFetch((call) => {
         if (call.method === "POST") return ok({ id: "r1" });
+        if (call.url.includes("/rollouts/")) return rolloutRead();
         const active_rollout_id = rollouts.shift();
         return ok({ id: "app1", name: params.Name, active_rollout_id });
       });
@@ -635,6 +640,72 @@ describe("ContainerApplication", () => {
         "The rollout r1 of the container application app-dev-sandbox (app1) didn't finish within 10 minutes.",
       );
       expect(Date.now()).toBeGreaterThanOrEqual(10 * 60 * 1000);
+    });
+
+    const step = (id: number, status: string, reason?: string) => ({
+      id,
+      status,
+      ...(reason !== undefined && { reason }),
+      description: `step ${id}`,
+      step_size: { percentage: 25 },
+    });
+
+    it("gives the reason of the rollout's unfinished step when it gives up", async () => {
+      const reason =
+        "current step(id=2) requires 1 instances (target: 1, ratio: 0.75) with version 2. Count of target instances queried = 1. Count of healthy target instances observed = 0.";
+      mockRollout(Array(100).fill("r1"), () =>
+        ok({
+          id: "r1",
+          status: "progressing",
+          steps: [
+            step(1, "completed", "done"),
+            step(2, "progressing", reason),
+            step(3, "pending"),
+          ],
+        }),
+      );
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(error.message).toContain(
+        `didn't finish within 10 minutes. Cloudflare gives the reason: ${reason} Cloudflare keeps running it`,
+      );
+      const rolloutReads = calls.filter((call) =>
+        call.url.includes("/rollouts/"),
+      );
+      expect(rolloutReads).toEqual([
+        {
+          method: "GET",
+          url: `${API}/applications/app1/rollouts/r1`,
+          body: undefined,
+        },
+      ]);
+    });
+
+    it("gives up without a reason when the unfinished step gives none", async () => {
+      mockRollout(Array(100).fill("r1"), () =>
+        ok({ id: "r1", status: "progressing", steps: [step(1, "pending")] }),
+      );
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(error.message).toContain(
+        "didn't finish within 10 minutes. Cloudflare keeps running it",
+      );
+    });
+
+    it("gives up without a reason when the read of the rollout fails", async () => {
+      mockRollout(Array(100).fill("r1"), () => fail(500, 10000, "Internal"));
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(ResourceOperationPendingError.is(error)).toBe(false);
+      expect(error.message).toContain(
+        "didn't finish within 10 minutes. Cloudflare keeps running it",
+      );
+      expect(
+        calls.filter((call) => call.url.includes("/rollouts/")),
+      ).toHaveLength(1);
     });
 
     it("keeps the time it sent the rollout when a read is rate limited", async () => {

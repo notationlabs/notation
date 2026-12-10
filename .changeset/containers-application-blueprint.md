@@ -8,7 +8,7 @@ A container application's create waits out Cloudflare's short refusal (1606) aft
 
 `$durableObject`'s container `instanceType` is now typed with the instance types Cloudflare accepts, in place of any string.
 
-A change to a container application's `Configuration` now waits for its rollout to finish, so the deploy ends with the new configuration in place. It fails, naming the application and the rollout, when the rollout hasn't finished after 10 minutes, such as when the new instances never become healthy.
+A change to a container application's `Configuration` now waits for its rollout to finish, so the deploy ends with the new configuration in place. It fails, naming the application and the rollout and giving the reason Cloudflare reports for the rollout's unfinished step, when the rollout hasn't finished after 10 minutes, such as when the new instances never become healthy.
 
 A container application's create no longer waits when Cloudflare lists no Durable Object namespace for its class, or when Cloudflare refuses the namespace as not container-enabled (1607). It fails straight away, naming the class and the Worker when the namespace is missing.
 

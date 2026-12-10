@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { matchError } from "@notation/blueprints-core";
 import type {
   GetApplicationOutput,
+  GetApplicationRolloutOutput,
   ListApplicationsOutput,
 } from "@notation/blueprints-cloudflare/containers";
 import {
@@ -177,8 +178,10 @@ type Params = ContainerApplicationSchema["CreateParams"];
  *
  * The update waits for the rollout to finish, which takes from about 20
  * seconds to a few minutes. It fails when the rollout hasn't finished after 10
- * minutes, such as when the new instances never become healthy. Cloudflare
- * keeps that rollout running, and the next deploy's rollout replaces it.
+ * minutes, such as when the new instances never become healthy, and the
+ * error gives the reason that Cloudflare reports for the rollout's unfinished
+ * step. Cloudflare keeps that rollout running, and the next deploy's rollout
+ * replaces it.
  *
  * Cloudflare refuses an application name that is empty, is longer than 253
  * bytes, starts with a dash or a digit, ends with a dash, or contains two
@@ -187,7 +190,7 @@ type Params = ContainerApplicationSchema["CreateParams"];
  * fails when another application has the name, and deploy doesn't take that
  * application over.
  *
- * Follows the blueprint `cloudflare/containers/application` at version 1.2.0.
+ * Follows the blueprint `cloudflare/containers/application` at version 1.3.0.
  */
 export const ContainerApplication = containerApplicationSchema
   .defineOperations({
@@ -383,12 +386,14 @@ function rejectNetworkModeChange(
   return `Cloudflare can't change the network mode of the container application ${previous.Name} from ${before} to ${after}. Set the network mode back to ${before}, or also change Name so that deploy deletes the application and creates it again with the new mode. The containers stop until the new application has instances.`;
 }
 
-// A rollout with no instances finished in about 17 seconds in tests, and a
-// rollout with an instance in up to about 124 seconds. A rollout whose new
-// instance never becomes healthy runs on and never reverts, so the update
-// stops waiting 10 minutes after it sent the rollout. With the default of 30
-// attempts, a check every 25 seconds keeps the reconciler retrying past that
-// time, so the update fails with its own error, not the reconciler's.
+// The blueprint `cloudflare/containers/application` 1.3.0 records that a
+// rollout of an application with no instances completes within 17 seconds,
+// and of an application with 1 instance in 32 to 125 seconds. A rollout whose
+// new instance never becomes healthy stayed `progressing` for the 10 minutes
+// that the tests waited, so the update stops waiting 10 minutes after it sent
+// the rollout. With the default of 30 attempts, a check every 25 seconds
+// keeps the reconciler retrying past that time, so the update fails with its
+// own error, not the reconciler's.
 const ROLLOUT_DONE_WITHIN_MS = 10 * 60 * 1000;
 const ROLLOUT_CHECK_INTERVAL_MS = 25 * 1000;
 
@@ -447,11 +452,34 @@ async function checkRolloutDone(
   if (Date.now() - sentAt < ROLLOUT_DONE_WITHIN_MS) {
     throw rolloutPending(name, sentAt);
   }
-  // Cloudflare's read of a rollout returns the reason that its current step is
-  // stuck. The error will add the reason once the client has that read.
+  const reason = await unfinishedStepReason(key, rolloutId);
   throw new Error(
-    `The rollout ${rolloutId} of the container application ${name} (${key.ApplicationId}) didn't finish within 10 minutes. Cloudflare keeps running it and doesn't revert it, so the application may run the old configuration on some instances and the new one on others. A rollout stops here when its new instances don't become healthy: check that the image starts. Deploy again to send a new rollout, which replaces this one.`,
+    `The rollout ${rolloutId} of the container application ${name} (${key.ApplicationId}) didn't finish within 10 minutes.${reason ? ` Cloudflare gives the reason: ${reason}` : ""} Cloudflare keeps running it and doesn't revert it, so the application may run the old configuration on some instances and the new one on others. A rollout stops here when its new instances don't become healthy: check that the image starts. Deploy again to send a new rollout, which replaces this one.`,
   );
+}
+
+/**
+ * Returns the reason that Cloudflare gives for the first step of the rollout
+ * that hasn't completed, such as the count of healthy instances that the step
+ * still waits for. Returns `undefined` when the step gives no reason or the
+ * read fails, because the reason only adds to the error that gives up on the
+ * rollout.
+ */
+async function unfinishedStepReason(
+  key: ContainerApplicationSchema["Key"],
+  rolloutId: string,
+): Promise<string | undefined> {
+  let rollout: GetApplicationRolloutOutput;
+  try {
+    rollout = await containers.getApplicationRollout({
+      account_id: key.AccountId,
+      application_id: key.ApplicationId,
+      rollout_id: rolloutId,
+    });
+  } catch {
+    return undefined;
+  }
+  return rollout.steps.find((step) => step.status !== "completed")?.reason;
 }
 
 /**

@@ -137,7 +137,7 @@ const containerImageSchema = containerImage.defineSchema({
  * with the Containers: Edit permission.
  *
  * Makes the `otherCalls` of the blueprint `cloudflare/containers/registry` at
- * version 1.4.0.
+ * version 1.5.0.
  */
 export const ContainerImage = containerImageSchema
   .defineOperations({

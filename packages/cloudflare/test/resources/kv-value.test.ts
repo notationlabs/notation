@@ -327,6 +327,41 @@ describe("KVValue", () => {
     expect(valid("")).toBe(false);
     expect(valid("..")).toBe(false);
   });
+
+  describe("a key's control characters", () => {
+    const { Key } = kvValue.schema;
+    const issues = (value: string) =>
+      (
+        Key.value["~standard"].validate(value) as {
+          issues?: { message: string }[];
+        }
+      ).issues?.map((issue) => issue.message);
+
+    it.each([
+      ["\x01", "SOH"],
+      ["\t", "a tab"],
+      ["\x1f", "US"],
+      ["\x7f", "DEL"],
+    ])(
+      "counts %j (%s) as 3 bytes, as Cloudflare percent-encodes it",
+      (char) => {
+        expect(issues("k".repeat(509) + char)).toBeUndefined();
+        expect(issues("k".repeat(510) + char)).toEqual([
+          expect.stringContaining("at most 512 bytes"),
+        ]);
+      },
+    );
+
+    it.each([
+      ["\0", "a NUL"],
+      ["\n", "a line feed"],
+      ["\r", "a carriage return"],
+    ])("refuses %j (%s), which Cloudflare refuses", (char) => {
+      expect(issues(`a${char}b`)).toEqual([
+        "A KV key can't contain a NUL, a line feed or a carriage return, which Cloudflare refuses",
+      ]);
+    });
+  });
 });
 
 describe("KVValue in a deploy", () => {
