@@ -257,9 +257,6 @@ importers:
       '@aws-sdk/client-lambda':
         specifier: ^3.1164.0
         version: 3.1164.0
-      '@aws-sdk/client-sqs':
-        specifier: ^3.1164.0
-        version: 3.1164.0
       '@aws-sdk/client-sts':
         specifier: ^3.1164.0
         version: 3.1164.0
@@ -685,10 +682,6 @@ packages:
     resolution: {integrity: sha512-yOdrwxCGligmCfObxXmzh3uCeL31no7IJiSCTSs76WaWwdG3Zo1NUlyKemEsWkPEn+rzX8cMjJHxYMcXfHWkRg==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-sqs@3.1164.0':
-    resolution: {integrity: sha512-JNgd7FN/5iL7QrNKkOet2OQ5xKb914hoLYAz1wuF92JsSJwssKEE3g91ax0+m542mBflK6MVIymXrDks7x+cnQ==}
-    engines: {node: '>=20.0.0'}
-
   '@aws-sdk/client-sqs@3.1187.0':
     resolution: {integrity: sha512-+aLADf0nGDlZ3O7q2ZQUzIiANDB5WYyj3RxOSgAF2VlXht4QpbhC5zo2YiHRHBs36HXqgLqiHTF5+DeirV7h6w==}
     engines: {node: '>=20.0.0'}
@@ -803,10 +796,6 @@ packages:
 
   '@aws-sdk/credential-provider-web-identity@3.972.93':
     resolution: {integrity: sha512-77+EJoxk3zV3osIHq3jpMDdwnqlx24xuT2GQ+QPYaudRekXcQ6tdJho4E93eLDig0DTyXtzGxK+3HrOYXN4Y5w==}
-    engines: {node: '>=20.0.0'}
-
-  '@aws-sdk/middleware-sdk-sqs@3.972.48':
-    resolution: {integrity: sha512-GNzuBLwvUUV++svohxeAj1sf4AgA2gOevKTYHRKIDPpVD30YoBiNBb+X0L28b9KazqHhG6WilyiOE4XDmZeHeg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-sdk-sqs@3.972.52':
@@ -5145,18 +5134,6 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-sqs@3.1164.0':
-    dependencies:
-      '@aws-sdk/core': 3.980.1
-      '@aws-sdk/credential-provider-node': 3.972.94
-      '@aws-sdk/middleware-sdk-sqs': 3.972.48
-      '@aws-sdk/types': 3.975.0
-      '@smithy/core': 3.39.0
-      '@smithy/fetch-http-handler': 5.8.1
-      '@smithy/node-http-handler': 4.14.2
-      '@smithy/types': 4.20.0
-      tslib: 2.9.1
-
   '@aws-sdk/client-sqs@3.1187.0':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5464,13 +5441,6 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
       '@smithy/types': 4.21.0
-      tslib: 2.9.1
-
-  '@aws-sdk/middleware-sdk-sqs@3.972.48':
-    dependencies:
-      '@aws-sdk/types': 3.975.0
-      '@smithy/core': 3.39.0
-      '@smithy/types': 4.20.0
       tslib: 2.9.1
 
   '@aws-sdk/middleware-sdk-sqs@3.972.52':

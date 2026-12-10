@@ -32,7 +32,6 @@
     "@aws-sdk/client-eventbridge": "^3.1164.0",
     "@aws-sdk/client-iam": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1164.0",
-    "@aws-sdk/client-sqs": "^3.1164.0",
     "@aws-sdk/client-sts": "^3.1164.0",
     "@notation/blueprints-aws-apigatewayv2": "^0.1.0",
     "@notation/blueprints-aws-cloudwatch-logs": "^0.2.0",

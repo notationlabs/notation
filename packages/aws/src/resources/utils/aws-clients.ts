@@ -5,7 +5,7 @@ import { LambdaClient } from "@aws-sdk/client-lambda";
 import { IAM } from "@notation/blueprints-aws-iam";
 import { region } from "src/resources/config";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
-import { SQSClient } from "@aws-sdk/client-sqs";
+import { SQS } from "@notation/blueprints-aws-sqs";
 
 // Constructing an SDK client reads the AWS config files and environment, so
 // each client is constructed on the first call and reused after that. Then
@@ -27,4 +27,4 @@ export const iamClient = lazy(() => new IAM({ region: region() }));
 export const eventBridgeClient = lazy(
   () => new EventBridgeClient({ region: region() }),
 );
-export const sqsClient = lazy(() => new SQSClient({ region: region() }));
+export const sqsClient = lazy(() => new SQS({ region: region() }));

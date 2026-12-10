@@ -5,9 +5,14 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-sqs";
+import { matchError } from "@notation/blueprints-core";
+import { type SetQueueAttributesInput } from "@notation/blueprints-aws-sqs";
+import { values } from "@notation/blueprints-aws-sqs/queue";
 import { sqsClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 
@@ -211,48 +216,55 @@ const queueSchema = queue.defineSchema({
   DeduplicationScope: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(["queue", "messageGroup"]),
+    value: v.picklist(values.DeduplicationScope),
   },
   FifoThroughputLimit: {
     propertyType: "param",
     presence: "optional",
-    value: v.picklist(["perQueue", "perMessageGroupId"]),
+    value: v.picklist(values.FifoThroughputLimit),
   },
 } as const);
 
+/**
+ * An SQS queue, standard or FIFO. Deploy generates its name, which ends in
+ * `.fifo` for a FIFO queue. Create refuses a name that a queue already has,
+ * so deploy takes the queue over. Delete succeeds when the queue is already
+ * gone.
+ *
+ * Follows the blueprint `aws/sqs/queue` at version 1.1.0.
+ */
 export const Queue = queueSchema.defineOperations({
   // CreateQueue returns an existing queue of the same name instead of
-  // failing, so create checks for the queue first.
-  create: awsCreate(
-    async (params) => {
-      if (await getQueueUrl(params.QueueName)) {
-        throw new ResourceAlreadyExistsError(
-          `An SQS queue named ${params.QueueName} already exists`,
-        );
-      }
-      const { QueueName, FifoQueue, ...attributes } = params;
-      const command = new sdk.CreateQueueCommand({
+  // failing, when the request's attributes match the queue's, so create
+  // checks for the queue first.
+  create: async (params) => {
+    if (await getQueueUrl(params.QueueName)) {
+      throw new ResourceAlreadyExistsError(
+        `An SQS queue named ${params.QueueName} already exists`,
+      );
+    }
+    const { QueueName, FifoQueue, ...attributes } = params;
+    const sqs = sqsClient();
+    try {
+      const { QueueUrl } = await sqs.createQueue({
         QueueName,
         Attributes: {
           ...toAttributes(attributes),
           ...(FifoQueue ? { FifoQueue: "true" } : {}),
         },
       });
-      try {
-        const result = await sqsClient().send(command);
-        return { QueueUrl: result.QueueUrl! };
-      } catch (error) {
-        if (error instanceof sdk.QueueDeletedRecently) {
-          throw new ResourceOperationPendingError(
-            "Waiting to reuse the name of a recently deleted queue",
-            { retryAfterMs: 5_000, cause: error },
-          );
-        }
-        throw error;
+      return { QueueUrl };
+    } catch (error) {
+      const known = matchError(error, sqs.createQueue);
+      if (known?.code === "QueueDeletedRecently") {
+        throw new ResourceOperationPendingError(
+          "Waiting to reuse the name of a recently deleted queue",
+          { retryAfterMs: 5_000, cause: error },
+        );
       }
-    },
-    { alreadyExists: (error) => error instanceof sdk.QueueNameExists },
-  ),
+      throw mapToStandardCreateError(error, { known });
+    }
+  },
 
   // The queue's key is its URL, which a takeover has to look up by name.
   find: async (params) => {
@@ -264,49 +276,50 @@ export const Queue = queueSchema.defineOperations({
   },
 
   read: async (key) => {
+    const sqs = sqsClient();
+    let Attributes: QueueAttributes;
     try {
-      const { Attributes = {} } = await sqsClient().send(
-        new sdk.GetQueueAttributesCommand({
-          QueueUrl: key.QueueUrl,
-          AttributeNames: ["All"],
-        }),
-      );
-      return {
+      ({ Attributes } = await sqs.getQueueAttributes({
         QueueUrl: key.QueueUrl,
-        QueueArn: Attributes.QueueArn!,
-        QueueName: key.QueueUrl.split("/").pop()!,
-        FifoQueue: Attributes.FifoQueue === "true",
-        VisibilityTimeout: Number(Attributes.VisibilityTimeout),
-        MessageRetentionPeriod: Number(Attributes.MessageRetentionPeriod),
-        DelaySeconds: Number(Attributes.DelaySeconds),
-        ReceiveMessageWaitTimeSeconds: Number(
-          Attributes.ReceiveMessageWaitTimeSeconds,
-        ),
-        MaximumMessageSize: Number(Attributes.MaximumMessageSize),
-        // SQS returns a redrive policy only when the queue has one. A missing
-        // policy is read as "", and not undefined, so that drift detection
-        // finds a policy that was removed outside Notation.
-        RedrivePolicy: parseRedrivePolicy(Attributes.RedrivePolicy),
-        RedriveAllowPolicy: Attributes.RedriveAllowPolicy
-          ? JSON.parse(Attributes.RedriveAllowPolicy)
-          : "",
-        ContentBasedDeduplication:
-          Attributes.ContentBasedDeduplication === undefined
-            ? undefined
-            : Attributes.ContentBasedDeduplication === "true",
-        DeduplicationScope: Attributes.DeduplicationScope as
-          QueueAttributeParams["DeduplicationScope"] | undefined,
-        FifoThroughputLimit: Attributes.FifoThroughputLimit as
-          QueueAttributeParams["FifoThroughputLimit"] | undefined,
-      };
+        AttributeNames: ["All"],
+      }));
     } catch (error) {
-      if (error instanceof sdk.QueueDoesNotExist) {
+      const known = matchError(error, sqs.getQueueAttributes);
+      if (known?.kind === "not found") {
         throw new ResourceNotFoundError("SQS queue was not found", {
           cause: error,
         });
       }
-      throw error;
+      throw mapToStandardError(error, { known });
     }
+    return {
+      QueueUrl: key.QueueUrl,
+      QueueArn: Attributes.QueueArn,
+      QueueName: key.QueueUrl.split("/").pop()!,
+      FifoQueue: Attributes.FifoQueue === "true",
+      VisibilityTimeout: Number(Attributes.VisibilityTimeout),
+      MessageRetentionPeriod: Number(Attributes.MessageRetentionPeriod),
+      DelaySeconds: Number(Attributes.DelaySeconds),
+      ReceiveMessageWaitTimeSeconds: Number(
+        Attributes.ReceiveMessageWaitTimeSeconds,
+      ),
+      MaximumMessageSize: Number(Attributes.MaximumMessageSize),
+      // SQS returns a redrive policy only when the queue has one. A missing
+      // policy is read as "", and not undefined, so that drift detection
+      // finds a policy that was removed outside Notation.
+      RedrivePolicy: Attributes.RedrivePolicy
+        ? JSON.parse(Attributes.RedrivePolicy)
+        : "",
+      RedriveAllowPolicy: Attributes.RedriveAllowPolicy
+        ? JSON.parse(Attributes.RedriveAllowPolicy)
+        : "",
+      ContentBasedDeduplication:
+        Attributes.ContentBasedDeduplication === undefined
+          ? undefined
+          : Attributes.ContentBasedDeduplication === "true",
+      DeduplicationScope: Attributes.DeduplicationScope,
+      FifoThroughputLimit: Attributes.FifoThroughputLimit,
+    };
   },
 
   update: async (key, patch) => {
@@ -317,35 +330,54 @@ export const Queue = queueSchema.defineOperations({
       attributes[name] =
         value === undefined ? ATTRIBUTE_DEFAULTS[name] : encode(value);
     }
+    // SQS refuses a SetQueueAttributes without attributes.
     if (Object.keys(attributes).length === 0) return;
-    await sqsClient().send(
-      new sdk.SetQueueAttributesCommand({
+    try {
+      await sqsClient().setQueueAttributes({
         QueueUrl: key.QueueUrl,
-        Attributes: attributes,
-      }),
-    );
+        Attributes: attributes as QueueAttributeInput,
+      });
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
   },
 
   delete: async (key) => {
+    const sqs = sqsClient();
     try {
-      await sqsClient().send(new sdk.DeleteQueueCommand(key));
+      await sqs.deleteQueue(key);
     } catch (error) {
-      if (!(error instanceof sdk.QueueDoesNotExist)) throw error;
+      const known = matchError(error, sqs.deleteQueue);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
     }
   },
 });
 
 export type QueueInstance = InstanceType<typeof Queue>;
 
+type QueueAttributes = Awaited<
+  ReturnType<ReturnType<typeof sqsClient>["getQueueAttributes"]>
+>["Attributes"];
+
+type QueueAttributeInput = SetQueueAttributesInput["Attributes"];
+
+/**
+ * Returns the URL of the queue named `QueueName`, or undefined when no queue
+ * has the name.
+ */
 async function getQueueUrl(QueueName: string): Promise<string | undefined> {
+  const sqs = sqsClient();
   try {
-    const { QueueUrl } = await sqsClient().send(
-      new sdk.GetQueueUrlCommand({ QueueName }),
-    );
+    const { QueueUrl } = await sqs.getQueueUrl({ QueueName });
     return QueueUrl;
   } catch (error) {
-    if (error instanceof sdk.QueueDoesNotExist) return undefined;
-    throw error;
+    // GetQueueUrl also answers QueueDoesNotExist for a queue that the caller
+    // can't access, with another message, which the blueprint calls a
+    // permission error.
+    const known = matchError(error, sqs.getQueueUrl);
+    if (known?.kind === "not found") return undefined;
+    throw mapToStandardError(error, { known });
   }
 }
 
@@ -357,17 +389,9 @@ function toAttributes(attributes: QueueAttributeParams) {
     const value = attributes[name];
     if (value !== undefined && value !== "") encoded[name] = encode(value);
   }
-  return encoded;
+  return encoded as QueueAttributeInput;
 }
 
 // SQS takes every attribute as a string, and a policy as JSON.
 const encode = (value: string | number | boolean | object) =>
   typeof value === "object" ? JSON.stringify(value) : String(value);
-
-// SQS returns the policy as a JSON string, in which maxReceiveCount can be a
-// number or a string, so the count is converted with Number().
-function parseRedrivePolicy(policy: string | undefined): RedrivePolicy | "" {
-  if (!policy) return "";
-  const { deadLetterTargetArn, maxReceiveCount } = JSON.parse(policy);
-  return { deadLetterTargetArn, maxReceiveCount: Number(maxReceiveCount) };
-}

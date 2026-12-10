@@ -15,8 +15,8 @@ import { promisify } from "node:util";
 import * as eventBridge from "@aws-sdk/client-eventbridge";
 import * as iam from "@aws-sdk/client-iam";
 import * as lambda from "@aws-sdk/client-lambda";
-import * as sqs from "@aws-sdk/client-sqs";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
+import { SQS } from "@notation/blueprints-aws-sqs";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
 export const region = process.env.AWS_REGION;
@@ -56,7 +56,7 @@ export const clients = {
   iam: new iam.IAMClient({ region }),
   lambda: new lambda.LambdaClient({ region }),
   eventBridge: new eventBridge.EventBridgeClient({ region }),
-  sqs: new sqs.SQSClient({ region }),
+  sqs: new SQS({ region }),
   logs: new CloudWatchLogs({ region }),
 };
 
@@ -255,7 +255,7 @@ export async function deleteResourcesWithPrefix(prefix: string): Promise<void> {
     await clients.iam.send(new iam.DeleteRoleCommand({ RoleName: name }));
   }
   for (const url of found.queues) {
-    await clients.sqs.send(new sqs.DeleteQueueCommand({ QueueUrl: url }));
+    await clients.sqs.deleteQueue({ QueueUrl: url });
   }
   for (const name of found.logGroups) {
     await clients.logs.deleteLogGroup({ logGroupName: name });
@@ -330,9 +330,10 @@ export async function queuesWithPrefix(prefix: string): Promise<string[]> {
   const urls: string[] = [];
   let NextToken: string | undefined;
   do {
-    const page = await clients.sqs.send(
-      new sqs.ListQueuesCommand({ QueueNamePrefix: prefix, NextToken }),
-    );
+    const page = await clients.sqs.listQueues({
+      QueueNamePrefix: prefix,
+      NextToken,
+    });
     urls.push(...(page.QueueUrls ?? []));
     NextToken = page.NextToken;
   } while (NextToken);
