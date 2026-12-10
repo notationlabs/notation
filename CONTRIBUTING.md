@@ -84,10 +84,15 @@ The accounts need:
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.
 
-Each run names what it creates with `ne2e-` and a random suffix, and deletes it
-when it ends. A run that is killed leaves its resources behind. You can delete
-anything whose name starts with `ne2e-`, except a `ne2e-lock-*` secret that is
-less than 60 minutes old: that is a lock another run holds.
+Each run names what it creates with `ne2e-` and a random suffix. When it ends,
+it destroys its deployment and deletes what it created through the API, by
+the IDs it got when it created them. The accounts also hold resources that the
+tests didn't create, so a run never deletes by name prefix. It lists the
+resources whose name starts with its prefix, and fails and names them if any
+are left, keeping the project and its state under `packages/*/tmp`. A run
+that is killed leaves its resources behind. Check them before you delete them
+by hand, and leave a `ne2e-lock-*` secret that is less than 60 minutes old:
+that is a lock another run holds.
 Delete a repository in the Cloudflare registry with
 `wrangler containers images delete`.
 

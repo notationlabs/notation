@@ -6,7 +6,7 @@ import {
   RepositoryNotFoundException,
 } from "@aws-sdk/client-ecr";
 import { useAccountLock } from "@notation/test-utils";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   api,
   containerApplicationsWithPrefix,
@@ -113,8 +113,6 @@ const infraModule = (settings: {
 
 type Registry = { domain: string; kind?: string };
 
-type StoreSecret = { id: string; name: string; status: string };
-
 async function findRegistry(domain: string): Promise<Registry | undefined> {
   const response = await api<Registry[] | null>(
     "GET",
@@ -153,24 +151,6 @@ async function accountStoreId(): Promise<string> {
   return id;
 }
 
-async function findSecret(
-  storeId: string,
-  name: string,
-): Promise<StoreSecret | undefined> {
-  const response = await api<StoreSecret[]>(
-    "GET",
-    `/secrets_store/stores/${storeId}/secrets?search=${encodeURIComponent(name)}&per_page=100`,
-  );
-  if (!response.success) {
-    throw new Error(
-      `Listing secrets failed: ${JSON.stringify(response.errors)}`,
-    );
-  }
-  return (response.result ?? []).find(
-    (secret) => secret.name === name && secret.status !== "deleted",
-  );
-}
-
 async function repositoryExists(
   ecr: ECRClient,
   repositoryName: string,
@@ -197,6 +177,7 @@ describeWithAws("ContainerRegistry", () => {
   // has no `ne2e-` prefix. Delete it by hand if no run holds the lock.
   useAccountLock("container-registry");
 
+  const project = useProject();
   const ecr = new ECRClient({ region });
   const repositoryName = runPrefix;
   const secretName = `${runPrefix}-ecr`;
@@ -204,11 +185,26 @@ describeWithAws("ContainerRegistry", () => {
   let storeId = "";
   let image = "";
 
+  // Each step registers the cleanup of what it created as soon as it has
+  // created it. The cleanups run after useProject's destroy, the last
+  // registered first, and before the lock is released.
   beforeAll(async () => {
     storeId = await accountStoreId();
     const { repository } = await ecr.send(
       new CreateRepositoryCommand({ repositoryName }),
     );
+    project.onCleanup(async () => {
+      try {
+        await ecr.send(
+          new DeleteRepositoryCommand({ repositoryName, force: true }),
+        );
+      } catch (error) {
+        if (!(error instanceof RepositoryNotFoundException)) throw error;
+      }
+      if (await repositoryExists(ecr, repositoryName)) {
+        throw new Error(`The ECR repository ${repositoryName} still exists`);
+      }
+    });
     domain = repository!.repositoryUri!.split("/")[0]!;
     image = `${repository!.repositoryUri}@${IMAGE_DIGEST}`;
     await copyDockerHubImageToEcr(ecr, {
@@ -219,7 +215,7 @@ describeWithAws("ContainerRegistry", () => {
 
     // The containers scope is the one that `wrangler containers registries
     // configure` gives the secret it creates.
-    const created = await api(
+    const created = await api<{ id: string }[]>(
       "POST",
       `/secrets_store/stores/${storeId}/secrets`,
       [
@@ -237,39 +233,36 @@ describeWithAws("ContainerRegistry", () => {
         `Creating the secret failed: ${JSON.stringify(created.errors)}`,
       );
     }
+    const secretId = created.result[0]!.id;
+    project.onCleanup(async () => {
+      const deleted = await api(
+        "DELETE",
+        `/secrets_store/stores/${storeId}/secrets/${secretId}`,
+      );
+      if (!deleted.success && deleted.status !== 404) {
+        throw new Error(
+          `Deleting the secret ${secretName} failed: ${JSON.stringify(deleted.errors)}`,
+        );
+      }
+    });
 
     // With the lock held, a record for the domain is left over from a run
-    // that was killed.
-    await deleteRegistry(domain);
-  });
-
-  // Runs after useProject's destroy and before the lock is released.
-  afterAll(async () => {
-    try {
-      if (domain) await deleteRegistry(domain);
-    } finally {
-      try {
-        await ecr.send(
-          new DeleteRepositoryCommand({ repositoryName, force: true }),
-        );
-      } catch (error) {
-        if (!(error instanceof RepositoryNotFoundException)) throw error;
-      } finally {
-        const secret = storeId && (await findSecret(storeId, secretName));
-        if (secret) {
-          await api(
-            "DELETE",
-            `/secrets_store/stores/${storeId}/secrets/${secret.id}`,
-          );
-        }
-      }
+    // that was killed. This run didn't create it, so it isn't deleted here.
+    if (await findRegistry(domain)) {
+      throw new Error(
+        `The account already has a container registry for ${domain}. If no run holds the container-registry lock, a killed run left it behind: check it, and delete it by hand.`,
+      );
     }
-    if (domain) expect(await findRegistry(domain)).toBeUndefined();
-    expect(await repositoryExists(ecr, repositoryName)).toBe(false);
-    if (storeId) expect(await findSecret(storeId, secretName)).toBeUndefined();
+    // The registry is in the deployment's state, so destroy deletes it. The
+    // domain had no record before this run, so one that is left after a
+    // failed destroy is this run's.
+    project.onCleanup(async () => {
+      await deleteRegistry(domain);
+      if (await findRegistry(domain)) {
+        throw new Error(`The container registry ${domain} still exists`);
+      }
+    });
   });
-
-  const project = useProject();
 
   let scriptName: string;
 

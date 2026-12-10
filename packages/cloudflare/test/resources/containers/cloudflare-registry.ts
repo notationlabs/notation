@@ -47,14 +47,6 @@ export async function applicationsWithPrefix(
   );
 }
 
-export async function deleteApplicationsWithPrefix(
-  prefix: string,
-): Promise<void> {
-  for (const application of await applicationsWithPrefix(prefix)) {
-    await api("DELETE", `/containers/applications/${application.id}`);
-  }
-}
-
 export async function waitForRollout(
   applicationId: string,
 ): Promise<Application> {
@@ -121,7 +113,8 @@ export async function repositoryTags(repository: string): Promise<string[]> {
 }
 
 // Deletes each tag of the repository, as `wrangler containers images delete`
-// does, since ContainerImage's delete leaves images in the registry.
+// does, since ContainerImage's delete leaves images in the registry. Called
+// only with the name of a repository that the test pushed to.
 export async function deleteRepository(repository: string): Promise<void> {
   const base = `https://${REGISTRY}/v2/${await registryNamespace()}/${repository}`;
   const auth = await registryAuth();
@@ -144,4 +137,10 @@ export async function deleteRepository(repository: string): Promise<void> {
     method: "PUT",
     headers: { Authorization: auth, "Content-Type": "application/json" },
   }).catch(() => undefined);
+  const left = await repositoryTags(repository);
+  if (left.length > 0) {
+    throw new Error(
+      `The repository ${repository} still has the tags ${left.join(", ")}`,
+    );
+  }
 }
