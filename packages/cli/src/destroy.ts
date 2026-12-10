@@ -6,6 +6,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
+import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 
 export type DestroyCommandOptions = {
@@ -25,5 +26,7 @@ export async function destroy(
   const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);
 
-  await destroyApp({ deployment, emit, executionId });
+  await runInterruptibly((signal) =>
+    destroyApp({ deployment, emit, executionId, signal }),
+  );
 }

@@ -86,7 +86,7 @@ describe("deployInChild", () => {
     ).resolves.toBe(1);
   });
 
-  it("passes a signal on to the child, then re-raises it", async () => {
+  it("passes a signal on to the child, and re-raises it once the child exits", async () => {
     const { spawn, children } = fakeSpawn([], 0);
     const proc = Object.assign(new EventEmitter(), { pid: 42, kill: vi.fn() });
 
@@ -97,6 +97,8 @@ describe("deployInChild", () => {
       proc: proc as any,
     });
     proc.emit("SIGTERM", "SIGTERM");
+    // The child releases the deployment hold before it exits.
+    expect(proc.kill).not.toHaveBeenCalled();
     await deploying;
 
     expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");

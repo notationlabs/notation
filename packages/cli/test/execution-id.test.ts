@@ -62,6 +62,15 @@ describe.each([
       ]!;
     expect(printedAt).toBeLessThan(app.mock.invocationCallOrder[0]!);
   });
+
+  it("passes a signal that SIGINT and SIGTERM abort", async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    await run(deployment, { logger });
+
+    const [opts] = app.mock.calls[0]!;
+    expect((opts as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
+  });
 });
 
 describe("deploy options", () => {

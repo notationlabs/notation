@@ -10,6 +10,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
+import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 import { targetFlags, withDeployCommands } from "./plan";
 
@@ -45,13 +46,16 @@ export async function deploy(
   logger.info(`Execution ID ${executionId}`);
 
   await withDeployCommands(deployment, opts.config, () =>
-    deployApp({
-      deployment,
-      emit,
-      executionId,
-      driftDetection: opts.driftDetection,
-      overrides: opts.overrides,
-    }),
+    runInterruptibly((signal) =>
+      deployApp({
+        deployment,
+        emit,
+        executionId,
+        signal,
+        driftDetection: opts.driftDetection,
+        overrides: opts.overrides,
+      }),
+    ),
   );
 }
 
