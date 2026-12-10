@@ -9,7 +9,7 @@ import type {
 } from "@notation/blueprints-aws-apigatewayv2";
 import { values } from "@notation/blueprints-aws-apigatewayv2/integration";
 import { Api, type ApiInstance } from "./api";
-import { withRemovedEntries } from "./changes";
+import { withRemovedEntries, withRemovedMappings } from "./changes";
 import { LambdaFunctionInstance } from "../lambda";
 import { getLambdaInvocationUri } from "src/resources/templates/arn";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
@@ -154,7 +154,7 @@ const integrationSchema = integration.defineSchema({
  * unknown can leave a second one. Delete succeeds when the integration or its
  * API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/integration` at version 2.0.0.
+ * Follows the blueprint `aws/apigatewayv2/integration` at version 2.1.0.
  */
 export const LambdaIntegration = integrationSchema
   .defineOperations({
@@ -211,7 +211,9 @@ export const LambdaIntegration = integrationSchema
         // UpdateIntegration changes only the entries that it is given. The
         // integration's current entries show what config removed.
         const current =
-          "RequestParameters" in patch || "RequestTemplates" in patch
+          "RequestParameters" in patch ||
+          "RequestTemplates" in patch ||
+          "ResponseParameters" in patch
             ? await apiGatewayV2.getIntegration(key)
             : undefined;
         await apiGatewayV2.updateIntegration(
@@ -247,7 +249,8 @@ export type LambdaIntegrationInstance = InstanceType<typeof LambdaIntegration>;
 
 // UpdateIntegration leaves a field that it isn't given as it is. An empty
 // string removes a CredentialsArn or a Description that config no longer
-// sets, and an entry whose value is `""` removes the entry.
+// sets, and an entry whose value is `""` removes the entry. A status code of
+// ResponseParameters whose value is `{}` is removed with its mappings.
 function updateRequest(
   key: DeleteIntegrationInput,
   patch: Partial<CreateIntegrationInput>,
@@ -268,5 +271,12 @@ function updateRequest(
     Description: removed("Description"),
     RequestParameters: entries("RequestParameters"),
     RequestTemplates: entries("RequestTemplates"),
+    ResponseParameters:
+      "ResponseParameters" in patch
+        ? withRemovedMappings(
+            current?.ResponseParameters,
+            params.ResponseParameters,
+          )
+        : params.ResponseParameters,
   };
 }

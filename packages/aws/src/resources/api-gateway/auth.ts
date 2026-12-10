@@ -92,7 +92,7 @@ const apiSchema = authorizer.defineSchema({
  * authorize their requests. Delete succeeds when the authorizer or its API is
  * already gone. AWS refuses to delete an authorizer that a route uses.
  *
- * Follows the blueprint `aws/apigatewayv2/authorizer` at version 2.0.0.
+ * Follows the blueprint `aws/apigatewayv2/authorizer` at version 2.1.0.
  */
 export const RouteAuth = apiSchema
   .defineOperations({

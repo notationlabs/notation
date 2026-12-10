@@ -7,7 +7,9 @@ import type {
   GetApiOutput,
   UpdateApiInput,
 } from "@notation/blueprints-aws-apigatewayv2";
+import { apiArn } from "@notation/blueprints-aws-apigatewayv2";
 import { values } from "@notation/blueprints-aws-apigatewayv2/api";
+import { region } from "src/resources/config";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import { executeApiSourceArn } from "src/resources/templates/arn";
 import {
@@ -16,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { findOnlyInPages } from "src/resources/utils/paginate";
 import { losesMember } from "./changes";
+import { setTags } from "./tags";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 
@@ -129,12 +132,9 @@ const apiSchema = api.defineSchema({
     presence: "optional",
     value: v.string(),
   },
-  // TagResource and UntagResource take the API's ARN, which no answer
-  // returns, so a change of the tags replaces the API.
   Tags: {
     propertyType: "param",
     presence: "optional",
-    immutable: true,
     value: v.record(v.string(), v.string()),
   },
   Warnings: {
@@ -155,7 +155,7 @@ const apiSchema = api.defineSchema({
  * already gone, and deletes the API's routes, integrations, authorizers and
  * stages with it.
  *
- * Follows the blueprint `aws/apigatewayv2/api` at version 2.0.0.
+ * Follows the blueprint `aws/apigatewayv2/api` at version 2.1.0.
  */
 export const Api = apiSchema.defineOperations({
   async create(params) {
@@ -222,17 +222,31 @@ export const Api = apiSchema.defineOperations({
   async update(key, patch, params) {
     const apiGatewayV2 = apiGatewayV2Client();
     try {
+      const current =
+        "CorsConfiguration" in patch || "Tags" in patch
+          ? await apiGatewayV2.getApi(key)
+          : undefined;
       // UpdateApi changes only the CORS members that it is given, and has no
       // value that removes MaxAge or AllowCredentials, so a CORS
       // configuration that loses a member is deleted and then set again.
       if ("CorsConfiguration" in patch) {
         const desired = params.CorsConfiguration;
-        const { CorsConfiguration: current } = await apiGatewayV2.getApi(key);
-        if (current && (!desired || losesMember(current, desired))) {
+        const cors = current?.CorsConfiguration;
+        if (cors && (!desired || losesMember(cors, desired))) {
           await apiGatewayV2.deleteCorsConfiguration(key);
         }
       }
-      await apiGatewayV2.updateApi(updateRequest(key, patch, params));
+      // UpdateApi doesn't take tags.
+      if (Object.keys(patch).some((name) => name !== "Tags")) {
+        await apiGatewayV2.updateApi(updateRequest(key, patch, params));
+      }
+      if ("Tags" in patch) {
+        await setTags(
+          apiArn({ region: region(), ApiId: key.ApiId }),
+          withoutCreateTokenTag(current?.Tags),
+          params.Tags ?? {},
+        );
+      }
     } catch (error) {
       throw mapToStandardError(error);
     }
@@ -274,8 +288,8 @@ function updateRequest(
 }
 
 // Earlier versions tagged each API they created with this tag. Read leaves
-// it out, so that it is not compared with `Tags` in config, which would
-// replace the API.
+// it out, so that it is not compared with `Tags` in config, and an update of
+// the tags leaves it on the API.
 const CREATE_TOKEN_TAG = "notation:create-token";
 
 function withoutCreateTokenTag(

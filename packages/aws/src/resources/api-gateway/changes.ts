@@ -35,3 +35,23 @@ export function withRemovedEntries(
     ...Object.fromEntries(removed.map((key) => [key, ""])),
   };
 }
+
+/**
+ * `desired`, with `{}` for each status code of `current` that it leaves out,
+ * and `""` for each mapping that it leaves out of a status code that it
+ * keeps, which UpdateIntegration reads as removals of response parameters.
+ */
+export function withRemovedMappings(
+  current: Record<string, Record<string, string>> | undefined,
+  desired: Record<string, Record<string, string>> | undefined,
+): Record<string, Record<string, string>> | undefined {
+  const request: Record<string, Record<string, string>> = { ...desired };
+  for (const [code, mappings] of Object.entries(current ?? {})) {
+    const kept = desired?.[code];
+    const removed = removedKeys(mappings, kept);
+    request[code] = kept
+      ? { ...kept, ...Object.fromEntries(removed.map((key) => [key, ""])) }
+      : {};
+  }
+  return Object.keys(request).length > 0 ? request : desired;
+}

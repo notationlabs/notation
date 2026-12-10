@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  isUnknownAfterApply,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateStageInput,
@@ -7,9 +11,12 @@ import type {
   GetStageOutput,
   UpdateStageInput,
 } from "@notation/blueprints-aws-apigatewayv2";
+import { stageArn } from "@notation/blueprints-aws-apigatewayv2";
 import { values } from "@notation/blueprints-aws-apigatewayv2/stage";
+import { region } from "src/resources/config";
 import { Api, ApiInstance } from "./api";
 import { losesMember, withRemovedEntries } from "./changes";
+import { setTags } from "./tags";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import {
   mapToStandardCreateError,
@@ -20,7 +27,7 @@ import { AwsSchema } from "src/resources/utils/types";
 export type StageSchema = AwsSchema<{
   Key: DeleteStageInput;
   CreateParams: CreateStageInput;
-  UpdateParams: Omit<CreateStageInput, "Tags">;
+  UpdateParams: CreateStageInput;
   ReadResult: Partial<GetStageOutput>;
 }>;
 
@@ -80,8 +87,10 @@ const stageSchema = stage.defineSchema({
     value: v.string(),
   },
   /**
-   * An update changes the settings that it gives and keeps the others, so a
-   * setting that config no longer gives keeps its value in AWS.
+   * A setting that config no longer gives goes back to the value of a new
+   * stage, except the throttling limits: API Gateway can't remove a limit
+   * once it is set, so deploy fails when one is removed from config. A stage
+   * given one limit gets the account's value of the other.
    */
   DefaultRouteSettings: {
     propertyType: "param",
@@ -95,8 +104,8 @@ const stageSchema = stage.defineSchema({
     value: v.string(),
   },
   /**
-   * No update removes the description, so a description that config no
-   * longer gives stays in AWS.
+   * API Gateway can't remove a description once it is set, so deploy fails
+   * when it is removed from config.
    */
   Description: {
     propertyType: "param",
@@ -119,7 +128,6 @@ const stageSchema = stage.defineSchema({
   Tags: {
     propertyType: "param",
     presence: "optional",
-    immutable: true,
     value: v.record(v.string(), v.string()),
   },
 } as const);
@@ -129,7 +137,7 @@ const stageSchema = stage.defineSchema({
  * create that finds a stage of the name takes it over. Delete succeeds when
  * the stage or its API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/stage` at version 4.0.0.
+ * Follows the blueprint `aws/apigatewayv2/stage` at version 4.1.0.
  */
 export const Stage = stageSchema
   .defineOperations({
@@ -174,8 +182,10 @@ export const Stage = stageSchema
         // given. The stage's current settings show what config removed.
         const current =
           "AccessLogSettings" in patch ||
+          "DefaultRouteSettings" in patch ||
           "RouteSettings" in patch ||
-          "StageVariables" in patch
+          "StageVariables" in patch ||
+          "Tags" in patch
             ? await apiGatewayV2.getStage(key)
             : undefined;
         const logs = params.AccessLogSettings;
@@ -197,24 +207,19 @@ export const Stage = stageSchema
             }
           }
         }
-        await apiGatewayV2.updateStage({
-          ...key,
-          AccessLogSettings: params.AccessLogSettings,
-          AutoDeploy: params.AutoDeploy,
-          ClientCertificateId: params.ClientCertificateId,
-          DefaultRouteSettings: params.DefaultRouteSettings,
-          DeploymentId: params.DeploymentId,
-          Description: params.Description,
-          RouteSettings: params.RouteSettings,
-          // A variable whose value is `""` is removed.
-          StageVariables:
-            "StageVariables" in patch
-              ? withRemovedEntries(
-                  current?.StageVariables,
-                  params.StageVariables,
-                )
-              : params.StageVariables,
-        } satisfies UpdateStageInput);
+        // UpdateStage doesn't take tags.
+        if (Object.keys(patch).some((name) => name !== "Tags")) {
+          await apiGatewayV2.updateStage(
+            updateRequest(key, patch, params, current),
+          );
+        }
+        if ("Tags" in patch) {
+          await setTags(
+            stageArn({ region: region(), ...key }),
+            current?.Tags,
+            params.Tags ?? {},
+          );
+        }
       } catch (error) {
         throw mapToStandardError(error);
       }
@@ -229,6 +234,28 @@ export const Stage = stageSchema
         throw mapToStandardError(error, { known });
       }
     },
+    rejectChange: (previous, desired, context) => {
+      if (!desired || context.replace) return undefined;
+      const stage = previous.StageName;
+      if (
+        previous.Description !== undefined &&
+        desired.Description === undefined
+      ) {
+        return `API Gateway can't remove the description of the stage ${stage}. Set Description back to "${previous.Description}", or to another description.`;
+      }
+      const settings = desired.DefaultRouteSettings;
+      if (isUnknownAfterApply(settings)) return undefined;
+      for (const limit of [
+        "ThrottlingBurstLimit",
+        "ThrottlingRateLimit",
+      ] as const) {
+        const value = previous.DefaultRouteSettings?.[limit];
+        if (value !== undefined && settings?.[limit] === undefined) {
+          return `API Gateway can't remove ${limit} from the DefaultRouteSettings of the stage ${stage}. Set ${limit} back to ${value}, or to another limit. A limit of 0 throttles every request.`;
+        }
+      }
+      return undefined;
+    },
   })
   .requireDependencies<StageDependencies>()
   .deriveParams(({ deps }) => ({
@@ -236,3 +263,70 @@ export const Stage = stageSchema
   }));
 
 export type StageInstance = InstanceType<typeof Stage>;
+
+type RouteSettings = UpdateStageInput["DefaultRouteSettings"];
+
+// UpdateStage leaves a field, member or entry that it isn't given as it is.
+// `""` removes a ClientCertificateId that config no longer sets, and a
+// variable whose value is `""` is removed. `current` is the stage as it is,
+// read when the patch changes a map or settings.
+function updateRequest(
+  key: DeleteStageInput,
+  patch: Partial<StageSchema["UpdateParams"]>,
+  params: StageSchema["UpdateParams"],
+  current: GetStageOutput | undefined,
+): UpdateStageInput {
+  return {
+    ...key,
+    AccessLogSettings: params.AccessLogSettings,
+    AutoDeploy: params.AutoDeploy,
+    ClientCertificateId:
+      "ClientCertificateId" in patch && params.ClientCertificateId === undefined
+        ? ""
+        : params.ClientCertificateId,
+    DefaultRouteSettings:
+      "DefaultRouteSettings" in patch
+        ? withResetSettings(
+            current?.DefaultRouteSettings,
+            params.DefaultRouteSettings,
+          )
+        : params.DefaultRouteSettings,
+    DeploymentId: params.DeploymentId,
+    Description: params.Description,
+    RouteSettings: params.RouteSettings,
+    StageVariables:
+      "StageVariables" in patch
+        ? withRemovedEntries(current?.StageVariables, params.StageVariables)
+        : params.StageVariables,
+  };
+}
+
+/**
+ * `desired`, with the value of a new stage for each setting that `current`
+ * has and `desired` leaves out. A new stage of an HTTP API has no
+ * DataTraceEnabled or LoggingLevel, which it refuses, so a reset is sent
+ * only for a setting that has another value.
+ */
+function withResetSettings(
+  current: RouteSettings,
+  desired: RouteSettings,
+): RouteSettings {
+  const reset: RouteSettings = {};
+  if (current?.DataTraceEnabled && desired?.DataTraceEnabled === undefined) {
+    reset.DataTraceEnabled = false;
+  }
+  if (
+    current?.DetailedMetricsEnabled &&
+    desired?.DetailedMetricsEnabled === undefined
+  ) {
+    reset.DetailedMetricsEnabled = false;
+  }
+  if (
+    current?.LoggingLevel !== undefined &&
+    current.LoggingLevel !== "OFF" &&
+    desired?.LoggingLevel === undefined
+  ) {
+    reset.LoggingLevel = "OFF";
+  }
+  return Object.keys(reset).length > 0 ? { ...reset, ...desired } : desired;
+}

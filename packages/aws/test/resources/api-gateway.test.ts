@@ -55,6 +55,8 @@ const methods = [
   "getAuthorizers",
   "updateAuthorizer",
   "deleteAuthorizer",
+  "tagResource",
+  "untagResource",
 ] as const;
 
 type Method = (typeof methods)[number];
@@ -118,6 +120,7 @@ function networkError(call: string): AwsError {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("API Gateway API", () => {
@@ -270,6 +273,52 @@ describe("API Gateway API", () => {
       {
         method: "updateApi",
         input: expect.objectContaining({ ApiId: "api-1", Description: "" }),
+      },
+    ]);
+  });
+
+  it("changes the tags with the API's ARN, without an update of the API", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({
+      getApi: () => ({
+        Tags: { a: "1", b: "2", "notation:create-token": "hash" },
+      }),
+    });
+    const Tags = { a: "3" };
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { Tags } as any,
+      { ...params, Tags },
+      {} as any,
+    );
+
+    const ResourceArn = "arn:aws:apigateway:eu-north-1::/apis/api-1";
+    expect(calls).toEqual([
+      { method: "getApi", input: { ApiId: "api-1" } },
+      { method: "untagResource", input: { ResourceArn, TagKeys: ["b"] } },
+      { method: "tagResource", input: { ResourceArn, Tags } },
+    ]);
+  });
+
+  it("removes every tag that config no longer sets", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({ getApi: () => ({ Tags: { a: "1" } }) });
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { Tags: undefined } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls.slice(1)).toEqual([
+      {
+        method: "untagResource",
+        input: {
+          ResourceArn: "arn:aws:apigateway:eu-north-1::/apis/api-1",
+          TagKeys: ["a"],
+        },
       },
     ]);
   });
@@ -650,6 +699,127 @@ describe("API Gateway stage", () => {
     ]);
   });
 
+  it("removes the client certificate and resets the default route settings that config no longer sets", async () => {
+    const calls = mockClient({
+      getStage: () => ({
+        ClientCertificateId: "cert-1",
+        DefaultRouteSettings: {
+          DataTraceEnabled: true,
+          DetailedMetricsEnabled: true,
+          LoggingLevel: "INFO",
+          ThrottlingBurstLimit: 10,
+        },
+      }),
+    });
+    const DefaultRouteSettings = { ThrottlingBurstLimit: 10 };
+
+    await stage.update!(
+      key,
+      { ClientCertificateId: undefined, DefaultRouteSettings } as any,
+      { ...key, DefaultRouteSettings },
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      { method: "getStage", input: key },
+      {
+        method: "updateStage",
+        input: expect.objectContaining({
+          ...key,
+          ClientCertificateId: "",
+          DefaultRouteSettings: {
+            DataTraceEnabled: false,
+            DetailedMetricsEnabled: false,
+            LoggingLevel: "OFF",
+            ThrottlingBurstLimit: 10,
+          },
+        }),
+      },
+    ]);
+  });
+
+  it("sends no reset for a default route setting that already has the value of a new stage", async () => {
+    // A stage of an HTTP API, which has no DataTraceEnabled or LoggingLevel.
+    const calls = mockClient({
+      getStage: () => ({
+        DefaultRouteSettings: { DetailedMetricsEnabled: false },
+      }),
+    });
+
+    await stage.update!(
+      key,
+      { DefaultRouteSettings: undefined } as any,
+      key,
+      {} as any,
+    );
+
+    expect(calls[1]).toEqual({
+      method: "updateStage",
+      input: expect.objectContaining({ DefaultRouteSettings: undefined }),
+    });
+  });
+
+  it("changes the tags with the stage's ARN, without an update of the stage", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({
+      getStage: () => ({ Tags: { a: "1", b: "2" } }),
+    });
+    const Tags = { a: "3" };
+
+    await stage.update!(key, { Tags } as any, { ...key, Tags }, {} as any);
+
+    const ResourceArn =
+      "arn:aws:apigateway:eu-north-1::/apis/api-1/stages/$default";
+    expect(calls).toEqual([
+      { method: "getStage", input: key },
+      { method: "untagResource", input: { ResourceArn, TagKeys: ["b"] } },
+      { method: "tagResource", input: { ResourceArn, Tags } },
+    ]);
+  });
+
+  it("refuses to remove a description or a throttling limit, which API Gateway can't remove", () => {
+    const rejectChange = Stage.rejectChange!;
+    const previous = {
+      ...key,
+      Description: "old",
+      DefaultRouteSettings: { ThrottlingRateLimit: 5 },
+    };
+
+    expect(
+      rejectChange(
+        previous,
+        { ...key, DefaultRouteSettings: { ThrottlingRateLimit: 5 } },
+        { replace: false },
+      ),
+    ).toBe(
+      'API Gateway can\'t remove the description of the stage $default. Set Description back to "old", or to another description.',
+    );
+    expect(
+      rejectChange(
+        previous,
+        { ...key, Description: "old" },
+        { replace: false },
+      ),
+    ).toBe(
+      "API Gateway can't remove ThrottlingRateLimit from the DefaultRouteSettings of the stage $default. Set ThrottlingRateLimit back to 5, or to another limit. A limit of 0 throttles every request.",
+    );
+    expect(
+      rejectChange(
+        previous,
+        {
+          ...key,
+          Description: "new",
+          DefaultRouteSettings: { ThrottlingRateLimit: 1 },
+        },
+        { replace: false },
+      ),
+    ).toBeUndefined();
+    expect(rejectChange(previous, key, { replace: true })).toBeUndefined();
+    expect(
+      rejectChange(previous, undefined, { replace: false }),
+    ).toBeUndefined();
+  });
+
   it("updates the stage without reading it when no map or settings changed", async () => {
     const calls = mockClient();
 
@@ -726,6 +896,35 @@ describe("API Gateway Lambda integration", () => {
         }),
       },
     ]);
+  });
+
+  it("removes the response parameters that config no longer sets", async () => {
+    const calls = mockClient({
+      getIntegration: () => ({
+        ResponseParameters: {
+          "200": { "overwrite:statuscode": "204", "append:header.a": "x" },
+          "500": { "overwrite:statuscode": "503" },
+        },
+      }),
+    });
+    const ResponseParameters = { "200": { "overwrite:statuscode": "204" } };
+
+    await integration.update!(
+      key,
+      { ResponseParameters } as any,
+      { ...params, ResponseParameters },
+      {} as any,
+    );
+
+    expect(calls[1]).toEqual({
+      method: "updateIntegration",
+      input: expect.objectContaining({
+        ResponseParameters: {
+          "200": { "overwrite:statuscode": "204", "append:header.a": "" },
+          "500": {},
+        },
+      }),
+    });
   });
 
   it("fails the delete of an integration that a route uses", async () => {
