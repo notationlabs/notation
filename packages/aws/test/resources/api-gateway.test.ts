@@ -434,6 +434,108 @@ describe("API Gateway API drift", () => {
   });
 });
 
+describe("API Gateway stage drift", () => {
+  it.each([
+    [
+      "an HTTP API with one throttling limit",
+      { ThrottlingBurstLimit: 10 },
+      {
+        DetailedMetricsEnabled: false,
+        ThrottlingBurstLimit: 10,
+        ThrottlingRateLimit: 10000,
+      },
+    ],
+    [
+      "a WebSocket API with detailed metrics",
+      { DetailedMetricsEnabled: true },
+      {
+        DataTraceEnabled: false,
+        DetailedMetricsEnabled: true,
+        LoggingLevel: "OFF",
+      },
+    ],
+  ])(
+    "reports no drift for the default route settings of a stage of %s",
+    async (_name, DefaultRouteSettings, read) => {
+      const api = new Api("api", { config: { ProtocolType: "HTTP" } });
+      const stage = new Stage("stage", {
+        config: { StageName: "$default", DefaultRouteSettings },
+        dependencies: { api },
+      });
+      const apiParams = { ProtocolType: "HTTP", Name: "app" };
+      const stageParams = {
+        StageName: "$default",
+        ApiId: "api-1",
+        DefaultRouteSettings,
+      };
+      mockClient({
+        getApi: () => ({ ApiId: "api-1", ...apiParams }),
+        getStage: () => ({ StageName: "$default", DefaultRouteSettings: read }),
+      });
+      const record = (
+        id: string,
+        type: string,
+        params: Record<string, unknown>,
+        output: Record<string, unknown>,
+      ) => ({
+        version: 1,
+        id,
+        type,
+        provider: "test",
+        config: params,
+        params,
+        output,
+        lastOperation: "create",
+        lastOperationAt: "2026-07-22T00:00:00.000Z",
+      });
+
+      const plan = await createPlan({
+        app: "app",
+        stage: "test",
+        resources: [api, stage],
+        state: new MemoryStateBackend({
+          api: record("api", Api.type, apiParams, {
+            ...apiParams,
+            ApiId: "api-1",
+          }),
+          stage: record("stage", Stage.type, stageParams, stageParams),
+        } as any),
+      });
+
+      expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+        decision: "noop",
+      });
+    },
+  );
+
+  it("reads a default route setting that was changed outside notation, so that deploy resets it", async () => {
+    mockClient({
+      getStage: () => ({
+        DefaultRouteSettings: {
+          DetailedMetricsEnabled: true,
+          ThrottlingBurstLimit: 10,
+          ThrottlingRateLimit: 10000,
+        },
+      }),
+    });
+    const stage = new Stage("stage", {
+      config: { StageName: "$default" } as any,
+      dependencies: {} as any,
+    });
+    const key = { ApiId: "api-1", StageName: "$default" };
+
+    const read = (await stage.read!(key, undefined, {
+      ...key,
+      DefaultRouteSettings: { ThrottlingBurstLimit: 10 },
+    })) as Record<string, unknown>;
+
+    expect(read.DefaultRouteSettings).toEqual({
+      DetailedMetricsEnabled: true,
+      ThrottlingBurstLimit: 10,
+    });
+  });
+});
+
 describe("API Gateway authorizer", () => {
   const auth = new RouteAuth("auth", {
     config: { Name: "jwt" } as any,

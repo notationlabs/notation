@@ -3,6 +3,7 @@ import {
   isUnknownAfterApply,
   resource,
   ResourceNotFoundError,
+  type UnknownAfterApply,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
@@ -90,7 +91,8 @@ const stageSchema = stage.defineSchema({
    * A setting that config no longer gives goes back to the value of a new
    * stage, except the throttling limits: API Gateway can't remove a limit
    * once it is set, so deploy fails when one is removed from config. A stage
-   * given one limit gets the account's value of the other.
+   * given one limit gets the account's value of the other, which drift
+   * detection doesn't compare.
    */
   DefaultRouteSettings: {
     propertyType: "param",
@@ -148,7 +150,7 @@ export const Stage = stageSchema
         throw mapToStandardCreateError(error);
       }
     },
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const apiGatewayV2 = apiGatewayV2Client();
       let output: GetStageOutput;
       try {
@@ -167,7 +169,10 @@ export const Stage = stageSchema
         AccessLogSettings: output.AccessLogSettings,
         AutoDeploy: output.AutoDeploy,
         ClientCertificateId: output.ClientCertificateId,
-        DefaultRouteSettings: output.DefaultRouteSettings,
+        DefaultRouteSettings: readDefaultRouteSettings(
+          output.DefaultRouteSettings,
+          params?.DefaultRouteSettings,
+        ),
         DeploymentId: output.DeploymentId,
         Description: output.Description,
         RouteSettings: output.RouteSettings,
@@ -265,6 +270,43 @@ export const Stage = stageSchema
 export type StageInstance = InstanceType<typeof Stage>;
 
 type RouteSettings = UpdateStageInput["DefaultRouteSettings"];
+
+/**
+ * The stage's default route settings, without those that API Gateway fills
+ * in and `desired` doesn't set, so that drift doesn't compare them with
+ * config. A stage reads DetailedMetricsEnabled `false`, and on a WebSocket
+ * API DataTraceEnabled `false` and LoggingLevel `OFF`, when no request set
+ * them: each is left out when it has that value. A stage given one
+ * throttling limit reads the account's value of the other, which deploy
+ * can't remove: each limit that `desired` doesn't set is left out. A
+ * setting with another value is kept, so that deploy resets it.
+ */
+function readDefaultRouteSettings(
+  current: RouteSettings,
+  desired: RouteSettings | UnknownAfterApply | undefined,
+): RouteSettings {
+  if (!current || !desired || isUnknownAfterApply(desired)) return current;
+  const read = { ...current };
+  if (desired.DataTraceEnabled === undefined && !read.DataTraceEnabled) {
+    delete read.DataTraceEnabled;
+  }
+  if (
+    desired.DetailedMetricsEnabled === undefined &&
+    !read.DetailedMetricsEnabled
+  ) {
+    delete read.DetailedMetricsEnabled;
+  }
+  if (desired.LoggingLevel === undefined && read.LoggingLevel === "OFF") {
+    delete read.LoggingLevel;
+  }
+  if (desired.ThrottlingBurstLimit === undefined) {
+    delete read.ThrottlingBurstLimit;
+  }
+  if (desired.ThrottlingRateLimit === undefined) {
+    delete read.ThrottlingRateLimit;
+  }
+  return read;
+}
 
 // UpdateStage leaves a field, member or entry that it isn't given as it is.
 // `""` removes a ClientCertificateId that config no longer sets, and a
