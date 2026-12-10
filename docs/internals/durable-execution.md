@@ -280,7 +280,7 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 
 - **Interval** – Every `DEPLOYMENT_HOLD_RENEW_INTERVAL` (15 s), it reads the record through the `StoreClient` and, if this execution is the holder, extends `expiresAt` to `clock() + DEPLOYMENT_HOLD_LEASE_DURATION` (60 s) with `updateFrom`. The write is not a workflow step.
 - **Before acquisition** – The record doesn't name the execution yet, so the renewal does nothing.
-- **Callers** – `deployApp` and `destroyApp` (`packages/core/src/provisioner/workflows/`) call it, pass the lease to `createNotationRouter`, and call `lease.stop()` when the run ends. `NodeDurableRuntime.run` doesn't, because it runs any workflow with a router that is already built. It exposes `storeClient` for hosts that call `keepDeploymentHold` themselves.
+- **Callers** – `runHoldingDeployment` (`packages/core/src/provisioner/workflows/hold-deployment.ts`), which `deployApp` and `destroyApp` use, calls it, passes the lease to `createNotationRouter`, and calls `lease.stop()` when the run ends. `NodeDurableRuntime.run` doesn't, because it runs any workflow with a router that is already built. It exposes `storeClient` for hosts that call `keepDeploymentHold` themselves.
 
 ### Lease Checks
 
