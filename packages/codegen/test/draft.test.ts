@@ -341,6 +341,87 @@ describe("a blueprint of another provider than AWS with a call without a functio
   });
 });
 
+// Returns a copy of the blueprint with the fields at the top level given new
+// types.
+function retyped(blueprint: Blueprint, types: Record<string, string>) {
+  const copy: Blueprint = structuredClone(blueprint);
+  for (const field of copy.fields) {
+    if (types[field.name]) field.type = types[field.name]!;
+  }
+  return copy;
+}
+
+describe("a timestamp field", () => {
+  it("is a Date in an AWS draft, as the AWS SDK returns it", () => {
+    const { code } = draft(
+      retyped(logGroup, { creationTime: "timestamp" }),
+      options(),
+    );
+
+    expect(code).toContain("  CreationTime?: Date;");
+    expect(code).toMatch(/CreationTime: \{[^}]*value: v\.date\(\),/);
+  });
+
+  it("is a string in a Cloudflare draft, as Cloudflare's API returns it", () => {
+    const { code } = draft(
+      retyped(customDomain, { zoneName: "timestamp" }),
+      options(),
+    );
+
+    expect(code).toContain("  ZoneName?: string;");
+    expect(code).toMatch(/ZoneName: \{[^}]*value: v\.string\(\),/);
+  });
+});
+
+describe("a json field", () => {
+  it("takes any value", () => {
+    const { code } = draft(
+      retyped(logGroup, { tags: "map<string, json>" }),
+      options(),
+    );
+
+    expect(code).toContain("  Tags?: Record<string, unknown>;");
+    expect(code).toMatch(
+      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.unknown\(\)\),/,
+    );
+  });
+});
+
+describe("the client of a service", () => {
+  const ofService = (blueprint: Blueprint, service: string, id?: string) =>
+    draft(
+      { ...structuredClone(blueprint), service, id: id ?? blueprint.id },
+      options(),
+    ).code;
+
+  it("is named in camelCase in an AWS draft, with a leading acronym in lower case", () => {
+    const iam = ofService(logGroup, "IAM");
+    expect(iam).toContain(
+      'import { iamClient } from "src/resources/utils/aws-clients";',
+    );
+    expect(iam).toContain("const iam = iamClient();");
+
+    const apiGateway = ofService(logGroup, "API Gateway V2");
+    expect(apiGateway).toContain(
+      'import { apiGatewayV2Client } from "src/resources/utils/aws-clients";',
+    );
+    expect(apiGateway).toContain("const apiGatewayV2 = apiGatewayV2Client();");
+  });
+
+  it("is the service's id in camelCase in a Cloudflare draft", () => {
+    const code = ofService(
+      customDomain,
+      "Secrets Store",
+      "cloudflare/secrets-store/custom-domain",
+    );
+
+    expect(code).toContain(
+      'import { secretsStore } from "src/api/secrets-store";',
+    );
+    expect(code).toContain("await secretsStore.createCustomDomain(");
+  });
+});
+
 describe("writeDraft", () => {
   let repo: string;
 

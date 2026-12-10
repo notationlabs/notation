@@ -152,6 +152,12 @@ export function requiredBy(field: Field, call: string): boolean {
 }
 
 /**
+ * The validator and TS type of a `timestamp` field's value, which are those of
+ * the value that the provider's Blueprints clients take and return.
+ */
+export type Timestamp = { validator: string; type: string };
+
+/**
  * Emits valibot validators for blueprint fields. Objects, lists and maps are
  * inlined. Excluded fields are left out of an object.
  */
@@ -168,14 +174,17 @@ export class BlueprintEmitter {
   private readonly index: FieldIndex;
   private readonly excluded: (path: string) => boolean;
   private readonly required: (path: string) => boolean;
+  private readonly timestamp: Timestamp;
 
   constructor(
     index: FieldIndex,
     excluded: (path: string) => boolean,
     /** Whether the request that sends the value must send the field. */
     required: (path: string) => boolean,
+    timestamp: Timestamp,
   ) {
     this.index = index;
+    this.timestamp = timestamp;
     this.excluded = excluded;
     this.required = required;
   }
@@ -283,7 +292,7 @@ export class BlueprintEmitter {
       this.usesValues = true;
       return `v.picklist(values${propertyAccess(path)})`;
     }
-    return scalar(item, path);
+    return scalar(item, path, this.timestamp);
   }
 
   private member(path: string, required: boolean): string {
@@ -297,7 +306,7 @@ export class BlueprintEmitter {
 const NUMBERS = new Set(["integer", "long", "double", "float", "number"]);
 
 /** Returns the validator of a field without values. */
-function scalar(type: string, path: string) {
+function scalar(type: string, path: string, timestamp: Timestamp) {
   switch (type) {
     case "string":
     case "binary":
@@ -309,6 +318,10 @@ function scalar(type: string, path: string) {
       return "v.number()";
     case "boolean":
       return "v.boolean()";
+    case "timestamp":
+      return timestamp.validator;
+    case "json":
+      return "v.unknown()";
     case "enum":
       throw new Error(`The enum ${path} has no values`);
     default:
@@ -327,6 +340,7 @@ export function requestType(
   path: string,
   required: (path: string) => boolean,
   uses: { values: boolean },
+  timestamp: Timestamp,
 ): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
@@ -339,14 +353,14 @@ export function requestType(
       .map((member) => {
         const name = propertyKey(index.get(member).name);
         const optional = required(member) ? "" : "?";
-        return `${name}${optional}: ${requestType(index, member, required, uses)};`;
+        return `${name}${optional}: ${requestType(index, member, required, uses, timestamp)};`;
       });
     entry = `{ ${members.join(" ")} }`;
   } else if (index.hasValues(path)) {
     uses.values = true;
     entry = `(typeof values)[${JSON.stringify(path)}][number]`;
   } else {
-    entry = scalarType(field);
+    entry = scalarType(field, timestamp);
   }
 
   if (collection === "list") return `Array<${entry}>`;
@@ -354,10 +368,12 @@ export function requestType(
   return entry;
 }
 
-function scalarType(field: Field): string {
+function scalarType(field: Field, timestamp: Timestamp): string {
   const { item } = parseType(field.type);
   if (NUMBERS.has(item)) return "number";
   if (item === "boolean") return "boolean";
+  if (item === "timestamp") return timestamp.type;
+  if (item === "json") return "unknown";
   return "string";
 }
 

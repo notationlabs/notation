@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importLines, literal } from "../src/code.ts";
+import { camel, importLines, literal } from "../src/code.ts";
 
 describe("literal", () => {
   it("builds objects from dotted paths", () => {
@@ -164,5 +164,19 @@ describe("importLines", () => {
     expect(() => importLines([{ from: "a" }])).toThrow(
       "An import from a has no names",
     );
+  });
+});
+
+describe("camel", () => {
+  it("lowers the first letter of a class name", () => {
+    expect(camel("CloudWatchLogs")).toBe("cloudWatchLogs");
+    expect(camel("Lambda")).toBe("lambda");
+  });
+
+  it("lowers a leading acronym", () => {
+    expect(camel("IAM")).toBe("iam");
+    expect(camel("SQS")).toBe("sqs");
+    expect(camel("APIGatewayV2")).toBe("apiGatewayV2");
+    expect(camel("S3Bucket")).toBe("s3Bucket");
   });
 });

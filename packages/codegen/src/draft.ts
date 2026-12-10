@@ -14,8 +14,10 @@ import {
   type Call,
   type ErrorRef,
   type Field,
+  type Timestamp,
 } from "./blueprint.ts";
 import {
+  camel,
   importLines,
   kebab,
   literal,
@@ -96,6 +98,9 @@ type Layout = {
 
   /** The provider package's module of the error mappers. */
   errorsModule: string;
+
+  /** The value of a `timestamp` field, as the service's client types it. */
+  timestamp: Timestamp;
 };
 
 // Cloudflare has one Blueprints package with a module for each service. Each
@@ -105,8 +110,12 @@ const LAYOUTS: Record<string, Layout> = {
   cloudflare: {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
     clientModule: (service) => `src/api/${service}`,
-    client: (service) => ({ name: service }),
+    // The client of the service `secrets-store` is `secretsStore`.
+    client: (service) => ({ name: lowerFirst(pascal(service)) }),
     errorsModule: "src/api/errors",
+    // The client returns the JSON of Cloudflare's API, which has the
+    // timestamp's ISO 8601 string.
+    timestamp: { validator: "v.string()", type: "string" },
   },
   aws: {
     serviceModule: (service) => `@notation/blueprints-aws-${service}`,
@@ -114,10 +123,12 @@ const LAYOUTS: Record<string, Layout> = {
     // Constructing an AWS client reads the AWS config, so the package
     // exports a function that constructs the client on its first call.
     client: (_, className) => ({
-      name: `${lowerFirst(className)}Client`,
-      local: lowerFirst(className),
+      name: `${camel(className)}Client`,
+      local: camel(className),
     }),
     errorsModule: "src/resources/utils/errors",
+    // The AWS SDK parses a timestamp into a Date.
+    timestamp: { validator: "v.date()", type: "Date" },
   },
 };
 
@@ -1006,8 +1017,11 @@ function schemaItems(
       .ancestors(path)
       .some((ancestor) => index.get(ancestor).role !== "output");
   };
-  const emitter = new BlueprintEmitter(index, excluded, (path) =>
-    requiredBy(index.get(path), create.call.name),
+  const emitter = new BlueprintEmitter(
+    index,
+    excluded,
+    (path) => requiredBy(index.get(path), create.call.name),
+    context.layout.timestamp,
   );
 
   const items = params.map((param) => {
@@ -1039,7 +1053,13 @@ function paramTypes(
   const typeOf = (param: Param) =>
     parseType(param.field.type).item === "object"
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
-      : requestType(index, param.path, () => true, uses);
+      : requestType(
+          index,
+          param.path,
+          () => true,
+          uses,
+          context.layout.timestamp,
+        );
   const members = (list: Param[], allRequired = false) =>
     list
       .map(
