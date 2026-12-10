@@ -454,7 +454,16 @@ async function groupId(
     scopes.every((scope) => group.scopes.includes(scope)),
   );
   if (groups.length === 1 || fits.length === 1) {
-    return (fits[0] ?? groups[0])!.id;
+    const group = (fits[0] ?? groups[0])!;
+    // Cloudflare refuses a group that isn't selectable with 1001, "sub-token
+    // is not allowed to have permissions to manage other tokens", which
+    // doesn't name the group (blueprint 2.3.0).
+    if (!group.is_selectable) {
+      throw new Error(
+        `Cloudflare doesn't let a token that the API creates be granted the API token permission group "${name}". Remove it from the token's policies.`,
+      );
+    }
+    return group.id;
   }
   throw new Error(
     groups.length === 0

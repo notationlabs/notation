@@ -55,6 +55,7 @@ function fakeTokens(
         id: "g1",
         name: "Workers Scripts Write",
         scopes: ["com.cloudflare.api.account"],
+        is_selectable: true,
       },
     ]);
   }

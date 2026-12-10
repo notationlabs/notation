@@ -74,11 +74,13 @@ const LOGS_WRITE = [
     id: "g-account",
     name: "Logs Write",
     scopes: ["com.cloudflare.api.account"],
+    is_selectable: true,
   },
   {
     id: "g-zone",
     name: "Logs Write",
     scopes: ["com.cloudflare.api.account.zone"],
+    is_selectable: true,
   },
 ];
 
@@ -202,6 +204,7 @@ describe("AccountToken", () => {
               id: name === "Workers Scripts Write" ? "g2" : "g1",
               name,
               scopes: ["com.cloudflare.api.account"],
+              is_selectable: true,
             },
           ]),
       });
@@ -215,6 +218,25 @@ describe("AccountToken", () => {
         "Account Settings Read",
         "Workers Scripts Write",
       ]);
+    });
+
+    it("fails for a group that a token can't be granted, before it calls Cloudflare to create", async () => {
+      route({
+        groups: (name) =>
+          ok([
+            {
+              id: "g1",
+              name,
+              scopes: ["com.cloudflare.api.account"],
+              is_selectable: false,
+            },
+          ]),
+      });
+
+      await expect(token.getParams()).rejects.toThrow(
+        `Cloudflare doesn't let a token that the API creates be granted the API token permission group "Workers Scripts Write". Remove it from the token's policies.`,
+      );
+      expect(calls.filter((c) => c.method === "POST")).toEqual([]);
     });
 
     // The `name` filter matches exactly, so Cloudflare answers no group.
