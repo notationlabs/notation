@@ -86,7 +86,9 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
         `Reading the lifecycle rules of ${name} failed: ${JSON.stringify(response.errors)}`,
       );
     }
-    return response.result.rules;
+    // Rules that don't depend on each other are created in no set order, so
+    // the rules are compared by id.
+    return response.result.rules.sort((a, b) => (a.id < b.id ? -1 : 1));
   }
 
   async function managedDomain(name: string) {
