@@ -26,13 +26,13 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. The other factories return AWS SDK clients.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
 ### Blueprints clients
 
-`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. `LambdaFunction`, `LambdaFunctionConcurrency`, `LambdaPermission` and `LambdaEventSourceMapping` call the methods of the `Lambda` client in the same way, such as `lambdaClient().addPermission(params)`. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
+`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. `LambdaFunction`, `LambdaFunctionConcurrency`, `LambdaPermission` and `LambdaEventSourceMapping` call the methods of the `Lambda` client in the same way, such as `lambdaClient().addPermission(params)`, and the API Gateway resources call the `APIGatewayV2` client. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
 
 The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
@@ -204,11 +204,26 @@ IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttac
 
 ### Name lookup
 
-AWS assigns `ApiId`, `AuthorizerId`, and `RouteId` and permits duplicate API names. `Api.find`, `RouteAuth.find`, and `Route.find` (`packages/aws/src/resources/api-gateway/`) paginate `GetApisCommand`, `GetAuthorizersCommand`, and `GetRoutesCommand` via `findOnlyInPages` (`packages/aws/src/resources/utils/paginate.ts`). They match on `Name` or `RouteKey` and fail if multiple matches exist. `RouteAuth.find` and `Route.find` map `NotFoundException` from listing a missing parent API to `ResourceNotFoundError`.
+AWS assigns `ApiId`, `AuthorizerId`, and `RouteId` and permits duplicate API names. `Api.find`, `RouteAuth.find`, and `Route.find` (`packages/aws/src/resources/api-gateway/`) page through `getApis`, `getAuthorizers`, and `getRoutes` via `findOnlyInPages` (`packages/aws/src/resources/utils/paginate.ts`). They match on `Name` or `RouteKey` and fail if multiple matches exist. `Route.find` maps the `not found` error of listing a missing parent API to `ResourceNotFoundError`. `getAuthorizers` answers no authorizers for a missing API, so `RouteAuth.find` reports `ResourceNotFoundError` without a mapping.
 
 ### Conflict handling
 
-`Route.create` and `Stage.create` pass `alreadyExists: (error) => error instanceof sdk.ConflictException` to `awsCreate` so unknown create outcomes recover via `find` or `read`.
+The blueprints match `ConflictException` from `CreateRoute` and `CreateStage` as an `already exists` error, so `mapToStandardCreateError` returns `ResourceAlreadyExistsError` and deploy takes over the route or stage with the same route key or name.
+
+### Removals in updates
+
+The update calls of API Gateway change only the members and entries they are given, so each update removes what config no longer sets with a call or a value of its own:
+
+| Resource | Removal |
+| :--- | :--- |
+| `Api` | `""` for `Description` and `Version`. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out |
+| `Stage` | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, and `""` for each removed stage variable |
+| `Route` | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter |
+| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, and `""` for each removed entry of `RequestParameters` and `RequestTemplates` |
+
+An update reads the resource first when it needs the current members or entries. No call removes a stage's `Description`, or a member of its `DefaultRouteSettings`, so those stay in AWS when config removes them.
+
+Deleting an API deletes its stages, routes, integrations and authorizers, so each of those sets `blocksDeleteOf: [Api.type]`. AWS refuses to delete an integration or an authorizer that a route uses, so `Route` also lists `LambdaIntegration.type` and `RouteAuth.type`.
 
 ### Legacy create token tag
 

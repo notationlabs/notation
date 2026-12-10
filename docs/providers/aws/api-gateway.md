@@ -261,6 +261,8 @@ export const publicStage = new apiGateway.Stage("api:public-api:stage", {
 });
 ```
 
+API Gateway can't remove a single member of a CORS configuration, such as `MaxAge`. When a deploy removes a member, it deletes the API's CORS configuration and then sets the new one, so for a moment the API answers preflight requests without CORS headers.
+
 ## Reference
 
 ### API options

@@ -1,18 +1,34 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-apigatewayv2";
-import { apiGatewayClient } from "src/resources/utils/aws-clients";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApiInput,
+  DeleteApiInput,
+  GetApiOutput,
+  UpdateApiInput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/api";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import { executeApiSourceArn } from "src/resources/templates/arn";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { findOnlyInPages } from "src/resources/utils/paginate";
+import { losesMember } from "./changes";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 
+type ApiParams = Omit<
+  CreateApiInput,
+  "CredentialsArn" | "IpAddressType" | "RouteKey" | "Target"
+>;
+
 type ApiSdkSchema = AwsSchema<{
-  Key: sdk.DeleteApiRequest;
-  CreateParams: sdk.CreateApiRequest;
-  UpdateParams: sdk.UpdateApiRequest;
-  ReadResult: sdk.GetApiResponse & { ExecuteApiSourceArn: string };
+  Key: DeleteApiInput;
+  CreateParams: ApiParams;
+  UpdateParams: ApiParams;
+  ReadResult: Partial<GetApiOutput> & { ExecuteApiSourceArn: string };
 }>;
 
 const api = resource<ApiSdkSchema>({
@@ -26,7 +42,7 @@ const cors = v.object({
   AllowMethods: v.optional(v.array(v.string())),
   AllowOrigins: v.optional(v.array(v.string())),
   ExposeHeaders: v.optional(v.array(v.string())),
-  MaxAge: v.optional(v.number()),
+  MaxAge: v.optional(v.pipe(v.number(), v.integer())),
 });
 
 const apiSchema = api.defineSchema({
@@ -53,11 +69,13 @@ const apiSchema = api.defineSchema({
     presence: "optional",
     value: v.boolean(),
   },
+  /** Only a WebSocket API takes it. An HTTP API refuses it in an update. */
   ApiKeySelectionExpression: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.picklist(values.ApiKeySelectionExpression),
   },
+  /** Only an HTTP API takes it. */
   CorsConfiguration: {
     propertyType: "param",
     presence: "optional",
@@ -79,6 +97,10 @@ const apiSchema = api.defineSchema({
     presence: "optional",
     value: v.boolean(),
   },
+  /**
+   * Only a WebSocket API takes it. An HTTP API refuses it in an update, and
+   * no read returns it.
+   */
   DisableSchemaValidation: {
     propertyType: "param",
     presence: "optional",
@@ -93,25 +115,22 @@ const apiSchema = api.defineSchema({
     propertyType: "param",
     presence: "required",
     value: v.string(),
-    // any characters, and not unique
+    // 1 to 700 bytes in UTF-8, and not unique
     physicalName: { maxLength: 128, base: nameBase },
   },
   ProtocolType: {
     propertyType: "param",
     immutable: true,
     presence: "required",
-    value: v.enum(sdk.ProtocolType),
-  },
-  RouteKey: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.string(),
+    value: v.picklist(values.ProtocolType),
   },
   RouteSelectionExpression: {
     propertyType: "param",
     presence: "optional",
     value: v.string(),
   },
+  // TagResource and UntagResource take the API's ARN, which no answer
+  // returns, so a change of the tags replaces the API.
   Tags: {
     propertyType: "param",
     presence: "optional",
@@ -130,61 +149,129 @@ const apiSchema = api.defineSchema({
   },
 } as const);
 
+/**
+ * An HTTP API or a WebSocket API of API Gateway. Deploy generates its name,
+ * which API Gateway doesn't keep unique. Delete succeeds when the API is
+ * already gone, and deletes the API's routes, integrations, authorizers and
+ * stages with it.
+ *
+ * Follows the blueprint `aws/apigatewayv2/api` at version 2.0.0.
+ */
 export const Api = apiSchema.defineOperations({
-  create: awsCreate(async (params) => {
-    const command = new sdk.CreateApiCommand(params);
-    const result = await apiGatewayClient().send(command);
-    return { ApiId: result.ApiId! };
-  }),
+  async create(params) {
+    let ApiId: string;
+    try {
+      ({ ApiId } = await apiGatewayV2Client().createApi(params));
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+    return { ApiId };
+  },
   // AWS assigns the API's ID, and does not keep its name unique. The name
   // that Notation gives an API is unique, so `find` matches on the name and
   // fails when several APIs have it.
   async find(params) {
-    const api = await findOnlyInPages(
-      (NextToken) =>
-        apiGatewayClient().send(new sdk.GetApisCommand({ NextToken })),
-      (item) => item.Name === params.Name,
-      `API Gateway API named ${params.Name}`,
-      (item) => item.ApiId!,
-    );
-    return { ApiId: api.ApiId! };
+    const apiGatewayV2 = apiGatewayV2Client();
+    let api;
+    try {
+      api = await findOnlyInPages(
+        (NextToken) => apiGatewayV2.getApis({ NextToken }),
+        (item) => item.Name === params.Name,
+        `API Gateway API named ${params.Name}`,
+        (item) => item.ApiId,
+      );
+    } catch (error) {
+      if (ResourceNotFoundError.is(error)) throw error;
+      throw mapToStandardError(error);
+    }
+    return { ApiId: api.ApiId };
   },
   async read(key) {
+    const apiGatewayV2 = apiGatewayV2Client();
+    let output: GetApiOutput;
     try {
-      const command = new sdk.GetApiCommand(key);
-      const result = await apiGatewayClient().send(command);
-      // todo: check types or correct or if RouteKey is actually in result
-      // if not, need to pass the original params to read
-      return {
-        RouteKey: "",
-        ...result,
-        Tags: withoutCreateTokenTag(result.Tags),
-        ExecuteApiSourceArn: await executeApiSourceArn(key.ApiId!),
-      };
+      output = await apiGatewayV2.getApi(key);
     } catch (error) {
-      if (error instanceof sdk.NotFoundException) {
+      const known = matchError(error, apiGatewayV2.getApi);
+      if (known?.kind === "not found") {
         throw new ResourceNotFoundError("API Gateway API was not found", {
           cause: error,
         });
       }
-      throw error;
+      throw mapToStandardError(error, { known });
+    }
+    return {
+      ApiId: output.ApiId,
+      ApiEndpoint: output.ApiEndpoint,
+      ApiGatewayManaged: output.ApiGatewayManaged,
+      ApiKeySelectionExpression: output.ApiKeySelectionExpression,
+      CorsConfiguration: output.CorsConfiguration,
+      CreatedDate: output.CreatedDate,
+      Description: output.Description,
+      DisableExecuteApiEndpoint: output.DisableExecuteApiEndpoint,
+      ImportInfo: output.ImportInfo,
+      Name: output.Name,
+      ProtocolType: output.ProtocolType,
+      RouteSelectionExpression: output.RouteSelectionExpression,
+      Tags: withoutCreateTokenTag(output.Tags),
+      Version: output.Version,
+      Warnings: output.Warnings,
+      ExecuteApiSourceArn: await executeApiSourceArn(key.ApiId),
+    };
+  },
+  async update(key, patch, params) {
+    const apiGatewayV2 = apiGatewayV2Client();
+    try {
+      // UpdateApi changes only the CORS members that it is given, and has no
+      // value that removes MaxAge or AllowCredentials, so a CORS
+      // configuration that loses a member is deleted and then set again.
+      if ("CorsConfiguration" in patch) {
+        const desired = params.CorsConfiguration;
+        const { CorsConfiguration: current } = await apiGatewayV2.getApi(key);
+        if (current && (!desired || losesMember(current, desired))) {
+          await apiGatewayV2.deleteCorsConfiguration(key);
+        }
+      }
+      await apiGatewayV2.updateApi(updateRequest(key, patch, params));
+    } catch (error) {
+      throw mapToStandardError(error);
     }
   },
-  async update(key, params) {
-    const command = new sdk.UpdateApiCommand({ ...key, ...params });
-    await apiGatewayClient().send(command);
-  },
-  async delete(pk) {
+  async delete(key) {
+    const apiGatewayV2 = apiGatewayV2Client();
     try {
-      const command = new sdk.DeleteApiCommand(pk);
-      await apiGatewayClient().send(command);
+      await apiGatewayV2.deleteApi(key);
     } catch (error) {
-      if (!(error instanceof sdk.NotFoundException)) throw error;
+      const known = matchError(error, apiGatewayV2.deleteApi);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
     }
   },
 });
 
 export type ApiInstance = InstanceType<typeof Api>;
+
+// UpdateApi leaves a field that it isn't given as it is. An empty string
+// removes a Description or a Version that config no longer sets.
+function updateRequest(
+  key: DeleteApiInput,
+  patch: Partial<ApiParams>,
+  params: ApiParams,
+): UpdateApiInput {
+  const removed = (name: "Description" | "Version") =>
+    name in patch && params[name] === undefined ? "" : params[name];
+  return {
+    ApiId: key.ApiId,
+    ApiKeySelectionExpression: params.ApiKeySelectionExpression,
+    CorsConfiguration: params.CorsConfiguration,
+    Description: removed("Description"),
+    DisableExecuteApiEndpoint: params.DisableExecuteApiEndpoint,
+    DisableSchemaValidation: params.DisableSchemaValidation,
+    Name: params.Name,
+    RouteSelectionExpression: params.RouteSelectionExpression,
+    Version: removed("Version"),
+  };
+}
 
 // Earlier versions tagged each API they created with this tag. Read leaves
 // it out, so that it is not compared with `Tags` in config, which would
