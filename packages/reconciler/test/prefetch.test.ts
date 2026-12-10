@@ -764,18 +764,19 @@ describe("prefetch", () => {
       durable.deploymentHoldStore,
       runtime.state.deploymentId,
     );
-    await hold.update(() => ({ holder: "other-execution" }));
+    await hold.update(() => ({
+      holder: {
+        executionId: "other-execution",
+        expiresAt: Date.now() + 60_000,
+      },
+    }));
 
     const waiting = await runtime.deploy("waiter", declare(types));
 
     expect(waiting.status).toBe("suspended");
     expect(outside.calls).toEqual([]);
 
-    await durable.clearDeploymentHold({
-      storeClient: runtime.stores,
-      deploymentId: runtime.state.deploymentId,
-      fromExecutionId: "other-execution",
-    });
+    await hold.update(() => ({ holder: null }));
     await runtime.deploy("waiter", declare(types));
 
     expect(outside.calls.slice(0, 2)).toEqual([

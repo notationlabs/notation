@@ -9,6 +9,7 @@ import { VersionConflict } from "@notation/state";
 import { ResourceCycleError } from "../cycles";
 import { SourcePrefetchError } from "../prefetch";
 import { ResourceTypeChangedError } from "../resource-type";
+import { DeploymentHoldLostError } from "./deployment-hold";
 import { registerErrorClass } from "./sdk";
 
 // @notation/durable rebuilds a recorded error from the class registered under its
@@ -25,3 +26,4 @@ registerErrorClass("SchemaStructureError", SchemaStructureError);
 registerErrorClass("ResourceTypeChangedError", ResourceTypeChangedError);
 registerErrorClass("ResourceCycleError", ResourceCycleError);
 registerErrorClass("SourcePrefetchError", SourcePrefetchError);
+registerErrorClass("DeploymentHoldLostError", DeploymentHoldLostError);

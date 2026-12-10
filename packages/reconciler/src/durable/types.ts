@@ -3,12 +3,18 @@ import type { ReconcilerEventEmitter } from "../events";
 import type { Overrides } from "../overrides";
 import type { PrefetchedValues } from "../prefetch";
 import type { ResourceRegistry } from "../resource-registry";
+import type { DeploymentHoldLease } from "./deployment-hold";
 import type { DurableStateBackend } from "./state-backend";
 
 export type DurableWorkflowOptions = {
   executionId: string;
   resources: BaseResource[];
   state: DurableStateBackend;
+  /**
+   * The lease of this execution on the deployment hold, which the process
+   * that runs the execution keeps. See `keepDeploymentHold`.
+   */
+  lease: DeploymentHoldLease;
   registry?: ResourceRegistry;
   dryRun?: boolean;
   emit?: ReconcilerEventEmitter;

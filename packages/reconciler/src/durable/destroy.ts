@@ -40,7 +40,7 @@ export async function* destroy(
   step: DurableStep,
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
-  yield* withDeploymentHold(step, opts, async function* () {
+  yield* withDeploymentHold(step, opts, async function* (step) {
     const scope = scopeStep(step, "notation:orphans");
     const persisted = yield* scope.run("list", () => opts.state.values());
     const registry = workflowRegistry(opts);

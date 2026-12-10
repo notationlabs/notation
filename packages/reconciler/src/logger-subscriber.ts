@@ -102,7 +102,8 @@ export function formatPrettyEvent(
       return (
         style("yellow", "!") +
         ` waiting for execution ${event.holderExecutionId}, which holds ` +
-        `${event.deploymentId}`
+        `${event.deploymentId}\n  If that run has stopped, this run starts ` +
+        `within ${Math.ceil(event.leaseDuration / 1000)}s.`
       );
     case "reconciler.orphan-deletion.skipped": {
       const kept = event.keptDependencies.length

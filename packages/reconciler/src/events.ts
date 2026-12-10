@@ -125,6 +125,11 @@ export type HoldWaitingEvent = {
   deploymentId: string;
   executionId: string;
   holderExecutionId: string;
+  /**
+   * How long a lease lasts, in milliseconds. A holder that has stopped
+   * releases the hold within this time.
+   */
+  leaseDuration: number;
 };
 
 /**

@@ -1,10 +1,12 @@
 /**
  * The deployment hold: an exclusive claim on a deployment for the length of a
- * workflow execution.
+ * workflow execution. The holder keeps it with a lease, which the process
+ * that runs the execution renews, and which expires when that process stops.
  */
+import { hasTag } from "@notation/resource";
 import type { ReconcilerEventEmitter } from "../events";
 import type { DurableStateBackend } from "./state-backend";
-import { durableEmitter, scopeStep } from "./step";
+import { durableEmitter, isEmitStep, scopeStep } from "./step";
 import { deploymentHoldStore, type DeploymentHoldState } from "./stores";
 import {
   InfrastructureError,
@@ -13,47 +15,242 @@ import {
   type WorkflowStore,
 } from "./sdk";
 
+/** How long a lease lasts after it is written, in milliseconds. */
+export const DEPLOYMENT_HOLD_LEASE_DURATION = 60_000;
+
+/** How often the process that holds a deployment renews its lease. */
+export const DEPLOYMENT_HOLD_RENEW_INTERVAL = 15_000;
+
+type Holder = DeploymentHoldState["holder"];
+
+/**
+ * The lease of one execution on the hold of a deployment, kept by the process
+ * that runs the execution. Create it with `keepDeploymentHold`.
+ */
+export type DeploymentHoldLease = {
+  readonly deploymentId: string;
+  readonly executionId: string;
+  /** How long the lease lasts after each write, in milliseconds. */
+  readonly duration: number;
+  /**
+   * The clock that the lease's expiry times are read with. It must be the
+   * clock of the durable runtime, which a timed wait for the hold reads.
+   */
+  readonly clock: () => number;
+  /**
+   * Resolves if this execution still holds the deployment, renewing the
+   * lease first if it has expired. Throws `DeploymentHoldLostError` if
+   * another execution took the hold since, even if that execution has
+   * released it again.
+   */
+  assertHeld(): Promise<void>;
+  /**
+   * Stops the renewal, and waits for a renewal that is in flight. The hold
+   * stays with this execution until its lease expires.
+   */
+  stop(): Promise<void>;
+  /**
+   * Stops the renewal and clears the hold, if this execution holds it. Every
+   * `assertHeld` after this throws.
+   */
+  release(): Promise<void>;
+};
+
+/**
+ * Thrown before a cloud operation of an execution that no longer holds its
+ * deployment, for example after its process slept past the end of its lease
+ * and another execution took the hold. It fails the execution.
+ */
+export class DeploymentHoldLostError extends Error {
+  readonly _tag = "DeploymentHoldLostError" as const;
+
+  constructor(deploymentId: string, executionId: string) {
+    super(
+      `Execution ${executionId} no longer holds ${deploymentId}: its lease ` +
+        `expired, and another execution took the hold. It stopped before ` +
+        `its next change. Run the command again.`,
+    );
+    this.name = "DeploymentHoldLostError";
+  }
+
+  static is(error: unknown): error is DeploymentHoldLostError {
+    return hasTag(error, "DeploymentHoldLostError");
+  }
+}
+
+/**
+ * Keeps the lease of `executionId` on the hold of `deploymentId` while the
+ * execution runs in this process. Call it before the execution starts, and
+ * call `stop` or `release` on the result when the execution ends or the
+ * process stops running it. Pass the result to the workflow, which acquires
+ * the hold and calls `assertHeld` before each cloud operation.
+ *
+ * Every `renewInterval`, the lease is extended by `duration` if this
+ * execution holds the deployment. Before the execution acquires the hold,
+ * the renewal does nothing.
+ */
+export function keepDeploymentHold(params: {
+  storeClient: StoreClient;
+  deploymentId: string;
+  executionId: string;
+  duration?: number;
+  renewInterval?: number;
+  clock?: () => number;
+}): DeploymentHoldLease {
+  const {
+    storeClient,
+    deploymentId,
+    executionId,
+    duration = DEPLOYMENT_HOLD_LEASE_DURATION,
+    renewInterval = DEPLOYMENT_HOLD_RENEW_INTERVAL,
+    clock = Date.now,
+  } = params;
+  const hold = storeClient.store(deploymentHoldStore, deploymentId);
+
+  // "waiting" until this process first finds the execution as the holder.
+  // "lost" is final: a run never takes back a hold that it lost, because a
+  // holder that took it in between may have changed the deployment.
+  let status: "waiting" | "held" | "lost" = "waiting";
+  // The end of the lease that this process last wrote.
+  let expiresAt = 0;
+  let renewing: Promise<void> | undefined;
+  // A function, so that TypeScript doesn't narrow `status` across an await.
+  const isLost = () => status === "lost";
+
+  async function writeRenewal(): Promise<void> {
+    for (;;) {
+      if (isLost()) return;
+      const snapshot = await hold.get();
+      if (!isHolder(snapshot.state.holder, executionId)) {
+        if (status === "held") status = "lost";
+        return;
+      }
+      const next = clock() + duration;
+      const result = await hold.updateFrom(snapshot, (draft) => {
+        draft.holder = { executionId, expiresAt: next };
+      });
+      if (!result.updated) continue;
+      // `release` may have run while the write was in flight.
+      if (isLost()) return;
+      status = "held";
+      expiresAt = next;
+      return;
+    }
+  }
+
+  function renew(): Promise<void> {
+    renewing ??= writeRenewal().finally(() => {
+      renewing = undefined;
+    });
+    return renewing;
+  }
+
+  const timer = setInterval(() => {
+    // A failed renewal is tried again at the next interval, and
+    // `assertHeld` renews an expired lease itself.
+    renew().catch(() => {});
+  }, renewInterval);
+  timer.unref?.();
+
+  return {
+    deploymentId,
+    executionId,
+    duration,
+    clock,
+    async assertHeld() {
+      if (status === "held" && expiresAt > clock()) return;
+      if (status !== "lost") await renew();
+      // The workflow has acquired the hold before it calls this, so a
+      // record that doesn't name this execution means the hold was lost.
+      if (status !== "held") {
+        status = "lost";
+        throw new DeploymentHoldLostError(deploymentId, executionId);
+      }
+    },
+    async stop() {
+      clearInterval(timer);
+      await renewing?.catch(() => {});
+    },
+    async release() {
+      clearInterval(timer);
+      status = "lost";
+      for (;;) {
+        const snapshot = await hold.get();
+        if (!isHolder(snapshot.state.holder, executionId)) return;
+        const result = await hold.updateFrom(snapshot, (draft) => {
+          draft.holder = null;
+        });
+        if (result.updated) return;
+      }
+    },
+  };
+}
+
 type DeploymentHoldOptions = {
   /** Deployment identity comes from the state backend. */
   state: Pick<DurableStateBackend, "deploymentId">;
   executionId: string;
+  lease: DeploymentHoldLease;
   emit?: ReconcilerEventEmitter;
 };
 
 /**
- * Prevents concurrent executions from mutating the same deployment. Names
- * the holder so an operator can resume it after a crash.
+ * Takes the hold when it is free or its lease has expired, and otherwise
+ * waits. A lease that expires writes nothing, so the wait also ends when the
+ * lease that this run read runs out. By then a live holder has renewed it,
+ * and the run waits again.
  */
 async function* acquireDeploymentHold(
   step: DurableStep,
   opts: DeploymentHoldOptions,
 ): AsyncGenerator<any, WorkflowStore<DeploymentHoldState>, any> {
+  const { executionId, lease } = opts;
   const hold = step.store(deploymentHoldStore, { id: opts.state.deploymentId });
+  let announced = false;
 
-  const snapshot = yield* hold.get("notation:hold:inspect");
-  const holder = snapshot.state.holder;
-  if (holder !== null && holder !== opts.executionId) {
-    yield* durableEmitter(
-      scopeStep(step, "notation:hold"),
-      opts.emit,
-    )({
-      level: "warn",
-      event: "reconciler.hold.waiting",
-      deploymentId: opts.state.deploymentId,
-      executionId: opts.executionId,
-      holderExecutionId: holder,
-    });
+  for (let attempt = 0; ; attempt++) {
+    const snapshot = yield* hold.get(`notation:hold:inspect:${attempt}`);
+    // A step, so that a replay takes the same branch.
+    const now = yield* step.run(`notation:hold:now:${attempt}`, () =>
+      lease.clock(),
+    );
+    const { holder } = snapshot.state;
+    if (isHolder(holder, executionId)) return hold;
+
+    if (holder === null || leaseEnd(holder) <= now) {
+      const result = yield* hold.updateFrom(
+        `notation:hold:acquire:${attempt}`,
+        snapshot,
+        (draft) => {
+          draft.holder = { executionId, expiresAt: now + lease.duration };
+        },
+      );
+      if (result.updated) return hold;
+      // Another run wrote the hold first. Read it again.
+      continue;
+    }
+
+    const holderExecutionId = holderId(holder)!;
+    if (!announced) {
+      announced = true;
+      yield* durableEmitter(
+        scopeStep(step, "notation:hold"),
+        opts.emit,
+      )({
+        level: "warn",
+        event: "reconciler.hold.waiting",
+        deploymentId: opts.state.deploymentId,
+        executionId,
+        holderExecutionId,
+        leaseDuration: lease.duration,
+      });
+    }
+    yield* hold.when(
+      `notation:hold:wait:${attempt}`,
+      (state) => holderId(state.holder) !== holderExecutionId,
+      { deadline: leaseEnd(holder) },
+    );
   }
-
-  yield* hold.take(
-    "notation:hold:acquire",
-    (state) => state.holder === null || state.holder === opts.executionId,
-    (draft) => {
-      draft.holder = opts.executionId;
-    },
-  );
-
-  return hold;
 }
 
 function releaseDeploymentHold(
@@ -61,34 +258,37 @@ function releaseDeploymentHold(
   executionId: string,
 ) {
   return hold.update("notation:hold:release", (draft) => {
-    if (draft.holder === executionId) draft.holder = null;
+    if (isHolder(draft.holder, executionId)) draft.holder = null;
   });
 }
 
 /**
  * Runs `body` while holding the deployment, and releases the hold when `body`
- * completes or throws. A thrown error fails the execution permanently, so
- * nothing would resume it to release the hold later.
+ * completes or throws. `body` gets a step that calls `lease.assertHeld()`
+ * before each step it runs, other than an event's delivery. A step that
+ * replays its recorded result does not call it.
  *
- * Two cases keep the hold:
- *
- *   1. A suspended execution never reaches the catch. When it resumes, it
- *      replays `take` from the step cache without acquiring the hold again,
- *      so it must still be the holder.
- *   2. An `InfrastructureError` ends the delivery rather than the execution,
- *      and the dispatcher delivers the execution again.
- *
- * An execution that crashed and will never be resumed holds its deployment
- * until an operator calls `clearDeploymentHold`.
+ * An `InfrastructureError` keeps the hold, because it ends the delivery
+ * rather than the execution, and the dispatcher delivers the execution again.
+ * An execution whose process stops keeps the hold until its lease expires.
  */
 export async function* withDeploymentHold(
   step: DurableStep,
   opts: DeploymentHoldOptions,
-  body: () => AsyncGenerator<any, void, any>,
+  body: (step: DurableStep) => AsyncGenerator<any, void, any>,
 ): AsyncGenerator<any, void, any> {
+  const { lease } = opts;
+  if (
+    lease.executionId !== opts.executionId ||
+    lease.deploymentId !== opts.state.deploymentId
+  ) {
+    throw new Error(
+      `The lease belongs to execution ${lease.executionId} of ${lease.deploymentId}, not execution ${opts.executionId} of ${opts.state.deploymentId}`,
+    );
+  }
   const hold = yield* acquireDeploymentHold(step, opts);
   try {
-    yield* body();
+    yield* body(guardStep(step, lease));
   } catch (error) {
     if (InfrastructureError.is(error)) throw error;
     yield* releaseDeploymentHold(hold, opts.executionId);
@@ -97,43 +297,53 @@ export async function* withDeploymentHold(
   yield* releaseDeploymentHold(hold, opts.executionId);
 }
 
-export type DeploymentHoldClearance =
-  | { cleared: true; previousHolder: string }
-  | { cleared: false; holder: string | null };
-
 /**
- * Clears the hold of an execution that has not ended and will not be resumed,
- * so later deployments are not blocked behind it. An execution that failed
- * has already released its hold.
- *
- * The write is conditional on `fromExecutionId` still being the named holder,
- * so it cannot clear a hold that has since moved to another execution.
- * Confirm the holder is genuinely dead first: clearing a live execution's
- * hold permits a concurrent mutation of the same deployment.
- *
- * Returns `{ cleared: false, holder: null }` for a deployment that was never
- * deployed.
+ * Wraps `step` so that each step it runs checks the lease first. The check
+ * runs inside the step, so a step that replays its recorded result skips it.
+ * Event delivery is left out, so that a run that lost the hold still reports
+ * the failure of the operation that found it.
  */
-export async function clearDeploymentHold(params: {
-  storeClient: StoreClient;
-  deploymentId: string;
-  fromExecutionId: string;
-}): Promise<DeploymentHoldClearance> {
-  const { storeClient, deploymentId, fromExecutionId } = params;
-  const hold = storeClient.store(deploymentHoldStore, deploymentId);
+function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
+  const run = ((...args: any[]) => {
+    const index = typeof args[0] === "string" ? 1 : 0;
+    const fn = args[index];
+    if (!isEmitStep(fn)) {
+      args[index] = async () => {
+        await lease.assertHeld();
+        return fn();
+      };
+    }
+    return (step.run as (...args: any[]) => any)(...args);
+  }) as DurableStep["run"];
 
-  const snapshot = await hold.get();
-  if (snapshot.state.holder !== fromExecutionId) {
-    return { cleared: false, holder: snapshot.state.holder };
-  }
+  const effect: DurableStep["effect"] = (key, descriptor) =>
+    step.effect(key, {
+      ...descriptor,
+      perform: async (effectId) => {
+        await lease.assertHeld();
+        return descriptor.perform(effectId);
+      },
+      // Fails the effect, so its outcome is not looked up.
+      failsOn: (error) =>
+        DeploymentHoldLostError.is(error) ||
+        (descriptor.failsOn?.(error) ?? false),
+    } as typeof descriptor);
 
-  const result = await hold.updateFrom(snapshot, (draft) => {
-    draft.holder = null;
-  });
+  return { ...step, run, effect };
+}
 
-  if (!result.updated) {
-    return { cleared: false, holder: (await hold.get()).state.holder };
-  }
+function isHolder(holder: Holder, executionId: string): boolean {
+  return holderId(holder) === executionId;
+}
 
-  return { cleared: true, previousHolder: fromExecutionId };
+// A holder in the format before leases is no execution's lease.
+function holderId(holder: Holder): string | null {
+  return typeof holder === "object" && holder !== null
+    ? holder.executionId
+    : null;
+}
+
+// A holder in the format before leases reads as expired.
+function leaseEnd(holder: Exclude<Holder, null>): number {
+  return typeof holder === "string" ? 0 : holder.expiresAt;
 }

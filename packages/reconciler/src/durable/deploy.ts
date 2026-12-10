@@ -48,7 +48,7 @@ export async function* deploy(
     await validateKnownParams(opts);
     return null;
   });
-  yield* withDeploymentHold(step, opts, async function* () {
+  yield* withDeploymentHold(step, opts, async function* (step) {
     // Again inside the hold, so that a deploy that waited for another one
     // checks the hashes against the records that the other one left.
     if (opts.overrides) {

@@ -849,18 +849,6 @@ describe("recoverable creates", () => {
     return { Refused, read };
   }
 
-  async function abandon(
-    runtime: ReturnType<typeof createRuntime>,
-    deploymentId: string,
-    executionId: string,
-  ) {
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId,
-      fromExecutionId: executionId,
-    });
-  }
-
   it("takes over a resource that an abandoned execution's create made", async () => {
     const { Named, remote, calls } = defineNamed("test/durable/takeover-noop");
     const events: ReconcilerEvent[] = [];
@@ -878,7 +866,7 @@ describe("recoverable creates", () => {
       output: { name: "app" },
     });
 
-    await abandon(runtime, "takeover-noop", "deploy-1");
+    await runtime.abandon("deploy-1");
     events.length = 0;
     await runtime.run("deploy-2");
 
@@ -1470,7 +1458,7 @@ describe("recoverable creates", () => {
         name: "InfrastructureError",
       });
       remote.set("app/other", { name: "app" });
-      await abandon(runtime, "creating-several", "deploy-1");
+      await runtime.abandon("deploy-1");
       await expect(runtime.run("deploy-2")).rejects.toThrow(
         "several resources are named app",
       );
@@ -1575,7 +1563,7 @@ describe("recoverable creates", () => {
       await expect(runtime.run("deploy-1")).rejects.toMatchObject({
         name: "InfrastructureError",
       });
-      await abandon(runtime, "takeover-assigned-key", "deploy-1");
+      await runtime.abandon("deploy-1");
       await runtime.run("deploy-2");
 
       expect(calls).toEqual(["create:app"]);
@@ -1823,7 +1811,7 @@ describe("recoverable creates", () => {
     });
     remote.clear();
     const left = (await runtime.state.get("role"))!;
-    await abandon(runtime, "creating-kept", "deploy-1");
+    await runtime.abandon("deploy-1");
     control.failCreate = new Error("access denied");
     await expect(runtime.run("deploy-2")).rejects.toThrow("access denied");
 
@@ -1850,7 +1838,7 @@ describe("recoverable creates", () => {
     await expect(runtime.run("deploy-1")).rejects.toMatchObject({
       name: "InfrastructureError",
     });
-    await abandon(runtime, "creating-renamed", "deploy-1");
+    await runtime.abandon("deploy-1");
     resources[0] = new Named("role", {
       config: { name: "app-2", path: "/" } as any,
     });
@@ -1881,7 +1869,7 @@ describe("recoverable creates", () => {
       name: "InfrastructureError",
     });
 
-    await abandon(runtime, "creating-orphan", "deploy-1");
+    await runtime.abandon("deploy-1");
     resources.length = 0;
     await runtime.run("deploy-2");
 
@@ -1904,7 +1892,7 @@ describe("recoverable creates", () => {
     await expect(runtime.run("deploy-1")).rejects.toMatchObject({
       name: "InfrastructureError",
     });
-    await abandon(runtime, "creating-destroy", "deploy-1");
+    await runtime.abandon("deploy-1");
     await runtime.destroy("destroy-1");
 
     expect(calls).toEqual(["create:app", "delete:app"]);
@@ -1929,7 +1917,7 @@ describe("recoverable creates", () => {
     await expect(runtime.run("deploy-1")).rejects.toMatchObject({
       name: "InfrastructureError",
     });
-    await abandon(runtime, "creating-orphan-find", "deploy-1");
+    await runtime.abandon("deploy-1");
     resources.length = 0;
     await runtime.run("deploy-2");
 
@@ -1958,7 +1946,7 @@ describe("recoverable creates", () => {
       name: "InfrastructureError",
     });
     remote.clear();
-    await abandon(runtime, "creating-orphan-unfound", "deploy-1");
+    await runtime.abandon("deploy-1");
     resources.length = 0;
     await runtime.run("deploy-2");
 
@@ -1994,7 +1982,7 @@ describe("recoverable creates", () => {
       output: {},
     });
 
-    await abandon(runtime, "creating-assigned-key", "deploy-1");
+    await runtime.abandon("deploy-1");
     resources.length = 0;
     await runtime.run("deploy-2");
 
@@ -2513,6 +2501,7 @@ describe("deployment hold", () => {
       deploymentId: "hold-waiting",
       executionId: "waiter-execution",
       holderExecutionId: "holder-execution",
+      leaseDuration: durable.DEPLOYMENT_HOLD_LEASE_DURATION,
     });
 
     unblockCreate();
@@ -2521,64 +2510,260 @@ describe("deployment hold", () => {
   });
 });
 
-describe("deployment hold clearing", () => {
-  it("clears a hold its named holder still has, and unblocks the deployment", async () => {
-    const create = vi.fn(async () => undefined);
-    const Resource = resource({
-      type: "test/durable/takeover",
-      provider: "test",
-    })
+describe("deployment hold lease", () => {
+  // Longer than the clock skip after a crashed delivery.
+  const LEASE = 10 * REDELIVERY_DELAY_BASE;
+
+  function defineCounted(type: string, create = vi.fn(async () => {})) {
+    const Resource = resource({ type: type as ResourceType, provider: "test" })
       .defineSchema({})
       .defineOperations({ create, delete: async () => undefined });
-    const runtime = createRuntime([new Resource("held")], "takeover");
-    await runtime.storeClient
-      .store(durable.deploymentHoldStore, "takeover")
-      .update(() => ({ holder: "abandoned-execution" }));
+    return { Resource, create };
+  }
 
-    const result = await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "takeover",
-      fromExecutionId: "abandoned-execution",
+  function holdOf(runtime: ReturnType<typeof createRuntime>, id: string) {
+    return runtime.storeClient.store(durable.deploymentHoldStore, id);
+  }
+
+  it("lets a second run acquire the hold of a killed run once its lease expires", async () => {
+    const { Resource, create } = defineCounted("test/durable/lease-killed");
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime([new Resource("held")], "lease-killed", {
+      leaseDuration: LEASE,
+      crashAfterStep: "notation:hold:acquire:0",
+      emit: (event) => void events.push(event),
     });
 
-    expect(result).toEqual({
-      cleared: true,
-      previousHolder: "abandoned-execution",
+    await expect(runtime.run("killed")).rejects.toThrow(
+      "simulated process crash",
+    );
+    await runtime.lease("killed").stop();
+    expect(await readHolder(runtime, "lease-killed")).toBe("killed");
+
+    await expect(runtime.run("rerun")).resolves.toMatchObject({
+      status: "suspended",
     });
-    await runtime.run("later-execution");
+    expect(create).not.toHaveBeenCalled();
+    expect(
+      events.filter((event) => event.event === "reconciler.hold.waiting"),
+    ).toEqual([
+      expect.objectContaining({
+        executionId: "rerun",
+        holderExecutionId: "killed",
+        leaseDuration: LEASE,
+      }),
+    ]);
+
+    runtime.advance(LEASE);
+    await runtime.run("rerun");
     expect(create).toHaveBeenCalledOnce();
+    expect(await readHolder(runtime, "lease-killed")).toBeNull();
     runtime.close();
   });
 
-  it("refuses to clear a hold that has moved to another execution", async () => {
-    const runtime = createRuntime([], "takeover-race");
-    await runtime.storeClient
-      .store(durable.deploymentHoldStore, "takeover-race")
-      .update(() => ({ holder: "current-execution" }));
+  it("lets another waiting run acquire the hold when the first run that took it is killed", async () => {
+    const { Resource, create } = defineCounted("test/durable/lease-several");
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime([new Resource("held")], "lease-several", {
+      leaseDuration: LEASE,
+      crashAfterStep: "notation:hold:acquire:1",
+      emit: (event) => void events.push(event),
+    });
+    await holdOf(runtime, "lease-several").update(() => ({
+      holder: {
+        executionId: "dead",
+        expiresAt: runtime.runtime.clock() + LEASE,
+      },
+    }));
 
-    const result = await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "takeover-race",
-      fromExecutionId: "abandoned-execution",
+    for (const id of ["first", "second"]) {
+      await expect(runtime.run(id)).resolves.toMatchObject({
+        status: "suspended",
+      });
+    }
+    runtime.advance(LEASE);
+    await expect(runtime.run("first")).rejects.toThrow(
+      "simulated process crash",
+    );
+    await runtime.lease("first").stop();
+    expect(await readHolder(runtime, "lease-several")).toBe("first");
+
+    // The second run wakes because the holder changed, and waits for the
+    // lease of the first.
+    await expect(runtime.run("second")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    expect(create).not.toHaveBeenCalled();
+
+    runtime.advance(LEASE);
+    await runtime.run("second");
+    expect(create).toHaveBeenCalledOnce();
+    expect(await readHolder(runtime, "lease-several")).toBeNull();
+    expect(
+      events
+        .filter((event) => event.event === "reconciler.hold.waiting")
+        .map((event) => event.executionId),
+    ).toEqual(["first", "second"]);
+    runtime.close();
+  });
+
+  it("waits for a live holder for longer than the lease, until it releases the hold", async () => {
+    let unblock!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    let started!: () => void;
+    const createStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length > 1) return;
+      started();
+      await blocked;
+    });
+    const { Resource } = defineCounted("test/durable/lease-live", create);
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime([new Resource("held")], "lease-live", {
+      leaseDuration: 200,
+      renewInterval: 20,
+      emit: (event) => void events.push(event),
     });
 
-    expect(result).toEqual({ cleared: false, holder: "current-execution" });
-    expect(await readHolder(runtime, "takeover-race")).toBe(
-      "current-execution",
+    const first = runtime.run("live");
+    await createStarted;
+    await expect(runtime.run("waiter")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    for (let wait = 0; wait < 3; wait++) {
+      await sleep(250);
+      await expect(runtime.run("waiter")).resolves.toMatchObject({
+        status: "suspended",
+      });
+    }
+    expect(create).toHaveBeenCalledOnce();
+
+    unblock();
+    await first;
+    await runtime.run("waiter");
+    expect(await readHolder(runtime, "lease-live")).toBeNull();
+    expect(
+      events.filter((event) => event.event === "reconciler.hold.waiting"),
+    ).toHaveLength(1);
+    runtime.close();
+  });
+
+  it("renews an expired lease that no other run took, and continues", async () => {
+    const create = vi.fn(async () => {
+      // The process sleeps past the end of its lease.
+      runtime.advance(LEASE * 2);
+    });
+    const { Resource } = defineCounted("test/durable/lease-renewed", create);
+    const runtime = createRuntime(
+      [new Resource("first"), new Resource("second")],
+      "lease-renewed",
+      { leaseDuration: LEASE },
+    );
+
+    await runtime.run("sleeper");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(await readHolder(runtime, "lease-renewed")).toBeNull();
+    runtime.close();
+  });
+
+  it.each([
+    {
+      name: "fails before its next cloud operation when another execution took the hold",
+      holder: () => ({ executionId: "other", expiresAt: Date.now() + 60_000 }),
+      left: "other",
+    },
+    {
+      name: "fails when it finds the hold released by another execution, and doesn't take it again",
+      holder: () => null,
+      left: null,
+    },
+  ])("$name", async ({ holder, left }) => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length > 1) return;
+      runtime.advance(LEASE * 2);
+      await holdOf(runtime, "lease-lost").update(() => ({ holder: holder() }));
+    });
+    const { Resource } = defineCounted("test/durable/lease-lost", create);
+    const runtime = createRuntime(
+      [new Resource("first"), new Resource("second")],
+      "lease-lost",
+      { leaseDuration: LEASE },
+    );
+
+    await expect(runtime.run("asleep")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(create).toHaveBeenCalledOnce();
+    expect(await readHolder(runtime, "lease-lost")).toBe(left);
+    await expect(runtime.lease("asleep").assertHeld()).rejects.toBeInstanceOf(
+      durable.DeploymentHoldLostError,
     );
     runtime.close();
   });
 
-  it("reports no holder for a deployment that was never deployed", async () => {
-    const runtime = createRuntime([], "never-deployed");
+  it("acquires a hold in the format before leases without waiting", async () => {
+    const { Resource, create } = defineCounted("test/durable/lease-old");
+    const events: ReconcilerEvent[] = [];
+    const runtime = createRuntime([new Resource("held")], "lease-old", {
+      emit: (event) => void events.push(event),
+    });
+    await holdOf(runtime, "lease-old").update(() => ({
+      holder: "crashed-before-leases",
+    }));
 
-    const result = await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "never-deployed",
-      fromExecutionId: "abandoned-execution",
+    await expect(runtime.run("new")).resolves.toMatchObject({
+      status: "completed",
+    });
+    expect(create).toHaveBeenCalledOnce();
+    expect(events.map((event) => event.event)).not.toContain(
+      "reconciler.hold.waiting",
+    );
+    runtime.close();
+  });
+
+  it("renews the lease while the execution is suspended in a delay", async () => {
+    let attempts = 0;
+    const Pending = resource({
+      type: "test/durable/lease-delay",
+      provider: "test",
+    })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new ResourceOperationPendingError("not ready", {
+              retryAfterMs: 400,
+            });
+          }
+        },
+        delete: async () => undefined,
+      });
+    const runtime = createRuntime([new Pending("pending")], "lease-delay", {
+      leaseDuration: 200,
+      renewInterval: 20,
     });
 
-    expect(result).toEqual({ cleared: false, holder: null });
+    await expect(runtime.run("delayed")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    const expiresAt = async () => {
+      const { holder } = (await holdOf(runtime, "lease-delay").get()).state;
+      return (holder as { expiresAt: number }).expiresAt;
+    };
+    const before = await expiresAt();
+    await sleep(250);
+    expect(await expiresAt()).toBeGreaterThan(before);
+    expect(await expiresAt()).toBeGreaterThan(Date.now());
+
+    await sleep(200);
+    await runtime.run("delayed");
+    expect(attempts).toBe(2);
+    expect(await readHolder(runtime, "lease-delay")).toBeNull();
     runtime.close();
   });
 });
@@ -3933,11 +4118,7 @@ describe("replacement", () => {
     expect(await runtime.state.get("role")).toBeUndefined();
 
     // The failed execution keeps the deployment hold until it is abandoned.
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "replace-failed",
-      fromExecutionId: "deploy-2",
-    });
+    await runtime.abandon("deploy-2");
     failCreate = false;
     events.length = 0;
     await runtime.run("deploy-3");
@@ -4541,22 +4722,14 @@ describe("replacement with dependents", () => {
     }
 
     // A re-run fails in the same way.
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "replace-unlisted-bus",
-      fromExecutionId: "deploy-2",
-    });
+    await runtime.abandon("deploy-2");
     await expect(runtime.run("deploy-3")).rejects.toThrow(
       "orders can't be deleted since it is in use",
     );
     expect(world.calls).toEqual([]);
 
     // With the rule declared again, the rename deletes the rule first.
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "replace-unlisted-bus",
-      fromExecutionId: "deploy-3",
-    });
+    await runtime.abandon("deploy-3");
     resources.splice(0, resources.length, ...declare(world, "shop"));
     await runtime.run("deploy-4");
     expect(world.calls).toEqual([
@@ -4586,11 +4759,7 @@ describe("replacement with dependents", () => {
     });
     expect(await runtime.state.get("rule")).toBeUndefined();
 
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "replace-dependents-failed",
-      fromExecutionId: "deploy-2",
-    });
+    await runtime.abandon("deploy-2");
     world.failCreate.clear();
     await runtime.run("deploy-3");
 
@@ -7129,11 +7298,7 @@ describe("generated physical names", () => {
     expect([...remote.keys()]).toEqual([name]);
 
     // The first execution is abandoned, so the second can take the hold.
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "name-crash",
-      fromExecutionId: "deploy-1",
-    });
+    await runtime.abandon("deploy-1");
     await runtime.run("deploy-2");
 
     expect(calls).toEqual([`create:${name}`, `create:${name}`]);
@@ -7334,11 +7499,7 @@ describe("generated physical names", () => {
     expect(name).toMatch(/^shop--prod--api-orders-[0-9a-f]{8}$/);
     expect(calls).toEqual([`find:${name}`, `create:${name}`]);
 
-    await durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: "name-find",
-      fromExecutionId: "deploy-1",
-    });
+    await runtime.abandon("deploy-1");
     await runtime.run("deploy-2");
 
     // The second deploy takes the name from the "creating" record, so find
@@ -7715,18 +7876,6 @@ describe("create-first replacement", () => {
       world.label(instance.params.name as string),
     );
 
-  function clearHold(
-    runtime: ReturnType<typeof createRuntime>,
-    deploymentId: string,
-    fromExecutionId: string,
-  ) {
-    return durable.clearDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId,
-      fromExecutionId,
-    });
-  }
-
   it("creates the replacement first, moves the dependents to it, and deletes the replaced resources at the end", async () => {
     const world = defineNamedWorld();
     const resources = declareAll(world, "/");
@@ -7840,7 +7989,7 @@ describe("create-first replacement", () => {
       lastOperationAt: expect.any(String),
     });
 
-    await clearHold(runtime, "cbd-create-fails", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failCreate = undefined;
     await runtime.run("deploy-3");
     expect(world.calls).toEqual([
@@ -7862,7 +8011,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
     expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
 
-    await clearHold(runtime, "cbd-create-fails-retired", "deploy-2");
+    await runtime.abandon("deploy-2");
     resources.splice(0, resources.length, ...declareBus(world, "/3/"));
     world.control.failCreate = () => new Error("create rejected");
     await expect(runtime.run("deploy-3")).rejects.toThrow("create rejected");
@@ -7904,7 +8053,7 @@ describe("create-first replacement", () => {
     });
     expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
 
-    await clearHold(runtime, "cbd-unknown", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failCreate = undefined;
     world.control.failRead = undefined;
     await runtime.run("deploy-3");
@@ -7955,7 +8104,7 @@ describe("create-first replacement", () => {
 
     // The function still uses the old bus, so deploy deletes the old bus
     // only after it has updated the function.
-    await clearHold(runtime, "cbd-stopped", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failUpdate = undefined;
     await runtime.run("deploy-3");
     expect(world.calls).toEqual([
@@ -7976,7 +8125,7 @@ describe("create-first replacement", () => {
     world.control.failUpdate = () => new Error("update rejected");
     resources.splice(0, resources.length, ...declareBus(world, "/2/"));
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
-    await clearHold(runtime, "cbd-several", "deploy-2");
+    await runtime.abandon("deploy-2");
     resources.splice(0, resources.length, ...declareBus(world, "/3/"));
     await expect(runtime.run("deploy-3")).rejects.toThrow("update rejected");
     expect(await retiredNames(runtime, world, "bus")).toEqual([
@@ -7984,7 +8133,7 @@ describe("create-first replacement", () => {
       "bus#2",
     ]);
 
-    await clearHold(runtime, "cbd-several", "deploy-3");
+    await runtime.abandon("deploy-3");
     world.control.failUpdate = undefined;
     world.calls.length = 0;
     await runtime.run("deploy-4");
@@ -8031,7 +8180,7 @@ describe("create-first replacement", () => {
     world.control.failUpdate = () => new Error("update rejected");
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
 
-    await clearHold(runtime, "cbd-orphan-retired", "deploy-2");
+    await runtime.abandon("deploy-2");
     resources.splice(0, resources.length);
     world.calls.length = 0;
     await runtime.run("deploy-3");
@@ -8058,7 +8207,7 @@ describe("create-first replacement", () => {
     );
     expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
 
-    await clearHold(runtime, "cbd-delete-refused", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failDelete = undefined;
     world.calls.length = 0;
     await runtime.run("deploy-3");
@@ -8129,7 +8278,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
 
     // The function still uses the old bus.
-    await clearHold(runtime, "cbd-destroy", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.calls.length = 0;
     await runtime.destroy("destroy-1");
     expect(world.calls).toEqual([
@@ -8168,7 +8317,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("rule#1 is busy");
     expect(await retiredNames(runtime, world, "rule")).toEqual(["rule#1"]);
 
-    await clearHold(runtime, "cbd-destroy-retired-edge", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failDelete = undefined;
     world.calls.length = 0;
     await runtime.destroy("destroy-1");
@@ -8216,7 +8365,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
     expect(await retiredNames(runtime, world, "rule")).toEqual(["rule#1"]);
 
-    await clearHold(runtime, "cbd-destroy-unreached", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failUpdate = undefined;
     world.calls.length = 0;
     await runtime.destroy("destroy-1");
@@ -8245,7 +8394,7 @@ describe("create-first replacement", () => {
       "bus#1 is still in use",
     );
 
-    await clearHold(runtime, "cbd-destroy-refused", "deploy-2");
+    await runtime.abandon("deploy-2");
     await expect(runtime.destroy("destroy-1")).rejects.toThrow(
       "Cannot delete a retired instance of bus: bus#1 is still in use. The instance and its record stay in state, and the next destroy tries to delete them again.",
     );
@@ -8264,7 +8413,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("update rejected");
     expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
 
-    await clearHold(runtime, "cbd-lost-physical-name", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failUpdate = undefined;
     const bus = new world.PlainBus("bus", {
       config: { name: "plain-bus", path: "/3/" } as any,
@@ -8314,7 +8463,7 @@ describe("create-first replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("rule#1 is busy");
     expect(await retiredNames(runtime, world, "rule")).toEqual(["rule#1"]);
 
-    await clearHold(runtime, "cbd-cascade-retired-edge", "deploy-2");
+    await runtime.abandon("deploy-2");
     world.control.failDelete = undefined;
     resources.splice(0, resources.length, ...declare("/new/", false));
     world.calls.length = 0;
@@ -9187,6 +9336,10 @@ function createRuntime(
     dryRun?: boolean;
     emit?: (event: ReconcilerEvent) => void;
     overrides?: Overrides;
+    /** How long a lease on the deployment hold lasts. */
+    leaseDuration?: number;
+    /** How often each execution's lease is renewed. */
+    renewInterval?: number;
   } = {},
 ) {
   const database = createSqliteDb({ path: ":memory:" });
@@ -9208,11 +9361,31 @@ function createRuntime(
   };
   const storeClient = sqliteRuntime.stores;
   const state = new durable.DurableStateBackend(storeClient, deploymentId);
+  const leaseDuration =
+    options.leaseDuration ?? durable.DEPLOYMENT_HOLD_LEASE_DURATION;
+  // One lease for each execution, as if each ran in its own process.
+  const leases = new Map<string, durable.DeploymentHoldLease>();
+  const leaseOf = (executionId: string) => {
+    let lease = leases.get(executionId);
+    if (!lease) {
+      lease = durable.keepDeploymentHold({
+        storeClient,
+        deploymentId,
+        executionId,
+        duration: leaseDuration,
+        renewInterval: options.renewInterval,
+        clock: sqliteRuntime.clock,
+      });
+      leases.set(executionId, lease);
+    }
+    return lease;
+  };
   const deploy = workflow(async function* (step, event) {
     yield* durable.deploy(step, {
       executionId: event.executionId,
       resources,
       state,
+      lease: leaseOf(event.executionId),
       registry: options.registry,
       driftDetection: options.driftDetection ?? false,
       // Read at execution time, so a test can switch it between runs.
@@ -9230,6 +9403,7 @@ function createRuntime(
       executionId: event.executionId,
       resources,
       state,
+      lease: leaseOf(event.executionId),
       registry: options.registry,
       emit: options.emit,
       maxOperationAttempts: options.maxOperationAttempts,
@@ -9296,7 +9470,19 @@ function createRuntime(
     advance(ms: number) {
       skew += ms;
     },
+    /** The lease that the process of the execution keeps. */
+    lease: leaseOf,
+    /**
+     * Stops the process of the execution, as a crash does, and moves the
+     * clock past the end of its lease.
+     */
+    async abandon(executionId: string) {
+      await leases.get(executionId)?.stop();
+      leases.delete(executionId);
+      skew += leaseDuration;
+    },
     close() {
+      for (const lease of leases.values()) void lease.stop();
       database.close();
     },
   };
@@ -9355,7 +9541,8 @@ async function readHolder(
     durable.deploymentHoldStore,
     deploymentId,
   );
-  return (await hold.get()).state.holder;
+  const { holder } = (await hold.get()).state;
+  return typeof holder === "string" ? holder : (holder?.executionId ?? null);
 }
 
 function seedResourceState(
