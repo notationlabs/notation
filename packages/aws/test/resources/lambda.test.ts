@@ -73,9 +73,44 @@ it("reads VPC and SnapStart config in the shape they are configured in", async (
   expect(result.VpcConfig).toEqual({
     SubnetIds: ["subnet-1"],
     SecurityGroupIds: ["sg-1"],
-    Ipv6AllowedForDualStack: false,
   });
   expect(result.SnapStart).toEqual({ ApplyOn: "PublishedVersions" });
+});
+
+it("reads Ipv6AllowedForDualStack false only when config sets it", async () => {
+  mockLambda({
+    getFunction: () =>
+      settled({
+        VpcConfig: {
+          SubnetIds: ["subnet-1"],
+          SecurityGroupIds: ["sg-1"],
+          VpcId: "vpc-1",
+          Ipv6AllowedForDualStack: false,
+        },
+      }),
+  });
+
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+  const result = (await lambda.read!(
+    { FunctionName: "app" },
+    {} as any,
+    {
+      VpcConfig: {
+        SubnetIds: ["subnet-1"],
+        SecurityGroupIds: ["sg-1"],
+        Ipv6AllowedForDualStack: false,
+      },
+    } as any,
+  )) as Record<string, unknown>;
+
+  expect(result.VpcConfig).toEqual({
+    SubnetIds: ["subnet-1"],
+    SecurityGroupIds: ["sg-1"],
+    Ipv6AllowedForDualStack: false,
+  });
 });
 
 it("reads no VPC when the VpcConfig that Lambda returns after a removal has empty lists", async () => {

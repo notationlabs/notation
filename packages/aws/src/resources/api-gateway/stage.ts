@@ -150,7 +150,7 @@ const stageSchema = stage.defineSchema({
  * create that finds a stage of the name takes it over. Delete succeeds when
  * the stage or its API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/stage` at version 4.1.0.
+ * Follows the blueprint `aws/apigatewayv2/stage` at version 4.2.0.
  */
 export const Stage = stageSchema
   .defineOperations({

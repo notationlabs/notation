@@ -11,6 +11,9 @@ export async function setTags(
   desired: Record<string, string>,
 ): Promise<void> {
   const apiGatewayV2 = apiGatewayV2Client();
+  // TagResource keeps the keys that it isn't given, so the removed keys are
+  // untagged. That comes first, as TagResource refuses a resulting set of
+  // more than 50 tags.
   const TagKeys = removedKeys(current, desired);
   if (TagKeys.length > 0) {
     await apiGatewayV2.untagResource({ ResourceArn, TagKeys });

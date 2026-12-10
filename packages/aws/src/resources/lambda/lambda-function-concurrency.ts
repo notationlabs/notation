@@ -51,7 +51,7 @@ const lambdaFunctionConcurrencySchema = lambdaFunctionConcurrency.defineSchema({
  * function that run at once, set aside from the account's limit. Deleting it
  * returns the function to the account's unreserved concurrency.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.0.0, whose
+ * Follows the blueprint `aws/lambda/function` at version 2.1.0, whose
  * `Concurrency` field it sets.
  */
 export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema

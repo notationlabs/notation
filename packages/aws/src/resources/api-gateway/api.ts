@@ -155,7 +155,7 @@ const apiSchema = api.defineSchema({
  * already gone, and deletes the API's routes, integrations, authorizers and
  * stages with it.
  *
- * Follows the blueprint `aws/apigatewayv2/api` at version 2.1.0.
+ * Follows the blueprint `aws/apigatewayv2/api` at version 2.1.1.
  */
 export const Api = apiSchema.defineOperations({
   async create(params) {

@@ -1,8 +1,10 @@
 import {
+  isUnknownAfterApply,
   mergeContributions,
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type UnknownAfterApply,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
@@ -292,11 +294,13 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
  * update is in progress, so a deploy finishes when invocations run the new
  * code and configuration. Delete succeeds when the function is already gone.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.0.0.
+ * Follows the blueprint `aws/lambda/function` at version 2.1.0.
  */
 export const LambdaFunction = lambdaFunctionSchema
   .defineOperations({
-    // A role created just before can't be assumed for some seconds, so the
+    // A role created just before can't be assumed for some seconds, and a
+    // VPC is refused until the role's ec2:CreateNetworkInterface applies, which
+    // the function blueprint at 2.1.0 records as about 8 to 17 seconds. So the
     // create waits for IAM rather than fail. Read waits for the new function
     // to leave Pending.
     create: async (params) => {
@@ -313,7 +317,7 @@ export const LambdaFunction = lambdaFunctionSchema
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const lambda = lambdaClient();
       let output: GetFunctionOutput;
       try {
@@ -370,15 +374,7 @@ export const LambdaFunction = lambdaFunctionSchema
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
         SnapStart: { ApplyOn: SnapStart.ApplyOn },
         TracingConfig: Configuration.TracingConfig,
-        // GetFunction still returns a VpcConfig with empty lists for a
-        // function whose VPC was removed, so that VpcConfig is read as no VPC.
-        VpcConfig: hasVpc(VpcConfig)
-          ? {
-              SubnetIds: VpcConfig.SubnetIds,
-              SecurityGroupIds: VpcConfig.SecurityGroupIds,
-              Ipv6AllowedForDualStack: VpcConfig.Ipv6AllowedForDualStack,
-            }
-          : undefined,
+        VpcConfig: readVpcConfig(VpcConfig, params?.VpcConfig),
         Tags,
         CodeSigningConfigArn: codeSigningConfigArn,
       };
@@ -475,9 +471,10 @@ function assertSettled(configuration: GetFunctionOutput["Configuration"]) {
       `Lambda function ${FunctionName} failed to create: ${configuration.StateReason}`,
     );
   }
-  // An idle function becomes `Inactive` when Lambda reclaims its resources,
-  // and an invocation or update makes it active again. Its configuration
-  // reads as it was set, so it counts as settled.
+  // An idle function becomes `Inactive` when Lambda reclaims its resources.
+  // The function blueprint at 2.1.0 records that only `Pending` blocks
+  // UpdateFunctionConfiguration and UpdateFunctionCode, and that an update
+  // restores an `Inactive` function, so it counts as settled.
   if (State !== "Active" && State !== "Inactive") {
     throw new ResourceOperationPendingError(
       "Waiting for Lambda to become active",
@@ -544,23 +541,38 @@ function configurationChanges(
     const encoded = encodeEnvironment(functionName, patch.Environment);
     changes.Environment = { Variables: encoded?.Variables ?? {} };
   }
-  // Lambda leaves the VPC as it is when VpcConfig is left out, so empty lists
-  // are sent to remove the function from its VPC.
+  // Lambda leaves the VPC as it is when VpcConfig is left out. The function
+  // blueprint at 2.1.0 records empty lists as the request that removes it.
   if ("VpcConfig" in patch && !patch.VpcConfig) {
     changes.VpcConfig = { SubnetIds: [], SecurityGroupIds: [] };
   }
   return changes;
 }
 
-/** Returns whether a read VpcConfig puts the function in a VPC. */
-function hasVpc(
-  vpcConfig: GetFunctionOutput["Configuration"]["VpcConfig"],
-): vpcConfig is NonNullable<typeof vpcConfig> {
-  return (
-    !!vpcConfig &&
-    ((vpcConfig.SubnetIds?.length ?? 0) > 0 ||
-      (vpcConfig.SecurityGroupIds?.length ?? 0) > 0)
-  );
+/**
+ * Returns the read VpcConfig in the shape that config gives it. The function
+ * blueprint at 2.1.0 records that a function whose VPC was removed reads
+ * empty lists, which is read as no VPC, and that a VPC function reads
+ * `Ipv6AllowedForDualStack` `false` when no request set it. That `false` is
+ * left out when `desired` doesn't set it, so deploy doesn't compare it with
+ * config.
+ */
+function readVpcConfig(
+  current: GetFunctionOutput["Configuration"]["VpcConfig"],
+  desired: LambdaFunctionParams["VpcConfig"] | UnknownAfterApply,
+): LambdaFunctionParams["VpcConfig"] {
+  if (!current) return undefined;
+  const { SubnetIds, SecurityGroupIds, Ipv6AllowedForDualStack } = current;
+  if (!SubnetIds?.length && !SecurityGroupIds?.length) return undefined;
+  const keepsIpv6 =
+    Ipv6AllowedForDualStack ||
+    isUnknownAfterApply(desired) ||
+    desired?.Ipv6AllowedForDualStack !== undefined;
+  return {
+    SubnetIds,
+    SecurityGroupIds,
+    ...(keepsIpv6 ? { Ipv6AllowedForDualStack } : {}),
+  };
 }
 
 /** Makes the function's tags equal to `tags`. */
