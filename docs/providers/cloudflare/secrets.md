@@ -160,6 +160,7 @@ Keep these operational behaviors in mind when using `AccountToken`:
 - **In-place policy updates** – Changing `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
 - **Automatic rotation** – Cloudflare returns `Value` only on creation and rotation. When a new deploy process needs the value (for new consumers, recreated secrets, or a re-run after a crash), Notation rolls the token, invalidating the old value and updating every consumer.
+- **Unknown create outcome** – When Cloudflare doesn't answer a token create, such as after a network failure or a 5xx error, the deploy fails and names the token. The next deploy creates the token again. Notation never deletes a token it can't prove it created, and Cloudflare allows two tokens with the same name, so a token that the failed create made stays in the account with a lost value. Delete it in the dashboard: it has the token's name and isn't the `TokenId` that the deployment tracks.
 - **Manual replacement** – `notation deploy --credential` rejects `AccountToken` because `AccountToken` rotates automatically.
 
 To force a brand-new `TokenId` and generated `Name` on an `AccountToken`, preview and apply `--replace`:

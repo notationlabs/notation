@@ -1,12 +1,15 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { sortedJson } from "@notation/utils";
 import { accountId, cloudflareCreate } from "src/api/client";
 import {
   createToken,
   deleteToken,
   findPermissionGroups,
-  findTokensByName,
   getToken,
   rollToken,
   updateToken,
@@ -161,8 +164,12 @@ const accountTokenSchema = accountToken.defineSchema({
  * another resource takes with `token.credentials.Value`. State never holds
  * the value.
  *
- * A create with an unknown outcome deletes the tokens with the name, and
- * runs again, as the value of a token made then is lost. A change to the
+ * A create with an unknown outcome fails the deploy, and the next deploy
+ * creates the token again. A token that the failed create made has a value
+ * that is lost, and deploy leaves it in the account, because Cloudflare
+ * doesn't keep token names unique, so deploy can't tell that token from
+ * another with the same name. The error names the token, so that you can
+ * delete one that the deployment doesn't track. A change to the
  * policies, the condition or the times updates the token in place, and the
  * token keeps its value. When a resource that takes the value needs it and
  * deploy no longer holds it, deploy rolls the token.
@@ -174,32 +181,32 @@ const accountTokenSchema = accountToken.defineSchema({
  * disabled.
  */
 export const AccountToken = accountTokenSchema.defineOperations({
+  // There is no `find`. A token found by its name could be one that
+  // another deployment or a person made, as Cloudflare doesn't keep names
+  // unique, and a token that the create made can't be taken over, as its
+  // value is lost. So an unknown outcome stays unknown.
   create: async (params) => {
-    const token = await cloudflareCreate(createToken)(params.AccountId, {
-      name: params.Name,
-      policies: policyRequests(params.Policies),
-      condition: conditionRequest(params.Condition),
-      expires_on: params.ExpiresOn,
-      not_before: params.NotBefore,
-    });
+    let token: { id: string; value: string };
+    try {
+      token = await cloudflareCreate(createToken)(params.AccountId, {
+        name: params.Name,
+        policies: policyRequests(params.Policies),
+        condition: conditionRequest(params.Condition),
+        expires_on: params.ExpiresOn,
+        not_before: params.NotBefore,
+      });
+    } catch (error) {
+      if (!ResourceCreationUnknownError.is(error)) throw error;
+      throw new ResourceCreationUnknownError(
+        `${error.message.replace(/\.$/, "")}. If Cloudflare created the API token "${params.Name}", its value is lost, and deploy doesn't delete it, because another token can have the same name. The next deploy creates the token again. Delete a token with this name that the deployment doesn't track.`,
+        { cause: error },
+      );
+    }
     return { TokenId: token.id, Value: token.value };
   },
 
   rotate: {
     Value: (key) => rollToken(key.AccountId, key.TokenId),
-  },
-
-  // Runs when a create may have made a token and its outcome is unknown.
-  // A token made then can't be used, as its value is lost, so every token
-  // with the name is deleted and the create runs again. A replacement has a
-  // different name, because `physicalName` generates a new one on replace,
-  // so the name is not the name of a tracked token in its account.
-  find: async (params) => {
-    const ids = await findTokensByName(params.AccountId, params.Name);
-    await Promise.all(ids.map((id) => deleteToken(params.AccountId, id)));
-    throw new ResourceNotFoundError(
-      "A token made by an earlier create has no value",
-    );
   },
 
   read: async (key) => {

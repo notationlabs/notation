@@ -86,7 +86,6 @@ type Routes = {
   groups?: (name: string) => Response;
   createToken?: () => Response;
   getToken?: () => Response;
-  listTokens?: (page: string) => Response;
   deleteToken?: () => Response;
   rollToken?: () => Response;
 };
@@ -106,11 +105,6 @@ function route(routes: Routes) {
             },
           ]))
       )(call.url.searchParams.get("name")!);
-    }
-    if (path === TOKENS && call.method === "GET") {
-      return (routes.listTokens ?? (() => ok([])))(
-        call.url.searchParams.get("page")!,
-      );
     }
     if (path === TOKENS && call.method === "POST") {
       return (routes.createToken ?? (() => ok({ id: "t1", value: VALUE })))();
@@ -249,30 +243,18 @@ describe("AccountToken", () => {
     );
   });
 
-  it("deletes every token with the name after a create with an unknown outcome, and reports none found", async () => {
-    const page = (n: number) =>
-      Array.from({ length: 50 }, (_, i) => ({
-        id: `other-${n}-${i}`,
-        name: `other-${i}`,
-      }));
-    route({
-      listTokens: (n) =>
-        n === "1"
-          ? ok([...page(1).slice(1), { id: "lost-1", name: params.Name }])
-          : ok([{ id: "lost-2", name: params.Name }, ...page(2).slice(0, 3)]),
-    });
+  // Cloudflare doesn't keep token names unique, so a token with the name
+  // may not be the one that the create made.
+  it("lists and deletes no token after a create with an unknown outcome, and names the token in the error", async () => {
+    route({ createToken: () => fail(502, 0, "bad gateway") });
 
-    await expect(token.find!(params)).rejects.toBeInstanceOf(
-      ResourceNotFoundError,
-    );
-    expect(
-      calls
-        .filter((c) => c.url.pathname === TOKENS)
-        .map((c) => c.url.searchParams.get("per_page")),
-    ).toEqual(["50", "50"]);
-    expect(
-      calls.filter((c) => c.method === "DELETE").map((c) => c.url.pathname),
-    ).toEqual([`${TOKENS}/lost-1`, `${TOKENS}/lost-2`]);
+    const error = await token.create(params).catch((error) => error);
+
+    expect(error).toBeInstanceOf(ResourceCreationUnknownError);
+    expect(error.message).toContain(`"${params.Name}"`);
+    expect(error.message).toContain("bad gateway");
+    expect(token.find).toBeUndefined();
+    expect(calls.map((c) => c.method)).toEqual(["POST"]);
   });
 
   it("reads the policies by group ID", async () => {

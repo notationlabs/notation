@@ -274,8 +274,8 @@ const scopes = Object.entries(resources)
   .map((key) => key.slice(0, key.lastIndexOf(".")));
 ```
 
-### Orphan token cleanup
+### Create with an unknown outcome
 
-Cloudflare returns a token's `Value` only on `createToken` and `rollToken`. If `create` fails with `ResourceCreationUnknownError`, any token created during that attempt has an unrecoverable value. `AccountToken.find` lists all tokens matching `params.Name` (`TOKENS_PAGE_SIZE = 50`) and deletes every orphan via `deleteToken`. It then throws `ResourceNotFoundError` so the reconciler executes `create` again.
+Cloudflare returns a token's `Value` only on `createToken` and `rollToken`, so a token that a create with an unknown outcome made can't be taken over. Cloudflare doesn't keep token names unique (blueprint `cloudflare/tokens/account-token` 2.1.0, `identity`), so a token found by its name may belong to someone else. `AccountToken` therefore has no `find`: the reconciler has no lookup, the create fails with `ResourceCreationUnknownError`, and the "creating" record makes the next deploy create the token again. `create` adds the token's name to the error and asks the user to delete the stray token. Notation deletes no token whose `TokenId` it didn't record.
 
 `AccountToken.rotate.Value` calls `rollToken` (`PUT .../tokens/<id>/value`). `read` returns `{}` for an absent `Condition` so externally removed IP filters show as drift. `update` sends `{}` for `condition` and `null` for `expires_on` and `not_before` to clear removed settings.
