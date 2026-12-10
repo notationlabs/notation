@@ -28,7 +28,8 @@ const resources = [
 const executionId = randomUUID();
 console.log(`Execution ID ${executionId}`);
 
-// Keeps this execution's hold on the deployment while it runs.
+// `runHoldingDeployment` keeps this execution's hold on the deployment while
+// it runs.
 try {
   await runHoldingDeployment({
     runtime,

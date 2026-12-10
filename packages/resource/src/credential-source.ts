@@ -96,10 +96,9 @@ export type CredentialSourceOperations<
    * in each delivery of its workflow until one call has succeeded. A later
    * delivery, such as one after an infrastructure error or a wake after a
    * retry delay, calls it once at the first `read` or `loadCredential` that
-   * runs. The engine passes
-   * `prefetched` as `context.prefetched` to `read` and `loadCredential` of
-   * each source that depends on no other resource, and keeps it in memory
-   * only.
+   * runs. The engine passes `prefetched` as `context.prefetched` to `read`
+   * and `loadCredential` of each source that depends on no other resource,
+   * and keeps it in memory only.
    * A source that is in `failed` fails the plan or deploy. A source that is
    * in neither `failed` nor `prefetched` is fetched by its own `read`.
    * Throws for a failure that concerns every source.

@@ -1,6 +1,9 @@
 const handledSignals = ["SIGINT", "SIGTERM"] as const;
 
-/** The time after a signal in which the same signal again is ignored. */
+/**
+ * The time after a signal, in milliseconds, in which the same signal is
+ * ignored if it arrives again.
+ */
 export const REPEATED_SIGNAL_WINDOW = 1_000;
 
 export type InterruptOptions = {
@@ -8,7 +11,7 @@ export type InterruptOptions = {
   now?: () => number;
 };
 
-/** The reason of the signal that `runInterruptibly` aborts. */
+/** The abort reason of the signal that `runInterruptibly` passes to `fn`. */
 export class InterruptedError extends Error {
   constructor(readonly signal: NodeJS.Signals) {
     super(`Stopped by ${signal}`);

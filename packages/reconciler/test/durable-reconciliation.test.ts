@@ -2458,7 +2458,7 @@ describe("deployment hold", () => {
 
     await runtime.run("replayed-execution");
     // The second resource's create is the first uncached work after the
-    // crash, so it observes the hold the resumed execution runs under.
+    // crash, so it observes the hold the redelivered execution runs under.
     expect(holders).toEqual(["replayed-execution", "replayed-execution"]);
     expect(await readHolder(runtime, "hold-replay")).toBeNull();
     runtime.close();
@@ -2756,7 +2756,10 @@ describe("deployment hold lease", () => {
         retryAfterMs: RETRY_AFTER_MS,
       });
     });
-    const { Resource } = defineCounted("test/durable/lease-lost-create", create);
+    const { Resource } = defineCounted(
+      "test/durable/lease-lost-create",
+      create,
+    );
     const runtime = createRuntime([new Resource("held")], "lease-lost-create", {
       leaseDuration: LEASE,
     });
@@ -9516,7 +9519,7 @@ function createRuntime(
    * record, and acknowledges the outcome as the dispatcher would. A failed
    * outcome rejects with the recorded error. A delivery that rejects releases
    * its lease, and the test clock skips the redelivery delay so the next
-   * call can resume the execution.
+   * call can deliver the execution again.
    */
   async function deliver(workflowId: string, executionId: string) {
     if (!(await runtime.executions.get(executionId))) {

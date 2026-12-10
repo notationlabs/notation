@@ -169,7 +169,8 @@ describe("deployApp's signal", () => {
       await expect(interrupted).rejects.toBe(reason);
       await expect(holder(first)).resolves.toBeNull();
 
-      // The lease lasts 60 seconds, so a run that waited would time out.
+      // The lease lasts 60 seconds, so this test would time out if the second
+      // run waited for it.
       await deployApp({
         deployment,
         executionId: "second",

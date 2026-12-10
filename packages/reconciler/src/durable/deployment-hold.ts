@@ -217,9 +217,9 @@ async function* acquireDeploymentHold(
 
   // Each wait behind a live holder adds three steps to the journal: the
   // inspect, the clock read and the wait. A wait lasts until the holder's
-  // lease ends, which is up to a lease duration away, so a holder that runs for
-  // an hour with the default lease adds about 200 steps. A replay reads those
-  // back from the journal without waiting, so that cost is small.
+  // lease ends, which is up to a lease duration away, so a holder that runs
+  // for an hour with the default lease adds about 200 steps. A replay reads
+  // those back from the journal without waiting, so that cost is small.
   for (let attempt = 0; ; attempt++) {
     const snapshot = yield* hold.get(`notation:hold:inspect:${attempt}`);
     // A step, so that a replay takes the same branch. The check of the lease
@@ -358,7 +358,7 @@ function isHolder(holder: Holder, executionId: string): boolean {
   return holderId(holder) === executionId;
 }
 
-// A holder in the format before leases is no execution's lease.
+// A holder in the format before leases matches no execution.
 function holderId(holder: Holder): string | null {
   return typeof holder === "object" && holder !== null
     ? holder.executionId

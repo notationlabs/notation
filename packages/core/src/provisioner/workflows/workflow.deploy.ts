@@ -19,8 +19,8 @@ export type DeployAppOptions = DeployRunOptions & {
   databasePath?: string;
   emit?: ReconcilerEventEmitter;
   /**
-   * Aborting it releases the deployment hold, and then rejects with the
-   * signal's reason. The CLI aborts it on SIGINT and SIGTERM.
+   * Aborting it releases the deployment hold, and `deployApp` then rejects with
+   * the signal's reason. The CLI aborts it on SIGINT and SIGTERM.
    */
   signal?: AbortSignal;
 };
