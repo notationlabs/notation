@@ -819,17 +819,54 @@ describe("ContainerRegistry", () => {
     );
   });
 
-  it("reads the registry from the list, and reads one that is not listed as not found", async () => {
-    mockFetch(() => ok([{ domain: "docker.io", kind: "DockerHub" }]));
+  it("fails, and doesn't take the registry over, when the create finds the domain configured", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? ok([])
+        : fail(409, 1000, '{"error":"IMAGE_REGISTRY_ALREADY_EXISTS"}'),
+    );
 
-    await expect(registry.read!(key)).resolves.toEqual(key);
+    const error = await registry.create(params).catch((e) => e);
+
+    expect(error.message).toContain(
+      "already has credentials for the registry docker.io",
+    );
+    expect(ResourceCreationUnknownError.is(error)).toBe(false);
+  });
+
+  it("reads the registry and its kind from the list, and reads one that is not listed as not found", async () => {
+    mockFetch(() =>
+      ok([
+        {
+          domain: "registry.cloudflare.com",
+          kind: "default",
+          public_key: "key",
+          private_credential: null,
+          created_at: "2026-12-01T00:00:00Z",
+        },
+        {
+          domain: "docker.io",
+          kind: "DockerHub",
+          public_key: "me",
+          private_credential: params.Auth.private_credential,
+          created_at: "2026-12-01T00:00:00Z",
+        },
+      ]),
+    );
+
+    await expect(registry.read!(key)).resolves.toEqual({
+      ...key,
+      Kind: "DockerHub",
+    });
     await expect(
       registry.read!({ AccountId: "acc", Domain: "ghcr.io" }),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
   });
 
   it("deletes the registry by its domain", async () => {
-    mockFetch(() => ok({ domain: "docker.io" }));
+    mockFetch(() =>
+      ok({ domain: "docker.io", secrets_store_ref: "store:DOCKER_TOKEN" }),
+    );
 
     await registry.delete(key, {} as any);
 
@@ -838,37 +875,19 @@ describe("ContainerRegistry", () => {
     ]);
   });
 
-  it("treats a failed delete of a registry that is not listed as done", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE" ? fail(404, 1000, "not found") : ok([]),
-    );
+  it("treats the delete of a registry that isn't configured as done", async () => {
+    mockFetch(() => fail(404, 1701, '{"error":"IMAGE_REGISTRY_NOT_FOUND"}'));
 
     await expect(registry.delete(key, {} as any)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
   });
 
-  it("throws a failed delete of a registry that is still listed", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE"
-        ? fail(404, 1000, "not found")
-        : ok([{ domain: "docker.io" }]),
-    );
+  it("throws another failed delete", async () => {
+    mockFetch(() => fail(403, 10000, "Authentication error"));
 
     await expect(registry.delete(key, {} as any)).rejects.toThrow(
-      "failed with status 404",
+      "Authentication error",
     );
-  });
-
-  it("throws a failed delete with the error of the list as its cause when the list also fails", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE"
-        ? fail(404, 1000, "not found")
-        : fail(500, undefined, "list failed"),
-    );
-
-    const error = await registry.delete(key, {} as any).catch((e) => e);
-    expect(error.message).toContain("DELETE");
-    expect(error.message).toContain("failed with status 404");
-    expect(error.cause.message).toContain("list failed");
   });
 
   it.each(["docker.io", "123456789012.dkr.ecr.us-east-1.amazonaws.com"])(

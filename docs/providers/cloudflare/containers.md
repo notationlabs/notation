@@ -223,4 +223,4 @@ Outputs expose `ApplicationId` and `DurableObjectNamespaceId`. `MaxInstances` up
 | `Kind` | Required immutable registry kind: `"DockerHub"`, `"ECR"`, or `"GAR"` |
 | `Auth` | Required immutable `{ public_credential, private_credential }` credentials |
 
-`Domain` is capped at 253 characters with no scheme or path, and `Auth.private_credential` takes `{ store_id, secret_name }`. Changing any field replaces the registry, creation fails if the account already has credentials for `Domain`, and external edits to `Kind` or `Auth` are not detected as drift.
+`Domain` is capped at 253 characters with no scheme or path, and `Auth.private_credential` takes `{ store_id, secret_name }`. Changing any field replaces the registry, creation fails if the account already has credentials for `Domain`, and external edits to `Auth` are not detected as drift. Deleting the registry leaves the Secrets Store secret.

@@ -1,5 +1,13 @@
 import * as v from "valibot";
-import { CloudflareApiError, cloudflare } from "./client";
+import { Containers } from "@notation/blueprints-cloudflare/containers";
+import { CloudflareApiError, apiToken, cloudflare } from "./client";
+
+/**
+ * The client of Cloudflare Containers. It reads the API token before each
+ * call, so a call without `CLOUDFLARE_API_TOKEN` fails with a message that
+ * says which token deploy needs.
+ */
+export const containers = new Containers({ token: apiToken });
 
 /** Cloudflare's error code for a container application that doesn't exist. */
 const APPLICATION_NOT_FOUND = 1609;
@@ -393,58 +401,4 @@ export async function deleteApplication(
   applicationId: string,
 ): Promise<void> {
   await cloudflare("DELETE", applicationPath(account, applicationId));
-}
-
-export const registryKindSchema = v.picklist(["ECR", "DockerHub", "GAR"]);
-
-export type RegistryKind = v.InferOutput<typeof registryKindSchema>;
-
-export const registryAuthSchema = v.strictObject({
-  /** The Secrets Store secret that holds the private part of the credential. */
-  private_credential: v.strictObject({
-    store_id: v.string(),
-    secret_name: v.string(),
-  }),
-  /** An AWS access key ID, a Docker Hub username, or a service account email. */
-  public_credential: v.string(),
-});
-
-export type RegistryAuth = v.InferOutput<typeof registryAuthSchema>;
-
-export type Registry = {
-  domain: string;
-  kind?: RegistryKind | "default" | null;
-};
-
-const registriesPath = (account: string) =>
-  `/accounts/${encodeURIComponent(account)}/containers/registries`;
-
-export async function createRegistry(
-  account: string,
-  body: { domain: string; kind: RegistryKind; auth: RegistryAuth },
-): Promise<void> {
-  await cloudflare("POST", registriesPath(account), body);
-}
-
-/**
- * Returns the registry configured for `domain`, or `undefined`. Cloudflare
- * has no request that gets one registry, so this lists them.
- */
-export async function findRegistry(
-  account: string,
-  domain: string,
-): Promise<Registry | undefined> {
-  const registries =
-    (await cloudflare<Registry[] | null>("GET", registriesPath(account))) ?? [];
-  return registries.find((registry) => registry.domain === domain);
-}
-
-export async function deleteRegistry(
-  account: string,
-  domain: string,
-): Promise<void> {
-  await cloudflare(
-    "DELETE",
-    `${registriesPath(account)}/${encodeURIComponent(domain)}`,
-  );
 }
