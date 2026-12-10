@@ -474,11 +474,10 @@ function assertSettled(configuration: GetFunctionOutput["Configuration"]) {
       `Lambda function ${FunctionName} failed to create: ${configuration.StateReason}`,
     );
   }
-  // Open point: an idle function becomes `Inactive`, which this treats as
-  // pending, so a deploy over a long-idle function would retry the read until
-  // it gives up. The function blueprint doesn't record which StateReasonCode
-  // means idle and which a failure, so Inactive isn't settled here.
-  if (State !== "Active") {
+  // An idle function becomes `Inactive` when Lambda reclaims its resources,
+  // and an invocation or update makes it active again. Its configuration
+  // reads as it was set, so it counts as settled.
+  if (State !== "Active" && State !== "Inactive") {
     throw new ResourceOperationPendingError(
       "Waiting for Lambda to become active",
       { retryAfterMs: 1_000 },

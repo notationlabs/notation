@@ -146,6 +146,21 @@ describe("Lambda read while the function changes", () => {
     ).rejects.toBeInstanceOf(ResourceOperationPendingError);
   });
 
+  it("reads the configuration of a function that is Inactive after being idle", async () => {
+    mockLambda({
+      getFunction: () =>
+        settled({
+          State: "Inactive",
+          StateReasonCode: "Idle",
+          Description: "orders",
+        }),
+    });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).resolves.toMatchObject({ Description: "orders" });
+  });
+
   it("fails when the function failed to create", async () => {
     mockLambda({
       getFunction: () =>
