@@ -14,6 +14,7 @@ import {
   type Call,
   type ErrorRef,
   type Field,
+  type Mapping,
   type Timestamp,
 } from "./blueprint.ts";
 import {
@@ -233,7 +234,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const create = draftRequiredOperation(context, "create");
   const read = draftRequiredOperation(context, "read");
   const remove = draftRequiredOperation(context, "delete");
-  const createSends = new Set(sentFields(create.call));
+  const createSends = new Set(sentFields(index, create.call));
   const update = draftUpdate(context, configurableFields(context, createSends));
 
   const fieldParams = configAndComputedParams(
@@ -471,8 +472,19 @@ function draftRequiredOperation(
   return draftOperation(context, operation, stepToMake(operation));
 }
 
-function sentFields(call: Call): string[] {
-  return call.sends.filter(isMapped).map((entry) => entry.field);
+// A call sends a top-level field when it sends the field or a field inside
+// it, as a POST sends `durable_objects` by sending
+// `durable_objects.namespace_id`.
+function sentFields(index: FieldIndex, call: Call): string[] {
+  return [
+    ...new Set(
+      call.sends.filter(isMapped).map((entry) => topField(index, entry.field)),
+    ),
+  ];
+}
+
+function topField(index: FieldIndex, path: string): string {
+  return index.ancestors(path).at(-1) ?? path;
 }
 
 function configurableFields(
@@ -499,7 +511,10 @@ function updateStepToMake(
   if (unconditional !== -1) return unconditional;
 
   const buildable = operation.steps.findIndex((step) => {
-    const fields = sentFields(context.index.call(stepCall(step)));
+    const fields = sentFields(
+      context.index,
+      context.index.call(stepCall(step)),
+    );
     return (
       fields.every((field) => configurable.has(field)) &&
       fields.some((field) => !context.identity.includes(field))
@@ -610,6 +625,35 @@ function configParam(
     );
   }
 
+  const sent = new Set(
+    create.call.sends.filter(isMapped).map((entry) => entry.field),
+  );
+  const unsent = outermostInside(context.index, path, (inside) => {
+    if (sent.has(inside)) return "skip";
+    const sendsInside = [...sent].some(
+      (other) =>
+        other.startsWith(`${inside}.`) || other.startsWith(`${inside}[].`),
+    );
+    return sendsInside ? "descend" : "take";
+  });
+  if (!sent.has(path) && unsent.length > 0) {
+    todos.push(
+      `${create.call.name} doesn't send ${unsent.join(", ")}, which the value accepts`,
+    );
+  }
+  if (update && immutable) {
+    const changed = outermostInside(context.index, path, (inside) =>
+      callList(context.index.get(inside).changeCall).includes(update.call.name)
+        ? "take"
+        : "descend",
+    );
+    if (changed.length > 0) {
+      todos.push(
+        `${update.call.name} changes ${changed.join(", ")}, which the update doesn't send, since the param is immutable`,
+      );
+    }
+  }
+
   return {
     name: paramName(context.blueprint, field.name),
     path,
@@ -619,6 +663,28 @@ function configParam(
     immutable,
     todos,
   };
+}
+
+// The input fields inside a field that the test takes, without looking inside
+// those that it takes or skips.
+function outermostInside(
+  index: FieldIndex,
+  path: string,
+  test: (inside: string) => "take" | "skip" | "descend",
+): string[] {
+  const out: string[] = [];
+  const visit = (container: string) => {
+    for (const inside of index.children(container)) {
+      if (index.get(inside).role === "output") continue;
+      const result = test(inside);
+      if (result === "take") out.push(inside);
+      else if (result === "descend" && index.get(inside).fields) {
+        visit(index.container(inside));
+      }
+    }
+  };
+  if (index.get(path).fields) visit(index.container(path));
+  return out;
 }
 
 /**
@@ -1088,33 +1154,95 @@ function paramTypes(
 }
 
 // A request built from the key leaves out a field that the call accepts
-// without, such as a filter of a read that lists the resources.
+// without, such as a filter of a read that lists the resources. An update
+// leaves out an immutable param that it sends only fields inside of.
 function requestEntries(
+  index: FieldIndex,
   operation: DraftOperation,
   params: Param[],
   source: (param: Param) => string | undefined,
   fromKey = false,
 ): [string, string][] {
+  const { call } = operation;
+  const sent = new Map<string, Mapping[]>();
+  for (const entry of call.sends.filter(isMapped)) {
+    const top = topField(index, entry.field);
+    sent.set(top, [...(sent.get(top) ?? []), entry]);
+  }
+
   const entries: [string, string][] = [];
-  for (const entry of operation.call.sends.filter(isMapped)) {
-    const param = params.find((param) => param.path === entry.field);
+  for (const [top, mappings] of sent) {
+    const param = params.find((param) => param.path === top);
     const expression = param && source(param);
-    if (
-      !expression &&
-      fromKey &&
-      param &&
-      !requiredBy(param.field, operation.call.name)
-    ) {
-      continue;
+    const inside = mappings.filter((entry) => entry.field !== top);
+    if (!expression && param) {
+      if (fromKey && !requiredBy(param.field, call.name)) continue;
+      if (!fromKey && param.immutable && inside.length === mappings.length) {
+        continue;
+      }
     }
     if (!expression) {
       throw new Error(
-        `${operation.call.name} sends ${entry.field}, which the request can't set`,
+        `${call.name} sends ${mappings[0]!.field}, which the request can't set`,
       );
     }
-    entries.push([expression, entry.path]);
+    for (const entry of mappings) {
+      if (entry.field === top) entries.push([expression, entry.path]);
+    }
+    if (inside.length > 0) {
+      entries.push(...insideEntries(call, top, expression, inside));
+    }
   }
   return entries;
+}
+
+// The fields that a call sends inside a param's object go in one object, such
+// as `durable_objects: params.DurableObjects && { namespace_id: ... }`, so
+// that the request leaves the object out when the param is unset. When they
+// aren't in one object of the request, each is sent on its own.
+function insideEntries(
+  call: Call,
+  top: string,
+  expression: string,
+  inside: Mapping[],
+): [string, string][] {
+  for (const entry of inside) {
+    if (entry.field.includes("[]")) {
+      throw new Error(
+        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
+      );
+    }
+  }
+  const value = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+  const access = (entry: Mapping, optional: boolean) =>
+    `${value}${entry.field
+      .slice(top.length + 1)
+      .split(".")
+      .map(
+        (name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`,
+      )
+      .join("")}`;
+
+  const segments = inside.map((entry) => entry.path.split("."));
+  const shared: string[] = [];
+  for (const [i, name] of segments[0]!.entries()) {
+    if (segments.some((path) => path.length <= i + 1 || path[i] !== name)) {
+      break;
+    }
+    shared.push(name);
+  }
+  if (shared.length === 0) {
+    return inside.map((entry) => [access(entry, true), entry.path]);
+  }
+
+  const object = literal(
+    inside.map((entry, i) => [
+      access(entry, false),
+      segments[i]!.slice(shared.length).join("."),
+    ]),
+    call.name,
+  );
+  return [[`${value} && ${object}`, shared.join(".")]];
 }
 
 // A param left out of the config is unset with the value that the blueprint
@@ -1146,12 +1274,20 @@ function requestBuilders(
     param.role ? `key.${param.name}` : undefined;
 
   const createEntries = requestEntries(
+    context.index,
     create,
     params,
     (param) => `params.${param.name}`,
   );
-  const readEntries = requestEntries(read, params, fromKey, true);
+  const readEntries = requestEntries(
+    context.index,
+    read,
+    params,
+    fromKey,
+    true,
+  );
   const deleteEntries = requestEntries(
+    context.index,
     operations.delete,
     params,
     fromKey,
@@ -1166,7 +1302,12 @@ function requestBuilders(
     `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
   ];
   if (update) {
-    const updateEntries = requestEntries(update, params, updateSource(update));
+    const updateEntries = requestEntries(
+      context.index,
+      update,
+      params,
+      updateSource(update),
+    );
     types.push(client.inputType(update.call));
     code.push(
       `const updateRequest = (\n  key: ${name}Key,\n  params: ${name}UpdateParams,\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,

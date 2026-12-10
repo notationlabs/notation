@@ -373,6 +373,106 @@ describe("a timestamp field", () => {
   });
 });
 
+// Returns a copy of the bucket blueprint whose call sends the given fields
+// too, as `[path, field]`.
+function sendingInside(call: string, sends: [string, string][]) {
+  const copy: Blueprint = structuredClone(bucket);
+  copy.calls
+    .find((entry) => entry.name === call)!
+    .sends.push(...sends.map(([path, field]) => ({ path, field })));
+  return copy;
+}
+
+describe("a create that sends fields inside an object", () => {
+  const post = "POST /accounts/{account_id}/r2/buckets";
+
+  it("makes the object a param, and sends the fields in one object, left out when the param is unset", () => {
+    const { code } = draft(
+      sendingInside(post, [["local_uploads.enabled", "localUploads.enabled"]]),
+      options(),
+    );
+
+    expect(code).toMatch(/^\s+LocalUploads: \{/m);
+    expect(code).toContain(
+      "local_uploads: params.LocalUploads && { enabled: params.LocalUploads.enabled, }",
+    );
+  });
+
+  it("reads a field inside an optional object of the param through ?.", () => {
+    const { code } = draft(
+      sendingInside(post, [["sippy.provider", "sippy.source.provider"]]),
+      options(),
+    );
+
+    expect(code).toContain(
+      "sippy: params.Sippy && { provider: params.Sippy.source?.provider, }",
+    );
+  });
+
+  it("names the fields of the object that it doesn't send, with a TODO", () => {
+    const { code } = draft(
+      sendingInside(post, [["sippy.provider", "sippy.source.provider"]]),
+      options(),
+    );
+
+    expect(code).toMatch(
+      /TODO: POST \/accounts\/\{account_id\}\/r2\/buckets doesn't send\s+\/\/\s+sippy\.source\.bucket, [^]*?sippy\.destination, which the value accepts\./,
+    );
+  });
+
+  it("sends each field on its own when the fields aren't in one object of the request", () => {
+    const { code } = draft(
+      sendingInside(post, [
+        ["provider", "sippy.source.provider"],
+        ["destination_provider", "sippy.destination.provider"],
+      ]),
+      options(),
+    );
+
+    expect(code).toContain("provider: params.Sippy?.source?.provider,");
+    expect(code).toContain(
+      "destination_provider: params.Sippy?.destination?.provider,",
+    );
+  });
+
+  it("is refused for a field of a list's entries, which the request can't set", () => {
+    expect(() =>
+      draft(
+        sendingInside(post, [["cors_rule_id", "cors.rules[].id"]]),
+        options(),
+      ),
+    ).toThrow(
+      `${post} sends cors.rules[].id, a field of an entry of a list in cors, which the request can't set`,
+    );
+  });
+
+  it("leaves out of the update the fields inside an immutable param, with a TODO", () => {
+    const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
+    const blueprint = sendingInside(post, [
+      ["local_uploads.enabled", "localUploads.enabled"],
+    ]);
+    blueprint.calls
+      .find((entry) => entry.name === patch)!
+      .sends.push({
+        path: "local_uploads.enabled",
+        field: "localUploads.enabled",
+      });
+    const localUploads = blueprint.fields.find(
+      (field) => field.name === "localUploads",
+    )!;
+    localUploads.fields!.find((field) => field.name === "enabled")!.changeCall =
+      patch;
+    const { code } = draft(blueprint, options());
+
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "local_uploads",
+    );
+    expect(code).toMatch(
+      /TODO: PATCH \/accounts\/\{account_id\}\/r2\/buckets\/\{bucket_name\} changes\s+\/\/\s+localUploads\.enabled, which the update doesn't send, since the param is\s+\/\/\s+immutable\./,
+    );
+  });
+});
+
 describe("a json field", () => {
   it("takes any value", () => {
     const { code } = draft(
