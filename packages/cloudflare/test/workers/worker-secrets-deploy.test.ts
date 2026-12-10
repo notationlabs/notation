@@ -46,6 +46,9 @@ let workers: Map<string, FakeWorker>;
 // The deployments that the fake API reports, by Worker name, latest first.
 // A Worker with none listed has one deployment of its newest version.
 let deployments: Map<string, FakeDeployment[]>;
+// The failures that the next reads of a version answer with, by version id,
+// as Cloudflare answers for a while after a create or an update.
+let lagging: Map<string, (() => Response)[]>;
 // The writes that reached the fake API, in order.
 let log: string[];
 let events: ReconcilerEvent[];
@@ -148,6 +151,8 @@ function fakeCloudflare() {
     }
     const versionId = sub.match(/^versions\/(.+)$/)?.[1];
     if (method === "GET" && versionId) {
+      const lag = lagging.get(versionId)?.shift();
+      if (lag) return lag();
       const version = worker.versions.find((other) => other.id === versionId);
       if (!version) return fail(404, 10071, "not found");
       return ok({
@@ -284,6 +289,7 @@ beforeEach(async () => {
   });
   workers = new Map();
   deployments = new Map();
+  lagging = new Map();
   log = [];
   events = [];
   bindings = "both";
@@ -510,5 +516,60 @@ describe("a gradual rollout", () => {
     await writeBundle("export default { fetch: () => new Response('v2') };\n");
     await deploy("second");
     expect(log).toEqual([`upload ${name}`]);
+  });
+});
+
+describe("a deployed version that Cloudflare doesn't return yet", () => {
+  const workerMissing = () =>
+    fail(404, 10007, "This Worker does not exist on your account.");
+  const versionMissing = () =>
+    fail(
+      404,
+      10071,
+      "The requested Worker version could not be found, please check the ID being passed and try again.",
+    );
+  const errors = () => events.filter((event) => event.level === "error");
+
+  it("records the Worker when the read after its create fails once and then succeeds", async () => {
+    lagging.set("v1", [workerMissing]);
+
+    await deploy("first");
+
+    const name = onlyWorker();
+    expect(log).toEqual([
+      `create ${name}`,
+      `upload ${name} with ADMIN,API_KEY`,
+    ]);
+    expect(lagging.get("v1")).toEqual([]);
+    expect(errors()).toEqual([]);
+    const record = await runtime.state.get("worker:api");
+    expect(record?.params.ScriptName).toBe(name);
+    expect(record?.output?.CompatibilityDate).toBe(compatibilityDate);
+    expect((await decisions())["worker:api"]).toBe("noop");
+  });
+
+  it("updates the Worker when the deployed version and then the new one aren't found at first", async () => {
+    await deploy("first");
+    const name = onlyWorker();
+    log = [];
+    // The update reads v1 for the secrets that it keeps, and the read after
+    // it reads v2.
+    lagging.set("v1", [versionMissing]);
+    lagging.set("v2", [versionMissing]);
+
+    await writeBundle("export default { fetch: () => new Response('v2') };\n");
+    await deploy("second");
+
+    expect(log).toEqual([`upload ${name}`]);
+    expect(lagging.get("v1")).toEqual([]);
+    expect(lagging.get("v2")).toEqual([]);
+    expect(errors()).toEqual([]);
+    expect(deployedSecrets(name)).toEqual(
+      new Map([
+        ["API_KEY", "sk_live"],
+        ["ADMIN", "hunter2"],
+      ]),
+    );
+    expect((await decisions())["worker:api"]).toBe("noop");
   });
 });

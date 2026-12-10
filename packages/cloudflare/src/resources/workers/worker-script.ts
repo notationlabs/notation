@@ -2,7 +2,7 @@ import * as v from "valibot";
 import crypto from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import path from "node:path";
-import { matchError } from "@notation/blueprints-core";
+import { errorMetadata, matchError } from "@notation/blueprints-core";
 import type {
   CreateVersionInput,
   GetVersionOutput,
@@ -14,6 +14,7 @@ import {
   isUnknownAfterApply,
   resource,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   type RejectChangeContext,
   type ResourceDeletion,
 } from "@notation/resource";
@@ -423,30 +424,28 @@ export const WorkerScript = workerScriptSchema
     // setting out doesn't hold it.
     read: async (key, _context, params) => {
       let worker: GetWorkerOutput;
-      let version: GetVersionOutput | undefined;
       try {
         worker = await workers.getWorker(workerRequest(key));
-        const deployment = await latestDeployment(key);
-        const versionId = deployedVersionId(deployment);
-        if (versionId !== undefined) {
-          version = await workers.getVersion({
-            ...workerRequest(key),
-            version_id: versionId,
-          });
-        }
       } catch (error) {
-        const known = matchError(error, [
-          workers.getWorker,
-          workers.listDeployments,
-          workers.getVersion,
-        ]);
-        // Only the Worker's not found, not a version's, means that the
-        // Worker is gone.
-        if (known?.kind === "not found" && known.code === "10007") {
+        const known = matchError(error, workers.getWorker);
+        // Only the Worker's not found, not that of its deployments or of a
+        // version, means that the Worker is gone.
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Worker was not found");
         }
         throw mapToStandardError(error, { known });
       }
+      let deployment: Deployment | undefined;
+      try {
+        deployment = await latestDeployment(key);
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const versionId = deployedVersionId(deployment);
+      const version =
+        versionId === undefined
+          ? undefined
+          : await getDeployedVersion(key, versionId);
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
@@ -584,6 +583,50 @@ function assertNoRollout(
   );
 }
 
+/** The wait before deploy reads a deployed version again that isn't found yet. */
+const VERSION_READ_RETRY_MS = 2_000;
+
+/** Cloudflare's codes for a deployed version that isn't found yet. */
+const VERSION_LAG_CODES = new Set([
+  // "This Worker does not exist on your account", seen after a create.
+  "10007",
+  // "The requested Worker version could not be found", seen after an update.
+  "10071",
+]);
+
+/**
+ * Reads the version `versionId` that the latest deployment of the Worker
+ * lists. For a short while after a create or an update, Cloudflare can
+ * answer that the Worker or the version doesn't exist, though the Worker and
+ * its deployment were just read. This then throws a pending error, so that
+ * deploy reads again.
+ *
+ * Not yet backed by a blueprint: `cloudflare/workers/version` 2.0.0 doesn't
+ * record the lag. Until it gives how long the lag lasts, the wait is bounded
+ * only by deploy's limit on attempts, which with the default of 30 is about a
+ * minute; a bound of its own will be set from the blueprint.
+ */
+async function getDeployedVersion(
+  key: WorkerScriptSchema["Key"],
+  versionId: string,
+): Promise<GetVersionOutput> {
+  try {
+    return await workers.getVersion({
+      ...workerRequest(key),
+      version_id: versionId,
+    });
+  } catch (error) {
+    const code = errorMetadata(error)?.code;
+    if (code !== undefined && VERSION_LAG_CODES.has(code)) {
+      throw new ResourceOperationPendingError(
+        `The deployed version ${versionId} of the Worker ${key.ScriptName} isn't found yet`,
+        { retryAfterMs: VERSION_READ_RETRY_MS, cause: error },
+      );
+    }
+    throw mapToStandardError(error);
+  }
+}
+
 /** The names of the version's secrets. */
 const secretNames = (version: GetVersionOutput | undefined): Set<string> =>
   new Set(
@@ -639,16 +682,7 @@ async function secretsOfUpdate(
   if (kept.length === 0 || versionId === undefined) {
     return secretBindings(secrets);
   }
-  let deployed: GetVersionOutput;
-  try {
-    deployed = await workers.getVersion({
-      ...workerRequest(key),
-      version_id: versionId,
-    });
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
-  const names = secretNames(deployed);
+  const names = secretNames(await getDeployedVersion(key, versionId));
   return [
     ...secretBindings(secrets),
     ...kept

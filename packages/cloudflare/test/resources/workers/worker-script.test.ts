@@ -815,15 +815,75 @@ describe("WorkerScript", () => {
     await expect(script.delete(key, {} as any)).resolves.toBeUndefined();
   });
 
-  it("reads a Worker deleted after it was found as not found", async () => {
+  it("reads the Worker as missing only when the read of the Worker says so, not the list of its deployments", async () => {
     mockWorkers({
       "GET /scripts/app--dev--api/deployments": () =>
         fail(404, 10007, "This Worker does not exist on your account."),
     });
 
-    await expect(
-      script.read!(key, undefined, {} as any),
-    ).rejects.toBeInstanceOf(ResourceNotFoundError);
+    const error = await script.read!(key, undefined, {} as any).catch((e) => e);
+    expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+    expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+    expect(error.message).toContain("does not exist");
+  });
+
+  describe("read of a deployed version that isn't found yet", () => {
+    it.each([
+      ["the Worker", 10007, "This Worker does not exist on your account."],
+      [
+        "the version",
+        10071,
+        "The requested Worker version could not be found, please check the ID being passed and try again.",
+      ],
+    ])(
+      "has deploy read again when Cloudflare reports %s as not found",
+      async (_, code, message) => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": () =>
+            fail(404, code, message),
+        });
+
+        const error = await script.read!(key, undefined, {} as any).catch(
+          (e) => e,
+        );
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.retryAfterMs).toBe(2_000);
+        // The Worker was found, so a create lookup counts it as made.
+        expect(error.throttled).toBe(false);
+        expect(error.message).toContain("version v1");
+      },
+    );
+
+    it("fails on another error of the version read", async () => {
+      mockWorkers({
+        "GET /workers/app--dev--api/versions/v1": () =>
+          fail(400, 10004, "The parameter 'version_id' is malformed."),
+      });
+
+      const error = await script.read!(key, undefined, {} as any).catch(
+        (e) => e,
+      );
+      expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+      expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+      expect(error.message).toContain("malformed");
+    });
+
+    it("has deploy try an update again that reads the deployed version for its secrets, before it changes anything", async () => {
+      mockWorkers({
+        "GET /workers/app--dev--api/versions/v1": () =>
+          fail(404, 10071, "The requested Worker version could not be found"),
+      });
+
+      const error = await script.update!(
+        key,
+        {} as any,
+        { ...params, Secrets: { API_KEY: undefined } } as any,
+        { ...params, Secrets: { API_KEY: "sk_live" } },
+      ).catch((e) => e);
+      expect(error).toBeInstanceOf(ResourceOperationPendingError);
+      expect(error.retryAfterMs).toBe(2_000);
+      expect(changes()).toEqual([]);
+    });
   });
 
   describe("delete of a Worker that other Workers refer to", () => {
