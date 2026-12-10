@@ -1,5 +1,16 @@
 # @notation/aws
 
+## 0.31.0
+
+### Patch Changes
+
+- Updated dependencies [2fac64b]
+  - @notation/core@0.31.0
+  - @notation/build@0.31.0
+  - @notation/std@0.31.0
+  - @notation/resource@0.31.0
+  - @notation/utils@0.31.0
+
 ## 0.30.0
 
 ### Minor Changes

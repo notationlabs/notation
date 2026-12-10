@@ -1,5 +1,11 @@
 # @notation/resource
 
+## 0.31.0
+
+### Patch Changes
+
+- @notation/utils@0.31.0
+
 ## 0.30.0
 
 ### Minor Changes
