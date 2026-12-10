@@ -38,11 +38,17 @@ describe("NodeDurableRuntime", () => {
         delete: async () => undefined,
       });
     const resources = [new PendingResource("pending")];
+    const lease = durable.keepDeploymentHold({
+      storeClient: runtime.storeClient,
+      deploymentId: runtime.deploymentId,
+      executionId: "resident-execution",
+    });
     const deploy = workflow(async function* (step, event) {
       yield* durable.deploy(step, {
         executionId: event.executionId,
         resources,
         state: runtime.state,
+        lease,
         driftDetection: false,
         maxOperationAttempts: 3,
         app: "test",
@@ -60,6 +66,7 @@ describe("NodeDurableRuntime", () => {
         lastOperation: "create",
       });
     } finally {
+      await lease.stop();
       runtime.close();
       await rm(directory, { recursive: true, force: true });
     }

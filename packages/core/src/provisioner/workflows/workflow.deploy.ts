@@ -3,6 +3,7 @@ import {
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
@@ -49,17 +50,27 @@ export async function deployApp({
   await withRuntime(
     { deployment, runtime, databasePath },
     async (activeRuntime) => {
-      const router = createNotationRouter({
-        resources: graph.resources,
-        state: activeRuntime.state,
-        registry,
-        emit,
-      });
-      await activeRuntime.run(router, {
-        workflowId: "deploy",
+      const lease = keepDeploymentHold({
+        storeClient: activeRuntime.storeClient,
+        deploymentId: activeRuntime.deploymentId,
         executionId,
-        params: resolveDeployRunOptions(options),
       });
+      try {
+        const router = createNotationRouter({
+          resources: graph.resources,
+          state: activeRuntime.state,
+          lease,
+          registry,
+          emit,
+        });
+        await activeRuntime.run(router, {
+          workflowId: "deploy",
+          executionId,
+          params: resolveDeployRunOptions(options),
+        });
+      } finally {
+        await lease.stop();
+      }
     },
   );
 }

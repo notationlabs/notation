@@ -11,6 +11,7 @@ import {
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
 import { DurableStateBackend } from "@notation/reconciler/durable";
 import type { DurableValue } from "@notation/resource";
+import type { StoreClient } from "@notation/durable/runtime";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
 import {
@@ -55,6 +56,11 @@ export class NodeDurableRuntime {
   readonly deployment: DeploymentIdentity;
   readonly deploymentId: string;
   readonly state: DurableStateBackend;
+  /**
+   * The stores of the runtime's database, for `keepDeploymentHold` in a host
+   * that runs the deploy or destroy workflow itself.
+   */
+  readonly storeClient: StoreClient;
   readonly #database: ReturnType<typeof createSqliteDb>;
   readonly #runtime: SqliteRuntime;
   readonly #logger: Logger;
@@ -70,6 +76,7 @@ export class NodeDurableRuntime {
       path: opts.databasePath ?? resolveDatabasePath(),
     });
     this.#runtime = new SqliteRuntime(this.#database);
+    this.storeClient = this.#runtime.stores;
     this.state = new DurableStateBackend(
       this.#runtime.stores,
       this.deploymentId,

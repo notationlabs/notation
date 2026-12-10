@@ -23,6 +23,12 @@ import {
 export type NotationRouterOptions = {
   resources: BaseResource[];
   state: durable.DurableStateBackend;
+  /**
+   * The lease on the deployment hold that this process keeps for the
+   * execution, from `keepDeploymentHold`. The router runs only the execution
+   * that the lease belongs to.
+   */
+  lease: durable.DeploymentHoldLease;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
@@ -98,12 +104,18 @@ type WithDeploymentId<Params> = Params & { deploymentId: string };
 export function createNotationRouter({
   resources,
   state,
+  lease,
   registry,
   emit = () => {},
 }: NotationRouterOptions) {
   const deployment = parseDeploymentId(state.deploymentId);
   if (!deployment) {
     throw new Error(`Deployment ID ${state.deploymentId} is not valid`);
+  }
+  if (lease.deploymentId !== state.deploymentId) {
+    throw new Error(
+      `The lease belongs to deployment ${lease.deploymentId}, but the router's state belongs to ${state.deploymentId}`,
+    );
   }
 
   // Loads the classes of the state providers and adds the host's classes.
@@ -131,6 +143,7 @@ export function createNotationRouter({
         executionId: event.executionId,
         resources,
         state,
+        lease,
         registry: fullRegistry,
         emit,
         ...options,
@@ -149,6 +162,7 @@ export function createNotationRouter({
         executionId: event.executionId,
         resources,
         state,
+        lease,
         registry: fullRegistry,
         emit,
         ...options,
