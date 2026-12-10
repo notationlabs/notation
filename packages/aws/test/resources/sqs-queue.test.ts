@@ -268,6 +268,144 @@ describe("SQS queue", () => {
     expect(calls.map(({ method }) => method)).toEqual(["getQueueUrl"]);
   });
 
+  it("refuses a standard queue whose name ends in .fifo before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(queue.create({ QueueName: "orders.fifo" })).rejects.toThrow(
+      "The SQS queue name \"orders.fifo\" ends in .fifo, which only a FIFO queue's name can. Set FifoQueue to true, or give the queue a name that doesn't end in .fifo.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a FIFO queue whose name doesn't end in .fifo before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(
+      queue.create({ QueueName: "orders", FifoQueue: true }),
+    ).rejects.toThrow(
+      "The SQS queue name \"orders\" doesn't end in .fifo, which a FIFO queue's name must.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses ContentBasedDeduplication on a standard queue before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(
+      queue.create({ QueueName: "orders", ContentBasedDeduplication: false }),
+    ).rejects.toThrow(
+      "ContentBasedDeduplication applies only to a FIFO queue. Set FifoQueue to true, or leave ContentBasedDeduplication out.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses ContentBasedDeduplication on a standard queue in an update", async () => {
+    const calls = mockClient();
+
+    await expect(
+      queue.update!(
+        { QueueUrl: url },
+        { ContentBasedDeduplication: true } as any,
+        { QueueName: "orders", ContentBasedDeduplication: true },
+        {} as any,
+      ),
+    ).rejects.toThrow(
+      "ContentBasedDeduplication applies only to a FIFO queue.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  // SQS's own messages for these say what to change, so they reach the user
+  // unchanged.
+  it.each([
+    {
+      case: "FifoThroughputLimit perMessageGroupId without DeduplicationScope messageGroup",
+      params: {
+        QueueName: "orders.fifo",
+        FifoQueue: true,
+        FifoThroughputLimit: "perMessageGroupId",
+      },
+      code: "InvalidAttributeValue",
+      message:
+        "Invalid value for the parameter FifoThroughputLimit. Reason: To set FifoThroughputLimit to perMessageGroupId, the DeduplicationScope must be messageGroup.",
+    },
+    {
+      case: "DeduplicationScope on a standard queue",
+      params: { QueueName: "orders", DeduplicationScope: "queue" },
+      code: "InvalidAttributeName",
+      message:
+        "You can specify the DeduplicationScope only when FifoQueue is set to true.",
+    },
+    {
+      case: "FifoThroughputLimit on a standard queue",
+      params: { QueueName: "orders", FifoThroughputLimit: "perQueue" },
+      code: "InvalidAttributeName",
+      message:
+        "You can specify the FifoThroughputLimit only when FifoQueue is set to true.",
+    },
+    {
+      case: "a dead-letter queue of the other type",
+      params: {
+        QueueName: "orders",
+        RedrivePolicy: {
+          deadLetterTargetArn: `${dlqArn}.fifo`,
+          maxReceiveCount: 3,
+        },
+      },
+      code: "InvalidParameterValue",
+      message:
+        "Value {redrive_policy} for parameter RedrivePolicy is invalid. Reason: Dead-letter queue must be same type of queue as the source..",
+    },
+  ] as const)(
+    "passes on SQS's refusal of $case",
+    async ({ params, code, message }) => {
+      const error = awsError(
+        "CreateQueue",
+        { code, message },
+        { kind: "invalid input", code },
+      );
+      mockClient({
+        ...createAnswers,
+        createQueue: () => {
+          throw error;
+        },
+      });
+
+      await expect(queue.create(params as any)).rejects.toBe(error);
+    },
+  );
+
+  it("passes on SQS's refusal of a DeduplicationScope that FifoThroughputLimit needs", async () => {
+    const error = awsError(
+      "SetQueueAttributes",
+      {
+        code: "InvalidAttributeValue",
+        message:
+          "Invalid value for the parameter FifoThroughputLimit. Reason: To set FifoThroughputLimit to perMessageGroupId, the DeduplicationScope must be messageGroup.",
+      },
+      { kind: "invalid input", code: "InvalidAttributeValue" },
+    );
+    mockClient({
+      setQueueAttributes: () => {
+        throw error;
+      },
+    });
+
+    await expect(
+      queue.update!(
+        { QueueUrl: `${url}.fifo` },
+        { DeduplicationScope: "queue" } as any,
+        {
+          QueueName: "orders.fifo",
+          FifoQueue: true,
+          DeduplicationScope: "queue",
+          FifoThroughputLimit: "perMessageGroupId",
+        },
+        {} as any,
+      ),
+    ).rejects.toBe(error);
+  });
+
   it("finds the URL of the queue that has the name", async () => {
     const calls = mockClient({ getQueueUrl: () => ({ QueueUrl: url }) });
 

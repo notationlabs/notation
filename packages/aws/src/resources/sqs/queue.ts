@@ -238,6 +238,8 @@ export const Queue = queueSchema.defineOperations({
   // failing, when the request's attributes match the queue's, so create
   // checks for the queue first.
   create: async (params) => {
+    checkQueueName(params);
+    checkContentBasedDeduplication(params);
     if (await getQueueUrl(params.QueueName)) {
       throw new ResourceAlreadyExistsError(
         `An SQS queue named ${params.QueueName} already exists`,
@@ -322,7 +324,8 @@ export const Queue = queueSchema.defineOperations({
     };
   },
 
-  update: async (key, patch) => {
+  update: async (key, patch, params) => {
+    checkContentBasedDeduplication(params);
     const attributes: Record<string, string> = {};
     for (const name of ATTRIBUTE_NAMES) {
       if (!(name in patch)) continue;
@@ -361,6 +364,39 @@ type QueueAttributes = Awaited<
 >["Attributes"];
 
 type QueueAttributeInput = SetQueueAttributesInput["Attributes"];
+
+// SQS refuses a FIFO queue whose name doesn't end in .fifo, and a standard
+// queue whose name does. The check runs before create looks the name up, so
+// that create doesn't report a queue of the other type as this one, which
+// deploy would take over. For a standard queue it also gives a clearer
+// message: SQS answers that the name can only include alphanumeric
+// characters, hyphens and underscores.
+function checkQueueName(params: QueueParams) {
+  const { QueueName, FifoQueue } = params;
+  const endsInFifo = QueueName.endsWith(".fifo");
+  if (FifoQueue === true && !endsInFifo) {
+    throw new Error(
+      `The SQS queue name ${JSON.stringify(QueueName)} doesn't end in .fifo, which a FIFO queue's name must. Add .fifo to the name, or leave QueueName out so that deploy generates it.`,
+    );
+  }
+  if (FifoQueue !== true && endsInFifo) {
+    throw new Error(
+      `The SQS queue name ${JSON.stringify(QueueName)} ends in .fifo, which only a FIFO queue's name can. Set FifoQueue to true, or give the queue a name that doesn't end in .fifo.`,
+    );
+  }
+}
+
+// SQS refuses ContentBasedDeduplication on a standard queue with
+// "Unknown Attribute ContentBasedDeduplication.", which doesn't say why.
+// SQS's errors for DeduplicationScope and FifoThroughputLimit on a standard
+// queue name FifoQueue, so those are left to SQS.
+function checkContentBasedDeduplication(params: QueueParams) {
+  if (params.ContentBasedDeduplication !== undefined && !params.FifoQueue) {
+    throw new Error(
+      "ContentBasedDeduplication applies only to a FIFO queue. Set FifoQueue to true, or leave ContentBasedDeduplication out.",
+    );
+  }
+}
 
 /**
  * Returns the URL of the queue named `QueueName`, or undefined when no queue
