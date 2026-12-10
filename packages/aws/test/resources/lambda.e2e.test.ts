@@ -87,6 +87,25 @@ async function ignoreNotFound(call: Promise<unknown>): Promise<void> {
   }
 }
 
+/** Polls until the event source mapping is gone, for up to two minutes. */
+async function waitUntilMappingDeleted(UUID: string): Promise<void> {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try {
+      await clients.lambda.send(
+        new lambda.GetEventSourceMappingCommand({ UUID }),
+      );
+    } catch (error) {
+      if (error instanceof lambda.ResourceNotFoundException) return;
+      throw error;
+    }
+    await sleep(2_000);
+  }
+  throw new Error(
+    `Event source mapping ${UUID} was still there after 2 minutes`,
+  );
+}
+
 describeE2e("Lambda resources", () => {
   let directory: string;
   let roleArn: string;
@@ -136,36 +155,66 @@ describeE2e("Lambda resources", () => {
     roleArn = Role!.Arn!;
   });
 
+  // Each step runs on its own, so one failure doesn't leave the later
+  // resources behind. The errors are thrown together at the end, each named
+  // by its step, so a failed cleanup shows its cause.
   afterAll(async () => {
-    try {
-      if (mappingUuid) {
-        await ignoreNotFound(
-          clients.lambda.send(
-            new lambda.DeleteEventSourceMappingCommand({ UUID: mappingUuid }),
-          ),
-        );
+    const failures: string[] = [];
+    async function step(name: string, run: () => Promise<unknown>) {
+      try {
+        await run();
+      } catch (error) {
+        failures.push(`${name}: ${String(error)}`);
       }
-      await ignoreNotFound(
+    }
+
+    if (mappingUuid) {
+      const UUID = mappingUuid;
+      await step("delete the event source mapping", () =>
+        ignoreNotFound(
+          clients.lambda.send(
+            new lambda.DeleteEventSourceMappingCommand({ UUID }),
+          ),
+        ),
+      );
+      // A mapping is deleted asynchronously; the queue and the role it uses
+      // are deleted once it is gone.
+      await step("wait for the event source mapping to be deleted", () =>
+        waitUntilMappingDeleted(UUID),
+      );
+    }
+    await step("delete the function", () =>
+      ignoreNotFound(
         clients.lambda.send(
           new lambda.DeleteFunctionCommand({ FunctionName: functionName }),
         ),
+      ),
+    );
+    if (queueUrl) {
+      const QueueUrl = queueUrl;
+      await step("delete the queue", () =>
+        ignoreNotFound(clients.sqs.deleteQueue({ QueueUrl })),
       );
-      if (queueUrl) {
-        await ignoreNotFound(clients.sqs.deleteQueue({ QueueUrl: queueUrl }));
-      }
-      await ignoreNotFound(
+    }
+    await step('delete the role\'s inline policy "queue"', () =>
+      ignoreNotFound(
         clients.iam.send(
           new iam.DeleteRolePolicyCommand({
             RoleName: roleName,
             PolicyName: "queue",
           }),
         ),
-      );
-      await ignoreNotFound(
+      ),
+    );
+    await step("delete the role", () =>
+      ignoreNotFound(
         clients.iam.send(new iam.DeleteRoleCommand({ RoleName: roleName })),
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
+      ),
+    );
+    rmSync(directory, { recursive: true, force: true });
+
+    if (failures.length > 0) {
+      throw new Error(`Cleanup failed:\n${failures.join("\n")}`);
     }
   });
 
