@@ -19,15 +19,11 @@ import { isCreatingRecord, type StateNode } from "@notation/state";
 import { recordSecretValue, sortedJson } from "@notation/utils";
 
 // The values of credentials, by version. They are kept here only, for the
-// life of the process, so a resumed deploy starts with none. A process runs
+// life of the process, so a deploy in a new process starts with none. A process runs
 // one deploy: `getCredentialsToMint` reads records and not this map, so a
 // second deploy in the process would rotate a credential whose value is
 // still held.
 const held = new Map<string, unknown>();
-
-// The versions whose values an operation of each resource has received, in
-// this process. An operation that is replayed from the journal receives none.
-const given = new WeakMap<BaseResource, Set<string>>();
 
 // The error that an operation of each resource throws when it reveals a
 // credential that deploy cannot get, by the credential's resource and name.
@@ -226,8 +222,6 @@ export function revealCredentials<T>(
         )
       );
     }
-    if (!given.has(taker)) given.set(taker, new Set());
-    given.get(taker)!.add(version!);
     return held.get(version!);
   }) as T;
 }
@@ -288,45 +282,6 @@ function isSameMarker(a: CredentialMarker, b: CredentialMarker): boolean {
     a.$credential.name === b.$credential.name &&
     a.$credential.version === b.$credential.version
   );
-}
-
-/**
- * The credentials in `markers` whose values an operation of `taker` has not
- * received in this process. The credentials of the sources among
- * `resources` are left out: a source gives the same value for the same
- * version, so an operation replayed from the journal received that value.
- * The credentials without `rotate` are left out too: the resource received
- * their value when the operation first ran.
- */
-export function findCredentialsNotReceived(
-  taker: BaseResource,
-  markers: readonly CredentialMarker[],
-  resources: readonly BaseResource[],
-): CredentialMarker[] {
-  return markers.filter(({ $credential }) => {
-    const producer = resources.find(({ id }) => id === $credential.resource);
-    if (producer && isCredentialSource(producer)) return false;
-    // Deploy cannot give the value of a credential without `rotate` again.
-    if (producer && !producer.rotate?.[$credential.name]) return false;
-    return !(given.get(taker)?.has($credential.version ?? "") ?? false);
-  });
-}
-
-/**
- * Copies a value, with no version in each credential marker whose version
- * is in `versions`, as in the record of a resource that has not taken those
- * values.
- */
-export function markCredentialsStale<T>(
-  value: T,
-  versions: readonly string[],
-): T {
-  return mapCredentialMarkers(value, (marker) => {
-    const { resource, name, version } = marker.$credential;
-    return version !== null && versions.includes(version)
-      ? credentialMarker(resource, name, null)
-      : marker;
-  }) as T;
 }
 
 /**
@@ -409,7 +364,7 @@ export type CredentialNeed =
   | "consumer-behind"
   /**
    * An operation of the consumer receives the value, and the process holds
-   * none: the process that received it has ended, as before a resume.
+   * none: the process that received it has ended, as after a crash.
    */
   | "not-held";
 

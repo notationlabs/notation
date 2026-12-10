@@ -22,8 +22,8 @@ export type DurableDeployOptions = DurableWorkflowOptions & {
   /** The stage that follows the app in each generated physical name. */
   stage: string;
   /**
-   * The replaces and credentials that the user asked for. A resume must
-   * pass the overrides that the execution started with, or the replay decides
+   * The replaces and credentials that the user asked for. Each delivery of
+   * the execution must pass the same overrides, or the replay decides
    * differently.
    */
   overrides?: Overrides;
