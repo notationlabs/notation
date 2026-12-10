@@ -112,15 +112,26 @@ describe("createNotationRouter", () => {
     ).toThrow("Deployment ID not-valid is not valid");
   });
 
-  it("refuses a lease on another deployment than its state", () => {
-    expect(() =>
-      createNotationRouter({
-        resources: [],
+  it("refuses a lease on another deployment than its state", async () => {
+    const lease = keepDeploymentHold({
+      storeClient: runtime.storeClient,
+      deploymentId: "shop:prod",
+      executionId: "deploy-1",
+    });
+    try {
+      const router = createNotationRouter({
+        resources: [new Thing("thing")],
         state: runtime.state,
-        lease: unusedLease("shop:prod"),
-      }),
-    ).toThrow(
-      "The lease belongs to deployment shop:prod, but the router's state belongs to shop:dev",
-    );
+        lease,
+      });
+      await expect(
+        runtime.run(router, { workflowId: "deploy", executionId: "deploy-1" }),
+      ).rejects.toThrow(
+        "The lease belongs to execution deploy-1 of shop:prod, not execution deploy-1 of shop:dev",
+      );
+      await expect(runtime.state.get("thing")).resolves.toBeUndefined();
+    } finally {
+      await lease.stop();
+    }
   });
 });

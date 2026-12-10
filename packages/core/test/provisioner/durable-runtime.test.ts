@@ -72,37 +72,37 @@ describe("NodeDurableRuntime", () => {
     }
   }, 5_000);
 
-  it("binds an execution ID to its deployment and workflow", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-binding-"));
+  it("rejects an execution ID that already exists", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-existing-"));
     const databasePath = path.join(directory, "workflows.db");
-    const completed = workflow(async function* () {});
-    const router = createWorkflowRouter({
-      deploy: completed,
-      destroy: completed,
+    let runs = 0;
+    const counted = workflow(async function* () {
+      runs += 1;
+      return "deployed";
     });
+    const router = createWorkflowRouter({ deploy: counted, destroy: counted });
     const first = new NodeDurableRuntime({
       deployment: testDeployment("first-deployment"),
       databasePath,
     });
 
     try {
-      await first.run(router, {
-        workflowId: "deploy",
-        executionId: "bound-execution",
-      });
-      await expect(first.execution("bound-execution")).resolves.toMatchObject({
-        workflowId: "deploy",
-        params: { deploymentId: "test:first-deployment" },
-        status: "completed",
-      });
       await expect(
         first.run(router, {
-          workflowId: "destroy",
-          executionId: "bound-execution",
+          workflowId: "deploy",
+          executionId: "existing-execution",
         }),
-      ).rejects.toThrow(
-        "bound to deployment test:first-deployment workflow deploy",
-      );
+      ).resolves.toBe("deployed");
+      for (const workflowId of ["deploy", "destroy"]) {
+        await expect(
+          first.run(router, { workflowId, executionId: "existing-execution" }),
+        ).rejects.toMatchObject({
+          code: "EXECUTION_ID_CONFLICT",
+          message: expect.stringContaining(
+            "Execution existing-execution already exists",
+          ),
+        });
+      }
     } finally {
       first.close();
     }
@@ -115,11 +115,10 @@ describe("NodeDurableRuntime", () => {
       await expect(
         second.run(router, {
           workflowId: "deploy",
-          executionId: "bound-execution",
+          executionId: "existing-execution",
         }),
-      ).rejects.toThrow(
-        "bound to deployment test:first-deployment workflow deploy",
-      );
+      ).rejects.toThrow("Execution existing-execution already exists");
+      expect(runs).toBe(1);
     } finally {
       second.close();
       await rm(directory, { recursive: true, force: true });
@@ -152,9 +151,7 @@ describe("NodeDurableRuntime", () => {
           workflowId: "deploy",
           executionId: "due-execution",
         }),
-      ).rejects.toThrow(
-        "bound to deployment test:first-deployment workflow deploy",
-      );
+      ).rejects.toThrow("Execution due-execution already exists");
       expect(delivered).toEqual([]);
       await expect(runtime.execution("due-execution")).resolves.toMatchObject({
         status: "admitted",
@@ -200,105 +197,29 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("rethrows the recorded error when a failed execution is run again", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-failed-"));
-    let runs = 0;
-    const deploy = workflow(async function* () {
-      runs += 1;
-      throw new Error("provider rejected the change");
-    });
-    const router = createWorkflowRouter({ deploy });
-    const runtime = new NodeDurableRuntime({
-      deployment: testDeployment("failed-test"),
-      databasePath: path.join(directory, "workflows.db"),
-    });
-    try {
-      await expect(
-        runtime.run(router, {
-          workflowId: "deploy",
-          executionId: "failed-execution",
-        }),
-      ).rejects.toThrow("provider rejected the change");
-
-      const again = runtime.run(router, {
-        workflowId: "deploy",
-        executionId: "failed-execution",
-      });
-      await expect(again).rejects.toThrow("cannot run again");
-      await expect(again).rejects.toMatchObject({
-        cause: { message: "provider rejected the change" },
-      });
-      expect(runs).toBe(1);
-    } finally {
-      runtime.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("returns when a completed execution is run again", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-done-"));
-    let runs = 0;
-    const deploy = workflow(async function* () {
-      runs += 1;
-      return "deployed";
-    });
-    const router = createWorkflowRouter({ deploy });
-    const runtime = new NodeDurableRuntime({
-      deployment: testDeployment("completed-test"),
-      databasePath: path.join(directory, "workflows.db"),
-    });
-    try {
-      const run = () =>
-        runtime.run(router, {
-          workflowId: "deploy",
-          executionId: "completed-execution",
-        });
-      await expect(run()).resolves.toBe("deployed");
-      await expect(run()).resolves.toBe("deployed");
-      expect(runs).toBe(1);
-    } finally {
-      runtime.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("saves params with a new execution, and runs an existing execution with its saved params", async () => {
+  it("saves params with the execution and gives them to its delivery", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-params-"));
-    const databasePath = path.join(directory, "workflows.db");
     const seen: unknown[] = [];
     const deploy = workflow(async function* (_step, event) {
       seen.push(event.params);
     });
-    const router = createWorkflowRouter({ deploy });
-    const database = createSqliteDb({ path: databasePath });
-    // An execution that an earlier process admitted and did not run.
-    await new SqliteRuntime(database).executions.admit({
-      executionId: "started",
-      workflowId: "deploy",
-      params: { deploymentId: "test:params", overrides: { replace: [] } },
-      context: new Map(),
-    });
-    database.close();
     const runtime = new NodeDurableRuntime({
       deployment: testDeployment("params"),
-      databasePath,
+      databasePath: path.join(directory, "workflows.db"),
     });
     try {
-      await runtime.run(router, {
+      await runtime.run(createWorkflowRouter({ deploy }), {
         workflowId: "deploy",
         executionId: "new",
         params: { overrides: { replace: [{ id: "a" }] } },
       });
-      await runtime.run(router, {
-        workflowId: "deploy",
-        executionId: "started",
-        params: { overrides: { replace: [{ id: "b" }] } },
-      });
 
       expect(seen).toEqual([
         { deploymentId: "test:params", overrides: { replace: [{ id: "a" }] } },
-        { deploymentId: "test:params", overrides: { replace: [] } },
       ]);
+      await expect(runtime.execution("new")).resolves.toMatchObject({
+        params: { deploymentId: "test:params" },
+      });
     } finally {
       runtime.close();
       await rm(directory, { recursive: true, force: true });

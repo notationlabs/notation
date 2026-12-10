@@ -25,8 +25,9 @@ export type NotationRouterOptions = {
   state: durable.DurableStateBackend;
   /**
    * The lease on the deployment hold that this process keeps for the
-   * execution, from `keepDeploymentHold`. The router runs only the execution
-   * that the lease belongs to.
+   * execution, from `keepDeploymentHold`. Each workflow throws if the lease
+   * belongs to another execution or deployment, so the router runs only the
+   * execution that the lease belongs to.
    */
   lease: durable.DeploymentHoldLease;
   /** Extra classes for deleting orphans. */
@@ -111,11 +112,6 @@ export function createNotationRouter({
   const deployment = parseDeploymentId(state.deploymentId);
   if (!deployment) {
     throw new Error(`Deployment ID ${state.deploymentId} is not valid`);
-  }
-  if (lease.deploymentId !== state.deploymentId) {
-    throw new Error(
-      `The lease belongs to deployment ${lease.deploymentId}, but the router's state belongs to ${state.deploymentId}`,
-    );
   }
 
   // Loads the classes of the state providers and adds the host's classes.

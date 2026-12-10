@@ -43,11 +43,7 @@ export type NodeDurableRuntimeOptions = {
 export type RunWorkflowOptions = {
   workflowId: string;
   executionId: string;
-  /**
-   * Saved with a new execution, and given to each delivery of it. A run with
-   * the ID of an existing execution gets the params that it started with,
-   * not these.
-   */
+  /** Saved with the new execution, and given to each delivery of it. */
   params?: Record<string, DurableValue>;
 };
 
@@ -114,8 +110,8 @@ export class NodeDurableRuntime {
     });
     try {
       // Admission runs before the dispatcher starts, because the dispatcher
-      // claims a due execution at once and would deliver one bound to
-      // another workflow or deployment before the check throws.
+      // claims a due execution at once and would deliver an existing
+      // execution with this ID before admission rejects it.
       await this.#admit(opts);
       dispatcher.start();
       const outcome = await createExecutionObserver(this.#runtime.executions, {
@@ -147,9 +143,9 @@ export class NodeDurableRuntime {
   }
 
   /**
-   * Admits a new execution, or checks that an existing one belongs to this
-   * deployment and workflow, so a reused ID cannot replay one workflow's
-   * recorded steps inside another.
+   * Admits a new execution. An ID that already names an execution is
+   * rejected rather than resumed, so a run never replays recorded steps
+   * against a deployment that has changed since they ran.
    */
   async #admit({
     workflowId,
@@ -169,28 +165,10 @@ export class NodeDurableRuntime {
     ) {
       throw new ExecutionAdmissionError(admission.code, admission.message);
     }
-
-    const record = await this.#runtime.executions.get(executionId);
-    if (!record) {
-      throw new Error(`Execution ${executionId} has no record`);
-    }
-    const deploymentId = record.params?.deploymentId;
-    if (
-      record.workflowId !== workflowId ||
-      deploymentId !== this.deploymentId
-    ) {
-      throw new Error(
-        `Execution ${executionId} is bound to deployment ${String(deploymentId)} workflow ${record.workflowId}, not deployment ${this.deploymentId} workflow ${workflowId}`,
-      );
-    }
-    // A failed execution never runs again. The next run plans from persisted
-    // state and skips the resources that already converged.
-    if (record.outcome?.status === "failed") {
-      throw new Error(
-        `Execution ${executionId} failed and cannot run again. Run ${workflowId} with a new execution ID. ${record.outcome.error.message}`,
-        { cause: record.outcome.error },
-      );
-    }
+    throw new ExecutionAdmissionError(
+      "EXECUTION_ID_CONFLICT",
+      `Execution ${executionId} already exists, and an execution runs only once. Run ${workflowId} with a new execution ID.`,
+    );
   }
 
   close(): void {

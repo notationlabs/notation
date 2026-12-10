@@ -251,7 +251,6 @@ Two parts keep the hold. The workflow acquires, checks and releases it, and the 
 ```ts
 const snapshot = yield* hold.get(`notation:hold:inspect:${n}`);
 const now = yield* step.run(`notation:hold:now:${n}`, () => lease.clock()); // ← recorded, so a replay takes the same branch
-if (isHolder(holder, executionId)) return hold;
 
 if (holder === null || leaseEnd(holder) <= now) {
   const result = yield* hold.updateFrom(`notation:hold:acquire:${n}`, snapshot, (draft) => {
@@ -271,6 +270,7 @@ yield* hold.when(
 
 - **Compare-and-set** – `updateFrom` fails if the record changed after the read. When several runs wait for the same crashed holder, the first write wins and the others read the new lease and wait again.
 - **Timed wait** – `when` wakes when the holder changes (a release or another execution taking the hold), or at the `expiresAt` that the run read. A live holder has renewed by then, so the next attempt reads a later `expiresAt` and waits again.
+- **Redelivery** – A delivery after an infrastructure error or a suspension replays the recorded `inspect`, `now` and `acquire` steps and returns the hold from the recorded `updateFrom`. The store's applied-steps ledger returns that result even if the process crashed between the write and its record. A new delivery never finds its own execution as the holder, because admission accepts only new execution IDs.
 - **Old format** – `leaseEnd` returns `0` for a string holder, so the first attempt takes it.
 - **Waiting event** – `reconciler.hold.waiting` is emitted once per run under scope `notation:hold`, with `holderExecutionId` and `leaseDuration`. The CLI prints `If that run has stopped, this run starts within 60s.`, without the time left on the lease, because a live holder keeps extending it.
 
@@ -288,7 +288,7 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 
 `assertHeld()` resolves when the lease that this process last wrote has not expired by `lease.clock()`. Otherwise it renews, and throws `DeploymentHoldLostError` if the record no longer names this execution. A `null` holder counts as lost too: another execution took the hold and released it, and this run would otherwise apply the resource graph it loaded before that execution deployed. The lease records the loss, so later checks throw without a read.
 
-`DeploymentHoldLostError` is registered with `registerErrorClass` and is terminal. In a `step.effect`, the wrapped `failsOn` marks it as a failure, so the runtime doesn't look up the effect's outcome.
+`DeploymentHoldLostError` is registered with `registerErrorClass` and is terminal. In a `step.effect`, the check throws from `perform`, and the effect's own `failsOn` decides whether the runtime looks up its outcome. The create effect (`operation.create.ts`) fails on any error other than `ResourceCreationUnknownError`, so a lost hold fails it without a lookup.
 
 `assertHeld()` runs before a step, not during it. A cloud call that is in flight when the lease is lost completes, and its state write is checked only by the record's version (`VersionConflict`).
 

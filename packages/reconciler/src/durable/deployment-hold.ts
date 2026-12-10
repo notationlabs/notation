@@ -66,9 +66,8 @@ export class DeploymentHoldLostError extends Error {
 
   constructor(deploymentId: string, executionId: string) {
     super(
-      `Execution ${executionId} no longer holds ${deploymentId}: its lease ` +
-        `expired, and another execution took the hold. It stopped before ` +
-        `its next change. Run the command again.`,
+      `Execution ${executionId} no longer holds ${deploymentId}, so it ` +
+        `stopped before its next change. Run the command again.`,
     );
     this.name = "DeploymentHoldLostError";
   }
@@ -215,8 +214,6 @@ async function* acquireDeploymentHold(
       lease.clock(),
     );
     const { holder } = snapshot.state;
-    if (isHolder(holder, executionId)) return hold;
-
     if (holder === null || leaseEnd(holder) <= now) {
       const result = yield* hold.updateFrom(
         `notation:hold:acquire:${attempt}`,
@@ -325,11 +322,7 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
         await lease.assertHeld();
         return descriptor.perform(effectId);
       },
-      // Fails the effect, so its outcome is not looked up.
-      failsOn: (error) =>
-        DeploymentHoldLostError.is(error) ||
-        (descriptor.failsOn?.(error) ?? false),
-    } as typeof descriptor);
+    });
 
   return { ...step, run, effect };
 }

@@ -204,9 +204,9 @@ Before starting `ExecutionDispatcher`, `run(router, opts)` calls `#admit(opts)` 
 | Condition | Behavior |
 | :--- | :--- |
 | New execution ID | Admits with `"accepted"` and binds `deploymentId` and `workflowId` |
-| Existing execution ID | Loads `ExecutionRecord` on `"EXECUTION_ID_CONFLICT"` and verifies matching IDs |
-| Failed prior execution | Refuses to run it again, so the caller starts a new execution from persisted state |
+| Existing execution ID | Throws `ExecutionAdmissionError` with code `"EXECUTION_ID_CONFLICT"`, whatever the execution's workflow, deployment or status |
+| Any other rejection | Throws `ExecutionAdmissionError` with the rejection's code |
 
-On `"EXECUTION_ID_CONFLICT"`, `#admit` verifies `record.workflowId === workflowId` and `record.params?.deploymentId === this.deploymentId`.
+An execution runs only once, so a run never resumes one. A caller that hits the conflict runs the workflow again with a new execution ID, which plans from persisted state.
 
 After admission succeeds, `NodeDurableRuntime` starts `ExecutionDispatcher` with `concurrency: 1` and `filter: { executionIds: [opts.executionId] }`. Filtering claims strictly to `[opts.executionId]` ensures a process never picks up an unrelated execution in `.notation/workflows.db`.
