@@ -51,7 +51,7 @@ const lambdaFunctionConcurrencySchema = lambdaFunctionConcurrency.defineSchema({
  * function that run at once, set aside from the account's limit. Deleting it
  * returns the function to the account's unreserved concurrency.
  *
- * Follows the blueprint `aws/lambda/function` at version 1.3.0, whose
+ * Follows the blueprint `aws/lambda/function` at version 2.0.0, whose
  * `Concurrency` field it sets.
  */
 export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema
@@ -81,9 +81,8 @@ export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema
         }
         throw mapToStandardError(error, { known });
       }
-      // Blueprint issue (b): GetFunctionConcurrency omits the value for a
-      // function with no reservation, though the client types it as always
-      // present; remove when @notation/blueprints-aws-lambda fixes it.
+      // GetFunctionConcurrency answers without the value for a function with
+      // no reservation.
       if (reserved === undefined) {
         throw new ResourceNotFoundError(
           `Lambda function ${key.FunctionName} has no reserved concurrency`,

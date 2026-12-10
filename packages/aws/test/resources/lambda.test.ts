@@ -38,6 +38,7 @@ function settled(configuration: Record<string, unknown> = {}) {
       State: "Active",
       LastUpdateStatus: "Successful",
       RevisionId: "rev-1",
+      SnapStart: { ApplyOn: "None", OptimizationStatus: "Off" },
       ...configuration,
     },
   };

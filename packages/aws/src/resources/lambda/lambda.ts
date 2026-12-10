@@ -292,7 +292,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
  * update is in progress, so a deploy finishes when invocations run the new
  * code and configuration. Delete succeeds when the function is already gone.
  *
- * Follows the blueprint `aws/lambda/function` at version 1.3.0.
+ * Follows the blueprint `aws/lambda/function` at version 2.0.0.
  */
 export const LambdaFunction = lambdaFunctionSchema
   .defineOperations({
@@ -361,24 +361,13 @@ export const LambdaFunction = lambdaFunctionSchema
         FileSystemConfigs: Configuration.FileSystemConfigs?.map(
           ({ Arn, LocalMountPath }) => ({ Arn, LocalMountPath }),
         ),
-        // Blueprint issue (b): ImageConfigResponse is missing for a zip
-        // function; remove when @notation/blueprints-aws-lambda fixes it.
         ImageConfig: Configuration.ImageConfigResponse?.ImageConfig,
         KMSKeyArn: Configuration.KMSKeyArn,
-        // Blueprint issue (a): the client types a layer's `Arn` as a list, but
-        // GetFunction answers one ARN string. Blueprint issue (b): the client
-        // types `Layers` as present, but a function without layers has none,
-        // hence the `?.`. Remove both when @notation/blueprints-aws-lambda
-        // fixes them.
-        Layers: Configuration.Layers?.map(
-          (layer) => layer.Arn as unknown as string,
-        ),
+        Layers: Configuration.Layers?.map((layer) => layer.Arn),
         LoggingConfig: Configuration.LoggingConfig,
         SigningJobArn: Configuration.SigningJobArn,
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
-        // Blueprint issue (b): SnapStart can be missing; remove the check
-        // when @notation/blueprints-aws-lambda fixes it.
-        SnapStart: SnapStart && { ApplyOn: SnapStart.ApplyOn },
+        SnapStart: { ApplyOn: SnapStart.ApplyOn },
         TracingConfig: Configuration.TracingConfig,
         VpcConfig: VpcConfig && {
           SubnetIds: VpcConfig.SubnetIds,

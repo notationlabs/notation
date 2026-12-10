@@ -149,7 +149,7 @@ const TRANSITIONAL_STATES = new Set<(typeof values.State)[number]>([
  * UUID, so a create whose outcome is unknown is found by the function and the
  * event source. Delete succeeds when the mapping is already gone.
  *
- * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.0.0.
+ * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.1.0.
  */
 export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
   .defineOperations({
