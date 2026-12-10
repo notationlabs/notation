@@ -26,9 +26,14 @@ import { loads, sourceValues, TestSource } from "../fixtures/test-source";
 const compatibilityDate = "2026-10-12";
 const scope = { app: "shop", stage: "dev" };
 
-type FakeWorker = {
+type FakeVersion = {
+  id: string;
   code: string;
   secrets: Map<string, string>;
+};
+
+type FakeWorker = {
+  versions: FakeVersion[];
 };
 
 type FakeDeployment = {
@@ -39,7 +44,7 @@ let directory: string;
 let runtime: NodeDurableRuntime;
 let workers: Map<string, FakeWorker>;
 // The deployments that the fake API reports, by Worker name, latest first.
-// A Worker with none listed has one deployment of one version.
+// A Worker with none listed has one deployment of its newest version.
 let deployments: Map<string, FakeDeployment[]>;
 // The writes that reached the fake API, in order.
 let log: string[];
@@ -52,84 +57,123 @@ const fail = (status: number, code: number, message = "failed") =>
     { success: false, errors: [{ code, message }], result: null },
     { status },
   );
+const notFound = () =>
+  fail(404, 10007, "This Worker does not exist on your account.");
+
+/** The secrets of the version that serves the Worker's traffic. */
+const deployedSecrets = (name: string) =>
+  workers.get(name)!.versions.at(-1)!.secrets;
 
 // The Workers API of one account, with only the routes that deploy and
-// destroy of a Worker with secrets use. An upload keeps each secret that it
-// leaves out, as Cloudflare does.
+// destroy of a Worker with secrets use. A version has only the bindings that
+// it sends, and an `inherit` binding takes a secret from another version, as
+// Cloudflare does.
 function fakeCloudflare() {
+  let versionCount = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
-    const route = url.pathname.replace(
-      "/client/v4/accounts/acc/workers/scripts",
-      "",
-    );
-    if (route === "" && method === "GET") {
-      return ok([...workers.keys()].map((id) => ({ id })));
+    const route = url.pathname.replace("/client/v4/accounts/acc/workers", "");
+    const body = () => JSON.parse(String(init!.body));
+    if (method === "POST" && route === "/workers") {
+      const { name } = body();
+      if (workers.has(name)) {
+        return fail(
+          409,
+          10040,
+          `A Worker with the name '${name}' already exists. Choose a different name.`,
+        );
+      }
+      log.push(`create ${name}`);
+      workers.set(name, { versions: [] });
+      return ok({ id: name, name });
     }
-    const [, encoded, ...rest] = route.split("/");
+    const [, collection, encoded, ...rest] = route.split("/");
     const name = decodeURIComponent(encoded!);
     const sub = rest.map(decodeURIComponent).join("/");
     const worker = workers.get(name);
-    if (method === "PUT" && sub === "") {
-      const form = init!.body as FormData;
-      const metadata = JSON.parse(String(form.get("metadata")));
-      const code = await (form.get(metadata.main_module) as File).text();
-      const secrets = new Map(worker?.secrets);
+    if (!worker) return notFound();
+    if (collection === "workers" && sub === "") {
+      if (method === "GET") {
+        return ok({
+          id: name,
+          name,
+          logpush: false,
+          observability: { enabled: false, head_sampling_rate: 1 },
+          tail_consumers: [],
+        });
+      }
+      if (method === "PATCH") return ok({ id: name, name });
+      if (method === "DELETE") {
+        log.push(`delete ${name}`);
+        workers.delete(name);
+        return ok(null);
+      }
+    }
+    if (method === "POST" && sub === "versions") {
+      expect(url.searchParams.get("deploy")).toBe("true");
+      const version = body();
+      const secrets = new Map<string, string>();
       const sent: string[] = [];
-      for (const binding of metadata.bindings) {
-        if (binding.type !== "secret_text") continue;
-        secrets.set(binding.name, binding.text);
-        sent.push(binding.name);
+      for (const binding of version.bindings) {
+        if (binding.type === "secret_text") {
+          secrets.set(binding.name, binding.text);
+          sent.push(binding.name);
+        }
+        if (binding.type === "inherit") {
+          const from = worker.versions.find(
+            (other) => other.id === binding.version_id,
+          );
+          const value = from?.secrets.get(binding.name);
+          if (value === undefined) {
+            return fail(
+              400,
+              10057,
+              `inherit binding '${binding.name}' is invalid: not found`,
+            );
+          }
+          secrets.set(binding.name, value);
+        }
       }
       log.push(
         `upload ${name}${sent.length ? ` with ${sent.sort().join(",")}` : ""}`,
       );
-      workers.set(name, { code, secrets });
-      return ok({});
+      const code = Buffer.from(
+        version.modules[0].content_base64,
+        "base64",
+      ).toString();
+      const id = `v${++versionCount}`;
+      worker.versions.push({ id, code, secrets });
+      return ok({ id, number: worker.versions.length });
     }
-    if (!worker) return fail(404, 10007, "This Worker does not exist");
-    if (method === "GET" && sub === "settings") {
+    const versionId = sub.match(/^versions\/(.+)$/)?.[1];
+    if (method === "GET" && versionId) {
+      const version = worker.versions.find((other) => other.id === versionId);
+      if (!version) return fail(404, 10071, "not found");
       return ok({
+        id: version.id,
+        number: 1,
         compatibility_date: compatibilityDate,
         compatibility_flags: ["nodejs_compat"],
+        bindings: [...version.secrets.keys()].map((secret) => ({
+          type: "secret_text",
+          name: secret,
+        })),
       });
     }
     if (method === "GET" && sub === "deployments") {
-      const listed = deployments.get(name) ?? [
-        { versions: [{ version_id: "v1", percentage: 100 }] },
-      ];
+      const newest = worker.versions.at(-1);
+      const listed =
+        deployments.get(name) ??
+        (newest
+          ? [{ versions: [{ version_id: newest.id, percentage: 100 }] }]
+          : []);
       return ok({
         deployments: listed.map((deployment, index) => ({
           id: `d${index}`,
           ...deployment,
         })),
       });
-    }
-    if (method === "DELETE" && sub === "") {
-      log.push(`delete ${name}`);
-      workers.delete(name);
-      return ok(null);
-    }
-    if (method === "GET" && sub === "secrets") {
-      return ok(
-        [...worker.secrets.keys()].map((name) => ({
-          name,
-          type: "secret_text",
-        })),
-      );
-    }
-    const secret = sub.match(/^secrets\/(.+)$/)?.[1];
-    if (secret && method === "GET") {
-      return worker.secrets.has(secret)
-        ? ok({ name: secret, type: "secret_text" })
-        : fail(404, 10056, "binding not found");
-    }
-    if (secret && method === "DELETE") {
-      if (!worker.secrets.has(secret)) return fail(404, 10056);
-      log.push(`delete secret ${secret} on ${name}`);
-      worker.secrets.delete(secret);
-      return ok(null);
     }
     return fail(400, 1001, `unexpected ${method} ${url.pathname}`);
   });
@@ -263,13 +307,16 @@ afterEach(async () => {
 });
 
 describe("a Worker with secrets", () => {
-  it("uploads the code with its secrets in one request, and records a marker for each value", async () => {
+  it("deploys the code with its secrets in one version, and records a marker for each value", async () => {
     await deploy("first");
 
     const name = onlyWorker();
     expect(name).toMatch(/^shop--dev--api-[0-9a-f]{8}$/);
-    expect(log).toEqual([`upload ${name} with ADMIN,API_KEY`]);
-    expect(workers.get(name)!.secrets).toEqual(
+    expect(log).toEqual([
+      `create ${name}`,
+      `upload ${name} with ADMIN,API_KEY`,
+    ]);
+    expect(deployedSecrets(name)).toEqual(
       new Map([
         ["API_KEY", "sk_live"],
         ["ADMIN", "hunter2"],
@@ -312,7 +359,7 @@ describe("a Worker with secrets", () => {
     expect(log).toEqual([`upload ${name} with API_KEY`]);
   });
 
-  it("sends only the secrets whose credential has a new version, and keeps the others", async () => {
+  it("sends only the secrets whose credential has a new version, and has the version inherit the others", async () => {
     await deploy("first");
     const name = onlyWorker();
     log = [];
@@ -328,7 +375,7 @@ describe("a Worker with secrets", () => {
 
     expect(loads).toEqual(["API_KEY"]);
     expect(log).toEqual([`upload ${name}`, `upload ${name} with API_KEY`]);
-    expect(workers.get(name)!.secrets).toEqual(
+    expect(deployedSecrets(name)).toEqual(
       new Map([
         ["API_KEY", "sk_rotated"],
         ["ADMIN", "hunter2"],
@@ -339,31 +386,41 @@ describe("a Worker with secrets", () => {
   it("sends a secret deleted outside notation again on the next deploy", async () => {
     await deploy("first");
     const name = onlyWorker();
-    workers.get(name)!.secrets.delete("ADMIN");
+    // A version made outside notation, without the secret.
+    const { versions } = workers.get(name)!;
+    const secrets = new Map(versions.at(-1)!.secrets);
+    secrets.delete("ADMIN");
+    versions.push({ ...versions.at(-1)!, id: "outside", secrets });
     log = [];
 
     expect((await decisions())["worker:api"]).toBe("drift-update");
     await deploy("second");
 
     expect(log).toEqual([`upload ${name} with ADMIN`]);
-    expect(workers.get(name)!.secrets.get("ADMIN")).toBe("hunter2");
+    expect(deployedSecrets(name)).toEqual(
+      new Map([
+        ["ADMIN", "hunter2"],
+        ["API_KEY", "sk_live"],
+      ]),
+    );
   });
 
-  it("deletes a removed secret after the upload, and keeps the name when the last secret goes", async () => {
+  it("leaves a removed secret out of the new version, and keeps the name when the last secret goes", async () => {
     await deploy("first");
     const name = onlyWorker();
     log = [];
 
     bindings = "apiKey";
     await deploy("second");
-    expect(log).toEqual([`upload ${name}`, `delete secret ADMIN on ${name}`]);
+    expect(log).toEqual([`upload ${name}`]);
+    expect([...deployedSecrets(name).keys()]).toEqual(["API_KEY"]);
 
     log = [];
     bindings = "none";
     await deploy("third");
     expect(onlyWorker()).toBe(name);
-    expect(log).toEqual([`upload ${name}`, `delete secret API_KEY on ${name}`]);
-    expect(workers.get(name)!.secrets.size).toBe(0);
+    expect(log).toEqual([`upload ${name}`]);
+    expect(deployedSecrets(name).size).toBe(0);
   });
 
   it("gives a Worker whose id changes a new name with its secrets, and sweeps the old one", async () => {
@@ -377,6 +434,7 @@ describe("a Worker with secrets", () => {
     const after = onlyWorker();
     expect(after).toMatch(/^shop--dev--web-[0-9a-f]{8}$/);
     expect(log).toEqual([
+      `create ${after}`,
       `upload ${after} with ADMIN,API_KEY`,
       `delete ${before}`,
     ]);
@@ -395,7 +453,7 @@ describe("a Worker with secrets", () => {
 });
 
 describe("a gradual rollout", () => {
-  it("fails a deploy that would upload the Worker during a rollout, and uploads nothing", async () => {
+  it("fails a deploy that would deploy a version during a rollout, and changes nothing", async () => {
     await deploy("first");
     const name = onlyWorker();
     log = [];
@@ -411,7 +469,7 @@ describe("a gradual rollout", () => {
 
     await writeBundle("export default { fetch: () => new Response('v2') };\n");
     await expect(deploy("second")).rejects.toThrow(
-      `The Worker ${name} is in a gradual rollout: 50% on version 3c9e, 50% on version 81fa. An upload would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
+      `The Worker ${name} is in a gradual rollout: 50% on version 3c9e, 50% on version 81fa. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
     );
     expect(log).toEqual([]);
   });
@@ -434,16 +492,17 @@ describe("a gradual rollout", () => {
     expect(log).toEqual([]);
   });
 
-  it("uploads when the latest deployment has one version", async () => {
+  it("deploys when the latest deployment has one version", async () => {
     await deploy("first");
     const name = onlyWorker();
     log = [];
+    const deployed = workers.get(name)!.versions.at(-1)!.id;
     deployments.set(name, [
-      { versions: [{ version_id: "81fa", percentage: 100 }] },
+      { versions: [{ version_id: deployed, percentage: 100 }] },
       {
         versions: [
           { version_id: "3c9e", percentage: 50 },
-          { version_id: "81fa", percentage: 50 },
+          { version_id: deployed, percentage: 50 },
         ],
       },
     ]);

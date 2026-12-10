@@ -2,40 +2,37 @@ import * as v from "valibot";
 import crypto from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import path from "node:path";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVersionInput,
+  GetVersionOutput,
+  GetWorkerOutput,
+  ListDeploymentsOutput,
+} from "@notation/blueprints-cloudflare/workers";
 import { fromProjectRoot } from "@notation/core/paths";
 import {
   isUnknownAfterApply,
   resource,
-  ResourceAlreadyExistsError,
   ResourceNotFoundError,
   type RejectChangeContext,
   type ResourceDeletion,
 } from "@notation/resource";
 import type { BundleLike } from "@notation/build/resources";
 import type { fs } from "@notation/std/resources";
-import { accountId, cloudflareCreate } from "src/api/client";
-import { matchesWorkerNames, workerNameRule } from "src/id";
+import { accountId } from "src/api/client";
+import {
+  mapToCreatedError,
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/api/errors";
 import {
   bindingSchema,
-  deleteScript,
-  deleteScriptSecret,
-  getScriptReferences,
-  getScriptSettings,
-  isNotFound,
-  isReferenced,
-  listAccountNamespaces,
-  listScriptSecretNames,
-  latestDeployment,
-  patchScriptExports,
-  putScript,
-  type AccountNamespace,
+  workers,
   type DurableObjectExport,
   type ScriptBinding,
-  type ScriptSettings,
-  type ScriptUpload,
-  type SecretTextBinding,
   type TailConsumer,
 } from "src/api/workers";
+import { matchesWorkerNames, workerNameRule } from "src/id";
 
 export type { DurableObjectExport, TailConsumer };
 
@@ -94,9 +91,9 @@ export type ScriptObservability = v.InferOutput<typeof observabilitySchema>;
 type WorkerScriptParams = {
   AccountId: string;
   ScriptName: string;
-  /** The uploaded file name of the main module. */
+  /** The file name of the main module in the version. */
   MainModule: string;
-  /** The bundle to upload, relative to the project root. */
+  /** The bundle to deploy, relative to the project root. */
   CodeFilePath: string;
   /** A base64 SHA-256 of the bundle. */
   CodeSha256: string;
@@ -106,10 +103,11 @@ type WorkerScriptParams = {
   /**
    * The `secret_text` bindings by name, each a credential of another
    * resource, such as `source.credentials.value`. State holds a marker in
-   * place of each value. A create sends every secret. An update sends only
-   * the secrets whose credential has a new version, as Cloudflare keeps a
-   * secret that an upload leaves out, and deletes a secret that is no longer
-   * listed here.
+   * place of each value. A create sends every secret. An update sends the
+   * value of each secret whose credential has a new version, and has the new
+   * version inherit each other secret from the deployed version. A secret
+   * that is no longer listed here is left out of the new version, which
+   * removes it.
    */
   Secrets?: Record<string, string>;
   DurableObjectNamespaces?: HostedNamespace[];
@@ -133,18 +131,18 @@ type WorkerScriptParams = {
    */
   DurableObjectTransferSources?: TransferSource[];
   /**
-   * The Workers Logs settings. An upload without this param turns Workers
-   * Logs off.
+   * The Workers Logs settings. Without this param, deploy turns Workers Logs
+   * off.
    */
   Observability?: ScriptObservability;
   /**
-   * Sends the Worker's trace events to the account's Logpush jobs. An upload
-   * without this param turns Logpush off.
+   * Sends the Worker's trace events to the account's Logpush jobs. Without
+   * this param, deploy turns Logpush off.
    */
   Logpush?: boolean;
   /**
-   * The Workers that receive the Worker's tail events. An upload without
-   * this param removes every tail consumer.
+   * The Workers that receive the Worker's tail events. Without this param,
+   * deploy removes every tail consumer.
    */
   TailConsumers?: TailConsumer[];
 };
@@ -162,40 +160,6 @@ export type WorkerScriptDependencies = {
 
 const WORKER_SCRIPT_TYPE = "cloudflare/workers/WorkerScript";
 
-const READABLE_WITHIN_MS = 15_000;
-const READABLE_RETRY_MS = 250;
-
-// Cloudflare's list of a Worker's secrets can lag behind the upload. The read
-// after the upload records only listed secrets, so an unlisted secret would
-// be lost from state and never deleted when it leaves config. For a while
-// after the upload that creates a Worker, the list can also fail with not
-// found, which counts as listing no secrets.
-async function waitUntilSecretsListed(
-  account: string,
-  scriptName: string,
-  secrets: SecretTextBinding[],
-) {
-  if (secrets.length === 0) return;
-  const deadline = Date.now() + READABLE_WITHIN_MS;
-  for (;;) {
-    const listed = await listScriptSecretNames(account, scriptName).catch(
-      (error: unknown) => {
-        if (isNotFound(error)) return new Set<string>();
-        throw error;
-      },
-    );
-    const missing = secrets.filter((secret) => !listed.has(secret.name));
-    if (missing.length === 0) return;
-    if (Date.now() >= deadline) {
-      const names = missing.map((secret) => secret.name).join(", ");
-      throw new Error(
-        `Cloudflare accepted the upload of the Worker ${scriptName}, but still left the secrets ${names} out of its list ${READABLE_WITHIN_MS / 1_000} seconds later`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, READABLE_RETRY_MS));
-  }
-}
-
 const workerScript = resource<WorkerScriptSchema>({
   type: WORKER_SCRIPT_TYPE,
   provider: "@notation/cloudflare/resources",
@@ -208,7 +172,7 @@ const workerScript = resource<WorkerScriptSchema>({
 /**
  * Deletes a Worker that Cloudflare refuses to delete because other Workers
  * refer to it. The delete is forced when every reference comes from a Worker
- * that is a dependent in the deployment's state, as deploy uploads or
+ * that is a dependent in the deployment's state, as deploy updates or
  * deletes each of those in the same run. A forced delete breaks the binding
  * of any other Worker for good, so the delete fails and names them.
  * `refusal` is Cloudflare's error for the delete without `force`.
@@ -218,7 +182,7 @@ async function deleteReferencedScript(
   deletion: ResourceDeletion | undefined,
   refusal: unknown,
 ): Promise<void> {
-  const references = await getScriptReferences(key.AccountId, key.ScriptName);
+  const references = await scriptReferences(key);
   const dependents = new Set(
     (deletion?.dependents ?? [])
       .filter(
@@ -244,11 +208,58 @@ async function deleteReferencedScript(
     );
   }
   // Cloudflare refused for a reason that the references don't show.
-  if (references.workers.length === 0) throw refusal;
+  if (references.workers.length === 0) throw mapToStandardError(refusal);
+  // With `force`, Cloudflare deletes the Worker, and the bindings to it stay
+  // broken until each Worker that holds one deploys a new version, even when a
+  // Worker with the same name is created again.
   try {
-    await deleteScript(key.AccountId, key.ScriptName, { force: true });
+    await workers.deleteWorker({ ...workerRequest(key), force: true });
   } catch (error) {
-    if (!isNotFound(error)) throw error;
+    const known = matchError(error, workers.deleteWorker);
+    if (known?.kind === "not found") return;
+    throw mapToStandardError(error, { known });
+  }
+}
+
+const deletionReference = v.array(v.object({ service: v.string() }));
+
+/**
+ * The references that a forced delete of the Worker would break: the names
+ * of the other Workers that bind it as a service, bind a Durable Object
+ * namespace that it hosts, use it as the outbound Worker of a dispatch
+ * namespace, or send it tail events, and whether a Pages project binds it.
+ */
+async function scriptReferences(
+  key: WorkerScriptSchema["Key"],
+): Promise<{ workers: string[]; pagesFunction: boolean }> {
+  const request = { account_id: key.AccountId, script_name: key.ScriptName };
+  try {
+    const [references, tails] = await Promise.all([
+      workers.getScriptReferences(request),
+      workers.listTailProducers(request),
+    ]);
+    // Not yet backed by a blueprint: the client's type leaves out
+    // `dispatch_outbounds`, the Workers that use this one as the outbound
+    // Worker of a dispatch namespace, so it is checked here.
+    const outbounds =
+      "dispatch_outbounds" in references
+        ? v.parse(v.optional(deletionReference), references.dispatch_outbounds)
+        : undefined;
+    const names = [
+      ...references.services.incoming,
+      // Includes the Worker itself when it binds its own namespace.
+      ...(references.durable_objects ?? []),
+      ...(outbounds ?? []),
+    ].map((reference) => reference.service);
+    names.push(...tails.map((tail) => tail.producer.script));
+    return {
+      workers: [...new Set(names)]
+        .filter((name) => name !== key.ScriptName)
+        .sort(),
+      pagesFunction: references.services.pages_function === true,
+    };
+  } catch (error) {
+    throw mapToStandardError(error);
   }
 }
 
@@ -349,91 +360,160 @@ const workerScriptSchema = workerScript.defineSchema({
   },
 } as const);
 
+const workerRequest = (key: WorkerScriptSchema["Key"]) => ({
+  account_id: key.AccountId,
+  worker_id: key.ScriptName,
+});
+
+const alreadyExists = (params: WorkerScriptParams) =>
+  `A Worker named ${params.ScriptName} already exists in the Cloudflare account ${params.AccountId}, and this deployment did not create it. Deploy doesn't take over a Worker that it didn't create, as that would replace its code and settings. Give the Worker another id, or delete the existing Worker and deploy again.`;
+
+/**
+ * A Worker, with the version of its code that serves all of its traffic.
+ * Create makes the Worker with its settings, and then a version that it
+ * deploys. An update changes the settings first, so a refused setting leaves
+ * the code as it was, and then deploys a new version. Create fails when a
+ * Worker with the name exists already.
+ *
+ * Follows the blueprints `cloudflare/workers/worker` at version 1.3.0,
+ * `cloudflare/workers/version` at version 2.0.0 and
+ * `cloudflare/workers/deployment` at version 1.1.1.
+ */
 export const WorkerScript = workerScriptSchema
   .defineOperations({
-    // An upload replaces a Worker with the same name, so check first. The
-    // check is outside `cloudflareCreate`: if it throws, nothing was created.
     create: async (params) => {
-      if (await getScriptSettings(params.AccountId, params.ScriptName)) {
-        throw new ResourceAlreadyExistsError(
-          `A Worker named ${params.ScriptName} already exists in the Cloudflare account ${params.AccountId}`,
-        );
-      }
       const found = await findTransfers(params, []);
       if (found.transfers.length > 0) {
         throw new Error(newHostError(params, found.transfers));
       }
-      const secrets = secretBindings(params.Secrets);
-      await cloudflareCreate(async () => {
-        await upload(params, [], found, secrets);
-        await waitUntilSecretsListed(
-          params.AccountId,
-          params.ScriptName,
-          secrets,
-        );
-      })();
+      const version = await versionRequest(params, [], {
+        secrets: secretBindings(params.Secrets),
+      });
+      try {
+        await workers.createWorker({
+          account_id: params.AccountId,
+          name: params.ScriptName,
+          ...workerSettings(params),
+        });
+      } catch (error) {
+        const known = matchError(error, workers.createWorker);
+        // A plain error, so that deploy doesn't take the Worker over: it may
+        // belong to something that notation doesn't manage.
+        if (known?.kind === "already exists") {
+          throw new Error(alreadyExists(params), { cause: error });
+        }
+        throw mapToStandardCreateError(error, { known });
+      }
+      try {
+        await workers.createVersion(version);
+      } catch (error) {
+        throw mapToCreatedError(error);
+      }
     },
 
-    // Returns only the entries of `Secrets` that the Worker still has, so a
-    // secret deleted outside notation shows as drift and the update sends it
-    // again. Cloudflare never returns secret values, so a changed value is
-    // not detected. Each log setting is returned only when the params set
-    // it. A read after create or update is recorded as the output, so the
-    // output of a Worker whose params leave a setting out doesn't hold it.
+    // Reads the settings from the Worker, and the compatibility settings and
+    // the secrets from the version that serves its traffic. A Worker with no
+    // deployment, such as one whose create failed after the Worker was made,
+    // has no compatibility settings. Returns only the entries of `Secrets`
+    // that the deployed version has, so a secret deleted outside notation
+    // shows as drift and the update sends it again. Cloudflare never returns
+    // secret values, so a changed value is not detected. Each log setting is
+    // returned only when the params set it. A read after create or update is
+    // recorded as the output, so the output of a Worker whose params leave a
+    // setting out doesn't hold it.
     read: async (key, _context, params) => {
-      const settings = await getScriptSettings(key.AccountId, key.ScriptName);
-      if (!settings) {
-        throw new ResourceNotFoundError("Worker was not found");
+      let worker: GetWorkerOutput;
+      let version: GetVersionOutput | undefined;
+      try {
+        worker = await workers.getWorker(workerRequest(key));
+        const deployment = await latestDeployment(key);
+        const versionId = deployedVersionId(deployment);
+        if (versionId !== undefined) {
+          version = await workers.getVersion({
+            ...workerRequest(key),
+            version_id: versionId,
+          });
+        }
+      } catch (error) {
+        const known = matchError(error, [
+          workers.getWorker,
+          workers.listDeployments,
+          workers.getVersion,
+        ]);
+        // Only the Worker's not found, not a version's, means that the
+        // Worker is gone.
+        if (known?.kind === "not found" && known.code === "10007") {
+          throw new ResourceNotFoundError("Worker was not found");
+        }
+        throw mapToStandardError(error, { known });
       }
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
-        CompatibilityDate: settings.compatibility_date,
-        CompatibilityFlags: settings.compatibility_flags
-          ? sortedFlags(settings.compatibility_flags)
+        CompatibilityDate: version?.compatibility_date,
+        CompatibilityFlags: version?.compatibility_flags
+          ? sortedFlags(version.compatibility_flags)
           : undefined,
         ...(params?.Secrets
-          ? { Secrets: await presentSecrets(key, params.Secrets) }
+          ? { Secrets: presentSecrets(params.Secrets, version) }
           : {}),
-        ...readLogSettings(settings, params),
+        ...readLogSettings(worker, params),
       };
     },
 
-    // An upload sets the whole Worker, so the patch is not used. The upload
-    // compares the namespaces in state with the new ones, to rename, delete
-    // or move those that changed. An upload keeps a secret that it leaves
-    // out, so it sends only the secrets that have a value here, and a
-    // removed secret is deleted after the upload. A name that the upload
-    // binds another way is not deleted, as Cloudflare's delete might remove
-    // that binding too.
-    update: async (_key, _patch, params, state) => {
-      await assertNoRollout(params);
+    // A deployed version replaces the whole code and bindings, so the patch
+    // is not used. The version compares the namespaces in state with the new
+    // ones, to rename, delete or move those that changed. A version has only
+    // the bindings that it sends, so a secret that the params no longer list
+    // is removed.
+    update: async (key, _patch, params, state) => {
+      let deployment: Deployment | undefined;
+      try {
+        deployment = await latestDeployment(key);
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      assertNoRollout(params, deployment);
       const previous = state.DurableObjectNamespaces ?? [];
       const found = await findTransfers(params, previous);
-      const secrets = secretBindings(params.Secrets);
-      await upload(params, previous, found, secrets);
-      await waitUntilSecretsListed(
-        params.AccountId,
-        params.ScriptName,
-        secrets,
-      );
-      const bound = new Set([
-        ...Object.keys(params.Secrets ?? {}),
-        ...(params.Bindings ?? []).map((binding) => binding.name),
-      ]);
-      for (const name of Object.keys(state.Secrets ?? {})) {
-        if (bound.has(name)) continue;
-        await deleteScriptSecret(params.AccountId, params.ScriptName, name);
+      const secrets = await secretsOfUpdate(key, params, deployment);
+      const version = await versionRequest(params, previous, { secrets });
+      try {
+        await workers.editWorker({
+          ...workerRequest(key),
+          ...workerSettings(params),
+        });
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (found.transfers.length > 0) {
+        await transferNamespaces(
+          params,
+          version,
+          found.transfers,
+          found.account,
+        );
+      }
+      try {
+        await workers.createVersion(version);
+      } catch (error) {
+        throw mapToStandardError(error);
       }
     },
 
     delete: async (key, _state, _context, deletion) => {
       try {
-        await deleteScript(key.AccountId, key.ScriptName);
+        await workers.deleteWorker(workerRequest(key));
       } catch (error) {
-        if (isNotFound(error)) return;
-        if (!isReferenced(error)) throw error;
-        await deleteReferencedScript(key, deletion, error);
+        const known = matchError(error, workers.deleteWorker);
+        if (known?.kind === "not found") return;
+        // Other Workers bind the Worker, bind a namespace that it hosts, or
+        // send it tail events.
+        if (known?.kind === "refused") {
+          await deleteReferencedScript(key, deletion, error);
+          return;
+        }
+        throw mapToStandardError(error, { known });
       }
     },
 
@@ -457,14 +537,42 @@ export function sortedFlags(flags: string[]): string[] {
   return [...new Set(flags)].sort();
 }
 
+type Deployment = ListDeploymentsOutput["result"]["deployments"][number];
+
+/** The deployment that serves the Worker's traffic, if it has one. */
+async function latestDeployment(
+  key: WorkerScriptSchema["Key"],
+): Promise<Deployment | undefined> {
+  const { result } = await workers.listDeployments({
+    account_id: key.AccountId,
+    script_name: key.ScriptName,
+  });
+  // The list is newest first, and the newest deployment is the latest.
+  return result.deployments[0];
+}
+
 /**
- * Throws when the Worker is in a gradual rollout, because Cloudflare deploys
- * an upload to all traffic and so ends the rollout. A version at 0% doesn't
+ * The version that serves the most of the deployment's traffic. In a gradual
+ * rollout, which an update refuses, that is one of two versions.
+ */
+function deployedVersionId(
+  deployment: Deployment | undefined,
+): string | undefined {
+  const versions = [...(deployment?.versions ?? [])];
+  versions.sort((a, b) => b.percentage - a.percentage);
+  return versions[0]?.version_id;
+}
+
+/**
+ * Throws when the Worker is in a gradual rollout, because a deployed version
+ * takes all of the traffic and so ends the rollout. A version at 0% doesn't
  * count, as it serves no traffic.
  */
-async function assertNoRollout(params: WorkerScriptParams): Promise<void> {
-  const latest = await latestDeployment(params.AccountId, params.ScriptName);
-  const serving = (latest?.versions ?? []).filter(
+function assertNoRollout(
+  params: WorkerScriptParams,
+  deployment: Deployment | undefined,
+): void {
+  const serving = (deployment?.versions ?? []).filter(
     (version) => version.percentage > 0,
   );
   if (serving.length < 2) return;
@@ -472,20 +580,32 @@ async function assertNoRollout(params: WorkerScriptParams): Promise<void> {
     .map((version) => `${version.percentage}% on version ${version.version_id}`)
     .join(", ");
   throw new Error(
-    `The Worker ${params.ScriptName} is in a gradual rollout: ${split}. An upload would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
+    `The Worker ${params.ScriptName} is in a gradual rollout: ${split}. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
   );
 }
 
-/** The entries of `secrets` whose secret the Worker has. */
-async function presentSecrets(
-  key: { AccountId: string; ScriptName: string },
+/** The names of the version's secrets. */
+const secretNames = (version: GetVersionOutput | undefined): Set<string> =>
+  new Set(
+    (version?.bindings ?? []).flatMap((binding) =>
+      binding.type === "secret_text" && binding.name !== undefined
+        ? [binding.name]
+        : [],
+    ),
+  );
+
+/** The entries of `secrets` whose secret the deployed version has. */
+function presentSecrets(
   secrets: Record<string, string>,
-): Promise<Record<string, string>> {
-  const names = await listScriptSecretNames(key.AccountId, key.ScriptName);
+  version: GetVersionOutput | undefined,
+): Record<string, string> {
+  const names = secretNames(version);
   return Object.fromEntries(
     Object.entries(secrets).filter(([name]) => names.has(name)),
   );
 }
+
+type VersionBinding = NonNullable<CreateVersionInput["bindings"]>[number];
 
 /**
  * A `secret_text` binding for each secret that has a value. In the params of
@@ -493,24 +613,78 @@ async function presentSecrets(
  */
 function secretBindings(
   secrets: Record<string, string | undefined> = {},
-): SecretTextBinding[] {
+): VersionBinding[] {
   return Object.entries(secrets).flatMap(([name, text]) =>
     text === undefined ? [] : [{ type: "secret_text" as const, name, text }],
   );
 }
 
 /**
- * Uploads the Worker with `secrets`, and first moves the namespaces of
- * `found` to it. `rejectNamespaceLoss` fails a move in the deploy that
- * renames or deletes a namespace of the Worker, so the exports of a move
- * have no such entries.
+ * The secret bindings of an update's version: the value of each secret that
+ * has one, and an `inherit` binding of each other secret that the deployed
+ * version has, which keeps its value. A secret without a value that the
+ * deployed version lacks is left out: Cloudflare would refuse to inherit it,
+ * and the next read shows it as drift, so that deploy sends its value.
  */
-async function upload(
+async function secretsOfUpdate(
+  key: WorkerScriptSchema["Key"],
+  params: WorkerScriptParams,
+  deployment: Deployment | undefined,
+): Promise<VersionBinding[]> {
+  const secrets: Record<string, string | undefined> = params.Secrets ?? {};
+  const kept = Object.keys(secrets).filter(
+    (name) => secrets[name] === undefined,
+  );
+  const versionId = deployedVersionId(deployment);
+  if (kept.length === 0 || versionId === undefined) {
+    return secretBindings(secrets);
+  }
+  let deployed: GetVersionOutput;
+  try {
+    deployed = await workers.getVersion({
+      ...workerRequest(key),
+      version_id: versionId,
+    });
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+  const names = secretNames(deployed);
+  return [
+    ...secretBindings(secrets),
+    ...kept
+      .filter((name) => names.has(name))
+      .map((name) => ({
+        type: "inherit" as const,
+        name,
+        version_id: versionId,
+      })),
+  ];
+}
+
+/**
+ * The settings of the Worker. Cloudflare keeps a setting that a change
+ * leaves out, so each one is sent, and a setting changed in the dashboard is
+ * reset. Deploy never sets the trace settings or `logs.persist`, which a
+ * change of the Worker doesn't change.
+ */
+const workerSettings = (params: WorkerScriptParams) => ({
+  logpush: params.Logpush ?? false,
+  observability: params.Observability ?? { enabled: false },
+  tail_consumers: (params.TailConsumers ?? []).map((consumer) => ({
+    name: consumer.service,
+  })),
+});
+
+/**
+ * The deployed version of the Worker, with the bindings of `params` and
+ * `secrets`. `previous` is the namespaces in state, which the `exports` map
+ * renames or deletes.
+ */
+async function versionRequest(
   params: WorkerScriptParams,
   previous: HostedNamespace[],
-  found: FoundTransfers,
-  secrets: SecretTextBinding[],
-): Promise<void> {
+  { secrets }: { secrets: VersionBinding[] },
+): Promise<CreateVersionInput> {
   const code = await readCode(params.CodeFilePath, params.CodeSha256);
   const hosted = params.DurableObjectNamespaces ?? [];
   const exports = durableObjectExports(
@@ -518,26 +692,27 @@ async function upload(
     previous,
     params.BoundDurableObjects ?? [],
   );
-  const upload: ScriptUpload = {
-    mainModule: params.MainModule,
-    code,
-    compatibilityDate: params.CompatibilityDate,
-    compatibilityFlags: params.CompatibilityFlags ?? [],
+  const containers = hosted
+    .filter((namespace) => namespace.container)
+    .map((namespace) => ({ class_name: namespace.className }));
+  return {
+    account_id: params.AccountId,
+    worker_id: params.ScriptName,
+    deploy: true,
+    main_module: params.MainModule,
+    modules: [
+      {
+        name: params.MainModule,
+        content_type: "application/javascript+module",
+        content_base64: code.toString("base64"),
+      },
+    ],
+    compatibility_date: params.CompatibilityDate,
+    compatibility_flags: params.CompatibilityFlags ?? [],
     bindings: [...(params.Bindings ?? []), ...secrets],
-    exports,
-    containers: hosted
-      .filter((namespace) => namespace.container)
-      .map((namespace) => ({ class_name: namespace.className })),
-    // Cloudflare keeps a setting that the upload leaves out, so each one is
-    // sent, and a setting changed in the dashboard is reset.
-    observability: params.Observability ?? { enabled: false },
-    logpush: params.Logpush ?? false,
-    tailConsumers: params.TailConsumers ?? [],
+    ...(Object.keys(exports).length > 0 ? { exports } : {}),
+    ...(containers.length > 0 ? { containers } : {}),
   };
-  if (found.transfers.length > 0) {
-    await transferNamespaces(params, upload, found.transfers, found.account);
-  }
-  await putScript(params.AccountId, params.ScriptName, upload);
 }
 
 /**
@@ -545,7 +720,7 @@ async function upload(
  * consumers are those of `params` when Cloudflare has the same services.
  */
 function readLogSettings(
-  settings: ScriptSettings,
+  worker: GetWorkerOutput,
   params: Partial<WorkerScriptParams> | undefined,
 ): Pick<WorkerScriptParams, "Observability" | "Logpush" | "TailConsumers"> {
   const read: Pick<
@@ -553,16 +728,16 @@ function readLogSettings(
     "Observability" | "Logpush" | "TailConsumers"
   > = {};
   if (params?.Observability) {
-    const remote = settings.observability;
-    read.Observability = remote?.enabled
-      ? { enabled: true, head_sampling_rate: remote.head_sampling_rate ?? 1 }
+    read.Observability = worker.observability.enabled
+      ? {
+          enabled: true,
+          head_sampling_rate: worker.observability.head_sampling_rate,
+        }
       : { enabled: false };
   }
-  if (params?.Logpush !== undefined) read.Logpush = settings.logpush ?? false;
+  if (params?.Logpush !== undefined) read.Logpush = worker.logpush;
   if (params?.TailConsumers) {
-    const remote = (settings.tail_consumers ?? []).map(
-      (consumer) => consumer.service,
-    );
+    const remote = worker.tail_consumers.map((consumer) => consumer.name);
     const declared = new Set(
       params.TailConsumers.map((consumer) => consumer.service),
     );
@@ -583,7 +758,55 @@ type Transfer = {
   from: string;
 };
 
+/** A Durable Object namespace in the account. */
+type AccountNamespace = {
+  /** The Worker that hosts the namespace. */
+  script: string;
+  className: string;
+  sqlite: boolean;
+};
+
 type FoundTransfers = { transfers: Transfer[]; account: AccountNamespace[] };
+
+const NAMESPACE_PAGE_SIZE = 1000;
+const MAX_NAMESPACE_PAGES = 100;
+
+/**
+ * Lists the account's Durable Object namespaces, one page after another
+ * until a page is empty.
+ */
+async function listAccountNamespaces(
+  account: string,
+): Promise<AccountNamespace[]> {
+  const namespaces: AccountNamespace[] = [];
+  for (let page = 1; ; page++) {
+    if (page > MAX_NAMESPACE_PAGES) {
+      throw new Error(
+        `Cloudflare listed more than ${MAX_NAMESPACE_PAGES} pages of Durable Object namespaces in the account ${account}, so deploy stopped listing them.`,
+      );
+    }
+    let items: { script: string; class: string; use_sqlite: boolean }[];
+    try {
+      ({ result: items } = await workers.listDurableObjectNamespaces({
+        account_id: account,
+        page,
+        per_page: NAMESPACE_PAGE_SIZE,
+      }));
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+    for (const item of items) {
+      namespaces.push({
+        script: item.script,
+        className: item.class,
+        sqlite: item.use_sqlite,
+      });
+    }
+    // Cloudflare may return fewer items than asked for on a page that isn't
+    // the last, so only an empty page ends the list.
+    if (items.length === 0) return namespaces;
+  }
+}
 
 /**
  * Finds the hosted namespaces that are new to the Worker and that another
@@ -672,21 +895,25 @@ const newHostError = (params: WorkerScriptParams, transfers: Transfer[]) =>
 /**
  * Moves namespaces to the Worker in the three steps that Cloudflare
  * requires:
- * 1. Uploads the Worker with each class expecting its namespace. The upload
- *    leaves out the Worker's bindings to these classes, as Cloudflare
- *    rejects a binding to a namespace that has not arrived.
- * 2. Sets each class as transferred on the Worker that hosts it now.
- *    Cloudflare moves the namespace, with its objects.
- * 3. The caller uploads the Worker again, with the bindings.
+ * 1. Deploys a version of the Worker with each class expecting its
+ *    namespace. The version leaves out the Worker's bindings to these
+ *    classes, as Cloudflare rejects a binding to a namespace that has not
+ *    arrived.
+ * 2. Sets each class as transferred on the Worker that hosts it now, with
+ *    the settings call, which deploys a version of that Worker without its
+ *    code. Cloudflare moves the namespace, with its objects.
+ * 3. The caller deploys `version`, with the bindings.
  */
 async function transferNamespaces(
   params: WorkerScriptParams,
-  upload: ScriptUpload,
+  version: CreateVersionInput,
   transfers: Transfer[],
   account: AccountNamespace[],
 ): Promise<void> {
   const incoming = new Set(transfers.map((transfer) => transfer.className));
-  const expecting: Record<string, DurableObjectExport> = { ...upload.exports };
+  const expecting: NonNullable<CreateVersionInput["exports"]> = {
+    ...version.exports,
+  };
   for (const transfer of transfers) {
     expecting[transfer.className] = {
       type: "durable-object",
@@ -695,33 +922,46 @@ async function transferNamespaces(
       transfer_from: transfer.from,
     };
   }
-  await putScript(params.AccountId, params.ScriptName, {
-    ...upload,
-    bindings: upload.bindings.filter(
-      (binding) =>
-        !(
-          binding.type === "durable_object_namespace" &&
-          binding.script_name === undefined &&
-          incoming.has(binding.class_name)
-        ),
-    ),
-    exports: expecting,
-  });
-  for (const from of new Set(transfers.map((transfer) => transfer.from))) {
-    const exports: Record<string, DurableObjectExport> = {};
-    for (const namespace of account.filter((other) => other.script === from)) {
-      exports[namespace.className] = transfers.some(
-        (transfer) =>
-          transfer.from === from && transfer.className === namespace.className,
-      )
-        ? {
-            type: "durable-object",
-            state: "transferred",
-            transferred_to: params.ScriptName,
-          }
-        : { type: "durable-object", storage: "sqlite" };
+  try {
+    await workers.createVersion({
+      ...version,
+      bindings: (version.bindings ?? []).filter(
+        (binding) =>
+          !(
+            binding.type === "durable_object_namespace" &&
+            binding.script_name === undefined &&
+            binding.class_name !== undefined &&
+            incoming.has(binding.class_name)
+          ),
+      ),
+      exports: expecting,
+    });
+    for (const from of new Set(transfers.map((transfer) => transfer.from))) {
+      const exports: Record<string, DurableObjectExport> = {};
+      for (const namespace of account.filter(
+        (other) => other.script === from,
+      )) {
+        exports[namespace.className] = transfers.some(
+          (transfer) =>
+            transfer.from === from &&
+            transfer.className === namespace.className,
+        )
+          ? {
+              type: "durable-object",
+              state: "transferred",
+              transferred_to: params.ScriptName,
+            }
+          : { type: "durable-object", storage: "sqlite" };
+      }
+      // The map must list every namespace that the Worker hosts.
+      await workers.editScriptSettings({
+        account_id: params.AccountId,
+        script_name: from,
+        settings: { exports },
+      });
     }
-    await patchScriptExports(params.AccountId, from, exports);
+  } catch (error) {
+    throw mapToStandardError(error);
   }
 }
 
@@ -807,7 +1047,7 @@ export function rejectNamespaceLoss(
     }
   }
 
-  // The first upload of a move would apply the renames and deletes. If the
+  // The first version of a move would apply the renames and deletes. If the
   // move then failed, the next deploy would send them again from the old
   // state. Plan can't tell a move from a new namespace without the
   // account's namespaces, so it rejects both.
@@ -832,8 +1072,8 @@ export function rejectNamespaceLoss(
 }
 
 /**
- * Makes the Durable Object `exports` map of the upload. Cloudflare fails an
- * upload that omits a previous namespace, so each one is listed as renamed
+ * Makes the Durable Object `exports` map of the version. Cloudflare refuses a
+ * deployed version that omits a previous namespace, so each one is listed as renamed
  * (same id, new class) or deleted (no longer hosted). A namespace that the
  * Worker binds on another Worker is left out: its new host's deploy, which
  * runs first, moved it there.

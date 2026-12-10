@@ -58,15 +58,39 @@ function fakeCloudflare() {
     if (route.endsWith("/credentials")) {
       return ok({ username: "user", password: "secret" });
     }
-    if (route.match(/^\/workers\/scripts\/[^/]+\/settings$/)) {
-      return scriptName
-        ? ok({ compatibility_date: "2026-10-12" })
-        : fail(404, 10007, "This Worker does not exist on your account.");
+    if (route === "/workers/workers" && method === "POST") {
+      scriptName = body.name;
+      return ok({ id: "w1", name: body.name });
     }
-    const upload = route.match(/^\/workers\/scripts\/([^/]+)$/);
-    if (upload && method === "PUT") {
-      scriptName = upload[1];
-      return ok({});
+    if (route.match(/^\/workers\/(workers|scripts)\/[^/]+/) && !scriptName) {
+      return fail(404, 10007, "This Worker does not exist on your account.");
+    }
+    if (route.match(/^\/workers\/workers\/[^/]+$/)) {
+      return ok({
+        id: "w1",
+        name: scriptName,
+        logpush: false,
+        observability: { enabled: false, head_sampling_rate: 1 },
+        tail_consumers: [],
+      });
+    }
+    if (route.match(/^\/workers\/workers\/[^/]+\/versions$/)) {
+      return ok({ id: "v1", number: 1 });
+    }
+    if (route.match(/^\/workers\/workers\/[^/]+\/versions\/v1$/)) {
+      return ok({
+        id: "v1",
+        number: 1,
+        compatibility_date: "2026-10-12",
+        bindings: [],
+      });
+    }
+    if (route.match(/^\/workers\/scripts\/[^/]+\/deployments$/)) {
+      return ok({
+        deployments: [
+          { id: "d1", versions: [{ version_id: "v1", percentage: 100 }] },
+        ],
+      });
     }
     if (route === "/workers/durable_objects/namespaces") {
       const first = url.searchParams.get("page") === "1";

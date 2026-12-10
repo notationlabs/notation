@@ -390,7 +390,7 @@ Observe these binding rules:
 - **R2 jurisdictions** – `R2Bucket` forwards non-`"default"` `Jurisdiction` values (including `OutputRef` and `Derived`, shown as unknown in `plan` until resolved); `Jurisdiction` cannot be a `CredentialRef`.
 - **Durable Object hosting** – Binding a `$durableObject` and exporting its class by name (no `export *`) makes that Worker the host (see [Durable Objects](./durable-objects.md)).
 - **`json(value)`** – Accepts JSON primitives, arrays, plain objects, and interfaces without functions; key order is not preserved.
-- **Secret bindings** – `CredentialRef<string>` creates a `secret_text` binding (`string` in `env`); `SecretsStoreSecret` creates a `secrets_store_secret` binding (`await env.SECRET.get()`). Updates re-upload only changed credentials and delete removed secrets (see [Secrets](./secrets.md)).
+- **Secret bindings** – `CredentialRef<string>` creates a `secret_text` binding (`string` in `env`); `SecretsStoreSecret` creates a `secrets_store_secret` binding (`await env.SECRET.get()`). Updates send only changed credentials, keep the others, and remove secrets that are no longer bound (see [Secrets](./secrets.md)).
 
 ### `addBindings()` rules
 

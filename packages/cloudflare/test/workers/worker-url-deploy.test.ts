@@ -22,7 +22,7 @@ const compatibilityDate = "2026-10-12";
 const scope = { app: "shop", stage: "dev" };
 
 type FakeWorker = {
-  // The plain text bindings of the last upload, by name.
+  // The plain text bindings of the deployed version, by name.
   text: Record<string, string>;
   served: boolean;
 };
@@ -42,51 +42,73 @@ const fail = (status: number, code: number, message = "failed") =>
   );
 
 // The Workers API of one account whose workers.dev subdomain is "acme", with
-// only the routes that deploy of a Worker with a workers.dev URL uses.
+// only the routes that deploy of a Worker with a workers.dev URL uses. The
+// log names a deployed version an upload.
 function fakeCloudflare() {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
-    if (url.pathname === "/client/v4/accounts/acc/workers/subdomain") {
-      return ok({ subdomain: "acme" });
+    const route = url.pathname.replace("/client/v4/accounts/acc/workers", "");
+    const body = () => JSON.parse(String(init!.body));
+    if (route === "/subdomain") return ok({ subdomain: "acme" });
+    if (method === "POST" && route === "/workers") {
+      const { name } = body();
+      workers.set(name, { text: {}, served: false });
+      return ok({ id: name, name });
     }
-    if (url.pathname.startsWith("/client/v4/accounts/acc/workers/tails/")) {
-      return ok([]);
-    }
-    const route = url.pathname.replace(
-      "/client/v4/accounts/acc/workers/scripts",
-      "",
-    );
-    if (route === "" && method === "GET") {
-      return ok([...workers.keys()].map((id) => ({ id })));
-    }
-    const [, encoded, ...rest] = route.split("/");
+    const [, collection, encoded, ...rest] = route.split("/");
     const name = decodeURIComponent(encoded!);
     const sub = rest.map(decodeURIComponent).join("/");
     const worker = workers.get(name);
-    if (method === "PUT" && sub === "") {
-      const form = init!.body as FormData;
-      const metadata = JSON.parse(String(form.get("metadata")));
+    if (collection === "tails") return ok([]);
+    if (!worker) {
+      return fail(404, 10007, "This Worker does not exist on your account.");
+    }
+    if (collection === "workers" && sub === "") {
+      if (method === "GET") {
+        return ok({
+          id: name,
+          name,
+          subdomain: { enabled: worker.served },
+          logpush: false,
+          observability: { enabled: false, head_sampling_rate: 1 },
+          tail_consumers: [],
+        });
+      }
+      if (method === "PATCH") {
+        const { subdomain } = body();
+        if (subdomain) {
+          log.push(`serve ${name}`);
+          worker.served = subdomain.enabled;
+        }
+        return ok({ id: name, name });
+      }
+      if (method === "DELETE") {
+        log.push(`delete ${name}`);
+        workers.delete(name);
+        return ok({});
+      }
+    }
+    if (method === "POST" && sub === "versions") {
       const text: Record<string, string> = {};
-      for (const binding of metadata.bindings) {
+      for (const binding of body().bindings) {
         if (binding.type === "plain_text") text[binding.name] = binding.text;
       }
       const names = Object.keys(text).sort();
       log.push(`upload ${name}${names.length ? ` with ${names}` : ""}`);
-      workers.set(name, { text, served: worker?.served ?? false });
-      return ok({});
+      worker.text = text;
+      return ok({ id: "v1", number: 1 });
     }
-    if (!worker) return fail(404, 10007, "This Worker does not exist");
-    if (method === "DELETE" && sub === "") {
-      log.push(`delete ${name}`);
-      workers.delete(name);
-      return ok({});
+    if (method === "GET" && sub === "references") {
+      return ok({ services: { incoming: [], outgoing: [] }, domains: [] });
     }
-    if (method === "GET" && sub === "references") return ok({});
-    if (method === "GET" && sub === "settings") {
+    if (method === "GET" && sub === "versions/v1") {
       return ok({
+        id: "v1",
+        number: 1,
         compatibility_date: compatibilityDate,
         compatibility_flags: ["nodejs_compat"],
+        bindings: [],
       });
     }
     if (method === "GET" && sub === "deployments") {
@@ -95,15 +117,6 @@ function fakeCloudflare() {
           { id: "d0", versions: [{ version_id: "v1", percentage: 100 }] },
         ],
       });
-    }
-    if (sub === "subdomain" && method === "GET") {
-      return ok({ enabled: worker.served });
-    }
-    if (sub === "subdomain" && method === "POST") {
-      const { enabled } = JSON.parse(String(init!.body));
-      log.push(`serve ${name}`);
-      worker.served = enabled;
-      return ok({ enabled });
     }
     return fail(400, 1001, `unexpected ${method} ${url.pathname}`);
   });

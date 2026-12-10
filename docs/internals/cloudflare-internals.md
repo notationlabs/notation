@@ -87,50 +87,40 @@ Storing `AccountId` in state ensures updates and deletes target the owning accou
 
 For `worker()` declarations with `code.type === "file"`, `readEntryExports(file, source, "workerd")` (`packages/build/src/exports.ts`) parses the prebuilt file statically. It extracts exported value names (`names`, `stars`) and rejects exports incompatible with `workerd`. Bundle inputs read precomputed `code.exports` instead.
 
-### Secret uploads
+### Worker versions and secrets
 
-`putScript` (`packages/cloudflare/src/api/workers.ts`) uploads multipart `FormData` with `metadata` JSON and the main module `File` (`application/javascript+module`), setting `keep_bindings: ["secret_text"]` to preserve omitted secrets:
+`WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) calls the Blueprints `Workers` client (`packages/cloudflare/src/api/workers.ts`) and follows the blueprints `cloudflare/workers/worker`, `cloudflare/workers/version` and `cloudflare/workers/deployment`. `create` calls `createWorker` with the settings (`logpush`, `observability` and `tail_consumers`), then `createVersion` with `deploy=true`, which uploads the main module as `content_base64` and deploys the version to all traffic. An `already exists` answer from `createWorker` fails the create with a plain error, so deploy never takes over a Worker that it did not create. `update` calls `editWorker` with the settings first, so a refused setting leaves the code as it was, then deploys a new version. `read` combines `getWorker` with the version that the latest deployment serves (`listDeployments`, then `getVersion`).
 
-```ts [packages/cloudflare/src/api/workers.ts]
-const metadata = {
-  main_module: upload.mainModule,
-  compatibility_date: upload.compatibilityDate,
-  compatibility_flags: upload.compatibilityFlags,
-  bindings: upload.bindings,
-  keep_bindings: ["secret_text"],
-  ...(Object.keys(upload.exports).length > 0 ? { exports: upload.exports } : {}),
-  ...(upload.containers.length > 0 ? { containers: upload.containers } : {}),
-};
-```
-
-`WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) synchronizes secrets incrementally:
+A version holds every binding of the Worker, so a binding that it leaves out, a secret too, is gone from it. `WorkerScript` handles secrets as follows:
 
 | Phase | Behavior |
 | :--- | :--- |
-| Initial upload | `WorkerScript.create` sends all `Secrets` |
-| Incremental update | `WorkerScript.update` sends only changed `secret_text` bindings |
-| Removal | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
-| Propagation polling | `waitUntilSecretsListed` polls `GET .../secrets` every `250` ms up to `15_000` ms |
+| Create | The version sends every `Secrets` entry as a `secret_text` binding |
+| Update | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
+| Removal | A secret absent from `Secrets` is left out of the version, which removes it |
+| Read | `Secrets` holds only the entries whose name is a `secret_text` binding of the deployed version |
 
-During incremental updates, the reconciler passes `undefined` for unchanged credential versions. `waitUntilSecretsListed` treats `WORKER_NOT_FOUND = 10007` as empty while a new script propagates.
+During updates, the reconciler passes `undefined` for unchanged credential versions. A secret without a value that the deployed version lacks is left out of the version, so Cloudflare never refuses the `inherit` binding, and the next read shows it as drift.
 
-### Placeholder uploads
+### Placeholder versions
 
 Service bindings (`{ type: "service", name, service: bound.script.outputRef("ScriptName") }`) and `OutputRef`/`Derived` `plain_text` bindings (including a Worker's own `url` or mutual `url` bindings) attach via `script.contribute({ Bindings: [...] })` rather than direct `config`. Tail consumers attach the same way, via `script.contribute({ TailConsumers: [{ service: bound.script.outputRef("ScriptName") }] })`.
 
-Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Planner](./planner.md), [Durable Execution](./durable-execution.md)) resolves mutual binding cycles in three steps. It uploads one Worker first as a placeholder without peer-dependent `Bindings`, uploads the peer, and finally updates the placeholder with the resolved `ScriptName` or `Url`.
+Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Planner](./planner.md), [Durable Execution](./durable-execution.md)) resolves mutual binding cycles in three steps. It deploys one Worker first as a placeholder without peer-dependent `Bindings`, deploys the peer, and finally updates the placeholder with the resolved `ScriptName` or `Url`.
 
 ### Eventual consistency
 
-Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScriptSettings` treats HTTP `404` matching `/has no versions/i` as `{}` before checking `WORKER_NOT_FOUND = 10007`.
+Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
+
+`WorkerSubdomain` (`packages/cloudflare/src/resources/workers/worker-subdomain.ts`) sets the Worker's `subdomain` with `editWorker`: `{ enabled: true, previews_enabled: true }` on create, and `{ enabled: false }` on delete, which leaves preview URLs as they are. Its read takes `subdomain.enabled` from `getWorker`, and builds the URL from the account's subdomain (`getAccountSubdomain`).
 
 ### Dependent deletion
 
-`WorkerScript` sets `deleteTakesDependents: true`. When `deleteScript` fails with `isReferenced` (`10142` or `10064`), `deleteReferencedScript` queries `getScriptReferences` (`GET .../references` and `GET .../workers/tails/by-consumer/<scriptName>`). It verifies that no external Worker or Pages project references the script outside `deletion.dependents`, then retries `DELETE` with `?force=true`.
+`WorkerScript` sets `deleteTakesDependents: true`. When `deleteWorker` fails with a `refused` error (`10142`, `10064` or `100109`), `deleteReferencedScript` reads the references with `getScriptReferences` and `listTailProducers`. It verifies that no external Worker or Pages project references the script outside `deletion.dependents`, then retries `deleteWorker` with `force: true`.
 
 ### Gradual rollouts
 
-`WorkerScript.update` calls `assertNoRollout` (`GET .../deployments`) and aborts if two or more versions serve traffic (`percentage > 0`). Uploading a new script routes 100% of traffic to it and cancels the active rollout.
+`WorkerScript.update` calls `assertNoRollout` (`listDeployments`) and aborts if two or more versions serve traffic (`percentage > 0`). A version created with `deploy=true` takes 100% of traffic and so ends the active rollout. In a rollout, `read` reads the version that serves the most traffic.
 
 `WORKER_NAME_MAX_LENGTH = 54` (`workerNameRule` in `packages/cloudflare/src/id.ts`) reserves space for Cloudflare's 8-character preview prefix and hyphen inside a 63-character DNS label.
 
@@ -144,7 +134,7 @@ Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScript
 
 `resolveBindings` and `hostOf` (`packages/cloudflare/src/workers/worker.ts`) assign namespace ownership to the single Worker that both binds the `$durableObject` and exports `className`. The host receives `{ type: "durable_object_namespace", name, class_name }` without `script_name`, while all other binding Workers receive `script_name: scriptOf(host).outputRef("ScriptName")`.
 
-`durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the upload `exports` map:
+`durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the version's `exports` map:
 
 | State | Export entry |
 | :--- | :--- |
@@ -175,13 +165,13 @@ A transfer runs when a Worker hosts a namespace (`DurableObjectNamespaces`) prev
 | Source recorded | Source Worker has a state record matching `workerNames(binder.id)` |
 | SQLite storage | Every namespace on the source Worker has `use_sqlite === true` |
 
-Checking the source state record prevents silent data loss, and `listAccountNamespaces` queries `GET .../workers/durable_objects/namespaces` (`per_page=1000`, up to `100` pages, excluding `dispatch_namespace` and `preview`) to verify SQLite storage.
+Checking the source state record prevents silent data loss, and `listAccountNamespaces` calls `listDurableObjectNamespaces` (`per_page=1000`, up to `100` pages, until a page is empty) to verify SQLite storage.
 
 `transferNamespaces` then executes Cloudflare's three-step transfer:
 
-1. **Expecting upload** – Calls `putScript` on the destination Worker with `{ type: "durable-object", storage: "sqlite", state: "expecting-transfer", transfer_from }` in `exports`. It filters out self-bindings (`script_name === undefined`) to incoming classes so Cloudflare does not reject bindings to unarrived namespaces.
-2. **Source patch** – Calls `patchScriptExports` (`PATCH .../settings` FormData `settings`) on each source Worker. Moved classes get `{ type: "durable-object", state: "transferred", transferred_to }`, while remaining classes keep `{ type: "durable-object", storage: "sqlite" }`.
-3. **Final upload** – Calls `putScript` on the destination Worker with all `bindings` restored and `{ type: "durable-object", storage: "sqlite" }` in `exports`.
+1. **Expecting version** – Deploys a version of the destination Worker with `{ type: "durable-object", storage: "sqlite", state: "expecting-transfer", transfer_from }` in `exports`. It filters out self-bindings (`script_name === undefined`) to incoming classes so Cloudflare does not reject bindings to unarrived namespaces.
+2. **Source patch** – Calls `editScriptSettings` (`PATCH .../settings` FormData `settings`) on each source Worker, which deploys a version of it without its code. Moved classes get `{ type: "durable-object", state: "transferred", transferred_to }`, while remaining classes keep `{ type: "durable-object", storage: "sqlite" }`.
+3. **Final version** – Deploys a version of the destination Worker with all `bindings` restored and `{ type: "durable-object", storage: "sqlite" }` in `exports`.
 
 ## KV
 
