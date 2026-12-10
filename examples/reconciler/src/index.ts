@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
 import { StaticSite } from "./static-site";
 
 const runtime = new NodeDurableRuntime({
@@ -29,26 +28,15 @@ const resources = [
 const executionId = randomUUID();
 console.log(`Execution ID ${executionId}`);
 
-// Renews this execution's hold on the deployment while it runs.
-const lease = keepDeploymentHold({
-  storeClient: runtime.storeClient,
-  deploymentId: runtime.deploymentId,
-  executionId,
-});
-
-const router = createNotationRouter({
-  resources,
-  state: runtime.state,
-  lease,
-  registry: createResourceRegistry([StaticSite]),
-});
-
+// Keeps this execution's hold on the deployment while it runs.
 try {
-  await runtime.run(router, {
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry: createResourceRegistry([StaticSite]),
     workflowId: "deploy",
     executionId,
   });
 } finally {
-  await lease.stop();
   runtime.close();
 }

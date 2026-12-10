@@ -2,8 +2,7 @@ import crypto from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import type { BaseResource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { File, Zip } from "src/resources/fs";
@@ -29,27 +28,13 @@ async function deploy(
   executionId: string,
   driftDetection: boolean,
 ) {
-  const lease = keepDeploymentHold({
-    storeClient: runtime.storeClient,
-    deploymentId: runtime.deploymentId,
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    workflowId: "deploy",
     executionId,
+    params: { driftDetection },
   });
-  try {
-    return await runtime.run(
-      createNotationRouter({
-        lease,
-        resources,
-        state: runtime.state,
-      }),
-      {
-        workflowId: "deploy",
-        executionId,
-        params: { driftDetection },
-      },
-    );
-  } finally {
-    await lease.stop();
-  }
 }
 
 async function sha256Base64(filePath: string) {

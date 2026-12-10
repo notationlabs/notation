@@ -10,6 +10,7 @@ import { resource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import { createNotationRouter } from "src/provisioner/router";
+import { runHoldingDeployment } from "src/provisioner/workflows/hold-deployment";
 
 const Thing = resource({ type: "test/router/thing", provider: "test" })
   .defineSchema({})
@@ -34,27 +35,6 @@ function unusedLease(deploymentId: string): DeploymentHoldLease {
   return { deploymentId, executionId: "unused" } as DeploymentHoldLease;
 }
 
-async function runWithLease(
-  resources: InstanceType<typeof Thing>[],
-  opts: Parameters<NodeDurableRuntime["run"]>[1],
-) {
-  const lease = keepDeploymentHold({
-    storeClient: runtime.storeClient,
-    deploymentId: runtime.deploymentId,
-    executionId: opts.executionId,
-  });
-  try {
-    const router = createNotationRouter({
-      resources,
-      state: runtime.state,
-      lease,
-    });
-    return await runtime.run(router, opts);
-  } finally {
-    await lease.stop();
-  }
-}
-
 afterEach(async () => {
   runtime.close();
   await rm(directory, { recursive: true, force: true });
@@ -62,7 +42,9 @@ afterEach(async () => {
 
 describe("createNotationRouter", () => {
   it("deploys and destroys with state from the host and options from the params", async () => {
-    await runWithLease([new Thing("thing")], {
+    await runHoldingDeployment({
+      runtime,
+      resources: [new Thing("thing")],
       workflowId: "deploy",
       executionId: "deploy-1",
       // An option that is set to undefined is not saved.
@@ -77,7 +59,9 @@ describe("createNotationRouter", () => {
       deploymentId: "shop:dev",
     });
 
-    await runWithLease([new Thing("thing")], {
+    await runHoldingDeployment({
+      runtime,
+      resources: [new Thing("thing")],
       workflowId: "destroy",
       executionId: "destroy-1",
     });

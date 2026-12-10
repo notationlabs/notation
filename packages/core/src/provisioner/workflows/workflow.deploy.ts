@@ -6,10 +6,7 @@ import {
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import type { NodeDurableRuntime } from "../durable-runtime";
-import {
-  resolveDeployRunOptions,
-  type DeployRunOptions,
-} from "../router";
+import { resolveDeployRunOptions, type DeployRunOptions } from "../router";
 import { runHoldingDeployment } from "./hold-deployment";
 
 export type DeployAppOptions = DeployRunOptions & {

@@ -4,10 +4,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  createNotationRouter,
+  runHoldingDeployment,
   setConfigFile,
 } from "@notation/core";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   createPlan,
   createResourceRegistry,
@@ -123,29 +122,14 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string, overrides?: Overrides) {
   const { resources } = await collectResourceGraph(infra, { scope });
-  const lease = keepDeploymentHold({
-    storeClient: runtime.storeClient,
-    deploymentId: runtime.deploymentId,
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry,
+    workflowId: "deploy",
     executionId,
+    params: { overrides },
   });
-  try {
-    await runtime.run(
-      createNotationRouter({
-        lease,
-        resources,
-        registry,
-        emit: () => {},
-        state: runtime.state,
-      }),
-      {
-        workflowId: "deploy",
-        executionId,
-        params: { overrides },
-      },
-    );
-  } finally {
-    await lease.stop();
-  }
 }
 
 async function decisions() {

@@ -2,8 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
   collectResourceGraph,
   ResourceCreationUnknownError,
@@ -402,26 +401,12 @@ describe("KVValue in a deploy", () => {
       },
       { scope: { app: "shop", stage: "dev" } },
     );
-    const lease = keepDeploymentHold({
-      storeClient: runtime.storeClient,
-      deploymentId: runtime.deploymentId,
+    await runHoldingDeployment({
+      runtime,
+      resources,
+      workflowId: "deploy",
       executionId,
     });
-    try {
-      await runtime.run(
-        createNotationRouter({
-          lease,
-          resources,
-          state: runtime.state,
-        }),
-        {
-          workflowId: "deploy",
-          executionId,
-        },
-      );
-    } finally {
-      await lease.stop();
-    }
   }
 
   beforeEach(async () => {

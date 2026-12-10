@@ -44,15 +44,8 @@ export type RunHoldingDeploymentOptions = Omit<
 export async function runHoldingDeployment(
   opts: RunHoldingDeploymentOptions,
 ): Promise<unknown> {
-  const {
-    resources,
-    registry,
-    emit,
-    executionId,
-    workflowId,
-    params,
-    signal,
-  } = opts;
+  const { resources, registry, emit, executionId, workflowId, params, signal } =
+    opts;
   signal?.throwIfAborted();
 
   let lease: DeploymentHoldLease | undefined;

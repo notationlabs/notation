@@ -11,8 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as v from "valibot";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
-import { keepDeploymentHold } from "@notation/reconciler/durable";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan } from "@notation/reconciler";
 import {
   isResourceClass,
@@ -272,27 +271,13 @@ async function deploy(resources: BaseResource[], executionId: string) {
     deployment: { app: "shop", stage: "prod" },
     databasePath: path.join(directory, "workflows.db"),
   });
-  const lease = keepDeploymentHold({
-    storeClient: runtime!.storeClient,
-    deploymentId: runtime!.deploymentId,
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    workflowId: "deploy",
     executionId,
+    params: { driftDetection: false },
   });
-  try {
-    return await runtime!.run(
-      createNotationRouter({
-        lease,
-        resources,
-        state: runtime!.state,
-      }),
-      {
-        workflowId: "deploy",
-        executionId,
-        params: { driftDetection: false },
-      },
-    );
-  } finally {
-    await lease.stop();
-  }
 }
 
 describe("OnePasswordSecret", () => {
