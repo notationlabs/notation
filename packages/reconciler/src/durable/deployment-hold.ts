@@ -238,6 +238,14 @@ async function* acquireDeploymentHold(
         `notation:hold:acquire:${attempt}`,
         snapshot,
         (draft) => {
+          // Checked again here, as a release between the clock read and this
+          // write would otherwise find nothing to clear.
+          if (lease.released) {
+            throw new DeploymentHoldLostError(
+              opts.state.deploymentId,
+              executionId,
+            );
+          }
           draft.holder = { executionId, expiresAt: now + lease.duration };
         },
       );

@@ -293,6 +293,7 @@ export type DeploymentHoldLease = {
   readonly executionId: string;
   readonly duration: number;
   readonly clock: () => number;
+  readonly released: boolean; // set by release(); a waiting run then never takes the hold
   assertHeld(): Promise<void>;
   stop(): Promise<void>;
   release(): Promise<void>;
