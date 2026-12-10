@@ -1,16 +1,25 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-iam";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRoleInput,
+  DeleteRoleInput,
+  GetRoleOutput,
+  UpdateRoleInput,
+} from "@notation/blueprints-aws-iam";
 import { iamClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
 
 export type LambdaIamRoleSchema = AwsSchema<{
-  Key: sdk.DeleteRoleRequest;
-  CreateParams: sdk.CreateRoleRequest;
-  UpdateParams: sdk.UpdateRoleRequest;
+  Key: DeleteRoleInput;
+  CreateParams: CreateRoleInput;
+  UpdateParams: UpdateRoleInput;
   ReadResult: LambdaIamRoleReadResult;
 }>;
 
@@ -19,7 +28,7 @@ export type LambdaIamRoleSchema = AwsSchema<{
  * configured in, so a read can be compared with params.
  */
 type LambdaIamRoleReadResult = Omit<
-  sdk.Role,
+  Role,
   "AssumeRolePolicyDocument" | "PermissionsBoundary"
 > & {
   AssumeRolePolicyDocument?: string;
@@ -94,41 +103,54 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
   },
 } as const);
 
+/**
+ * The execution role of a Lambda function. Deploy generates its name, and
+ * sets its trust policy to let Lambda assume it. Delete succeeds when the
+ * role is already gone.
+ *
+ * Follows the blueprint `aws/iam/role` at version 1.2.0.
+ */
 export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
-  create: awsCreate(
-    async (params) => {
-      const command = new sdk.CreateRoleCommand(params);
-      await iamClient().send(command);
-    },
-    {
-      alreadyExists: (error) =>
-        error instanceof sdk.EntityAlreadyExistsException,
-    },
-  ),
-  read: async (key) => {
+  create: async (params) => {
     try {
-      const command = new sdk.GetRoleCommand(key);
-      const { Role } = await iamClient().send(command);
-      return toReadResult(Role!);
+      await iamClient().createRole(params);
     } catch (error) {
-      if (error instanceof sdk.NoSuchEntityException) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+  read: async (key) => {
+    const iam = iamClient();
+    let output: GetRoleOutput;
+    try {
+      output = await iam.getRole(key);
+    } catch (error) {
+      const known = matchError(error, iam.getRole);
+      if (known?.kind === "not found") {
         throw new ResourceNotFoundError("Lambda IAM role was not found", {
           cause: error,
         });
       }
-      throw error;
+      throw mapToStandardError(error, { known });
+    }
+    return toReadResult(output.Role);
+  },
+  update: async (key, patch) => {
+    try {
+      await iamClient().updateRole({ ...key, ...patch });
+    } catch (error) {
+      throw mapToStandardError(error);
     }
   },
-  update: async (key, params) => {
-    const command = new sdk.UpdateRoleCommand({ ...key, ...params });
-    await iamClient().send(command);
-  },
+  // The role's policies are separate resources that depend on the role, so
+  // deploy deletes them first, as DeleteRole requires.
   delete: async (key) => {
+    const iam = iamClient();
     try {
-      const command = new sdk.DeleteRoleCommand(key);
-      await iamClient().send(command);
+      await iam.deleteRole(key);
     } catch (error) {
-      if (!(error instanceof sdk.NoSuchEntityException)) throw error;
+      const known = matchError(error, iam.deleteRole);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
     }
   },
   deriveParams: () => ({
@@ -136,7 +158,9 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
   }),
 });
 
-function toReadResult(role: sdk.Role): LambdaIamRoleReadResult {
+type Role = GetRoleOutput["Role"];
+
+function toReadResult(role: Role): LambdaIamRoleReadResult {
   const { AssumeRolePolicyDocument, PermissionsBoundary, ...rest } = role;
   return {
     ...rest,

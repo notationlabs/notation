@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-iam";
+import {
+  AwsAlreadyExistsError,
+  AwsError,
+  AwsNetworkError,
+  AwsNotFoundError,
+  type GetRoleOutput,
+} from "@notation/blueprints-aws-iam";
 import { createPlan } from "@notation/reconciler";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
+  ResourceNotFoundError,
   type DurableObject,
 } from "@notation/resource";
 import { MemoryStateBackend } from "@notation/state";
@@ -16,8 +23,8 @@ const boundaryArn = "arn:aws:iam::123456789012:policy/boundary";
 // GetRole returns the trust policy URL-encoded (RFC 3986), the boundary as an
 // object, and fields the role was never configured with.
 function getRoleResponse(
-  overrides: Partial<sdk.Role> = {},
-): sdk.GetRoleResponse {
+  overrides: Partial<GetRoleOutput["Role"]> = {},
+): GetRoleOutput {
   return {
     Role: {
       Path: "/",
@@ -29,8 +36,9 @@ function getRoleResponse(
         JSON.stringify(lambdaTrustPolicy),
       ),
       MaxSessionDuration: 3600,
+      MaxSigninSessionDuration: 3600,
       PermissionsBoundary: {
-        PermissionsBoundaryType: "PermissionsBoundaryPolicy",
+        PermissionsBoundaryType: "Policy",
         PermissionsBoundaryArn: boundaryArn,
       },
       RoleLastUsed: {},
@@ -39,14 +47,19 @@ function getRoleResponse(
   };
 }
 
-function mockGetRole(response: sdk.GetRoleResponse) {
-  vi.spyOn(iamClient(), "send").mockImplementation(async (command: unknown) => {
-    if (command instanceof sdk.GetRoleCommand) return response;
-    throw new Error(
-      `unexpected command ${(command as object).constructor.name}`,
-    );
-  });
+function mockGetRole(response: GetRoleOutput) {
+  vi.spyOn(iamClient(), "getRole").mockResolvedValue(response);
 }
+
+const notFound = (call: string) =>
+  new AwsNotFoundError({
+    service: "iam",
+    call,
+    status: 404,
+    code: "NoSuchEntityException",
+    message: "The role with name app-role cannot be found.",
+    matched: { kind: "not found", code: "NoSuchEntityException" },
+  });
 
 // Plans a role whose state matches its config, as after a successful create.
 async function planUnchangedRole(config: DurableObject) {
@@ -116,7 +129,7 @@ describe("LambdaIamRole drift detection", () => {
     mockGetRole(
       getRoleResponse({
         PermissionsBoundary: {
-          PermissionsBoundaryType: "PermissionsBoundaryPolicy",
+          PermissionsBoundaryType: "Policy",
           PermissionsBoundaryArn: "arn:aws:iam::123456789012:policy/other",
         },
       }),
@@ -131,12 +144,19 @@ describe("LambdaIamRole drift detection", () => {
 
 describe("LambdaIamRole create", () => {
   it("reports a role that already exists as ResourceAlreadyExistsError", async () => {
-    vi.spyOn(iamClient(), "send").mockImplementation(async () => {
-      throw new sdk.EntityAlreadyExistsException({
+    vi.spyOn(iamClient(), "createRole").mockRejectedValue(
+      new AwsAlreadyExistsError({
+        service: "iam",
+        call: "CreateRole",
+        status: 409,
+        code: "EntityAlreadyExistsException",
         message: "Role with name app-role already exists.",
-        $metadata: {},
-      });
-    });
+        matched: {
+          kind: "already exists",
+          code: "EntityAlreadyExistsException",
+        },
+      }),
+    );
     const role = new LambdaIamRole("role");
 
     await expect(
@@ -145,9 +165,13 @@ describe("LambdaIamRole create", () => {
   });
 
   it("reports a create that may have taken effect as unknown", async () => {
-    vi.spyOn(iamClient(), "send").mockImplementation(async () => {
-      throw { $metadata: { httpStatusCode: 503 } };
-    });
+    vi.spyOn(iamClient(), "createRole").mockRejectedValue(
+      new AwsNetworkError({
+        service: "iam",
+        call: "CreateRole",
+        message: "CreateRole failed before AWS answered: socket hang up",
+      }),
+    );
     const role = new LambdaIamRole("role");
 
     await expect(
@@ -179,5 +203,64 @@ describe("LambdaIamRole result", () => {
       },
     });
     expect(result).not.toHaveProperty("Tags");
+  });
+});
+
+describe("LambdaIamRole read", () => {
+  it("reports a missing role as not found", async () => {
+    vi.spyOn(iamClient(), "getRole").mockRejectedValue(notFound("GetRole"));
+    const role = new LambdaIamRole("role");
+
+    await expect(role.read!({ RoleName: "app-role" })).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
+
+  it("fails a read that AWS refused with its error unchanged", async () => {
+    const error = new AwsError({
+      service: "iam",
+      call: "GetRole",
+      status: 403,
+      code: "AccessDenied",
+      message: "not authorized",
+    });
+    vi.spyOn(iamClient(), "getRole").mockRejectedValue(error);
+    const role = new LambdaIamRole("role");
+
+    await expect(role.read!({ RoleName: "app-role" })).rejects.toBe(error);
+  });
+});
+
+describe("LambdaIamRole update", () => {
+  it("sends the changed fields to UpdateRole", async () => {
+    const updateRole = vi
+      .spyOn(iamClient(), "updateRole")
+      .mockResolvedValue({});
+    const role = new LambdaIamRole("role");
+
+    await role.update!(
+      { RoleName: "app-role" },
+      { Description: "orders" } as any,
+      {} as any,
+      {} as any,
+    );
+
+    expect(updateRole).toHaveBeenCalledWith({
+      RoleName: "app-role",
+      Description: "orders",
+    });
+  });
+});
+
+describe("LambdaIamRole delete", () => {
+  it("deletes a role that is gone without an error", async () => {
+    vi.spyOn(iamClient(), "deleteRole").mockRejectedValue(
+      notFound("DeleteRole"),
+    );
+    const role = new LambdaIamRole("role");
+
+    await expect(
+      role.delete({ RoleName: "app-role" }, {} as any),
+    ).resolves.toBeUndefined();
   });
 });

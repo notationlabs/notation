@@ -1,7 +1,16 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-iam";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  DeleteRolePolicyInput,
+  GetRolePolicyOutput,
+  PutRolePolicyInput,
+} from "@notation/blueprints-aws-iam";
 import { iamClient } from "src/resources/utils/aws-clients";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import type {
   PolicyDocument,
@@ -17,10 +26,7 @@ export type { PolicyDocument, PolicyStatement, ResolvedPolicyStatement };
  * as a structured map, so diff and plan compare each statement. The provider
  * encodes it as JSON only in API calls.
  */
-type LambdaRolePolicyParams = Omit<
-  sdk.PutRolePolicyRequest,
-  "PolicyDocument"
-> & {
+type LambdaRolePolicyParams = Omit<PutRolePolicyInput, "PolicyDocument"> & {
   PolicyDocument: PolicyDocument;
 };
 
@@ -29,7 +35,7 @@ export type LambdaRolePolicyDependencies = {
 };
 
 export type LambdaRolePolicySchema = AwsSchema<{
-  Key: sdk.DeleteRolePolicyRequest;
+  Key: DeleteRolePolicyInput;
   CreateParams: LambdaRolePolicyParams;
   ReadResult: LambdaRolePolicyParams;
 }>;
@@ -109,40 +115,61 @@ const lambdaRolePolicySchema = lambdaRolePolicy.defineSchema({
   },
 } as const);
 
+/**
+ * The inline policy of a Lambda function's execution role. Delete succeeds
+ * when the policy or its role is already gone.
+ *
+ * Follows the blueprint `aws/iam/role-policy` at version 2.0.0.
+ */
 export const LambdaRolePolicy = lambdaRolePolicySchema
   .defineOperations({
     create: async (params) => {
-      await putRolePolicy(params);
+      const input = putRolePolicyInput(params);
+      try {
+        await iamClient().putRolePolicy(input);
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
     read: async (key) => {
+      const iam = iamClient();
+      let output: GetRolePolicyOutput;
       try {
-        const result = await iamClient().send(
-          new sdk.GetRolePolicyCommand(key),
-        );
-        return {
-          RoleName: result.RoleName!,
-          PolicyName: result.PolicyName!,
-          PolicyDocument: decodePolicyDocument(result.PolicyDocument!),
-        };
+        output = await iam.getRolePolicy(key);
       } catch (error) {
-        if (error instanceof sdk.NoSuchEntityException) {
+        const known = matchError(error, iam.getRolePolicy);
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Lambda role policy was not found", {
             cause: error,
           });
         }
-        throw error;
+        throw mapToStandardError(error, { known });
       }
+      // GetRolePolicy returns the names in the letter case of the request,
+      // so the key's names are returned as they are.
+      return {
+        ...key,
+        PolicyDocument: decodePolicyDocument(output.PolicyDocument),
+      };
     },
     // PutRolePolicy replaces the whole document, so a removed statement is
     // removed from AWS too.
     update: async (key, _patch, params) => {
-      await putRolePolicy({ ...params, ...key });
+      const input = putRolePolicyInput({ ...params, ...key });
+      try {
+        await iamClient().putRolePolicy(input);
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
     },
     delete: async (key) => {
+      const iam = iamClient();
       try {
-        await iamClient().send(new sdk.DeleteRolePolicyCommand(key));
+        await iam.deleteRolePolicy(key);
       } catch (error) {
-        if (!(error instanceof sdk.NoSuchEntityException)) throw error;
+        const known = matchError(error, iam.deleteRolePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
@@ -153,18 +180,15 @@ export type LambdaRolePolicyInstance = InstanceType<typeof LambdaRolePolicy>;
 
 // IAM rejects a document with no statements as malformed, without naming the
 // policy, so this throws a clearer error first.
-async function putRolePolicy(params: LambdaRolePolicyParams) {
+function putRolePolicyInput(
+  params: LambdaRolePolicyParams,
+): PutRolePolicyInput {
   if (params.PolicyDocument.Statement.length === 0) {
     throw new Error(
       `Role policy ${params.PolicyName} has no statements. IAM does not accept an empty policy document.`,
     );
   }
-  await iamClient().send(
-    new sdk.PutRolePolicyCommand({
-      ...params,
-      PolicyDocument: JSON.stringify(params.PolicyDocument),
-    }),
-  );
+  return { ...params, PolicyDocument: JSON.stringify(params.PolicyDocument) };
 }
 
 /**

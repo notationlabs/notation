@@ -1,13 +1,21 @@
 import * as v from "valibot";
 import { resource } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-iam";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AttachRolePolicyInput,
+  DetachRolePolicyInput,
+} from "@notation/blueprints-aws-iam";
 import { iamClient } from "src/resources/utils/aws-clients";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { LambdaIamRoleInstance } from ".";
 
 export type LambdaRolePolicyAttachmentSchema = AwsSchema<{
-  Key: sdk.DetachRolePolicyRequest;
-  CreateParams: sdk.AttachRolePolicyRequest;
+  Key: DetachRolePolicyInput;
+  CreateParams: AttachRolePolicyInput;
 }>;
 
 export type LambdaRolePolicyAttachmentDependencies = {
@@ -35,17 +43,30 @@ const lambdaRolePolicyAttachmentSchema =
     },
   } as const);
 
+/**
+ * Attaches `AWSLambdaBasicExecutionRole` to a Lambda function's execution
+ * role. Delete succeeds when the policy is already detached or the role is
+ * gone.
+ *
+ * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.0.0.
+ */
 export const LambdaRolePolicyAttachment = lambdaRolePolicyAttachmentSchema
   .defineOperations({
     create: async (params) => {
-      const command = new sdk.AttachRolePolicyCommand(params);
-      await iamClient().send(command);
+      try {
+        await iamClient().attachRolePolicy(params);
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
     delete: async (key) => {
+      const iam = iamClient();
       try {
-        await iamClient().send(new sdk.DetachRolePolicyCommand(key));
+        await iam.detachRolePolicy(key);
       } catch (error) {
-        if (!(error instanceof sdk.NoSuchEntityException)) throw error;
+        const known = matchError(error, iam.detachRolePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
