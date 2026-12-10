@@ -21,6 +21,7 @@ import {
 import { type StateNode } from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
 import { scrubError } from "@notation/utils";
+import { DeploymentHoldLostError } from "../durable/deployment-hold";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
@@ -122,7 +123,9 @@ export async function* createResourceOperation(
       );
     } catch (error) {
       if (!ResourceAlreadyExistsError.is(error)) {
-        if (!isOutcomeUnknown(error)) yield* restoreRecord(params);
+        if (!isOutcomeUnknown(error) && !isHoldLost(error)) {
+          yield* restoreRecord(params);
+        }
         throw error;
       }
       // The provider refused the create, so the create made nothing. When
@@ -132,7 +135,9 @@ export async function* createResourceOperation(
       try {
         key = yield* existingKey(step, params, error);
       } catch (failure) {
-        yield* restoreRecord(params, params.replaces ?? params.prior);
+        if (!isHoldLost(failure)) {
+          yield* restoreRecord(params, params.replaces ?? params.prior);
+        }
         throw failure;
       }
       yield* refuseReplaced(params, key);
@@ -379,6 +384,16 @@ async function* restoreRecord(
     },
     "restored",
   );
+}
+
+/**
+ * True when the execution lost the deployment hold. The record is then left
+ * as it is: the restore is a state write, which a lost holder must not make,
+ * and its `VersionConflict` would hide the error if the new holder has
+ * written the record since.
+ */
+function isHoldLost(error: unknown): boolean {
+  return DeploymentHoldLostError.is(error);
 }
 
 /**

@@ -2745,6 +2745,38 @@ describe("deployment hold lease", () => {
     runtime.close();
   });
 
+  it("leaves the creating record when a create attempt finds the hold lost", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length > 1) return;
+      runtime.advance(LEASE * 2);
+      await holdOf(runtime, "lease-lost-create").update(() => ({
+        holder: { executionId: "other", expiresAt: Date.now() + 60_000 },
+      }));
+      throw new ResourceOperationPendingError("not ready", {
+        retryAfterMs: RETRY_AFTER_MS,
+      });
+    });
+    const { Resource } = defineCounted("test/durable/lease-lost-create", create);
+    const runtime = createRuntime([new Resource("held")], "lease-lost-create", {
+      leaseDuration: LEASE,
+    });
+
+    await expect(runtime.run("asleep")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    await sleep(PAST_RETRY_MS);
+    await expect(runtime.run("asleep")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(create).toHaveBeenCalledOnce();
+    // The lost holder doesn't write the record that the create started from.
+    expect(await runtime.state.get("held")).toMatchObject({
+      lastOperation: "creating",
+    });
+    expect(await readHolder(runtime, "lease-lost-create")).toBe("other");
+    runtime.close();
+  });
+
   it("fails a destroy before its next delete when another execution took the hold", async () => {
     const remove = vi.fn(async () => {
       if (remove.mock.calls.length > 1) return;
