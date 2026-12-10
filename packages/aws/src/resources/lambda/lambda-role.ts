@@ -18,9 +18,13 @@ import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
 
 export type LambdaIamRoleSchema = AwsSchema<{
   Key: DeleteRoleInput;
-  CreateParams: CreateRoleInput;
+  CreateParams: Omit<CreateRoleInput, "PermissionsBoundary"> & {
+    PermissionsBoundary?: string | null;
+  };
   UpdateParams: UpdateRoleInput &
-    Pick<CreateRoleInput, "AssumeRolePolicyDocument" | "PermissionsBoundary">;
+    Pick<CreateRoleInput, "AssumeRolePolicyDocument"> & {
+      PermissionsBoundary?: string | null;
+    };
   ReadResult: LambdaIamRoleReadResult;
 }>;
 
@@ -33,7 +37,7 @@ type LambdaIamRoleReadResult = Omit<
   "AssumeRolePolicyDocument" | "PermissionsBoundary"
 > & {
   AssumeRolePolicyDocument?: string;
-  PermissionsBoundary?: string;
+  PermissionsBoundary: string | null;
 };
 
 const lambdaIamRole = resource<LambdaIamRoleSchema>({
@@ -66,10 +70,16 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     value: v.date(),
     volatile: true,
   },
+  /**
+   * IAM can't remove a description, only set it to "". So a role without a
+   * description reads as "", and deploy clears a description that config
+   * leaves out by setting it to "".
+   */
   Description: {
     propertyType: "param",
     presence: "optional",
     value: v.string(),
+    default: "",
   },
   MaxSessionDuration: {
     propertyType: "param",
@@ -82,10 +92,16 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     value: v.string(),
     immutable: true,
   },
+  /**
+   * The ARN of the role's permissions boundary. `null`, or no value, means
+   * that the role has none, and deploy removes a boundary that was added
+   * outside notation.
+   */
   PermissionsBoundary: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.nullable(v.string()),
+    default: null,
   },
   RoleId: {
     propertyType: "computed",
@@ -111,8 +127,12 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
  */
 export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
   create: async (params) => {
+    const { PermissionsBoundary, ...input } = params;
     try {
-      await iamClient().createRole(params);
+      await iamClient().createRole({
+        ...input,
+        PermissionsBoundary: PermissionsBoundary ?? undefined,
+      });
     } catch (error) {
       throw mapToStandardCreateError(error);
     }
@@ -154,8 +174,8 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
       }
       if ("PermissionsBoundary" in patch) {
         const { PermissionsBoundary } = params;
-        if (PermissionsBoundary === undefined) {
-          await iam.deleteRolePermissionsBoundary({ RoleName });
+        if (PermissionsBoundary == null) {
+          await deletePermissionsBoundary(RoleName);
         } else {
           await iam.putRolePermissionsBoundary({
             RoleName,
@@ -186,15 +206,30 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
 
 type Role = GetRoleOutput["Role"];
 
+/** Succeeds when the role already has no boundary. */
+async function deletePermissionsBoundary(RoleName: string): Promise<void> {
+  const iam = iamClient();
+  try {
+    await iam.deleteRolePermissionsBoundary({ RoleName });
+  } catch (error) {
+    const known = matchError(error, iam.deleteRolePermissionsBoundary);
+    if (known?.kind === "refused" && known.code === "NoSuchEntityException") {
+      return; // <- "Principal ... does not have scope": no boundary to delete
+    }
+    throw error;
+  }
+}
+
 function toReadResult(role: Role): LambdaIamRoleReadResult {
   const { AssumeRolePolicyDocument, PermissionsBoundary, ...rest } = role;
   return {
     ...rest,
+    Description: rest.Description ?? "",
     AssumeRolePolicyDocument:
       AssumeRolePolicyDocument === undefined
         ? undefined
         : decodePolicyDocument(AssumeRolePolicyDocument),
-    PermissionsBoundary: PermissionsBoundary?.PermissionsBoundaryArn,
+    PermissionsBoundary: PermissionsBoundary?.PermissionsBoundaryArn ?? null,
   };
 }
 

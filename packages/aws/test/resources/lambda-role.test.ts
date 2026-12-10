@@ -4,6 +4,7 @@ import {
   AwsError,
   AwsNetworkError,
   AwsNotFoundError,
+  AwsPreconditionError,
   type GetRoleOutput,
 } from "@notation/blueprints-aws-iam";
 import { createPlan } from "@notation/reconciler";
@@ -20,8 +21,8 @@ import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
 
 const boundaryArn = "arn:aws:iam::123456789012:policy/boundary";
 
-// GetRole returns the trust policy URL-encoded (RFC 3986), the boundary as an
-// object, and fields the role was never configured with.
+// GetRole returns the trust policy URL-encoded (RFC 3986), and fields the role
+// was never configured with.
 function getRoleResponse(
   overrides: Partial<GetRoleOutput["Role"]> = {},
 ): GetRoleOutput {
@@ -37,10 +38,6 @@ function getRoleResponse(
       ),
       MaxSessionDuration: 3600,
       MaxSigninSessionDuration: 3600,
-      PermissionsBoundary: {
-        PermissionsBoundaryType: "Policy",
-        PermissionsBoundaryArn: boundaryArn,
-      },
       RoleLastUsed: {},
       ...overrides,
     },
@@ -50,6 +47,13 @@ function getRoleResponse(
 function mockGetRole(response: GetRoleOutput) {
   vi.spyOn(iamClient(), "getRole").mockResolvedValue(response);
 }
+
+const withBoundary = {
+  PermissionsBoundary: {
+    PermissionsBoundaryType: "Policy" as const,
+    PermissionsBoundaryArn: boundaryArn,
+  },
+};
 
 const notFound = (call: string) =>
   new AwsNotFoundError({
@@ -98,9 +102,33 @@ describe("LambdaIamRole drift detection", () => {
   });
 
   it("does not report an unchanged permissions boundary as drifted", async () => {
-    mockGetRole(getRoleResponse());
+    mockGetRole(getRoleResponse(withBoundary));
     const node = await planUnchangedRole({ PermissionsBoundary: boundaryArn });
     expect(node).toMatchObject({ decision: "noop" });
+  });
+
+  it('does not report a description that was cleared to "" as drifted', async () => {
+    mockGetRole(getRoleResponse({ Description: "" }));
+    const node = await planUnchangedRole({});
+    expect(node).toMatchObject({ decision: "noop" });
+  });
+
+  it("removes a permissions boundary added outside notation", async () => {
+    mockGetRole(getRoleResponse(withBoundary));
+    const node = await planUnchangedRole({});
+    expect(node).toMatchObject({
+      decision: "drift-update",
+      diff: { updated: { PermissionsBoundary: null } },
+    });
+  });
+
+  it("clears a description added outside notation", async () => {
+    mockGetRole(getRoleResponse({ Description: "set by hand" }));
+    const node = await planUnchangedRole({});
+    expect(node).toMatchObject({
+      decision: "drift-update",
+      diff: { updated: { Description: "" } },
+    });
   });
 
   it("updates a changed trust policy in place", async () => {
@@ -135,6 +163,48 @@ describe("LambdaIamRole drift detection", () => {
     const node = await planUnchangedRole({ PermissionsBoundary: boundaryArn });
     expect(node).toMatchObject({ decision: "drift-update" });
     expect(node).not.toHaveProperty("replaceFields");
+  });
+});
+
+describe("LambdaIamRole config change", () => {
+  // Plans a role whose state holds `previous` params, against config `next`.
+  async function planConfigChange(
+    previous: DurableObject,
+    next: DurableObject,
+  ) {
+    const role = new LambdaIamRole("role", { config: next as any });
+    const params = {
+      ...(await role.getParams()),
+      RoleName: "app-role",
+      ...previous,
+    };
+    const plan = await createPlan({
+      app: "app",
+      stage: "test",
+      resources: [role],
+      state: new MemoryStateBackend({
+        role: {
+          version: 1,
+          id: "role",
+          type: LambdaIamRole.type,
+          provider: "test",
+          config: previous,
+          params: JSON.parse(JSON.stringify(params)),
+          output: JSON.parse(JSON.stringify(params)),
+          lastOperation: "create",
+          lastOperationAt: "2026-07-22T00:00:00.000Z",
+        },
+      }),
+    });
+    return plan.nodes[0];
+  }
+
+  it("clears a description that config no longer sets", async () => {
+    const node = await planConfigChange({ Description: "orders" }, {});
+    expect(node).toMatchObject({
+      decision: "update",
+      diff: { updated: { Description: "" } },
+    });
   });
 });
 
@@ -287,6 +357,48 @@ describe("LambdaIamRole update", () => {
       RoleName: "app-role",
       PermissionsBoundary: boundaryArn,
     });
+  });
+
+  it("clears the description with UpdateRole and an empty string", async () => {
+    const updateRole = vi
+      .spyOn(iamClient(), "updateRole")
+      .mockResolvedValue({});
+    const role = new LambdaIamRole("role");
+
+    await role.update!(
+      { RoleName: "app-role" },
+      { Description: "" } as any,
+      { Description: "" } as any,
+      {} as any,
+    );
+
+    expect(updateRole).toHaveBeenCalledWith({
+      RoleName: "app-role",
+      Description: "",
+    });
+  });
+
+  it("succeeds when the role has no boundary to remove", async () => {
+    vi.spyOn(iamClient(), "deleteRolePermissionsBoundary").mockRejectedValue(
+      new AwsPreconditionError({
+        service: "iam",
+        call: "DeleteRolePermissionsBoundary",
+        status: 404,
+        code: "NoSuchEntityException",
+        message: "Principal AROAEXAMPLEID does not have scope",
+        matched: { kind: "refused", code: "NoSuchEntityException" } as any,
+      }),
+    );
+    const role = new LambdaIamRole("role");
+
+    await expect(
+      role.update!(
+        { RoleName: "app-role" },
+        { PermissionsBoundary: null } as any,
+        { PermissionsBoundary: null } as any,
+        {} as any,
+      ),
+    ).resolves.toBeUndefined();
   });
 
   it("removes a permissions boundary that config no longer sets", async () => {
