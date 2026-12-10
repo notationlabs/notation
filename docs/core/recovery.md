@@ -49,7 +49,7 @@ Before it changes any resource, each `deploy` and `destroy` takes an exclusive h
 A second run on the same stage waits while another execution holds it, and prints the holder once:
 
 ```txt [Terminal]
-! waiting for execution 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c to finish changing orders:prod
+! waiting for execution 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c to finish
   If that run has stopped, this run starts within 60s.
 ```
 

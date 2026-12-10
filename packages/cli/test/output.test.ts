@@ -45,7 +45,7 @@ describe("createEventRenderer", () => {
     });
 
     expect(logger.warn).toHaveBeenCalledWith(
-      "! waiting for execution exec-1 to finish changing app:test\n  If that run has stopped, this run starts within 60s.",
+      "! waiting for execution exec-1 to finish\n  If that run has stopped, this run starts within 60s.",
     );
   });
 });
