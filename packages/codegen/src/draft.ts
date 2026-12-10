@@ -140,6 +140,17 @@ type BlueprintOperation = Blueprint["operations"][number] & {
   name: Lifecycle;
 };
 
+type Step = BlueprintOperation["steps"][number];
+
+// A step can name alternative calls. The draft makes the first.
+function stepCall(step: Step): string {
+  return callList(step.call)[0]!;
+}
+
+function stepCalls(step: Step): string {
+  return callList(step.call).join(" or ");
+}
+
 /** What every part of the draft reads, worked out once. */
 type Context = {
   blueprint: Blueprint;
@@ -385,18 +396,25 @@ function draftOperation(
 ): DraftOperation {
   const { blueprint, index } = context;
   const step = operation.steps[main]!;
+  const call = stepCall(step);
   const todos: string[] = [];
 
-  if (step.when) todos.push(`make ${step.call} only when ${step.when}`);
+  const alternatives = callList(step.call).slice(1);
+  if (alternatives.length > 0) {
+    todos.push(
+      `${alternatives.join(" or ")} can make the step instead of ${call}`,
+    );
+  }
+  if (step.when) todos.push(`make ${call} only when ${step.when}`);
   operation.steps.forEach((other, i) => {
     if (i === main) return;
     todos.push(
-      `${i < main ? "before" : "after"} ${step.call}, make ${other.call}${other.when ? ` when ${other.when}` : ""}`,
+      `${i < main ? "before" : "after"} ${call}, make ${stepCalls(other)}${other.when ? ` when ${other.when}` : ""}`,
     );
   });
   if (operation.name === "create" && main < operation.steps.length - 1) {
     todos.push(
-      `make the calls after ${step.call} in a try whose catch ends with throw mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
+      `make the calls after ${call} in a try whose catch ends with throw mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
     );
   }
 
@@ -417,7 +435,7 @@ function draftOperation(
 
   return {
     lifecycle: operation.name,
-    call: index.call(step.call),
+    call: index.call(call),
     todos,
   };
 }
@@ -466,7 +484,7 @@ function updateStepToMake(
   if (unconditional !== -1) return unconditional;
 
   const buildable = operation.steps.findIndex((step) => {
-    const fields = sentFields(context.index.call(step.call));
+    const fields = sentFields(context.index.call(stepCall(step)));
     return (
       fields.every((field) => configurable.has(field)) &&
       fields.some((field) => !context.identity.includes(field))
@@ -487,7 +505,7 @@ function draftUpdate(
     return {
       value: undefined,
       todos: [
-        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${operation.steps.map((step) => step.call).join(", ")}`,
+        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${operation.steps.map(stepCalls).join(", ")}`,
       ],
     };
   }

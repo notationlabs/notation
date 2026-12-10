@@ -23,7 +23,9 @@ export type {
   Unmapped,
 };
 
-export function isMapped(entry: Mapping | Unmapped): entry is Mapping {
+export function isMapped<T extends { path: string }>(
+  entry: T,
+): entry is Extract<T, { field: string }> {
   return "field" in entry;
 }
 
@@ -303,6 +305,8 @@ function scalar(type: string, path: string) {
     case "integer":
     case "long":
       return "v.pipe(v.number(), v.integer())";
+    case "number":
+      return "v.number()";
     case "boolean":
       return "v.boolean()";
     case "enum":

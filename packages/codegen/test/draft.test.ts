@@ -284,6 +284,31 @@ describe("an update whose steps don't change a param", () => {
   });
 });
 
+describe("a step with alternative calls", () => {
+  const blueprint: Blueprint = structuredClone(logGroup);
+  const update = blueprint.operations.find(
+    (operation) => operation.name === "update",
+  )!;
+  update.steps = [
+    { call: ["AssociateKmsKey", "PutRetentionPolicy"] },
+    { call: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
+  ];
+  const resource = draft(blueprint, options()).code;
+
+  it("makes the first call, with a TODO that names the others", () => {
+    expect(resource).toContain("await cloudWatchLogs.associateKmsKey(");
+    expect(resource).toMatch(
+      /TODO: PutRetentionPolicy can make the step instead of AssociateKmsKey/,
+    );
+  });
+
+  it("names every alternative of the other steps", () => {
+    expect(resource).toMatch(
+      /TODO: after AssociateKmsKey, make DisassociateKmsKey or\s+\/\/\s+DeleteRetentionPolicy when x/,
+    );
+  });
+});
+
 describe("a blueprint without calls", () => {
   it("refuses to draft", () => {
     const blueprint: Blueprint = { ...structuredClone(logGroup), calls: [] };
