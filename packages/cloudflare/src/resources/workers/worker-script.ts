@@ -614,10 +614,12 @@ function assertNoRollout(
 // A Worker that this deploy created can lag for longer. The blueprints don't
 // record this: the handling is based on notation's soak tests, in which
 // getWorker answered 10007 for up to 8.8 seconds after the create of a
-// Worker, and its list of deployments lagged for up to 14.3 seconds,
+// Worker, getVersion answered 10007 for its new version for up to 7.6
+// seconds, and its list of deployments lagged for up to 14.3 seconds,
 // answering 10007 and then an empty list. So the wait after a create also
-// waits while getWorker or listDeployments answers 10007, which keeps the
-// read after the create from failing on a Worker that seems to be missing.
+// waits while getWorker, listDeployments or getVersion answers 10007, which
+// keeps the read after the create from failing on a Worker that seems to be
+// missing.
 //
 // Each wait ends 20 seconds after the first lagging read, waiting 1, 2, 4 and
 // then 8 seconds between tries.
@@ -722,7 +724,8 @@ function deployedVersionOf(
 
 /**
  * Returns once Cloudflare lists the version that a create or an update just
- * deployed as the latest deployment, and, after a create, finds the Worker.
+ * deployed as the latest deployment, and, after a create, finds the Worker
+ * and the version.
  * Until then it throws a pending error whose callback context records the
  * version, so that the next attempt only checks again. It also returns after
  * 20 seconds, and on any other error, so that the read reports what
@@ -756,8 +759,8 @@ async function awaitDeployment(
 /**
  * Describes how Cloudflare's reads still lag behind the deployment of
  * `versionId`, or returns `undefined` when they show it, or fail otherwise.
- * Only for a Worker that this deploy `created` does a 10007 of getWorker or
- * listDeployments count as lag.
+ * Only for a Worker that this deploy `created` does a 10007 of getWorker,
+ * listDeployments or getVersion count as lag.
  */
 async function deploymentLag(
   key: WorkerScriptSchema["Key"],
@@ -782,8 +785,19 @@ async function deploymentLag(
       ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
       : undefined;
   }
-  if (deployedVersionId(deployment) === versionId) return undefined;
-  return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;
+  if (deployedVersionId(deployment) !== versionId) {
+    return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;
+  }
+  if (!created) return undefined;
+  try {
+    await workers.getVersion({ ...workerRequest(key), version_id: versionId });
+  } catch (error) {
+    const code = matchError(error, workers.getVersion)?.code;
+    return code === "10007" || code === "10071"
+      ? `The version ${versionId} of the new Worker ${key.ScriptName} isn't found yet`
+      : undefined;
+  }
+  return undefined;
 }
 
 /** Returns the names of the version's secrets. */

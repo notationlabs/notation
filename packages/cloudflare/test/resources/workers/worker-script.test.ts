@@ -966,9 +966,10 @@ describe("WorkerScript", () => {
 
         await script.create(params);
 
-        expect(calls.map(route).slice(-2)).toEqual([
+        expect(calls.map(route).slice(-3)).toEqual([
           "GET /workers/app--dev--api",
           "GET /scripts/app--dev--api/deployments",
+          expect.stringMatching(/^GET \/workers\/app--dev--api\/versions\//),
         ]);
       });
 

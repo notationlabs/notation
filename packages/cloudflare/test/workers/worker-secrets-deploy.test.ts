@@ -599,6 +599,25 @@ describe("reads that lag behind a deploy", () => {
   });
 
   // The blueprint doesn't record this lag of a new Worker. Soak tests saw it.
+  it("records a new Worker once Cloudflare finds its new version, which it answers as a missing Worker at first", async () => {
+    lagging.set("v1", [workerMissing, workerMissing]);
+
+    await deploy("first");
+
+    const name = onlyWorker();
+    expect(log).toEqual([
+      `create ${name}`,
+      `upload ${name} with ADMIN,API_KEY`,
+    ]);
+    expect(lagging.get("v1")).toEqual([]);
+    expect(errors()).toEqual([]);
+    const record = await runtime.state.get("worker:api");
+    expect(record?.lastOperation).toBe("create");
+    expect((await decisions())["worker:api"]).toBe("noop");
+    // Deploy waits 1 and then 2 seconds.
+  }, 15_000);
+
+  // The blueprint doesn't record this lag of a new Worker. Soak tests saw it.
   it("records a new Worker once Cloudflare finds it and lists its deployment, without creating it again", async () => {
     const emptyList = () => ok({ deployments: [] });
     lagging.set("worker v1", [workerMissing]);
@@ -614,7 +633,8 @@ describe("reads that lag behind a deploy", () => {
     expect(lagging.get("worker v1")).toEqual([]);
     expect(lagging.get("deployments v1")).toEqual([]);
     expect(errors()).toEqual([]);
-    expect(versionReads).toEqual(["v1"]);
+    // The wait after the create reads v1, and so does the read after it.
+    expect(versionReads).toEqual(["v1", "v1"]);
     const record = await runtime.state.get("worker:api");
     expect(record?.lastOperation).toBe("create");
     expect(record?.output?.CompatibilityDate).toBe(compatibilityDate);
@@ -660,8 +680,10 @@ describe("reads that lag behind a deploy", () => {
 describe("a create that stopped after Cloudflare made the Worker", () => {
   it("takes the Worker over on the next deploy and updates it, though Cloudflare refuses to create it again", async () => {
     // The read after create fails, so deploy has made the Worker and its
-    // version and not recorded them.
-    lagging.set("v1", [() => fail(403, 10000, "Authentication error")]);
+    // version and not recorded them. The wait after the create takes the
+    // first refusal as a read it can't wait on, and the read the second.
+    const refused = () => fail(403, 10000, "Authentication error");
+    lagging.set("v1", [refused, refused]);
     await expect(deploy("first")).rejects.toThrow("Authentication error");
 
     const name = onlyWorker();
