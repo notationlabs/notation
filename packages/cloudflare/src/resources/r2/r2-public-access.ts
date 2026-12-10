@@ -81,7 +81,7 @@ const outputs = (domain: string) => ({
  * rate-limits the r2.dev domain and means it for development. Public
  * requests can take up to 60 seconds to start to succeed after the create.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.5.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.6.0.
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({

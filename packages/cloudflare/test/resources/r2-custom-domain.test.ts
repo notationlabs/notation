@@ -4,6 +4,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
+import { CloudflareInvalidInputError } from "@notation/blueprints-cloudflare";
 import { R2CustomDomain } from "src/resources/r2/r2-custom-domain";
 
 type Call = {
@@ -199,6 +200,17 @@ describe("R2CustomDomain", () => {
     );
     await expect(attach).rejects.not.toBeInstanceOf(
       ResourceCreationUnknownError,
+    );
+  });
+
+  it("fails an attach to a missing bucket with Cloudflare's invalid input error", async () => {
+    mockFetch(() => fail(404, 10006));
+
+    const attach = domain.create(params);
+
+    await expect(attach).rejects.toBeInstanceOf(CloudflareInvalidInputError);
+    await expect(attach).rejects.toThrow(
+      "The specified bucket does not exist.",
     );
   });
 
