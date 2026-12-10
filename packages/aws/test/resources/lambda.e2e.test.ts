@@ -170,13 +170,20 @@ describeE2e("Lambda resources", () => {
 
     if (mappingUuid) {
       const UUID = mappingUuid;
-      await step("delete the event source mapping", () =>
-        ignoreNotFound(
-          clients.lambda.send(
-            new lambda.DeleteEventSourceMappingCommand({ UUID }),
-          ),
-        ),
-      );
+      // The test's own delete leaves the mapping Deleting, and a second delete
+      // of a Deleting mapping is refused as in use, so that refusal is left to
+      // the wait below.
+      await step("delete the event source mapping", async () => {
+        try {
+          await ignoreNotFound(
+            clients.lambda.send(
+              new lambda.DeleteEventSourceMappingCommand({ UUID }),
+            ),
+          );
+        } catch (error) {
+          if (!(error instanceof lambda.ResourceInUseException)) throw error;
+        }
+      });
       // A mapping is deleted asynchronously; the queue and the role it uses
       // are deleted once it is gone.
       await step("wait for the event source mapping to be deleted", () =>
