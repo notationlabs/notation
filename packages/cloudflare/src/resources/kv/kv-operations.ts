@@ -6,8 +6,13 @@ import {
   type ResourceOperationContext,
   type ResolvedDependencies,
 } from "@notation/resource";
-import { cloudflareCreate } from "src/api/client";
-import { deleteKVValue, getKVValue, isNotFound, putKVValue } from "src/api/kv";
+import { matchError } from "@notation/blueprints-core";
+import {
+  mapToCreatedError,
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/api/errors";
+import { kv } from "src/api/kv";
 import type { KVNamespaceInstance } from "./kv-namespace";
 
 export type KVKey = { AccountId: string; NamespaceId: string; Key: string };
@@ -42,9 +47,11 @@ export const kvKeyParams = {
     value: v.string(),
   },
   /**
-   * The key's name: 1 to 512 bytes, and not `.` or `..`. A change writes the
-   * new key, then deletes the old key at the end of the deploy. If the new
-   * key already exists, the deploy fails and the old key stays as it was.
+   * The key's name: 1 to 512 bytes once percent-encoded, as Cloudflare
+   * counts it in the URL, and not `.` or `..`. A character such as `é` is 6
+   * bytes percent-encoded. A change writes the new key, then deletes the old
+   * key at the end of the deploy. If the new key already exists, the deploy
+   * fails and the old key stays as it was.
    */
   Key: {
     propertyType: "param",
@@ -53,8 +60,11 @@ export const kvKeyParams = {
     primaryKey: true,
     value: v.pipe(
       v.string(),
-      v.minBytes(1),
-      v.maxBytes(512),
+      v.minLength(1),
+      v.check(
+        (key) => encodeURIComponent(key).length <= 512,
+        "A KV key can be at most 512 bytes once percent-encoded, in which a character such as é is 6 bytes",
+      ),
       v.check(
         (key) => key !== "." && key !== "..",
         "A KV key can't be . or ..",
@@ -88,12 +98,86 @@ export const textEncoding: KVEncoding<string> = {
 // time that Cloudflare gives for a write to reach every location.
 const WRITE_CHECK_INTERVAL_MS = 2_000;
 
+const KEY_NOT_FOUND = "10009";
+const NAMESPACE_NOT_FOUND = "10013";
+
+// UTF-8 text, with a leading byte order mark kept as part of the value.
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+const keyRequest = (key: KVKey) => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+  key_name: key.Key,
+});
+
+const putRequest = (key: KVKey, text: string) => ({
+  ...keyRequest(key),
+  value: encoder.encode(text),
+});
+
+/** Thrown while the KV calls answer that the namespace doesn't exist. */
+class NamespaceNotFound extends Error {}
+
+/**
+ * Returns the text of the key, or `undefined` when the namespace has no such
+ * key. Throws `NamespaceNotFound` when the KV calls don't find the
+ * namespace. Throws what `mapToError` returns for any other error.
+ */
+async function getText(
+  key: KVKey,
+  mapToError: (error: unknown) => unknown,
+): Promise<string | undefined> {
+  try {
+    const { body } = await kv.getValue(keyRequest(key));
+    return decoder.decode(body);
+  } catch (error) {
+    const known = matchError(error, kv.getValue);
+    if (known?.code === KEY_NOT_FOUND) return undefined;
+    if (known?.code === NAMESPACE_NOT_FOUND) {
+      throw new NamespaceNotFound(undefined, { cause: error });
+    }
+    throw mapToError(error);
+  }
+}
+
+/**
+ * Returns whether the namespace has the key. The key list shows a write or a
+ * delete at once, while a read can return an older answer for about a
+ * minute. A read that found no key is also cached, and would hide this
+ * create's own write from `confirmWrite` for up to a minute. Throws
+ * `NamespaceNotFound` when the KV calls don't find the namespace.
+ */
+async function keyExists(key: KVKey): Promise<boolean> {
+  let cursor: string | undefined;
+  do {
+    let page;
+    try {
+      page = await kv.listKeys({
+        account_id: key.AccountId,
+        namespace_id: key.NamespaceId,
+        prefix: key.Key,
+        cursor,
+      });
+    } catch (error) {
+      const known = matchError(error, kv.listKeys);
+      if (known?.code === NAMESPACE_NOT_FOUND) {
+        throw new NamespaceNotFound(undefined, { cause: error });
+      }
+      throw mapToStandardError(error, { known });
+    }
+    if (page.result.some((listed) => listed.name === key.Key)) return true;
+    cursor = page.result_info.cursor || undefined;
+  } while (cursor);
+  return false;
+}
+
 /**
  * Reads the key until it returns the written text. KV is eventually
  * consistent, so the read can return an older value, or no value for a new
- * key. Until then, this throws a pending error with `Written` in its
- * callback context, and the reconciler calls the operation again. The next
- * attempt only reads.
+ * key. Until the read returns the text, this throws a pending error with
+ * `Written` in its callback context, and the reconciler calls the operation
+ * again. The next attempt only reads.
  *
  * Without the wait, the read that the reconciler makes after a create could
  * find no key and fail the deploy, and the read after an update could record
@@ -106,12 +190,12 @@ async function confirmWrite(
   className: string,
   key: KVKey,
   text: string,
+  mapToError: (error: unknown) => unknown,
 ): Promise<void> {
-  const { AccountId, NamespaceId, Key } = key;
-  const stored = await getKVValue(AccountId, NamespaceId, Key);
+  const stored = await getText(key, mapToError);
   if (stored !== text) {
     throw new ResourceOperationPendingError(
-      `The KV key ${JSON.stringify(Key)} of the ${className} doesn't return the written value yet. If it still doesn't after about a minute, something else, such as a Worker, may be writing the key.`,
+      `The KV key ${JSON.stringify(key.Key)} of the ${className} doesn't return the written value yet. If it still doesn't after about a minute, something else, such as a Worker, may be writing the key.`,
       {
         retryAfterMs: WRITE_CHECK_INTERVAL_MS,
         callbackContext: { Written: true },
@@ -121,7 +205,7 @@ async function confirmWrite(
 }
 
 const keyTakenMessage = (className: string, key: KVKey) =>
-  `The KV namespace ${key.NamespaceId} in the Cloudflare account ${key.AccountId} already has the key ${JSON.stringify(key.Key)}. Give this ${className} another key, or delete the existing key and deploy again. If a previous deploy failed partway, the key may be the one it wrote, so check it before you delete it. A key deleted in the last minute can still read as existing.`;
+  `The KV namespace ${key.NamespaceId} in the Cloudflare account ${key.AccountId} already has the key ${JSON.stringify(key.Key)}. Give this ${className} another key, or delete the existing key and deploy again. If a previous deploy failed partway, the key may be the one it wrote, so check it before you delete it.`;
 
 /**
  * The operations of a resource that stores its `Value` param in one KV key,
@@ -133,35 +217,43 @@ const keyTakenMessage = (className: string, key: KVKey) =>
  */
 export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
   return {
-    // Check first, so that create doesn't overwrite a key that existed
-    // before. An attempt after this create's own write skips the check,
-    // because it would find that write. The check is outside
-    // `cloudflareCreate`: if it throws, nothing was written.
+    // Check the key list first, so that create doesn't overwrite a key that
+    // existed before. An attempt after this create's own write skips the
+    // check, because it would find that write. The check's errors go to
+    // `mapToStandardError`, not the create's mapper: if the check throws,
+    // nothing was written.
     create: async (
       params: KVKey & { Value: V },
       context?: ResourceOperationContext,
     ): Promise<void> => {
-      const { AccountId, NamespaceId, Key, Value } = params;
-      const text = encoding.encode(Value);
+      const text = encoding.encode(params.Value);
       let written = Boolean(context?.Written);
       try {
         if (!written) {
-          if ((await getKVValue(AccountId, NamespaceId, Key)) !== undefined) {
+          if (await keyExists(params)) {
             throw new Error(keyTakenMessage(className, params));
           }
-          await cloudflareCreate(putKVValue)(AccountId, NamespaceId, Key, text);
+          try {
+            await kv.putValue(putRequest(params, text));
+          } catch (error) {
+            const known = matchError(error, kv.putValue);
+            if (known?.code === NAMESPACE_NOT_FOUND) {
+              throw new NamespaceNotFound(undefined, { cause: error });
+            }
+            throw mapToStandardCreateError(error, { known });
+          }
           written = true;
         }
-        await confirmWrite(className, params, text);
+        await confirmWrite(className, params, text, mapToCreatedError);
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        if (!(error instanceof NamespaceNotFound)) throw error;
         // A namespace created in the same deploy can be missing from the KV
-        // calls for a few seconds after the namespace calls return it.
+        // calls for some seconds after the namespace calls return it.
         throw new ResourceOperationPendingError(
-          `The KV namespace ${NamespaceId} in the Cloudflare account ${AccountId} isn't found yet. If it is still missing after about a minute, it may have been deleted outside notation.`,
+          `The KV namespace ${params.NamespaceId} in the Cloudflare account ${params.AccountId} isn't found yet. If it is still missing after about a minute, it may have been deleted outside notation.`,
           {
             retryAfterMs: WRITE_CHECK_INTERVAL_MS,
-            cause: error,
+            cause: error.cause,
             ...(written ? { callbackContext: { Written: true } } : {}),
           },
         );
@@ -171,9 +263,9 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
     read: async (key: KVKey): Promise<KVKey & { Value: V }> => {
       let text: string | undefined;
       try {
-        text = await getKVValue(key.AccountId, key.NamespaceId, key.Key);
+        text = await getText(key, mapToStandardError);
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        if (!(error instanceof NamespaceNotFound)) throw error;
       }
       if (text === undefined) {
         throw new ResourceNotFoundError("KV key was not found");
@@ -181,6 +273,8 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
       return { ...key, Value: encoding.decode(text) };
     },
 
+    // A write replaces the whole key, so metadata or an expiry that the key
+    // was given outside notation is removed.
     update: async (
       key: KVKey,
       _patch: unknown,
@@ -188,21 +282,31 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
       _state: unknown,
       context?: ResourceOperationContext,
     ): Promise<void> => {
-      const { AccountId, NamespaceId, Key } = key;
       const text = encoding.encode(params.Value);
       if (!context?.Written) {
-        await putKVValue(AccountId, NamespaceId, Key, text);
+        try {
+          await kv.putValue(putRequest(key, text));
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
       }
-      await confirmWrite(className, key, text);
+      try {
+        await confirmWrite(className, key, text, mapToStandardError);
+      } catch (error) {
+        if (!(error instanceof NamespaceNotFound)) throw error;
+        throw mapToStandardError(error.cause);
+      }
     },
 
-    // The namespace may be gone, with its keys, when it was replaced or
-    // deleted before the key.
+    // Cloudflare deletes a missing key without an error. The namespace may
+    // be gone, with its keys, when it was replaced or deleted before the key.
     delete: async (key: KVKey): Promise<void> => {
       try {
-        await deleteKVValue(key.AccountId, key.NamespaceId, key.Key);
+        await kv.deleteValue(keyRequest(key));
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        const known = matchError(error, kv.deleteValue);
+        if (known?.code === NAMESPACE_NOT_FOUND) return;
+        throw mapToStandardError(error, { known });
       }
     },
   };

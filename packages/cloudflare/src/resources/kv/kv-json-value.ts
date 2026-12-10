@@ -71,6 +71,8 @@ const jsonEncoding: KVEncoding<Json> = {
  * Read parses the stored text. A read within about 60 seconds of a write
  * made elsewhere can return the older value. Deploy then plans an update,
  * which writes the value in code again.
+ *
+ * Follows the blueprint `cloudflare/kv/value` at version 1.0.2.
  */
 export const KVJsonValue = kvJsonValueSchema
   .defineOperations(kvOperations("KVJsonValue", jsonEncoding))

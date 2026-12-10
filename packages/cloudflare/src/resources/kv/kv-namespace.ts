@@ -1,25 +1,21 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { accountId, cloudflareCreate } from "src/api/client";
-import { refuseReplace } from "src/resources/refuse-replace";
+import { matchError } from "@notation/blueprints-core";
 import {
-  createNamespace,
-  deleteNamespace,
-  findNamespaceByTitle,
-  getNamespace,
-  isNotFound,
-  isTitleTaken,
-  jurisdictionSchema,
-  renameNamespace,
-  type Jurisdiction,
-} from "src/api/kv";
+  values,
+  type NamespaceJurisdiction,
+} from "@notation/blueprints-cloudflare/kv/namespace";
+import { accountId } from "src/api/client";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { kv } from "src/api/kv";
+import { refuseReplace } from "src/resources/refuse-replace";
 
 export type KVNamespaceSchema = {
   Key: { AccountId: string; NamespaceId: string };
   CreateParams: {
     AccountId: string;
     Title: string;
-    Jurisdiction?: Jurisdiction;
+    Jurisdiction?: NamespaceJurisdiction;
   };
   UpdateParams: { Title: string };
   ReadResult: {};
@@ -49,7 +45,11 @@ const kvNamespaceSchema = kvNamespace.defineSchema({
     primaryKey: true,
     value: v.string(),
   },
-  /** The namespace's name. It must be unique in the account. */
+  /**
+   * The namespace's name, 1 to 512 characters. It must be unique in the
+   * account, in any jurisdiction. Titles that differ only by case are
+   * different titles.
+   */
   Title: {
     propertyType: "param",
     presence: "required",
@@ -62,39 +62,80 @@ const kvNamespaceSchema = kvNamespace.defineSchema({
     immutable: true,
     rejectReplace: (previous, desired) =>
       `The jurisdiction of this KV namespace is ${previous ?? "not set"}, and the code sets it to ${desired ?? "nothing"}. Cloudflare sets the jurisdiction only when it creates a namespace, so the change would replace the namespace and delete its keys. ${recreateSteps}`,
-    value: jurisdictionSchema,
+    value: v.picklist(values.jurisdiction),
   },
 } as const);
 
 const titleTakenMessage = (account: string, title: string) =>
   `The Cloudflare account ${account} already has a KV namespace titled ${JSON.stringify(title)}. Give this namespace another title, or delete the other namespace if you no longer need it. If a previous deploy failed partway, the namespace may be the one it made, so check it before you delete it.`;
 
-/** A Workers KV namespace. */
+// The largest page that the list accepts.
+const LIST_PAGE_SIZE = 1000;
+
+/** Returns `undefined` if the account has no namespace with the title. */
+async function findByTitle(account: string, title: string) {
+  for (let page = 1; ; page++) {
+    let namespaces;
+    try {
+      ({ result: namespaces } = await kv.listNamespaces({
+        account_id: account,
+        page,
+        per_page: LIST_PAGE_SIZE,
+        order: "id",
+        direction: "asc",
+      }));
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+    const found = namespaces.find((namespace) => namespace.title === title);
+    if (found) return found;
+    if (namespaces.length < LIST_PAGE_SIZE) return undefined;
+  }
+}
+
+const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+});
+
+/**
+ * A Workers KV namespace. Create fails when the account has a namespace with
+ * the title, in any jurisdiction. Delete deletes the namespace and its keys.
+ *
+ * Follows the blueprint `cloudflare/kv/namespace` at version 2.0.0.
+ */
 export const KVNamespace = kvNamespaceSchema.defineOperations({
   // Check the title first, so that `find` doesn't adopt a namespace that
   // existed before. This only holds if the attempt reached the check. If the
   // process stops before it, `find` can still match an existing namespace by
-  // title. The check is outside `cloudflareCreate`: if it throws, nothing was
-  // created.
+  // title. The check's errors go to `mapToStandardError`, not the create's
+  // mapper: if the check throws, nothing was created.
   create: async (params) => {
-    if (await findNamespaceByTitle(params.AccountId, params.Title)) {
+    if (await findByTitle(params.AccountId, params.Title)) {
       throw new Error(titleTakenMessage(params.AccountId, params.Title));
     }
-    const namespace = await cloudflareCreate(createNamespace)(
-      params.AccountId,
-      {
+    try {
+      const namespace = await kv.createNamespace({
+        account_id: params.AccountId,
         title: params.Title,
         jurisdiction: params.Jurisdiction,
-      },
-    );
-    return { NamespaceId: namespace.id };
+      });
+      return { NamespaceId: namespace.id };
+    } catch (error) {
+      // A plain error, so that deploy doesn't take the namespace over: it
+      // may belong to something that notation doesn't manage.
+      const known = matchError(error, kv.createNamespace);
+      if (known?.kind === "already exists") {
+        throw new Error(titleTakenMessage(params.AccountId, params.Title), {
+          cause: error,
+        });
+      }
+      throw mapToStandardCreateError(error, { known });
+    }
   },
 
   find: async (params) => {
-    const namespace = await findNamespaceByTitle(
-      params.AccountId,
-      params.Title,
-    );
+    const namespace = await findByTitle(params.AccountId, params.Title);
     if (!namespace) {
       throw new ResourceNotFoundError("No KV namespace has the title");
     }
@@ -102,39 +143,48 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
   },
 
   read: async (key) => {
-    const namespace = await getNamespace(key.AccountId, key.NamespaceId);
-    if (!namespace) {
-      throw new ResourceNotFoundError("KV namespace was not found");
+    try {
+      const namespace = await kv.getNamespace(keyRequest(key));
+      // The read leaves out the jurisdiction. It is immutable, and drift in
+      // an immutable field plans a replace without calling `rejectReplace`.
+      // If Cloudflare reported the jurisdiction differently from how it was
+      // sent, the replace would delete the namespace and its keys.
+      return {
+        AccountId: key.AccountId,
+        NamespaceId: key.NamespaceId,
+        Title: namespace.title,
+      };
+    } catch (error) {
+      const known = matchError(error, kv.getNamespace);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
     }
-    // The read leaves out the jurisdiction. It is immutable, and drift in an
-    // immutable field plans a replace without calling `rejectReplace`. If
-    // Cloudflare reported the jurisdiction differently from how it was sent,
-    // the replace would delete the namespace and its keys.
-    return {
-      AccountId: key.AccountId,
-      NamespaceId: key.NamespaceId,
-      Title: namespace.title,
-    };
+    throw new ResourceNotFoundError("KV namespace was not found");
   },
 
+  // Title is the only param that an update can change.
   update: async (key, patch) => {
     try {
-      await renameNamespace(key.AccountId, key.NamespaceId, patch.Title);
+      await kv.updateNamespace({ ...keyRequest(key), title: patch.Title });
     } catch (error) {
-      if (isTitleTaken(error)) {
+      const known = matchError(error, kv.updateNamespace);
+      if (known?.kind === "already exists") {
         throw new Error(titleTakenMessage(key.AccountId, patch.Title), {
           cause: error,
         });
       }
-      throw error;
+      throw mapToStandardError(error, { known });
     }
   },
 
   delete: async (key) => {
     try {
-      await deleteNamespace(key.AccountId, key.NamespaceId);
+      await kv.deleteNamespace(keyRequest(key));
     } catch (error) {
-      if (!isNotFound(error)) throw error;
+      const known = matchError(error, kv.deleteNamespace);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
     }
   },
 

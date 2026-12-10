@@ -170,9 +170,9 @@ describe("KVNamespace", () => {
 
     const error = await namespace.read!(key).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceNotFoundError);
-    expect(error.message).toContain("failed with status 404");
+    expect(error.message).toBe("Could not route to /accounts/acc");
     await expect(namespace.delete(key, {} as any)).rejects.toThrow(
-      "failed with status 404",
+      "Could not route to /accounts/acc",
     );
   });
 
@@ -180,7 +180,7 @@ describe("KVNamespace", () => {
     mockFetch(() => fail(405, 10405, "Method not allowed"));
 
     await expect(namespace.delete(key, {} as any)).rejects.toThrow(
-      "Method not allowed (10405)",
+      "Method not allowed",
     );
   });
 
@@ -204,7 +204,13 @@ describe("KVNamespace", () => {
   });
 
   it("explains the error when a rename takes another namespace's title", async () => {
-    mockFetch(() => fail(400, 10014, "a namespace with this title exists"));
+    mockFetch(() =>
+      fail(
+        400,
+        10014,
+        "a namespace with this account ID and title already exists",
+      ),
+    );
 
     await expect(
       namespace.update!(
@@ -226,7 +232,7 @@ describe("KVNamespace", () => {
         { ...params, Title: "new" },
         { ...key, ...params } as any,
       ),
-    ).rejects.toThrow("namespace not found (10013)");
+    ).rejects.toThrow("namespace not found");
   });
 
   it("rejects a replacement when the jurisdiction changes", () => {

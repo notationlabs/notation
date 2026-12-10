@@ -9,16 +9,9 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import {
-  deleteKVValue,
-  deleteKVValues,
-  getKVValue,
-  putKVValue,
-  putKVValues,
-} from "src/api/kv";
 import { KVNamespace } from "src/resources/kv/kv-namespace";
 import { KVValue } from "src/resources/kv/kv-value";
-import { calls, fail, mockFetch, ok } from "../mock-api";
+import { calls, fail, keyList, mockFetch, ok } from "../mock-api";
 
 const NS =
   "https://api.cloudflare.com/client/v4/accounts/acc/storage/kv/namespaces/ns1";
@@ -26,6 +19,8 @@ const NS =
 const text = (body: string) => new Response(body);
 const keyNotFound = () => fail(404, 10009, "get: 'key not found'");
 const namespaceNotFound = () => fail(404, 10013, "namespace not found");
+
+const isList = (call: { url: string }) => call.url.includes("/keys?");
 
 const form = async (body: unknown) => {
   const data = body as FormData;
@@ -45,172 +40,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("KV value calls", () => {
-  it("puts a string as it is, with the key encoded in the path", async () => {
-    mockFetch(() => ok({}));
-
-    await putKVValue("acc", "ns1", "routes/a b", "hello");
-
-    expect(calls[0]).toMatchObject({
-      method: "PUT",
-      url: `${NS}/values/routes%2Fa%20b`,
-    });
-    expect(await form(calls[0]!.body)).toEqual({
-      value: "hello",
-      metadata: null,
-    });
-  });
-
-  it("puts any other value as JSON, with metadata and an expiration", async () => {
-    mockFetch(() => ok({}));
-
-    await putKVValue(
-      "acc",
-      "ns1",
-      "config",
-      { routes: ["/a"] },
-      { metadata: { v: 1 }, expiration: 1_900_000_000, expirationTtl: 120 },
-    );
-
-    expect(calls[0]!.url).toBe(
-      `${NS}/values/config?expiration=1900000000&expiration_ttl=120`,
-    );
-    expect(await form(calls[0]!.body)).toEqual({
-      value: '{"routes":["/a"]}',
-      metadata: '{"v":1}',
-    });
-  });
-
-  it("sends the line breaks of a value as they are", async () => {
-    mockFetch(() => ok({}));
-
-    await putKVValue("acc", "ns1", "k", "a\nb\rc");
-
-    const sent = await new Response(calls[0]!.body as FormData).text();
-    expect(sent).toContain("\r\n\r\na\nb\rc\r\n");
-  });
-
-  it("gets a value as text, even when the text looks like an API response", async () => {
-    const stored = '{"success":false,"errors":[]}';
-    mockFetch(() => text(stored));
-
-    await expect(getKVValue("acc", "ns1", "k")).resolves.toBe(stored);
-    expect(calls[0]).toMatchObject({ method: "GET", url: `${NS}/values/k` });
-  });
-
-  it("keeps a leading byte order mark in a value", async () => {
-    const stored = "﻿value";
-    mockFetch(() => text(stored));
-
-    await expect(getKVValue("acc", "ns1", "k")).resolves.toBe(stored);
-  });
-
-  it("gets a value parsed as JSON", async () => {
-    mockFetch(() => text('{"routes":["/a"]}'));
-
-    await expect(getKVValue("acc", "ns1", "k", "json")).resolves.toEqual({
-      routes: ["/a"],
-    });
-  });
-
-  it("names the key when a value to parse as JSON isn't JSON", async () => {
-    mockFetch(() => text("plain"));
-
-    await expect(getKVValue("acc", "ns1", "k", "json")).rejects.toThrow(
-      `The value of the KV key "k" isn't JSON`,
-    );
-  });
-
-  it("gets undefined for a missing key, and throws for a missing namespace", async () => {
-    mockFetch(() => keyNotFound());
-    await expect(getKVValue("acc", "ns1", "k")).resolves.toBeUndefined();
-
-    vi.restoreAllMocks();
-    mockFetch(() => namespaceNotFound());
-    await expect(getKVValue("acc", "ns1", "k")).rejects.toThrow(
-      "namespace not found (10013)",
-    );
-  });
-
-  it("retries a get that is rate limited", async () => {
-    mockFetch(() => fail(429, 971, "Please wait"));
-
-    await expect(getKVValue("acc", "ns1", "k")).rejects.toBeInstanceOf(
-      ResourceOperationPendingError,
-    );
-  });
-
-  it("deletes a value, and succeeds when the key is missing", async () => {
-    mockFetch(() => keyNotFound());
-
-    await expect(deleteKVValue("acc", "ns1", "k")).resolves.toBeUndefined();
-    expect(calls[0]).toMatchObject({ method: "DELETE", url: `${NS}/values/k` });
-  });
-
-  it("puts values in bulk, in requests of 10,000 keys", async () => {
-    mockFetch(() => ok({ successful_key_count: 1, unsuccessful_keys: [] }));
-    const entries = Array.from({ length: 10_001 }, (_, i) => ({
-      key: `k${i}`,
-      value: i === 0 ? "text" : { i },
-    }));
-    entries[0] = { ...entries[0]!, expirationTtl: 60 } as any;
-
-    await putKVValues("acc", "ns1", entries);
-
-    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      `PUT ${NS}/bulk`,
-      `PUT ${NS}/bulk`,
-    ]);
-    const first = JSON.parse(calls[0]!.body as string);
-    expect(first).toHaveLength(10_000);
-    expect(first[0]).toEqual({ key: "k0", value: "text", expiration_ttl: 60 });
-    expect(first[1]).toEqual({ key: "k1", value: '{"i":1}' });
-    expect(JSON.parse(calls[1]!.body as string)).toEqual([
-      { key: "k10000", value: '{"i":10000}' },
-    ]);
-  });
-
-  it("deletes values in bulk", async () => {
-    mockFetch(() => ok({ successful_key_count: 2, unsuccessful_keys: [] }));
-
-    await deleteKVValues("acc", "ns1", ["a", "b"]);
-
-    expect(calls[0]).toMatchObject({
-      method: "POST",
-      url: `${NS}/bulk/delete`,
-    });
-    expect(JSON.parse(calls[0]!.body as string)).toEqual(["a", "b"]);
-  });
-
-  it("sends no request for an empty bulk call", async () => {
-    mockFetch(() => ok({}));
-
-    await putKVValues("acc", "ns1", []);
-    await deleteKVValues("acc", "ns1", []);
-
-    expect(calls).toEqual([]);
-  });
-
-  it("throws when Cloudflare reports keys that a bulk call didn't change", async () => {
-    mockFetch(() =>
-      ok({ successful_key_count: 1, unsuccessful_keys: ["b", "c"] }),
-    );
-
-    await expect(
-      putKVValues("acc", "ns1", [
-        { key: "a", value: "1" },
-        { key: "b", value: "2" },
-        { key: "c", value: "3" },
-      ]),
-    ).rejects.toThrow(
-      `Cloudflare didn't write 2 of the KV keys. Send them again: "b", "c"`,
-    );
-    await expect(deleteKVValues("acc", "ns1", ["b", "c"])).rejects.toThrow(
-      "Cloudflare didn't delete 2 of the KV keys",
-    );
-  });
-});
-
 describe("KVValue", () => {
   const kvValue = new KVValue("kv:config", {
     config: { Key: "config", Value: "v2" },
@@ -219,9 +48,10 @@ describe("KVValue", () => {
   const key = { AccountId: "acc", NamespaceId: "ns1", Key: "config" };
   const params = { ...key, Value: "v2" };
 
-  it("checks that the key is missing, writes the value, and finishes when a read returns it", async () => {
+  it("checks the key list for the key, writes the value, and finishes when a read returns it", async () => {
     let written = false;
     mockFetch((call) => {
+      if (isList(call)) return keyList(["config-old"]);
       if (call.method === "PUT") {
         written = true;
         return ok({});
@@ -232,15 +62,52 @@ describe("KVValue", () => {
     await expect(kvValue.create(params)).resolves.toBeUndefined();
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      `GET ${NS}/values/config`,
+      `GET ${NS}/keys?prefix=config`,
       `PUT ${NS}/values/config`,
       `GET ${NS}/values/config`,
     ]);
-    expect((await form(calls[1]!.body)).value).toBe("v2");
+    expect(await form(calls[1]!.body)).toEqual({
+      value: "v2",
+      metadata: null,
+    });
+  });
+
+  it("sends the key percent-encoded in the path", async () => {
+    const spaced = new KVValue("kv:spaced", {
+      config: { Key: "routes/a b", Value: "v" },
+      dependencies: {} as any,
+    });
+    mockFetch((call) =>
+      isList(call) ? keyList([]) : call.method === "PUT" ? ok({}) : text("v"),
+    );
+
+    await spaced.create({ ...key, Key: "routes/a b", Value: "v" });
+
+    expect(calls.map((call) => call.url)).toEqual([
+      `${NS}/keys?prefix=routes%2Fa%20b`,
+      `${NS}/values/routes%2Fa%20b`,
+      `${NS}/values/routes%2Fa%20b`,
+    ]);
+  });
+
+  it("looks for the key on each page of the key list", async () => {
+    mockFetch((call) =>
+      call.url.includes("cursor=next")
+        ? keyList(["config"])
+        : keyList(["config-a", "config-b"], "next"),
+    );
+
+    await expect(kvValue.create(params)).rejects.toThrow(
+      `The KV namespace ns1 in the Cloudflare account acc already has the key "config".`,
+    );
+    expect(calls.map((call) => call.url)).toEqual([
+      `${NS}/keys?prefix=config`,
+      `${NS}/keys?prefix=config&cursor=next`,
+    ]);
   });
 
   it("refuses a key that already exists, and doesn't write it", async () => {
-    mockFetch(() => text("v1"));
+    mockFetch(() => keyList(["config"]));
 
     await expect(kvValue.create(params)).rejects.toThrow(
       `The KV namespace ns1 in the Cloudflare account acc already has the key "config".`,
@@ -248,11 +115,28 @@ describe("KVValue", () => {
     expect(calls.map((call) => call.method)).toEqual(["GET"]);
   });
 
+  it("sends the line breaks of a value as they are", async () => {
+    mockFetch((call) =>
+      isList(call)
+        ? keyList([])
+        : call.method === "PUT"
+          ? ok({})
+          : text("a\nb\rc"),
+    );
+
+    await kvValue.create({ ...params, Value: "a\nb\rc" });
+
+    const sent = await new Response(calls[1]!.body as FormData).text();
+    expect(sent).toContain("\r\n\r\na\nb\rc\r\n");
+  });
+
   it("reports an unknown outcome when the write fails with a server error", async () => {
     mockFetch((call) =>
-      call.method === "PUT"
-        ? fail(500, 10001, "Internal error")
-        : keyNotFound(),
+      isList(call)
+        ? keyList([])
+        : call.method === "PUT"
+          ? fail(500, 10001, "Internal error")
+          : keyNotFound(),
     );
 
     await expect(kvValue.create(params)).rejects.toBeInstanceOf(
@@ -260,8 +144,44 @@ describe("KVValue", () => {
     );
   });
 
+  it("reports an unknown outcome when the read after the write fails", async () => {
+    mockFetch((call) =>
+      isList(call)
+        ? keyList([])
+        : call.method === "PUT"
+          ? ok({})
+          : fail(500, 10001, "Internal error"),
+    );
+
+    await expect(kvValue.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+  });
+
+  it("doesn't report an unknown outcome when the check of the key list fails", async () => {
+    mockFetch(() => fail(500, 10001, "Internal error"));
+
+    const error = await kvValue.create(params).catch((e) => e);
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("retries a check that is rate limited", async () => {
+    mockFetch(() => fail(400, 971, "Please wait"));
+
+    await expect(kvValue.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+  });
+
   it("waits while a read after the write finds no key, then neither checks nor writes again", async () => {
-    mockFetch((call) => (call.method === "PUT" ? ok({}) : keyNotFound()));
+    mockFetch((call) =>
+      isList(call)
+        ? keyList([])
+        : call.method === "PUT"
+          ? ok({})
+          : keyNotFound(),
+    );
 
     const error = await kvValue.create(params).catch((e) => e);
     expect(error).toBeInstanceOf(ResourceOperationPendingError);
@@ -286,11 +206,20 @@ describe("KVValue", () => {
     expect(calls.map((call) => call.method)).toEqual(["GET"]);
   });
 
+  it("waits while the write doesn't find a namespace that was just created", async () => {
+    mockFetch((call) => (isList(call) ? keyList([]) : namespaceNotFound()));
+
+    const error = await kvValue.create(params).catch((e) => e);
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error.callbackContext).toBeUndefined();
+    expect(calls.map((call) => call.method)).toEqual(["GET", "PUT"]);
+  });
+
   it("keeps the write when the read after it doesn't find the namespace yet", async () => {
-    let reads = 0;
     mockFetch((call) => {
+      if (isList(call)) return keyList([]);
       if (call.method === "PUT") return ok({});
-      return reads++ === 0 ? keyNotFound() : namespaceNotFound();
+      return namespaceNotFound();
     });
 
     const error = await kvValue.create(params).catch((e) => e);
@@ -308,10 +237,42 @@ describe("KVValue", () => {
     expect(calls.map((call) => call.method)).toEqual(["PUT", "GET"]);
   });
 
+  it("fails an update when the namespace is gone", async () => {
+    mockFetch((call) => (call.method === "PUT" ? ok({}) : namespaceNotFound()));
+
+    await expect(
+      kvValue.update!(key, { Value: "v2" } as any, params, params as any),
+    ).rejects.toThrow("namespace not found");
+  });
+
   it("reads the value", async () => {
     mockFetch(() => text("v1"));
 
     await expect(kvValue.read!(key)).resolves.toEqual({ ...key, Value: "v1" });
+    expect(calls[0]).toMatchObject({
+      method: "GET",
+      url: `${NS}/values/config`,
+    });
+  });
+
+  it("reads a value as text, even when the text looks like an API response", async () => {
+    const stored = '{"success":false,"errors":[]}';
+    mockFetch(() => text(stored));
+
+    await expect(kvValue.read!(key)).resolves.toEqual({
+      ...key,
+      Value: stored,
+    });
+  });
+
+  it("keeps a leading byte order mark in a value", async () => {
+    const stored = "\uFEFFvalue";
+    mockFetch(() => text(stored));
+
+    await expect(kvValue.read!(key)).resolves.toEqual({
+      ...key,
+      Value: stored,
+    });
   });
 
   it("reads a missing key or namespace as not found", async () => {
@@ -344,8 +305,21 @@ describe("KVValue", () => {
     mockFetch(() => fail(403, 10000, "Authentication error"));
 
     await expect(kvValue.delete(key, params as any)).rejects.toThrow(
-      "Authentication error (10000)",
+      "Authentication error",
     );
+  });
+
+  it("refuses a key longer than 512 bytes once percent-encoded", () => {
+    const { Key } = kvValue.schema;
+    const valid = (value: string) =>
+      !(Key.value["~standard"].validate(value) as { issues?: unknown }).issues;
+
+    expect(valid("a".repeat(512))).toBe(true);
+    expect(valid("a".repeat(513))).toBe(false);
+    expect(valid("é".repeat(85))).toBe(true);
+    expect(valid("é".repeat(86))).toBe(false);
+    expect(valid("")).toBe(false);
+    expect(valid("..")).toBe(false);
   });
 });
 
@@ -372,6 +346,10 @@ describe("KVValue in a deploy", () => {
         return ok(namespace);
       }
       if (route === "/ns1" && call.method === "GET") return ok(namespace);
+      if (route === "/ns1/keys" && call.method === "GET") {
+        const prefix = url.searchParams.get("prefix") ?? "";
+        return keyList([...values.keys()].filter((k) => k.startsWith(prefix)));
+      }
       const key = route.match(/^\/ns1\/values\/(.+)$/)?.[1];
       if (key === undefined) return fail(400, 1, `unexpected ${route}`);
       const name = decodeURIComponent(key);
