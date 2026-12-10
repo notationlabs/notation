@@ -103,7 +103,7 @@ describe("LambdaIamRole drift detection", () => {
     expect(node).toMatchObject({ decision: "noop" });
   });
 
-  it("still detects a changed trust policy", async () => {
+  it("updates a changed trust policy in place", async () => {
     const changed = {
       ...lambdaTrustPolicy,
       Statement: [
@@ -119,13 +119,11 @@ describe("LambdaIamRole drift detection", () => {
       }),
     );
     const node = await planUnchangedRole({});
-    expect(node).toMatchObject({
-      decision: "drift-replace",
-      replaceFields: [{ name: "AssumeRolePolicyDocument", known: true }],
-    });
+    expect(node).toMatchObject({ decision: "drift-update" });
+    expect(node).not.toHaveProperty("replaceFields");
   });
 
-  it("still detects a changed permissions boundary", async () => {
+  it("updates a changed permissions boundary in place", async () => {
     mockGetRole(
       getRoleResponse({
         PermissionsBoundary: {
@@ -135,10 +133,8 @@ describe("LambdaIamRole drift detection", () => {
       }),
     );
     const node = await planUnchangedRole({ PermissionsBoundary: boundaryArn });
-    expect(node).toMatchObject({
-      decision: "drift-replace",
-      replaceFields: [{ name: "PermissionsBoundary", known: true }],
-    });
+    expect(node).toMatchObject({ decision: "drift-update" });
+    expect(node).not.toHaveProperty("replaceFields");
   });
 });
 
@@ -248,6 +244,66 @@ describe("LambdaIamRole update", () => {
     expect(updateRole).toHaveBeenCalledWith({
       RoleName: "app-role",
       Description: "orders",
+    });
+  });
+
+  it("sets a changed trust policy with UpdateAssumeRolePolicy alone", async () => {
+    const iam = iamClient();
+    const updateRole = vi.spyOn(iam, "updateRole").mockResolvedValue({});
+    const updateAssumeRolePolicy = vi
+      .spyOn(iam, "updateAssumeRolePolicy")
+      .mockResolvedValue({});
+    const role = new LambdaIamRole("role");
+    const params = { ...(await role.getParams()), RoleName: "app-role" };
+
+    await role.update!(
+      { RoleName: "app-role" },
+      { AssumeRolePolicyDocument: params.AssumeRolePolicyDocument } as any,
+      params as any,
+      {} as any,
+    );
+
+    expect(updateAssumeRolePolicy).toHaveBeenCalledWith({
+      RoleName: "app-role",
+      PolicyDocument: JSON.stringify(lambdaTrustPolicy),
+    });
+    expect(updateRole).not.toHaveBeenCalled();
+  });
+
+  it("sets a changed permissions boundary with PutRolePermissionsBoundary", async () => {
+    const putRolePermissionsBoundary = vi
+      .spyOn(iamClient(), "putRolePermissionsBoundary")
+      .mockResolvedValue({});
+    const role = new LambdaIamRole("role");
+
+    await role.update!(
+      { RoleName: "app-role" },
+      { PermissionsBoundary: boundaryArn } as any,
+      { PermissionsBoundary: boundaryArn } as any,
+      {} as any,
+    );
+
+    expect(putRolePermissionsBoundary).toHaveBeenCalledWith({
+      RoleName: "app-role",
+      PermissionsBoundary: boundaryArn,
+    });
+  });
+
+  it("removes a permissions boundary that config no longer sets", async () => {
+    const deleteRolePermissionsBoundary = vi
+      .spyOn(iamClient(), "deleteRolePermissionsBoundary")
+      .mockResolvedValue({});
+    const role = new LambdaIamRole("role");
+
+    await role.update!(
+      { RoleName: "app-role" },
+      { PermissionsBoundary: undefined } as any,
+      {} as any,
+      {} as any,
+    );
+
+    expect(deleteRolePermissionsBoundary).toHaveBeenCalledWith({
+      RoleName: "app-role",
     });
   });
 });

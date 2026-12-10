@@ -19,7 +19,8 @@ import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
 export type LambdaIamRoleSchema = AwsSchema<{
   Key: DeleteRoleInput;
   CreateParams: CreateRoleInput;
-  UpdateParams: UpdateRoleInput;
+  UpdateParams: UpdateRoleInput &
+    Pick<CreateRoleInput, "AssumeRolePolicyDocument" | "PermissionsBoundary">;
   ReadResult: LambdaIamRoleReadResult;
 }>;
 
@@ -58,7 +59,6 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "param",
     presence: "required",
     value: v.string(),
-    immutable: true,
   },
   CreateDate: {
     propertyType: "computed",
@@ -86,7 +86,6 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "param",
     presence: "optional",
     value: v.string(),
-    immutable: true,
   },
   RoleId: {
     propertyType: "computed",
@@ -134,9 +133,36 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
     }
     return toReadResult(output.Role);
   },
-  update: async (key, patch) => {
+  // Each call sets its own fields, so only the calls for the fields in the
+  // patch are made.
+  update: async (key, patch, params) => {
+    const iam = iamClient();
+    const { RoleName } = key;
     try {
-      await iamClient().updateRole({ ...key, ...patch });
+      if ("Description" in patch || "MaxSessionDuration" in patch) {
+        await iam.updateRole({
+          RoleName,
+          Description: patch.Description,
+          MaxSessionDuration: patch.MaxSessionDuration,
+        });
+      }
+      if ("AssumeRolePolicyDocument" in patch) {
+        await iam.updateAssumeRolePolicy({
+          RoleName,
+          PolicyDocument: params.AssumeRolePolicyDocument,
+        });
+      }
+      if ("PermissionsBoundary" in patch) {
+        const { PermissionsBoundary } = params;
+        if (PermissionsBoundary === undefined) {
+          await iam.deleteRolePermissionsBoundary({ RoleName });
+        } else {
+          await iam.putRolePermissionsBoundary({
+            RoleName,
+            PermissionsBoundary,
+          });
+        }
+      }
     } catch (error) {
       throw mapToStandardError(error);
     }
