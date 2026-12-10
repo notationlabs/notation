@@ -91,7 +91,7 @@ export const R2PublicAccess = r2PublicAccessSchema
     // `mapToStandardError`, not the create's mapper: if the check throws,
     // nothing was written. A not found of the bucket, from the check or the
     // PUT, wrote nothing either, so the attempt after it checks again.
-    create: async (params, context) => {
+    create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
       let domain: GetManagedDomainOutput;
@@ -100,10 +100,7 @@ export const R2PublicAccess = r2PublicAccessSchema
       } catch (error) {
         const known = matchError(error, r2.getManagedDomain);
         if (known?.kind === "not found") {
-          throw (
-            bucketLagError(context, error) ??
-            new Error(`${bucket} doesn't exist.`)
-          );
+          throw bucketLagError(BucketName, error);
         }
         throw mapToStandardError(error, { known });
       }
@@ -117,10 +114,7 @@ export const R2PublicAccess = r2PublicAccessSchema
       } catch (error) {
         const known = matchError(error, r2.putManagedDomain);
         if (known?.kind === "not found") {
-          throw (
-            bucketLagError(context, error) ??
-            new Error(`${bucket} doesn't exist.`)
-          );
+          throw bucketLagError(BucketName, error);
         }
         throw mapToStandardCreateError(error, { known });
       }

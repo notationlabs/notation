@@ -295,7 +295,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
     // the check throws, nothing was written. A not found of the bucket, from
     // the check or the PUT, wrote nothing either, so the attempt after it
     // reads the rules again.
-    create: async (params, context) => {
+    create: async (params) => {
       const { AccountId, BucketName, Jurisdiction, RuleId, ...rest } = params;
       const key = { AccountId, BucketName, Jurisdiction, RuleId };
       checkHasTransition(key, rest);
@@ -305,10 +305,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       } catch (error) {
         const known = matchError(error, r2.getBucketLifecycle);
         if (known?.kind === "not found") {
-          throw (
-            bucketLagError(context, error) ??
-            new Error(`The ${bucketOf(key)} doesn't exist.`)
-          );
+          throw bucketLagError(key.BucketName, error);
         }
         throw mapToStandardError(error, { known });
       }
@@ -325,10 +322,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       } catch (error) {
         const known = matchError(error, r2.putBucketLifecycle);
         if (known?.kind === "not found") {
-          throw (
-            bucketLagError(context, error) ??
-            new Error(`The ${bucketOf(key)} doesn't exist.`)
-          );
+          throw bucketLagError(key.BucketName, error);
         }
         throw mapToStandardCreateError(error, { known });
       }
@@ -350,7 +344,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
 
     // A not found of the bucket, from the GET or the PUT, wrote nothing, so
     // the attempt after it reads the rules again.
-    update: async (key, _patch, params, _state, context) => {
+    update: async (key, _patch, params) => {
       checkHasTransition(key, params);
       try {
         const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
@@ -367,10 +361,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           r2.putBucketLifecycle,
         ]);
         if (known?.kind === "not found") {
-          throw (
-            bucketLagError(context, error) ??
-            new Error(`The ${bucketOf(key)} doesn't exist.`)
-          );
+          throw bucketLagError(key.BucketName, error);
         }
         throw mapToStandardError(error, { known });
       }

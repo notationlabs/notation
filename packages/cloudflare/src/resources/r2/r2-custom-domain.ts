@@ -285,10 +285,7 @@ export const R2CustomDomain = r2CustomDomain
       } catch (error) {
         const known = matchError(error, r2.createCustomDomain);
         if (known?.code === "10006") {
-          throw (
-            bucketLagError(context, error) ??
-            mapToStandardCreateError(error, { known })
-          );
+          throw bucketLagError(params.BucketName, error);
         }
         if (known?.code === "10051") {
           throw new Error(
@@ -334,7 +331,7 @@ export const R2CustomDomain = r2CustomDomain
     // ciphers when `minTLS` is sent without them, so the update sends every
     // param. A 10006, which says that the bucket doesn't exist, changed
     // nothing, so the attempt after it sends the params again.
-    update: async (key, _patch, params, _state, context) => {
+    update: async (key, _patch, params) => {
       checkCiphers(params);
       try {
         await r2.updateCustomDomain({
@@ -346,10 +343,7 @@ export const R2CustomDomain = r2CustomDomain
       } catch (error) {
         const known = matchError(error, r2.updateCustomDomain);
         if (known?.code === "10006") {
-          throw (
-            bucketLagError(context, error) ??
-            mapToStandardError(error, { known })
-          );
+          throw bucketLagError(key.BucketName, error);
         }
         if (known?.code === "10001") {
           throw new Error(

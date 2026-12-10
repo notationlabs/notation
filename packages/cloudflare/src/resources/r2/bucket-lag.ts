@@ -1,7 +1,4 @@
-import {
-  ResourceOperationPendingError,
-  type ResourceOperationContext,
-} from "@notation/resource";
+import { ResourceOperationPendingError } from "@notation/resource";
 
 // Straight after a bucket is created, Cloudflare can answer reads of the
 // bucket and of its subresources with 404 10006 "The specified bucket does
@@ -15,47 +12,26 @@ import {
 //
 // So a create or an update of a resource that depends on the bucket takes a
 // not found of the bucket as pending, which keeps a deploy that creates the
-// bucket and then its rule, domain or public access from failing. Each wait
-// ends 20 seconds after the first not found, waiting 1, 2, 4 and then 8
-// seconds between tries. After that the bucket is taken as missing.
-const LAG_LIMIT_MS = 20_000;
-const LAG_FIRST_RETRY_MS = 1_000;
-const LAG_MAX_RETRY_MS = 8_000;
-
-const LAG_SINCE = "LagSince";
-const LAG_TRIES = "LagTries";
+// bucket and then its rule, domain or public access from failing. A retry
+// every 2 seconds, with the reconciler's default of 30 attempts, waits about
+// a minute. After that the deploy fails.
+const LAG_RETRY_MS = 2_000;
 
 /**
  * Returns the error to throw when a create or an update finds that its bucket
- * doesn't exist: a pending error, so that deploy tries the operation again,
- * until 20 seconds after the first such answer, and then `undefined`, when
- * the bucket is taken as missing. The pending error records the wait in its
- * callback context, so the operation must pass on the context that it was
- * given. The operation must use this only when its writes so far haven't
- * applied, as the next attempt runs the whole operation again.
+ * doesn't exist: a pending error, so that deploy tries the operation again
+ * until the reconciler's attempts run out. The error has no callback context,
+ * as nothing was written, so a create still pending after its last attempt
+ * fails rather than being reported as one that may have made the resource.
+ * The operation must use this only when its writes so far haven't applied,
+ * as the next attempt runs the whole operation again.
  */
 export function bucketLagError(
-  context: ResourceOperationContext | undefined,
+  bucketName: string,
   cause: unknown,
-): ResourceOperationPendingError | undefined {
-  const since = context?.[LAG_SINCE];
-  const tries = context?.[LAG_TRIES];
-  const lag =
-    typeof since === "number" && typeof tries === "number"
-      ? { since, tries }
-      : { since: Date.now(), tries: 0 };
-  const left = lag.since + LAG_LIMIT_MS - Date.now();
-  if (left <= 0) return undefined;
+): ResourceOperationPendingError {
   return new ResourceOperationPendingError(
-    "Cloudflare answers that the bucket doesn't exist. It can answer this for a few seconds after the bucket's create, so deploy tries again.",
-    {
-      retryAfterMs: Math.min(
-        LAG_FIRST_RETRY_MS * 2 ** lag.tries,
-        LAG_MAX_RETRY_MS,
-        left,
-      ),
-      callbackContext: { [LAG_SINCE]: lag.since, [LAG_TRIES]: lag.tries + 1 },
-      cause,
-    },
+    `Cloudflare answers that the bucket ${bucketName} doesn't exist, which it can for a few seconds after the bucket's create.`,
+    { retryAfterMs: LAG_RETRY_MS, cause },
   );
 }

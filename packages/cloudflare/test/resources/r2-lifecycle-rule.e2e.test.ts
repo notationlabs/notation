@@ -82,8 +82,8 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
 
   // A test reads straight after a deploy that may have created a bucket
   // again, and for a few seconds after a bucket's create Cloudflare can
-  // answer reads of it with 10006, as if it didn't exist. The resources wait
-  // up to 20 seconds for this, and so do these reads.
+  // answer reads of it with 10006, as if it didn't exist. The resources try
+  // again while it does, and these reads do too, for up to 20 seconds.
   async function readBucket<T>(
     path: string,
     headers?: Record<string, string>,

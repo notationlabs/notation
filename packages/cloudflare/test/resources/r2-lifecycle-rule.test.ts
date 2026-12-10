@@ -131,56 +131,35 @@ describe("R2LifecycleRule", () => {
   });
 
   describe("while Cloudflare answers that a new bucket doesn't exist", () => {
-    const now = new Date("2026-01-01T00:00:00Z").getTime();
-    const missing =
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.";
-    beforeEach(() => {
-      vi.useFakeTimers();
-      vi.setSystemTime(now);
-    });
-    afterEach(() => vi.useRealTimers());
+    const lag = {
+      message:
+        "Cloudflare answers that the bucket app--dev--uploads doesn't exist, which it can for a few seconds after the bucket's create.",
+      retryAfterMs: 2_000,
+      callbackContext: undefined,
+    };
 
-    it("reports the create as pending, and the next attempt reads the rules again and adds the rule", async () => {
+    it("reports the create as pending without a callback context, and the next attempt reads the rules again and adds the rule", async () => {
       mockResponses([noSuchBucket(), ok({ rules: [defaultRule] }), ok()]);
 
       const error = await rule.create(params).catch((e: unknown) => e);
       expect(ResourceOperationPendingError.is(error)).toBe(true);
-      expect(error).toMatchObject({
-        retryAfterMs: 1_000,
-        callbackContext: { LagSince: now, LagTries: 1 },
-      });
+      expect(error).toMatchObject(lag);
 
-      vi.setSystemTime(now + 1_000);
-      await rule.create(
-        params,
-        (error as ResourceOperationPendingError).callbackContext,
-      );
+      await rule.create(params);
 
       expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
       expect(calls[2]!.body).toEqual({ rules: [defaultRule, apiRule] });
     });
 
-    it("reports a create whose PUT finds no bucket as pending, as the PUT wrote nothing", async () => {
+    it("reports a create whose PUT finds no bucket as pending without a callback context, as the PUT wrote nothing", async () => {
       mockResponses([ok({ rules: [defaultRule] }), noSuchBucket()]);
 
-      await expect(rule.create(params)).rejects.toBeInstanceOf(
-        ResourceOperationPendingError,
-      );
+      const error = await rule.create(params).catch((e: unknown) => e);
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
     });
 
-    it("fails the create once the bucket has been missing for 20 seconds", async () => {
-      mockResponses([noSuchBucket()]);
-      vi.setSystemTime(now + 20_000);
-
-      const create = rule.create(params, { LagSince: now, LagTries: 4 });
-
-      await expect(create).rejects.toThrow(missing);
-      await expect(create).rejects.not.toBeInstanceOf(
-        ResourceOperationPendingError,
-      );
-    });
-
-    it("reports the update as pending, and the next attempt reads the rules again and replaces the rule", async () => {
+    it("reports the update as pending without a callback context, and the next attempt reads the rules again and replaces the rule", async () => {
       mockResponses([
         noSuchBucket(),
         ok({ rules: [apiRule, defaultRule] }),
@@ -192,15 +171,9 @@ describe("R2LifecycleRule", () => {
         (e: unknown) => e,
       );
       expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
 
-      vi.setSystemTime(now + 1_000);
-      await rule.update!(
-        key,
-        {} as any,
-        update,
-        params,
-        (error as ResourceOperationPendingError).callbackContext,
-      );
+      await rule.update!(key, {} as any, update, params);
 
       expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
       expect(calls[2]!.body).toEqual({
@@ -208,19 +181,14 @@ describe("R2LifecycleRule", () => {
       });
     });
 
-    it("fails the update once the bucket has been missing for 20 seconds", async () => {
+    it("reports an update whose PUT finds no bucket as pending without a callback context", async () => {
       mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
-      vi.setSystemTime(now + 20_000);
 
-      const update = rule.update!(key, {} as any, params, params, {
-        LagSince: now,
-        LagTries: 4,
-      });
-
-      await expect(update).rejects.toThrow(missing);
-      await expect(update).rejects.not.toBeInstanceOf(
-        ResourceOperationPendingError,
+      const error = await rule.update!(key, {} as any, params, params).catch(
+        (e: unknown) => e,
       );
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
     });
   });
 

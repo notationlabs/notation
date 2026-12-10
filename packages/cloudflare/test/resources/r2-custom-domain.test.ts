@@ -14,7 +14,6 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import { CloudflareInvalidInputError } from "@notation/blueprints-cloudflare";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
 import { R2CustomDomain } from "src/resources/r2/r2-custom-domain";
 
@@ -214,29 +213,25 @@ describe("R2CustomDomain", () => {
     );
   });
 
-  it("reports an attach to a bucket that Cloudflare answers is missing as pending, without the time of an attach", async () => {
-    mockFetch(() => fail(404, 10006));
+  it("reports an attach to a bucket that Cloudflare answers is missing as pending, without a callback context, and attaches on the next attempt", async () => {
+    let missing = true;
+    mockFetch((call) => {
+      if (call.method === "POST") return missing ? fail(404, 10006) : ok({});
+      return ok({ domain: "cdn.example.com", status: { ssl: "active" } });
+    });
 
     const error = await domain.create(params).catch((e: unknown) => e);
-
     expect(ResourceOperationPendingError.is(error)).toBe(true);
     expect(error).toMatchObject({
-      callbackContext: { LagSince: expect.any(Number), LagTries: 1 },
-    });
-  });
-
-  it("fails an attach to a bucket missing for 20 seconds with Cloudflare's invalid input error", async () => {
-    mockFetch(() => fail(404, 10006));
-
-    const attach = domain.create(params, {
-      LagSince: Date.now() - 20_000,
-      LagTries: 4,
+      message:
+        "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create.",
+      retryAfterMs: 2_000,
+      callbackContext: undefined,
     });
 
-    await expect(attach).rejects.toBeInstanceOf(CloudflareInvalidInputError);
-    await expect(attach).rejects.toThrow(
-      "The specified bucket does not exist.",
-    );
+    missing = false;
+    await domain.create(params);
+    expect(calls.map((call) => call.method)).toEqual(["POST", "POST", "GET"]);
   });
 
   it("reports an attach that got another server error as unknown", async () => {
@@ -264,22 +259,22 @@ describe("R2CustomDomain", () => {
     expect(calls).toEqual([]);
   });
 
-  it("reports an update that Cloudflare answers has no bucket as pending, and fails it after 20 seconds", async () => {
-    mockFetch(() => fail(404, 10006));
+  it("reports an update that Cloudflare answers has no bucket as pending, without a callback context, and sends it on the next attempt", async () => {
+    let missing = true;
+    mockFetch(() => (missing ? fail(404, 10006) : ok({})));
 
     const error = await domain.update!(key, {} as any, params, {} as any).catch(
       (e: unknown) => e,
     );
     expect(ResourceOperationPendingError.is(error)).toBe(true);
-
-    const late = domain.update!(key, {} as any, params, {} as any, {
-      LagSince: Date.now() - 20_000,
-      LagTries: 4,
+    expect(error).toMatchObject({
+      retryAfterMs: 2_000,
+      callbackContext: undefined,
     });
-    await expect(late).rejects.toThrow("The specified bucket does not exist.");
-    await expect(late).rejects.not.toBeInstanceOf(
-      ResourceOperationPendingError,
-    );
+
+    missing = false;
+    await domain.update!(key, {} as any, params, {} as any);
+    expect(calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
   });
 
   it("sends every param in an update, and an empty cipher list when the ciphers are left out", async () => {
@@ -387,7 +382,7 @@ describe("R2CustomDomain", () => {
   });
 });
 
-describe("an R2CustomDomain create whose certificate wait runs out of attempts", () => {
+describe("an R2CustomDomain create that runs out of attempts", () => {
   let directory: string;
   let runtime: NodeDurableRuntime;
 
@@ -410,9 +405,10 @@ describe("an R2CustomDomain create whose certificate wait runs out of attempts",
 
   /**
    * Mocks R2 so that the bucket and the domain exist once they are created,
-   * and the domain's certificate is in the state that `ssl` returns.
+   * and the domain's certificate is in the state that `ssl` returns. With
+   * `bucketLag`, the attach answers that the bucket doesn't exist.
    */
-  function fakeR2(ssl: () => string) {
+  function fakeR2(ssl: () => string, { bucketLag = false } = {}) {
     let bucket = false;
     let attached = false;
     mockFetch((call) => {
@@ -426,6 +422,7 @@ describe("an R2CustomDomain create whose certificate wait runs out of attempts",
           : fail(404, 10006);
       }
       if (call.url === CUSTOM_URL && call.method === "POST") {
+        if (bucketLag) return fail(404, 10006);
         attached = true;
         return ok({ domain: "cdn.example.com" });
       }
@@ -477,7 +474,7 @@ describe("an R2CustomDomain create whose certificate wait runs out of attempts",
     );
   }
 
-  it("keeps the creating record, and the next deploy records the domain without attaching it again", async () => {
+  it("after the certificate wait, keeps the creating record, and the next deploy records the domain without attaching it again", async () => {
     let ssl = "pending";
     fakeR2(() => ssl);
 
@@ -511,5 +508,17 @@ describe("an R2CustomDomain create whose certificate wait runs out of attempts",
       lastOperation: "create",
       output: { Domain: "cdn.example.com", ZoneName: "example.com" },
     });
+  });
+
+  it("while Cloudflare answers that the bucket doesn't exist, fails without reporting that the domain may exist", async () => {
+    fakeR2(() => "active", { bucketLag: true });
+
+    const failure = deploy("first", [], { maxOperationAttempts: 1 });
+
+    await expect(failure).rejects.toThrow(
+      "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create. after 1 attempts",
+    );
+    await expect(failure).rejects.not.toThrow("may exist");
+    expect(await runtime.state.get("cdn")).toBeUndefined();
   });
 });
