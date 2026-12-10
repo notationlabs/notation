@@ -66,20 +66,6 @@ describe("WorkerSubdomain", () => {
     await expect(subdomain.delete(key, {} as any)).resolves.toBeUndefined();
   });
 
-  it("explains that the account has no workers.dev subdomain", async () => {
-    mockFetch((call) =>
-      call.url.endsWith("/workers/subdomain")
-        ? fail(404, 10007, "not found")
-        : ok(worker(true)),
-    );
-
-    const error = await subdomain.read!(key).catch((error) => error);
-    expect(error.message).toContain(
-      "The account acc has no workers.dev subdomain.",
-    );
-    expect(error.cause.message).toBe("not found");
-  });
-
   it("fails with the API error for a 404 that Cloudflare can't route", async () => {
     mockFetch((call) =>
       call.url.endsWith("/workers/subdomain")

@@ -224,13 +224,11 @@ async function deleteReferencedScript(
   }
 }
 
-const deletionReference = v.array(v.object({ service: v.string() }));
-
 /**
  * The references that a forced delete of the Worker would break: the names
  * of the other Workers that bind it as a service, bind a Durable Object
- * namespace that it hosts, use it as the outbound Worker of a dispatch
- * namespace, or send it tail events, and whether a Pages project binds it.
+ * namespace that it hosts, or send it tail events, and whether a Pages
+ * project binds it.
  */
 async function scriptReferences(
   key: WorkerScriptSchema["Key"],
@@ -241,18 +239,10 @@ async function scriptReferences(
       workers.getScriptReferences(request),
       workers.listTailProducers(request),
     ]);
-    // Not yet backed by a blueprint: the client's type leaves out
-    // `dispatch_outbounds`, the Workers that use this one as the outbound
-    // Worker of a dispatch namespace, so it is checked here.
-    const outbounds =
-      "dispatch_outbounds" in references
-        ? v.parse(v.optional(deletionReference), references.dispatch_outbounds)
-        : undefined;
     const names = [
       ...references.services.incoming,
       // Includes the Worker itself when it binds its own namespace.
       ...(references.durable_objects ?? []),
-      ...(outbounds ?? []),
     ].map((reference) => reference.service);
     names.push(...tails.map((tail) => tail.producer.script));
     return {
@@ -987,22 +977,17 @@ const NAMESPACE_PAGE_SIZE = 1000;
 const MAX_NAMESPACE_PAGES = 100;
 
 /**
- * Whether a listed namespace belongs to a Worker preview or to a Worker in a
- * dispatch namespace, which a move must not count. Not yet backed by a
- * blueprint: that the list returns such namespaces, marked by `preview` or
- * `dispatch_namespace`, which the client's type leaves out.
+ * Whether a listed namespace belongs to a Worker preview, which a move must
+ * not count. Not yet backed by a blueprint: that the list returns such
+ * namespaces, marked by `preview`, which the client's type leaves out.
  */
-function isPreviewOrDispatchNamespace(item: object): boolean {
-  return (
-    ("dispatch_namespace" in item && Boolean(item.dispatch_namespace)) ||
-    ("preview" in item && Boolean(item.preview))
-  );
+function isPreviewNamespace(item: object): boolean {
+  return "preview" in item && Boolean(item.preview);
 }
 
 /**
  * Lists the account's Durable Object namespaces, one page after another
- * until a page is empty. Leaves out the namespaces of Worker previews and of
- * Workers in dispatch namespaces.
+ * until a page is empty. Leaves out the namespaces of Worker previews.
  */
 async function listAccountNamespaces(
   account: string,
@@ -1025,7 +1010,7 @@ async function listAccountNamespaces(
       throw mapToStandardError(error);
     }
     for (const item of items) {
-      if (isPreviewOrDispatchNamespace(item)) continue;
+      if (isPreviewNamespace(item)) continue;
       namespaces.push({
         script: item.script,
         className: item.class,

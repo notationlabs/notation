@@ -609,15 +609,9 @@ describe("WorkerScript", () => {
       });
     });
 
-    it("doesn't count the namespaces of a Worker preview or of a Worker in a dispatch namespace", async () => {
+    it("doesn't count the namespaces of a Worker preview", async () => {
       mockWorkers(
-        listing([
-          { ...namespace("app--dev--web", "Room"), preview: true },
-          {
-            ...namespace("app--dev--web", "Room"),
-            dispatch_namespace: "tenants",
-          },
-        ]),
+        listing([{ ...namespace("app--dev--web", "Room"), preview: true }]),
       );
 
       await script.update!(key, {} as any, arriving, params);
@@ -1193,17 +1187,6 @@ describe("WorkerScript", () => {
       });
 
       expect(deletes()).toEqual([workerUrl, `${workerUrl}?force=true`]);
-    });
-
-    it("counts a Worker that uses it as the outbound Worker of a dispatch namespace", async () => {
-      mockReferenced(byService, {
-        services: { incoming: [], outgoing: [] },
-        dispatch_outbounds: [{ service: "other--prod--dispatcher" }],
-      });
-
-      await expect(script.delete(key, {} as any)).rejects.toThrow(
-        'the Worker "other--prod--dispatcher" refers to it',
-      );
     });
 
     it("does not force the delete when a Worker that is not a dependent refers to it, and names that Worker", async () => {

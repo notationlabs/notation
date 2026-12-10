@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { errorMetadata, matchError } from "@notation/blueprints-core";
+import { matchError } from "@notation/blueprints-core";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
@@ -53,11 +53,7 @@ const workerRequest = (key: WorkerSubdomainKey) => ({
   worker_id: key.ScriptName,
 });
 
-/**
- * Returns the account's workers.dev subdomain. Not yet backed by a
- * blueprint: Cloudflare answers with code 10007 for an account that has no
- * workers.dev subdomain.
- */
+/** Returns the account's workers.dev subdomain. */
 async function accountSubdomain(account: string): Promise<string> {
   try {
     const { subdomain } = await workers.getAccountSubdomain({
@@ -65,12 +61,6 @@ async function accountSubdomain(account: string): Promise<string> {
     });
     return subdomain;
   } catch (error) {
-    if (errorMetadata(error)?.code === "10007") {
-      throw new Error(
-        `The account ${account} has no workers.dev subdomain. Set one up at https://dash.cloudflare.com/${account}/workers/onboarding, then deploy again.`,
-        { cause: error },
-      );
-    }
     throw mapToStandardError(error);
   }
 }
