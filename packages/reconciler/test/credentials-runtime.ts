@@ -192,6 +192,15 @@ export function createRuntime(
       clearHeldCredentials();
       return deploy(executionId, declared, overrides);
     },
+    /**
+     * Stops the process of the execution, as a crash does, and moves the
+     * clock past the end of its lease.
+     */
+    async abandon(executionId: string) {
+      await leases.get(executionId)?.stop();
+      leases.delete(executionId);
+      skew += durable.DEPLOYMENT_HOLD_LEASE_DURATION;
+    },
     /** Every row of every table, as text. */
     dump(): string {
       const tables = database

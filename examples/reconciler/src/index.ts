@@ -24,8 +24,8 @@ const resources = [
   }),
 ];
 
-// The resume handle for this run: rerunning with the same ID replays
-// checkpointed work instead of repeating it.
+// Each run is a new execution. A run after a crash reads state and skips
+// the resources that are already deployed.
 const executionId = randomUUID();
 console.log(`Execution ID ${executionId}`);
 

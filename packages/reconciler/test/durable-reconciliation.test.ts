@@ -4146,8 +4146,6 @@ describe("replacement", () => {
     await expect(runtime.run("deploy-2")).rejects.toThrow("create rejected");
     expect(await runtime.state.get("role")).toBeUndefined();
 
-    // The failed execution keeps the deployment hold until it is abandoned.
-    await runtime.abandon("deploy-2");
     failCreate = false;
     events.length = 0;
     await runtime.run("deploy-3");
