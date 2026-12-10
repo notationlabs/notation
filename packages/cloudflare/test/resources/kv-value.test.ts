@@ -309,7 +309,7 @@ describe("KVValue", () => {
     );
   });
 
-  it("refuses a key longer than 512 bytes once percent-encoded", () => {
+  it("refuses a key longer than 512 bytes once percent-encoded, as Cloudflare encodes it", () => {
     const { Key } = kvValue.schema;
     const valid = (value: string) =>
       !(Key.value["~standard"].validate(value) as { issues?: unknown }).issues;
@@ -318,6 +318,12 @@ describe("KVValue", () => {
     expect(valid("a".repeat(513))).toBe(false);
     expect(valid("é".repeat(85))).toBe(true);
     expect(valid("é".repeat(86))).toBe(false);
+    expect(valid("k".repeat(500) + "😀")).toBe(true);
+    expect(valid("k".repeat(501) + "😀")).toBe(false);
+    expect(valid("k".repeat(509) + "/")).toBe(true);
+    expect(valid("k".repeat(510) + " ")).toBe(false);
+    expect(valid("+&!:@=$,;[]|".repeat(42) + "k".repeat(8))).toBe(true);
+    expect(valid("+".repeat(513))).toBe(false);
     expect(valid("")).toBe(false);
     expect(valid("..")).toBe(false);
   });

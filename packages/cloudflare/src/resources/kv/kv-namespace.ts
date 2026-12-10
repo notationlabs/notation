@@ -46,14 +46,22 @@ const kvNamespaceSchema = kvNamespace.defineSchema({
     value: v.string(),
   },
   /**
-   * The namespace's name, 1 to 512 characters. It must be unique in the
-   * account, in any jurisdiction. Titles that differ only by case are
-   * different titles.
+   * The namespace's name, 1 to 512 Unicode code points. An emoji such as
+   * `😀` counts as 1, and a family emoji of 3 emoji joined by 2 zero-width
+   * joiners as 5. It must be unique in the account, in any jurisdiction.
+   * Titles that differ only by case are different titles.
    */
   Title: {
     propertyType: "param",
     presence: "required",
-    value: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
+    value: v.pipe(
+      v.string(),
+      v.minLength(1),
+      v.check(
+        (title) => [...title].length <= 512,
+        "A KV namespace title can be at most 512 Unicode code points",
+      ),
+    ),
   },
   /** Keeps the namespace's data in the jurisdiction. */
   Jurisdiction: {
@@ -102,7 +110,7 @@ const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
  * A Workers KV namespace. Create fails when the account has a namespace with
  * the title, in any jurisdiction. Delete deletes the namespace and its keys.
  *
- * Follows the blueprint `cloudflare/kv/namespace` at version 2.0.0.
+ * Follows the blueprint `cloudflare/kv/namespace` at version 2.1.0.
  */
 export const KVNamespace = kvNamespaceSchema.defineOperations({
   // Check the title first, so that `find` doesn't adopt a namespace that

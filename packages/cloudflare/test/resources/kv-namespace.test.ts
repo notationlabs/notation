@@ -145,6 +145,19 @@ describe("KVNamespace", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("counts the title's length in Unicode code points", () => {
+    const { Title } = namespace.schema;
+    const valid = (value: string) =>
+      !(Title.value["~standard"].validate(value) as { issues?: unknown })
+        .issues;
+
+    expect(valid("😀".repeat(512))).toBe(true);
+    expect(valid("😀".repeat(513))).toBe(false);
+    expect(valid("👨‍👩‍👧".repeat(102) + "ab")).toBe(true);
+    expect(valid("👨‍👩‍👧".repeat(102) + "abc")).toBe(false);
+    expect(valid("")).toBe(false);
+  });
+
   it("reads the title, and leaves out the jurisdiction", async () => {
     mockFetch(() => ok({ id: "ns1", title: params.Title, jurisdiction: "eu" }));
 

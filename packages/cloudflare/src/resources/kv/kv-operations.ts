@@ -30,6 +30,29 @@ export const kvResourceMeta = (className: string): DefineResourceMeta => ({
   replaceCreatesFirst: true,
 });
 
+// The printable ASCII characters that Cloudflare percent-encodes in a key's
+// path. It encodes the key itself, whatever the client sent.
+const ENCODED_ASCII = new Set(' `"#%/<>?\\^{}');
+
+/** The length of a key as Cloudflare counts it in the URL's path. */
+function percentEncodedLength(key: string): number {
+  let length = 0;
+  for (const char of key) {
+    const code = char.codePointAt(0)!;
+    if (code >= 0x80) {
+      const utf8Bytes = code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+      length += 3 * utf8Bytes;
+    } else if (code < 0x20 || code === 0x7f || ENCODED_ASCII.has(char)) {
+      // The blueprint doesn't say how Cloudflare counts a control character.
+      // Counting it as percent-encoded can only refuse a key that fits.
+      length += 3;
+    } else {
+      length += 1;
+    }
+  }
+  return length;
+}
+
 /** The schema items that locate a class's KV key. */
 export const kvKeyParams = {
   AccountId: {
@@ -48,10 +71,13 @@ export const kvKeyParams = {
   },
   /**
    * The key's name: 1 to 512 bytes once percent-encoded, as Cloudflare
-   * counts it in the URL, and not `.` or `..`. A character such as `é` is 6
-   * bytes percent-encoded. A change writes the new key, then deletes the old
-   * key at the end of the deploy. If the new key already exists, the deploy
-   * fails and the old key stays as it was.
+   * counts it in the URL, and not `.` or `..`. A non-ASCII character is 3
+   * bytes for each of its UTF-8 bytes, so `é` is 6 and `😀` is 12. A space,
+   * a backtick and each of `"`, `#`, `%`, `/`, `<`, `>`, `?`, `\`, `^`, `{`
+   * and `}` is 3. Any other printable ASCII character, such as `+` or `&`,
+   * is 1. A change writes the new key, then deletes the old key at the end
+   * of the deploy. If the new key already exists, the deploy fails and the
+   * old key stays as it was.
    */
   Key: {
     propertyType: "param",
@@ -62,8 +88,8 @@ export const kvKeyParams = {
       v.string(),
       v.minLength(1),
       v.check(
-        (key) => encodeURIComponent(key).length <= 512,
-        "A KV key can be at most 512 bytes once percent-encoded, in which a character such as é is 6 bytes",
+        (key) => percentEncodedLength(key) <= 512,
+        "A KV key can be at most 512 bytes once percent-encoded, in which a character such as é is 6 bytes, and a space or / is 3",
       ),
       v.check(
         (key) => key !== "." && key !== "..",
@@ -248,7 +274,9 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
       } catch (error) {
         if (!(error instanceof NamespaceNotFound)) throw error;
         // A namespace created in the same deploy can be missing from the KV
-        // calls for some seconds after the namespace calls return it.
+        // calls for some seconds after the namespace calls return it. This
+        // is not yet backed by a blueprint: `cloudflare/kv/value` 1.1.0
+        // dropped it until it is proved.
         throw new ResourceOperationPendingError(
           `The KV namespace ${params.NamespaceId} in the Cloudflare account ${params.AccountId} isn't found yet. If it is still missing after about a minute, it may have been deleted outside notation.`,
           {

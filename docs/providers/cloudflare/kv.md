@@ -296,7 +296,7 @@ Returns `Promise<StandardSchemaV1.InferOutput<S> | undefined>`. Pass Cloudflare 
 | `AccountId` | Derived immutable `string` from `CLOUDFLARE_ACCOUNT_ID` |
 | `NamespaceId` | Computed `string` Cloudflare namespace ID |
 
-`Title` must be `1` to `512` characters and unique within the Cloudflare account, in any jurisdiction; titles that differ only by case are different titles. Updates rename in place. `Jurisdiction` accepts `"eu"`, `"fedramp"`, or `"us"`. Reference `NamespaceId` via `.outputRef("NamespaceId")`.
+`Title` must be `1` to `512` Unicode code points (`😀` counts as 1) and unique within the Cloudflare account, in any jurisdiction; titles that differ only by case are different titles. Updates rename in place. `Jurisdiction` accepts `"eu"`, `"fedramp"`, or `"us"`. Reference `NamespaceId` via `.outputRef("NamespaceId")`.
 
 Creation checks whether a namespace with `Title` already exists and fails rather than adopting unmanaged namespaces. Changing `AccountId` or `Jurisdiction` is blocked to avoid deleting stored keys; forced `--replace` requires `--override-loss-protection <id>` (see [`notation destroy`](../../cli/destroy.md)).
 
@@ -311,7 +311,7 @@ Creation checks whether a namespace with `Title` already exists and fails rather
 | `AccountId` | Derived `string` account ID from `dependencies.namespace` |
 | `NamespaceId` | Derived `string` namespace ID from `dependencies.namespace` |
 
-`Key` must be `1` to `512` bytes once percent-encoded, as Cloudflare counts it in the URL (`é` counts as 6 bytes), and cannot be `"."` or `".."`. `Value` preserves `\n` vs `\r\n` line endings and leading BOMs.
+`Key` must be `1` to `512` bytes once percent-encoded, as Cloudflare counts it in the URL (`é` counts as 6 bytes, `😀` as 12, a space, `/`, `?`, `#` or `%` as 3, and other printable ASCII such as `+` or `&` as 1), and cannot be `"."` or `".."`. `Value` preserves `\n` vs `\r\n` line endings and leading BOMs.
 
 Create checks the namespace's key list, which shows writes and deletes at once, and fails if the key already exists. Changing `Key` or `NamespaceId` creates the new key before deleting the old key, failing safely if the target key already exists.
 
