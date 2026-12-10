@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient` returns the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`. The other factories return AWS SDK clients.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient` returns the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`, and `eventBridgeClient` the `EventBridge` client of `@notation/blueprints-aws-eventbridge`. The other factories return AWS SDK clients.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
@@ -252,16 +252,16 @@ When `retry` is configured on a rule, `RuleGroup` (`packages/aws/src/event-bridg
 
 ### Target failure rollback
 
-`PutTargetsCommand` and `RemoveTargetsCommand` report target-level errors inside `FailedEntryCount` and `FailedEntries` rather than throwing. `EventBridgeRule` (`packages/aws/src/resources/event-bridge/rule.ts`) inspects every response with `assertNoFailedTargets`.
+`PutTargets` and `RemoveTargets` can answer 200 and report target-level errors inside `FailedEntryCount` and `FailedEntries` rather than throwing. `EventBridgeRule` (`packages/aws/src/resources/event-bridge/rule.ts`) inspects every response with `assertNoFailedTargets`, and treats a failed entry as a failed call. When every failed entry is a `ConcurrentModificationException`, it throws `ResourceOperationPendingError`, so deploy tries the operation again.
 
-Before creating, `EventBridgeRule` checks `describeRule` because `PutRule` overwrites existing rules. If `PutTargets` throws or reports failed entries, `deleteCreatedRule` deletes the rule before rethrowing. If rollback deletion fails, it throws `ResourceCreationUnknownError` so no targetless rule remains.
+Before creating, `EventBridgeRule` checks `describeRule` because `PutRule` changes an existing rule instead of failing. If `PutTargets` throws or reports failed entries, `deleteCreatedRule` deletes the rule before rethrowing. If rollback deletion fails, it throws `ResourceCreationUnknownError` so no targetless rule remains.
 
-On `update`, `EventBridgeRule` lists live targets via `ListTargetsByRuleCommand`. It removes stale target IDs first so target swaps do not breach per-rule target limits, then calls `PutTargetsCommand`. On `delete`, it removes all existing targets before calling `DeleteRuleCommand`. `EventBridgeRule` also declares `blocksDeleteOf: [EventBus.type]`.
+On `update`, `EventBridgeRule` lists live targets via `ListTargetsByRule`, page by page. It removes stale target IDs first so target swaps do not breach per-rule target limits, then calls `PutTargets`. On `delete`, it removes all existing targets before calling `DeleteRule`, which refuses a rule that has targets. Delete succeeds when the rule is already gone. `EventBridgeRule` also declares `blocksDeleteOf: [EventBus.type]`.
 
 ### Default event bus
 
-`DefaultEventBus` (`packages/aws/src/resources/event-bridge/event-bus.ts`) calls `DescribeEventBusCommand({ Name: "default" })` in both `create` and `read`. Its `delete` handler is a no-op so rules can reference its ARN without modifying or deleting the account's default bus.
+`DefaultEventBus` (`packages/aws/src/resources/event-bridge/event-bus.ts`) calls `describeEventBus({ Name: "default" })` in both `create` and `read`. Its `delete` handler is a no-op so rules can reference its ARN without modifying or deleting the account's default bus.
 
 ### Compacted pattern diffing
 
-`EventBridgeRule.deriveParams` compacts `config.EventPattern` using `compactJson` (`JSON.stringify(JSON.parse(json))`). `EventBridgeRule.read` applies `compactJson` to the `EventPattern` from `DescribeRuleCommand` so formatting differences never trigger spurious updates.
+`EventBridgeRule.deriveParams` compacts `config.EventPattern` using `compactJson` (`JSON.stringify(JSON.parse(json))`). `EventBridgeRule.read` applies `compactJson` to the `EventPattern` from `DescribeRule` so formatting differences never trigger spurious updates.

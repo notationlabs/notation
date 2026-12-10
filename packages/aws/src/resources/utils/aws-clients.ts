@@ -4,7 +4,7 @@ import { ApiGatewayV2Client } from "@aws-sdk/client-apigatewayv2";
 import { LambdaClient } from "@aws-sdk/client-lambda";
 import { IAM } from "@notation/blueprints-aws-iam";
 import { region } from "src/resources/config";
-import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
+import { EventBridge } from "@notation/blueprints-aws-eventbridge";
 import { SQS } from "@notation/blueprints-aws-sqs";
 
 // Constructing an SDK client reads the AWS config files and environment, so
@@ -25,6 +25,6 @@ export const apiGatewayClient = lazy(
 );
 export const iamClient = lazy(() => new IAM({ region: region() }));
 export const eventBridgeClient = lazy(
-  () => new EventBridgeClient({ region: region() }),
+  () => new EventBridge({ region: region() }),
 );
 export const sqsClient = lazy(() => new SQS({ region: region() }));
