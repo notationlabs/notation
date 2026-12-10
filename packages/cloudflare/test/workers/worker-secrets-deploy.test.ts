@@ -573,3 +573,50 @@ describe("a deployed version that Cloudflare doesn't return yet", () => {
     expect((await decisions())["worker:api"]).toBe("noop");
   });
 });
+
+describe("a create that stopped after Cloudflare made the Worker", () => {
+  it("takes the Worker over on the next deploy and updates it, though Cloudflare refuses to create it again", async () => {
+    // The read after create fails, so deploy has made the Worker and its
+    // version and not recorded them.
+    lagging.set("v1", [() => fail(403, 10000, "Authentication error")]);
+    await expect(deploy("first")).rejects.toThrow("Authentication error");
+
+    const name = onlyWorker();
+    expect(log).toEqual([
+      `create ${name}`,
+      `upload ${name} with ADMIN,API_KEY`,
+    ]);
+    expect(await runtime.state.get("worker:api")).toMatchObject({
+      lastOperation: "creating",
+      params: { ScriptName: name },
+    });
+    log = [];
+
+    await deploy("second");
+
+    // A create would fail with 10040, as the Worker exists.
+    expect(onlyWorker()).toBe(name);
+    // The update after the takeover deploys a new version. The read reports
+    // the secrets that the deployed version has, so the new version inherits
+    // their values.
+    expect(log).toEqual([`upload ${name}`]);
+    expect(deployedSecrets(name)).toEqual(
+      new Map([
+        ["API_KEY", "sk_live"],
+        ["ADMIN", "hunter2"],
+      ]),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        resourceId: "worker:api",
+        operation: "create",
+        status: "success",
+        reason: "taken-over",
+      }),
+    );
+    expect(await runtime.state.get("worker:api")).toMatchObject({
+      lastOperation: "update",
+    });
+    expect((await decisions())["worker:api"]).toBe("noop");
+  });
+});

@@ -2,9 +2,12 @@ import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
 import {
   resource,
+  ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type ResourceType,
 } from "@notation/resource";
+import type { StateNode } from "@notation/state";
 import {
   createResourceOperation,
   deleteResourceOperation,
@@ -53,6 +56,76 @@ function createStepRunnerDouble() {
   };
 
   return runner;
+}
+
+/**
+ * A resource whose key, `name`, is a param, and whose create the provider
+ * refuses with a plain error when the resource exists, as WorkerScript and
+ * R2Bucket do. `remote` holds the resources that exist, by name.
+ */
+function defineNamed(
+  type: ResourceType,
+  options: { readable?: boolean; computedKey?: boolean } = {},
+) {
+  const remote = new Map<string, { name: string; size: string }>();
+  const create = vi.fn(async (params: any) => {
+    if (remote.has(params.name)) {
+      throw new Error(`${params.name} is taken`);
+    }
+    remote.set(params.name, { name: params.name, size: params.size });
+    return options.computedKey ? { remoteId: `id-${params.name}` } : {};
+  });
+  const read = vi.fn(async (key: any) => {
+    const found = remote.get(key.name);
+    if (!found) throw new ResourceNotFoundError(`${key.name} is absent`);
+    return found;
+  });
+  const Named = resource({ type, provider: "test" })
+    .defineSchema({
+      name: {
+        presence: "required",
+        propertyType: "param",
+        primaryKey: true,
+        value: v.string(),
+      },
+      size: {
+        presence: "required",
+        propertyType: "param",
+        value: v.string(),
+      },
+      ...(options.computedKey
+        ? {
+            remoteId: {
+              presence: "required",
+              propertyType: "computed",
+              primaryKey: true,
+              value: v.string(),
+            },
+          }
+        : {}),
+    } as any)
+    .defineOperations({
+      create: create as any,
+      ...(options.readable === false ? {} : { read: read as any }),
+      update: async () => undefined,
+      delete: async () => undefined,
+    });
+  return { Named, remote, create, read };
+}
+
+/** The "creating" record that an earlier create of `name` left. */
+function creatingRecord(id: string, type: string, name: string): StateNode {
+  return {
+    version: 1,
+    id,
+    type,
+    provider: "test",
+    config: { name, size: "small" },
+    params: { name, size: "small" },
+    output: { name },
+    lastOperation: "creating",
+    lastOperationAt: new Date().toISOString(),
+  };
 }
 
 describe("operation workflows", () => {
@@ -366,6 +439,187 @@ describe("operation workflows", () => {
       ),
     ).rejects.toThrowError("resource is absent after 3 attempts");
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  describe("a create that starts from a creating record", () => {
+    const params = { name: "app", size: "large" };
+
+    it("takes over the resource that the earlier create made, without creating it again", async () => {
+      const type = "test/service/creating-exists" as ResourceType;
+      const { Named, remote, create, read } = defineNamed(type);
+      remote.set("app", { name: "app", size: "small" });
+      const persist = vi.fn(async function* () {});
+      const named = new Named("named", { config: params as any });
+
+      const result = await runOperation(
+        createResourceOperation(createStepRunnerDouble(), {
+          executionId: "test-execution",
+          resource: named,
+          resourceParams: params,
+          dependsOn: [],
+          persist,
+          emit: toEmitStep(),
+          prior: creatingRecord("named", type, "app"),
+        }),
+      );
+
+      expect(result).toEqual({ tookOver: true });
+      expect(create).not.toHaveBeenCalled();
+      // The read before the create, and the read of the takeover.
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(persist).toHaveBeenCalledOnce();
+      // The params the read returned, so that the caller updates `size`.
+      expect(persist).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lastOperation: "create",
+          params: { name: "app", size: "small" },
+        }),
+        "taken-over",
+      );
+    });
+
+    it("creates the resource when the earlier create made none", async () => {
+      const type = "test/service/creating-absent" as ResourceType;
+      const { Named, remote, create, read } = defineNamed(type);
+      const persist = vi.fn(async function* () {});
+      const named = new Named("named", { config: params as any });
+
+      const result = await runOperation(
+        createResourceOperation(createStepRunnerDouble(), {
+          executionId: "test-execution",
+          resource: named,
+          resourceParams: params,
+          dependsOn: [],
+          persist,
+          emit: toEmitStep(),
+          prior: creatingRecord("named", type, "app"),
+        }),
+      );
+
+      expect(result).toEqual({ tookOver: false });
+      expect(create).toHaveBeenCalledOnce();
+      expect([...remote.keys()]).toEqual(["app"]);
+      // The read before the create, and the read after it.
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(persist).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lastOperation: "create", params }),
+      );
+    });
+
+    it("creates without reading first when no earlier create left a creating record", async () => {
+      const type = "test/service/creating-none" as ResourceType;
+      const { Named, remote, create } = defineNamed(type);
+      remote.set("app", { name: "app", size: "small" });
+      const persist = vi.fn(async function* () {});
+
+      await expect(
+        runOperation(
+          createResourceOperation(createStepRunnerDouble(), {
+            executionId: "test-execution",
+            resource: new Named("named", { config: params as any }),
+            resourceParams: params,
+            dependsOn: [],
+            persist,
+            emit: toEmitStep(),
+          }),
+        ),
+      ).rejects.toThrow("app is taken");
+      expect(create).toHaveBeenCalledOnce();
+      expect(persist).toHaveBeenLastCalledWith(null, "restored");
+    });
+
+    it("does not read first when the provider assigns part of the key", async () => {
+      const type = "test/service/creating-computed" as ResourceType;
+      const { Named, remote, create, read } = defineNamed(type, {
+        computedKey: true,
+      });
+      remote.set("app", { name: "app", size: "small" });
+      const persist = vi.fn(async function* () {});
+      const prior = creatingRecord("named", type, "app");
+
+      await expect(
+        runOperation(
+          createResourceOperation(createStepRunnerDouble(), {
+            executionId: "test-execution",
+            resource: new Named("named", { config: params as any }),
+            resourceParams: params,
+            dependsOn: [],
+            persist,
+            emit: toEmitStep(),
+            prior,
+          }),
+        ),
+      ).rejects.toThrow("app is taken");
+      expect(read).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledOnce();
+      // The record that the create started from is written back.
+      expect(persist).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lastOperation: "creating" }),
+        "restored",
+      );
+    });
+
+    it("refuses an existing resource that has the key of the resource it replaces", async () => {
+      const type = "test/service/creating-replaced" as ResourceType;
+      const { Named, remote, create } = defineNamed(type);
+      remote.set("app", { name: "app", size: "small" });
+      const persist = vi.fn(async function* () {});
+      const replaces: StateNode = {
+        ...creatingRecord("named", type, "app"),
+        lastOperation: "create",
+        output: { name: "app", size: "small" },
+      };
+
+      await expect(
+        runOperation(
+          createResourceOperation(createStepRunnerDouble(), {
+            executionId: "test-execution",
+            resource: new Named("named", { config: params as any }),
+            resourceParams: params,
+            dependsOn: [],
+            persist,
+            emit: toEmitStep(),
+            prior: creatingRecord("named", type, "app"),
+            replaces,
+          }),
+        ),
+      ).rejects.toThrow(ResourceAlreadyExistsError);
+      expect(create).not.toHaveBeenCalled();
+      expect(persist).toHaveBeenCalledOnce();
+      expect(persist).toHaveBeenCalledWith(
+        expect.objectContaining({ lastOperation: "create" }),
+        "restored",
+      );
+    });
+
+    it("does not read first, and refuses the takeover, for a class with no read", async () => {
+      const type = "test/service/creating-unreadable" as ResourceType;
+      const { Named, remote, create } = defineNamed(type, { readable: false });
+      remote.set("app", { name: "app", size: "small" });
+      create.mockImplementationOnce(async () => {
+        throw new ResourceAlreadyExistsError("app exists");
+      });
+      const persist = vi.fn(async function* () {});
+
+      await expect(
+        runOperation(
+          createResourceOperation(createStepRunnerDouble(), {
+            executionId: "test-execution",
+            resource: new Named("named", { config: params as any }),
+            resourceParams: params,
+            dependsOn: [],
+            persist,
+            emit: toEmitStep(),
+            prior: creatingRecord("named", type, "app"),
+          }),
+        ),
+      ).rejects.toThrow("Cannot take over named");
+      expect(create).toHaveBeenCalledOnce();
+      expect(persist).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lastOperation: "creating" }),
+        "restored",
+      );
+    });
   });
 
   it("delete treats an already-absent remote as success through its idempotent resource contract", async () => {

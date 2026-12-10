@@ -1,6 +1,15 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlan } from "@notation/reconciler";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import {
+  createPlan,
+  createResourceRegistry,
+  type ReconcilerEvent,
+} from "@notation/reconciler";
+import {
+  collectResourceGraph,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -442,3 +451,90 @@ function stateWith(resource: { id: string; type: string }, params: object) {
     values: async () => [record],
   };
 }
+
+describe("an R2Bucket create that stopped after Cloudflare made the bucket", () => {
+  let directory: string;
+  let runtime: NodeDurableRuntime;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), "notation-cf-r2-bucket-"));
+    runtime = new NodeDurableRuntime({
+      deployment: { app: "app", stage: "dev" },
+      databasePath: path.join(directory, "workflows.db"),
+    });
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+  });
+
+  afterEach(async () => {
+    runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function deploy(executionId: string, events: ReconcilerEvent[]) {
+    const { resources } = await collectResourceGraph(
+      () =>
+        new R2Bucket("bucket:uploads", {
+          config: {
+            BucketName: params.BucketName,
+            Jurisdiction: params.Jurisdiction,
+            StorageClass: params.StorageClass,
+          },
+        }),
+      { scope: { app: "app", stage: "dev" } },
+    );
+    await runtime.run(
+      createNotationRouter({
+        resources,
+        registry: createResourceRegistry([R2Bucket]),
+        emit: (event) => void events.push(event),
+        state: runtime.state,
+      }),
+      { workflowId: "deploy", executionId },
+    );
+  }
+
+  it("takes the bucket over on the next deploy, though the create refuses an existing bucket", async () => {
+    let exists = false;
+    let refusedReads = 0;
+    mockFetch((call) => {
+      if (call.method === "POST") {
+        exists = true;
+        return ok({});
+      }
+      if (exists && refusedReads > 0) {
+        refusedReads -= 1;
+        return fail(403, 10000, "Authentication error");
+      }
+      return exists
+        ? ok({ name: params.BucketName, storage_class: "Standard" })
+        : noSuchBucket();
+    });
+
+    // The check that the name is free, and the create, pass. The read after
+    // create fails.
+    refusedReads = 1;
+    await expect(deploy("first", [])).rejects.toThrow("Authentication error");
+    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
+      lastOperation: "creating",
+    });
+    calls = [];
+
+    const events: ReconcilerEvent[] = [];
+    await deploy("second", events);
+
+    // A create would fail, as its check finds the bucket.
+    expect(calls.map((call) => call.method)).not.toContain("POST");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        resourceId: "bucket:uploads",
+        operation: "create",
+        status: "success",
+        reason: "taken-over",
+      }),
+    );
+    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
+      lastOperation: "create",
+      params: { BucketName: params.BucketName, StorageClass: "Standard" },
+    });
+  });
+});

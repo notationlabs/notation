@@ -18,7 +18,7 @@ import {
   type DurableObject,
   type ResourceOperationContext,
 } from "@notation/resource";
-import { type StateNode } from "@notation/state";
+import { isCreatingRecord, type StateNode } from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
 import { scrubError } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
@@ -33,6 +33,7 @@ import {
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
   retryPending,
+  runPendingOperation,
 } from "./operation.pending";
 import {
   findResourceKey,
@@ -67,13 +68,19 @@ const READ_AFTER_CREATE_RETRY_MS = 2_000;
  * A resource that already exists is taken over: it is read and recorded with
  * the params the read returned. The result has `tookOver: true`, and the
  * caller compares the record with the desired params, as for any recorded
- * resource. There are three ways to a takeover:
+ * resource. There are four ways to a takeover:
  * 1. `find` finds the resource. This runs before every create of a class
  *    with `find`, so that a resource whose key the provider assigns is not
  *    made a second time.
- * 2. The create attempt's outcome was unknown, and its lookup found the
+ * 2. The create starts from a "creating" record, and a read of the key in
+ *    params finds the resource. This runs for a class with no `find`, whose
+ *    key is made only of params and that has `read`: the same rule as the
+ *    create effect's lookup. An earlier create may have made the resource
+ *    and stopped before it recorded it, and some providers refuse to create
+ *    over an existing resource with an error that is not "already exists".
+ * 3. The create attempt's outcome was unknown, and its lookup found the
  *    resource.
- * 3. The provider reports that the resource already exists.
+ * 4. The provider reports that the resource already exists.
  *
  * Two rules limit a takeover:
  * 1. The create of a replacement refuses an existing resource that has the
@@ -109,6 +116,17 @@ export async function* createResourceOperation(
         yield* refuseReplaced(params, key);
         return yield* takeOver(step, params, key);
       }
+    } else if (
+      // Open point: the resource found here is taken over without proof that
+      // this deploy's earlier create made it, so a resource made outside
+      // notation after a crash or an unknown outcome is taken over too, as the
+      // effect lookup does. See notationlabs/notation#191.
+      isCreatingRecord(params.prior) &&
+      readsKeyFromParams(resource) &&
+      (yield* existsAtParamsKey(step, resource, params))
+    ) {
+      yield* refuseReplaced(params, {});
+      return yield* takeOver(step, params, {});
     }
 
     yield* params.persist(creatingRecord(params), "creating");
@@ -270,6 +288,43 @@ async function* existingKey(
       `over the existing resource, because ${reason}.`,
     { cause: error },
   );
+}
+
+/**
+ * Reads the key in params, and returns whether the resource exists. A
+ * pending read reports a resource that exists and has not finished, as in
+ * the create effect's lookup. See `getLookupFunction`.
+ */
+async function* existsAtParamsKey(
+  step: StepRunner,
+  resource: BaseResource & Required<Pick<BaseResource, "read">>,
+  params: CreateResourceParams,
+): AsyncGenerator<unknown, boolean, unknown> {
+  const { resourceParams } = params;
+  const found = yield* runPendingOperation(
+    step,
+    "create:creating-read",
+    async (context) => {
+      try {
+        await resource.read(
+          resource.keyOf(resourceParams),
+          context,
+          resourceParams,
+        );
+        return { exists: true };
+      } catch (error) {
+        if (ResourceNotFoundError.is(error)) return { exists: false };
+        // A throttled read is thrown, so that `runPendingOperation` reads
+        // again.
+        if (!ResourceOperationPendingError.is(error) || error.throttled) {
+          throw error;
+        }
+        return { exists: true };
+      }
+    },
+    params.maxOperationAttempts,
+  );
+  return Boolean(found?.exists);
 }
 
 /**
@@ -651,7 +706,7 @@ function getLookupFunction(
   resource: BaseResource,
   resourceParams: Record<string, unknown>,
 ): (() => Promise<EffectLookup<CreateAttemptResult>>) | undefined {
-  const { find, read } = resource;
+  const { find } = resource;
   const settled = (key?: DurableObject) =>
     ({ status: "settled", result: { key, lookedUp: true } }) as const;
   if (find) {
@@ -660,10 +715,14 @@ function getLookupFunction(
       return key ? settled(key) : { status: "not-found" };
     };
   }
-  if (read && !hasComputedPrimaryKey(resource)) {
+  if (readsKeyFromParams(resource)) {
     return async () => {
       try {
-        await read(resource.keyOf(resourceParams), undefined, resourceParams);
+        await resource.read(
+          resource.keyOf(resourceParams),
+          undefined,
+          resourceParams,
+        );
       } catch (error) {
         if (ResourceNotFoundError.is(error)) return { status: "not-found" };
         // A pending read reports a resource that exists and has not finished.
@@ -676,6 +735,16 @@ function getLookupFunction(
     };
   }
   return undefined;
+}
+
+/**
+ * True for a resource that has `read` and a key made only of params, so that
+ * it can be read before deploy knows that it exists.
+ */
+function readsKeyFromParams(
+  resource: BaseResource,
+): resource is BaseResource & Required<Pick<BaseResource, "read">> {
+  return Boolean(resource.read) && !hasComputedPrimaryKey(resource);
 }
 
 function hasComputedPrimaryKey(resource: BaseResource) {
