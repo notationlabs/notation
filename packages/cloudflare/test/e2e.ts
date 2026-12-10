@@ -203,8 +203,11 @@ async function leftovers({
   accountTokens: boolean;
 }): Promise<string[]> {
   const found = [
-    ...(await scriptsWithPrefix(runPrefix)).map((name) => `Worker ${name}`),
-    // The list can show a deleted Worker's namespaces for a short while.
+    // The lists can show a deleted Worker, and its namespaces, for a short
+    // while.
+    ...(await untilEmpty(() => scriptsWithPrefix(runPrefix))).map(
+      (name) => `Worker ${name}`,
+    ),
     ...(await untilEmpty(() => namespacesWithPrefix(runPrefix))).map(
       (namespace) =>
         `Durable Object namespace ${namespace.class} of ${namespace.script}`,
