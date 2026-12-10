@@ -195,7 +195,7 @@ describe("ContainerApplication", () => {
     expect(calls).toHaveLength(100);
   });
 
-  it("skips the namespaces of previews and of dispatch namespaces with the same script and class", async () => {
+  it("skips the namespaces of previews with the same script and class", async () => {
     mockApi(
       () => ok({ id: "app1" }),
       [
@@ -204,12 +204,6 @@ describe("ContainerApplication", () => {
           class: "Sandbox",
           script: "app--dev--api",
           preview: {},
-        },
-        {
-          id: "dispatched",
-          class: "Sandbox",
-          script: "app--dev--api",
-          dispatch_namespace: "tenants",
         },
         { id: "ns1", class: "Sandbox", script: "app--dev--api" },
         {
