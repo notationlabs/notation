@@ -206,10 +206,10 @@ The `Image` output resolves to `registry.cloudflare.com/<namespace>/<Repository>
 | :--- | :--- |
 | `Name` | Required immutable application name |
 | `HostedNamespaceId` | Required Durable Object namespace ID on `dependencies.script` |
-| `MaxInstances` | Required integer `>= 1` capping concurrent instances |
+| `MaxInstances` | Required integer `>= 0` capping concurrent instances |
 | `Configuration` | Required container image, sizing, disk, environment, and network settings |
 
-`Name` is 1 to 253 bytes and cannot be empty, start with a digit or `-`, end with `-`, or contain `--`. `Configuration` must set either `instance_type` or both `vcpu` and `memory_mib` (never both); `disk: { size_mb }` (`>= 512`) requires `vcpu` and `memory_mib`.
+`Name` is 1 to 253 bytes and cannot be empty, start with a digit or `-`, end with `-`, or contain `--`. `Name` is unique in the account: creation fails if another application has it, and notation doesn't take that application over. `Configuration` must set either `instance_type` or both `vcpu` (`>= 1`) and `memory_mib` (never both); `disk: { size_mb }` (`>= 512`) requires `vcpu` and `memory_mib`.
 
 Outputs expose `ApplicationId` and `DurableObjectNamespaceId`. `MaxInstances` updates in place, while `Configuration` changes trigger a rolling rollout replacing 25% of instances at a time (pin images by digest so image changes trigger rollouts). Removing a `Configuration` key resets it to Cloudflare defaults on rollout, external edits to `Configuration` are not detected as drift, changing `network.mode` requires changing `Name` to replace the application, replacing `WorkerScript` deletes `ContainerApplication` first and recreates it, and deploying while a previous rollout is active can fail.
 

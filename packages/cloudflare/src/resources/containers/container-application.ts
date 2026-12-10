@@ -1,4 +1,9 @@
 import * as v from "valibot";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  GetApplicationOutput,
+  ListApplicationsOutput,
+} from "@notation/blueprints-cloudflare/containers";
 import {
   containsUnknownAfterApply,
   resource,
@@ -6,32 +11,21 @@ import {
   ResourceOperationPendingError,
   type RejectChangeContext,
 } from "@notation/resource";
-import {
-  accountId,
-  CloudflareApiError,
-  cloudflareCreate,
-} from "src/api/client";
+import { accountId } from "src/api/client";
 import {
   applicationConstraints,
   applicationNameSchema,
   configurationSchema,
   constraintsSchema,
-  createApplication,
-  deleteApplication,
-  getApplication,
-  isApplicationNotFound,
-  listApplications,
-  NAMESPACE_HAS_APPLICATION,
-  NAMESPACE_NOT_CONTAINER_ENABLED,
+  containers,
   networkMode,
   readConstraints,
-  rollOutConfiguration,
   rolloutTarget,
-  updateApplication,
   type ContainerConfiguration,
   type ContainerConstraints,
 } from "src/api/containers";
 import { findScriptNamespace } from "src/api/durable-objects";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import {
   WorkerScript,
   type WorkerScriptInstance,
@@ -84,6 +78,8 @@ const containerApplication = resource<ContainerApplicationSchema>({
   // namespace that no longer exists, so deploy deletes it first and creates
   // it again for the new namespace.
   blocksDeleteOf: [WorkerScript.type],
+  // Cloudflare can report a new application as not found for about a second.
+  readLagsCreate: true,
 });
 
 const containerApplicationSchema = containerApplication.defineSchema({
@@ -133,7 +129,7 @@ const containerApplicationSchema = containerApplication.defineSchema({
   MaxInstances: {
     propertyType: "param",
     presence: "required",
-    value: v.pipe(v.number(), v.integer(), v.minValue(1)),
+    value: v.pipe(v.number(), v.integer(), v.minValue(0)),
   },
   Configuration: {
     propertyType: "param",
@@ -182,54 +178,59 @@ type Params = ContainerApplicationSchema["CreateParams"];
  * Cloudflare refuses an application name that is empty, is longer than 253
  * bytes, starts with a dash or a digit, ends with a dash, or contains two
  * consecutive dashes. So the name can't take the `<app>--<stage>--` form of
- * generated Worker names.
+ * generated Worker names. The name is unique in the account, and a create
+ * with a name that another application has fails: deploy doesn't take that
+ * application over.
+ *
+ * Follows the blueprint `cloudflare/containers/application` at version 1.2.0.
  */
 export const ContainerApplication = containerApplicationSchema
   .defineOperations({
-    // Cloudflare refuses a second application for a namespace, so the create
-    // can't take over an existing application. `find` can: after a process
-    // stop, it adopts the application with the name and the namespace, even
-    // if this deploy didn't make it.
+    // Cloudflare refuses a second application for a namespace or a second
+    // application with the name, so the create can't take over an existing
+    // application. `find` can: after a create whose outcome is unknown, it
+    // adopts the application with the name and the namespace, even if this
+    // deploy didn't make it.
     create: async (params) => {
       const namespaceId = await namespaceIdOf(params);
       if (!namespaceId) {
+        // Not yet backed by a blueprint: that the namespace list lags the
+        // Worker upload that makes the namespace.
         throw new ResourceOperationPendingError(
           `Cloudflare doesn't list a Durable Object namespace for the class ${params.ClassName} of the Worker ${params.ScriptName} yet. This lasts a short time after a Worker upload creates the namespace.`,
           { retryAfterMs: 5_000 },
         );
       }
-      const key = await cloudflareCreate(async () => {
-        try {
-          const application = await createApplication(params.AccountId, {
-            name: params.Name,
-            scheduling_policy: "default",
-            instances: 0,
-            durable_objects: { namespace_id: namespaceId },
-            configuration: params.Configuration,
-            max_instances: params.MaxInstances,
-            constraints: applicationConstraints(params.Constraints),
-          });
-          return { ApplicationId: application.id };
-        } catch (error) {
-          throw createError(params, namespaceId, error);
-        }
-      })();
-      await waitUntilReadable(params.AccountId, key.ApplicationId);
-      return key;
+      try {
+        const application = await containers.createApplication({
+          account_id: params.AccountId,
+          name: params.Name,
+          scheduling_policy: "default",
+          // Cloudflare requires `instances`, though `max_instances` limits
+          // how many run. Wrangler sends 0.
+          instances: 0,
+          durable_objects: { namespace_id: namespaceId },
+          configuration: params.Configuration,
+          max_instances: params.MaxInstances,
+          constraints: applicationConstraints(params.Constraints),
+        });
+        return { ApplicationId: application.id };
+      } catch (error) {
+        throw createError(params, namespaceId, error);
+      }
     },
 
-    // Only one application can use a namespace, so the application with the
-    // namespace and the name is taken to be the one that the create made.
+    // Only one application can use a namespace, and a name is unique in the
+    // account, so the application with the name and the namespace is taken
+    // to be the one that the create made.
     find: async (params) => {
       const namespaceId = await namespaceIdOf(params);
-      const applications = namespaceId
-        ? await listApplications(params.AccountId)
-        : [];
-      const application = applications.find(
-        (application) =>
-          application.name === params.Name &&
-          application.durable_objects?.namespace_id === namespaceId,
-      );
+      const application =
+        namespaceId &&
+        (await listApplicationsNamed(params.AccountId, params.Name)).find(
+          (application) =>
+            application.durable_objects?.namespace_id === namespaceId,
+        );
       if (!application) {
         throw new ResourceNotFoundError(
           `No container application is named ${params.Name} and uses the Durable Object namespace of the class ${params.ClassName}`,
@@ -239,20 +240,27 @@ export const ContainerApplication = containerApplicationSchema
     },
 
     read: async (key) => {
-      const application = await getApplication(
-        key.AccountId,
-        key.ApplicationId,
-      );
-      if (!application) {
-        throw new ResourceNotFoundError("Container application was not found");
+      let application: GetApplicationOutput;
+      try {
+        application = await containers.getApplication({
+          account_id: key.AccountId,
+          application_id: key.ApplicationId,
+        });
+      } catch (error) {
+        const known = matchError(error, containers.getApplication);
+        if (known?.kind === "not found") {
+          throw new ResourceNotFoundError(
+            "Container application was not found",
+          );
+        }
+        throw mapToStandardError(error, { known });
       }
       return {
         AccountId: key.AccountId,
         ApplicationId: key.ApplicationId,
         Name: application.name,
-        DurableObjectNamespaceId:
-          application.durable_objects?.namespace_id ?? undefined,
-        MaxInstances: application.max_instances ?? undefined,
+        DurableObjectNamespaceId: application.durable_objects?.namespace_id,
+        MaxInstances: application.max_instances,
         Constraints: readConstraints(application.constraints),
       };
     },
@@ -260,31 +268,58 @@ export const ContainerApplication = containerApplicationSchema
     // `PATCH` changes `MaxInstances` and `Constraints`, and a rollout
     // changes the configuration. The rollout target clears the keys that are
     // in state but not in the new configuration. A removed `Constraints` is
-    // in the patch with no value.
+    // in the patch with no value. The PATCH replaces the whole of
+    // `constraints`, so it sends every member.
     update: async (key, patch, params, state) => {
+      const application = {
+        account_id: key.AccountId,
+        application_id: key.ApplicationId,
+      };
       const constraintsChanged = "Constraints" in patch;
       if (patch.MaxInstances !== undefined || constraintsChanged) {
-        await updateApplication(key.AccountId, key.ApplicationId, {
-          max_instances: patch.MaxInstances,
-          ...(constraintsChanged && {
-            constraints: applicationConstraints(params.Constraints),
-          }),
-        });
+        try {
+          await containers.modifyApplication({
+            ...application,
+            max_instances: patch.MaxInstances,
+            ...(constraintsChanged && {
+              constraints: applicationConstraints(params.Constraints),
+            }),
+          });
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
       }
       if (patch.Configuration) {
-        await rollOutConfiguration(
-          key.AccountId,
-          key.ApplicationId,
-          rolloutTarget(state.Configuration, patch.Configuration),
-        );
+        // The rollout replaces the instances, 25% of them at a time, and
+        // Cloudflare finishes it after the call returns.
+        try {
+          await containers.createApplicationRollout({
+            ...application,
+            description: "Deployed by notation",
+            strategy: "rolling",
+            kind: "full_auto",
+            step_percentage: 25,
+            target_configuration: rolloutTarget(
+              state.Configuration,
+              patch.Configuration,
+            ),
+          });
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
       }
     },
 
     delete: async (key) => {
       try {
-        await deleteApplication(key.AccountId, key.ApplicationId);
+        await containers.deleteApplication({
+          account_id: key.AccountId,
+          application_id: key.ApplicationId,
+        });
       } catch (error) {
-        if (!isApplicationNotFound(error)) throw error;
+        const known = matchError(error, containers.deleteApplication);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
 
@@ -320,35 +355,6 @@ export type ContainerApplicationInstance = InstanceType<
   typeof ContainerApplication
 >;
 
-const READABLE_WITHIN_MS = 15_000;
-const READABLE_RETRY_MS = 250;
-
-/**
- * Waits until Cloudflare can read the application that a create made.
- * Cloudflare sometimes reports a new application as not found for a second
- * or two, while its list already has it. The reconciler reads the
- * application straight after create, and fails on not found.
- *
- * The application exists by now, so the wait doesn't throw: an error from
- * create would tell the reconciler that nothing was made, and it would drop
- * the record of the application. On a read error, or after 15 seconds, it
- * returns, and the reconciler's read reports what it finds.
- */
-async function waitUntilReadable(
-  account: string,
-  applicationId: string,
-): Promise<void> {
-  const deadline = Date.now() + READABLE_WITHIN_MS;
-  while (Date.now() < deadline) {
-    try {
-      if (await getApplication(account, applicationId)) return;
-    } catch {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, READABLE_RETRY_MS));
-  }
-}
-
 /**
  * Rejects a change to the network mode, which Cloudflare refuses in a
  * rollout. A change to `Name` replaces the application, and the new one can
@@ -381,43 +387,71 @@ async function namespaceIdOf(params: Params): Promise<string | undefined> {
 }
 
 /**
- * Returns the error that the create throws. For a short time after a Worker
- * upload creates a namespace, Cloudflare refuses an application for it, and
- * nothing is made. That error becomes a `ResourceOperationPendingError`, so
- * the reconciler tries again.
+ * Returns the applications named `name`. A name is unique in the account, so
+ * the list has at most one page.
+ */
+async function listApplicationsNamed(
+  account: string,
+  name: string,
+): Promise<ListApplicationsOutput["result"]> {
+  try {
+    const { result } = await containers.listApplications({
+      account_id: account,
+      name,
+    });
+    return result;
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+}
+
+/**
+ * Returns the error that the create throws. Nothing is made after any of the
+ * errors that the create handles itself.
  *
- * `deriveParams` checks that the hosted entry sets `container: true`, and the
- * Worker is uploaded before the create. So a 1607 means that Cloudflare
- * hasn't applied the container class to the namespace yet, and it is also
- * retried.
+ * Cloudflare refuses an application for a namespace with 1606 until the
+ * Worker upload that makes the namespace has returned, and for up to about a
+ * minute after. That error becomes a `ResourceOperationPendingError`, so the
+ * reconciler tries again.
+ *
+ * An application with the name, or one for the namespace, fails the create
+ * with a plain error, so that deploy doesn't take the application over: it
+ * may belong to something that notation doesn't manage.
  */
 function createError(
   params: Params,
   namespace: string,
   error: unknown,
 ): unknown {
-  if (!(error instanceof CloudflareApiError)) return error;
-  // This error has only Cloudflare's generic code 1000.
-  if (
-    error.status === 400 &&
-    error.hasMessage(/Durable Object namespace was not found/i)
-  ) {
+  const known = matchError(error, containers.createApplication);
+  if (known?.code === "1606") {
     return new ResourceOperationPendingError(
-      `Cloudflare can't find the Durable Object namespace ${namespace} yet. This lasts a short time after a Worker upload creates the namespace.`,
+      `Cloudflare doesn't accept the Durable Object namespace ${namespace} yet. This lasts up to about a minute after a Worker upload creates the namespace.`,
       { retryAfterMs: 5_000, cause: error },
     );
   }
-  if (error.hasCode(NAMESPACE_HAS_APPLICATION)) {
-    return new Error(
-      `The Durable Object namespace ${namespace} already has a container application, and a namespace can have only one. The application may come from an earlier attempt of this deploy. Delete the other application, or use another namespace.`,
-      { cause: error },
-    );
-  }
-  if (error.hasCode(NAMESPACE_NOT_CONTAINER_ENABLED)) {
+  // Not yet backed by a blueprint: that a 1607 clears after the upload that
+  // lists the class in `containers`. `deriveParams` checks that the hosted
+  // entry sets `container: true`, and the Worker is uploaded before the
+  // create, so a 1607 is taken to mean that Cloudflare hasn't applied the
+  // container class to the namespace yet.
+  if (known?.code === "1607") {
     return new ResourceOperationPendingError(
       `The upload of the Worker ${params.ScriptName} declared the class ${params.ClassName} as a container class, but Cloudflare doesn't treat the Durable Object namespace ${namespace} as a container namespace yet. If this lasts, check that the account has access to Containers.`,
       { retryAfterMs: 5_000, cause: error },
     );
   }
-  return error;
+  if (known?.code === "1608") {
+    return new Error(
+      `The Durable Object namespace ${namespace} already has a container application, and a namespace can have only one. The application may come from an earlier attempt of this deploy. Delete the other application, or use another namespace.`,
+      { cause: error },
+    );
+  }
+  if (known?.kind === "already exists") {
+    return new Error(
+      `The Cloudflare account ${params.AccountId} already has a container application named ${params.Name}. It may come from an earlier attempt of this deploy. Delete that application, or change Name.`,
+      { cause: error },
+    );
+  }
+  return mapToStandardCreateError(error, { known });
 }

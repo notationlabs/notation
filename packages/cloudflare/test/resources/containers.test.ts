@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import { CloudflareApiError } from "src/api/client";
+import { CloudflareError } from "@notation/blueprints-cloudflare";
 import { ContainerApplication } from "src/resources/containers/container-application";
 import { ContainerRegistry } from "src/resources/containers/container-registry";
 import { WorkerScript } from "src/resources/workers/worker-script";
@@ -61,7 +62,7 @@ describe("ContainerApplication", () => {
     MaxInstances: 5,
     Configuration: {
       image: "registry.cloudflare.com/acc/sandbox:1",
-      instance_type: "lite",
+      instance_type: "lite" as const,
     },
   };
 
@@ -110,7 +111,6 @@ describe("ContainerApplication", () => {
           constraints: { tiers: [1, 2] },
         },
       },
-      { method: "GET", url: `${API}/applications/app1`, body: undefined },
     ]);
   });
 
@@ -130,73 +130,10 @@ describe("ContainerApplication", () => {
     });
   });
 
-  describe("read after the create", () => {
-    const isRead = ({ method, url }: Call) =>
-      method === "GET" && url === `${API}/applications/app1`;
-
-    beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    // Moves the fake clock on until `promise` settles, and returns the fake
-    // time that passed.
-    async function elapsedUntilSettled(promise: Promise<unknown>) {
-      const start = Date.now();
-      let settled = false;
-      promise.finally(() => (settled = true)).catch(() => {});
-      for (let step = 0; !settled && step < 1_000; step++) {
-        await new Promise((resolve) => setImmediate(resolve));
-        await vi.advanceTimersByTimeAsync(50);
-      }
-      return Date.now() - start;
-    }
-
-    it("waits until Cloudflare stops reporting the new application as not found", async () => {
-      let reads = 0;
-      mockApi((call) => {
-        if (!isRead(call)) return ok({ id: "app1" });
-        reads += 1;
-        return reads <= 3
-          ? fail(404, 1609, "APPLICATION_NOT_FOUND")
-          : ok({ id: "app1" });
-      });
-
-      const created = application.create(params);
-
-      expect(await elapsedUntilSettled(created)).toBeLessThan(1_000);
-      await expect(created).resolves.toEqual({ ApplicationId: "app1" });
-      expect(calls.filter(isRead)).toHaveLength(4);
-    });
-
-    it("returns the key when Cloudflare still reports the application as not found 15 seconds after the create", async () => {
-      mockApi((call) =>
-        isRead(call)
-          ? fail(404, 1609, "APPLICATION_NOT_FOUND")
-          : ok({ id: "app1" }),
-      );
-
-      const created = application.create(params);
-
-      expect(await elapsedUntilSettled(created)).toBeGreaterThanOrEqual(15_000);
-      await expect(created).resolves.toEqual({ ApplicationId: "app1" });
-    });
-
-    // A throttled error would tell the reconciler that the create made
-    // nothing, and it would drop the record of the application.
-    it("returns the key, and doesn't throw, when the read is rate limited", async () => {
-      mockApi((call) =>
-        isRead(call) ? new Response("", { status: 429 }) : ok({ id: "app1" }),
-      );
-
-      await expect(application.create(params)).resolves.toEqual({
-        ApplicationId: "app1",
-      });
-      expect(calls.filter(isRead)).toHaveLength(1);
-    });
+  // The reconciler reads the application again while Cloudflare reports a
+  // new application as not found.
+  it("declares that a read can lag the create", () => {
+    expect(application.readLagsCreate).toBe(true);
   });
 
   it("tries again, and makes nothing, while Cloudflare doesn't list a namespace for the class", async () => {
@@ -241,7 +178,6 @@ describe("ContainerApplication", () => {
       `${NAMESPACES}?page=1&per_page=1000`,
       `${NAMESPACES}?page=2&per_page=1000`,
       `${API}/applications`,
-      `${API}/applications/app1`,
     ]);
     expect(calls[2]!.body).toMatchObject({
       durable_objects: { namespace_id: "ns1" },
@@ -300,10 +236,18 @@ describe("ContainerApplication", () => {
     );
   });
 
+  const page = (result: unknown[]) =>
+    Response.json({
+      success: true,
+      errors: [],
+      result,
+      result_info: { per_page: 20 },
+    });
+
   it("finds the application with the name and the namespace after an unknown create", async () => {
     mockApi(() =>
-      ok([
-        { id: "other", name: params.Name, durable_objects: null },
+      page([
+        { id: "other", name: params.Name, durable_objects: {} },
         {
           id: "app1",
           name: params.Name,
@@ -317,13 +261,19 @@ describe("ContainerApplication", () => {
     });
     expect(calls[1]).toMatchObject({
       method: "GET",
-      url: `${API}/applications`,
+      url: `${API}/applications?name=app-dev-sandbox`,
     });
   });
 
   it("finds nothing when no application has the name and the namespace", async () => {
     mockApi(() =>
-      ok([{ id: "x", name: "x", durable_objects: { namespace_id: "ns1" } }]),
+      page([
+        {
+          id: "x",
+          name: params.Name,
+          durable_objects: { namespace_id: "ns9" },
+        },
+      ]),
     );
 
     await expect(application.find!(params)).rejects.toBeInstanceOf(
@@ -340,25 +290,26 @@ describe("ContainerApplication", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("tries again while Cloudflare can't see a new namespace", async () => {
-    mockApi(() =>
-      fail(400, 1000, "The provided Durable Object namespace was not found"),
-    );
-
-    const error = await application.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
-    expect(error.message).toContain(
-      "Cloudflare can't find the Durable Object namespace ns1 yet",
-    );
-  });
-
-  it("tries again while Cloudflare doesn't treat the namespace as a container namespace", async () => {
-    mockApi(() => fail(400, 1607, "DURABLE_OBJECT_NOT_CONTAINER_ENABLED"));
+  it("tries again while Cloudflare refuses the new namespace as not found", async () => {
+    mockApi(() => fail(400, 1606, '{"error":"DURABLE_OBJECT_NOT_FOUND"}'));
 
     const error = await application.create(params).catch((e) => e);
     expect(error).toBeInstanceOf(ResourceOperationPendingError);
     expect(error.retryAfterMs).toBe(5_000);
-    expect(error.cause).toBeInstanceOf(CloudflareApiError);
+    expect(error.message).toContain(
+      "Cloudflare doesn't accept the Durable Object namespace ns1 yet",
+    );
+  });
+
+  it("tries again while Cloudflare doesn't treat the namespace as a container namespace", async () => {
+    mockApi(() =>
+      fail(400, 1607, '{"error":"DURABLE_OBJECT_NOT_CONTAINER_ENABLED"}'),
+    );
+
+    const error = await application.create(params).catch((e) => e);
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error.retryAfterMs).toBe(5_000);
+    expect(error.cause).toBeInstanceOf(CloudflareError);
     expect(error.message).toContain(
       "The upload of the Worker app--dev--api declared the class Sandbox as a container class, but Cloudflare doesn't treat the Durable Object namespace ns1 as a container namespace yet",
     );
@@ -373,13 +324,47 @@ describe("ContainerApplication", () => {
   });
 
   it("fails with a message that says what to do when the namespace already has an application", async () => {
-    mockApi(() => fail(400, 1608, "DURABLE_OBJECT_ALREADY_HAS_APPLICATION"));
+    mockApi(() =>
+      fail(
+        400,
+        1608,
+        '{"error":"DURABLE_OBJECT_ALREADY_HAS_APPLICATION","details":{"name":"other","id":"app9"}}',
+      ),
+    );
 
     const error = await application.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(ResourceAlreadyExistsError.is(error)).toBe(false);
     expect(error.message).toContain(
       "already has a container application, and a namespace can have only one",
     );
+  });
+
+  it("fails, and doesn't take the application over, when the account has an application with the name", async () => {
+    mockApi(() =>
+      fail(
+        400,
+        1602,
+        "Invalid input: An application with the name app-dev-sandbox already exists in this account (ID: app9).",
+      ),
+    );
+
+    const error = await application.create(params).catch((e) => e);
+    expect(ResourceAlreadyExistsError.is(error)).toBe(false);
+    expect(ResourceCreationUnknownError.is(error)).toBe(false);
+    expect(error.message).toContain(
+      "The Cloudflare account acc already has a container application named app-dev-sandbox",
+    );
+  });
+
+  it("throws an invalid input as Cloudflare reports it", async () => {
+    const message =
+      '{"error":"VALIDATE_INPUT","details":{"configuration.instance_type":"nope"}}';
+    mockApi(() => fail(400, 1602, message));
+
+    const error = await application.create(params).catch((e) => e);
+    expect(error).toBeInstanceOf(CloudflareError);
+    expect(error.message).toContain("VALIDATE_INPUT");
   });
 
   it("reads the settings", async () => {
@@ -890,6 +875,17 @@ describe("ContainerRegistry", () => {
     );
   });
 
+  // The list gives `default` for the account's Cloudflare registry, and the
+  // create refuses it.
+  it("rejects the kind default, and accepts the kinds that a create takes", async () => {
+    const validate = (kind: string) =>
+      registry.schema.Kind.value["~standard"].validate(kind);
+    expect((await validate("default")).issues).toBeDefined();
+    for (const kind of ["DockerHub", "ECR", "GAR"]) {
+      expect((await validate(kind)).issues).toBeUndefined();
+    }
+  });
+
   it.each(["docker.io", "123456789012.dkr.ecr.us-east-1.amazonaws.com"])(
     "accepts the domain %s",
     async (domain) => {
@@ -1020,11 +1016,20 @@ describe("ContainerApplication configuration", () => {
     expect(result.issues).toBeUndefined();
   });
 
-  it("rejects a max instances below 1", async () => {
-    const result =
-      await application.schema.MaxInstances.value["~standard"].validate(0);
-    expect(result.issues).toBeDefined();
+  it("rejects a max instances below 0, and accepts 0", async () => {
+    const validateMax = (value: number) =>
+      application.schema.MaxInstances.value["~standard"].validate(value);
+    expect((await validateMax(-1)).issues).toBeDefined();
+    expect((await validateMax(0)).issues).toBeUndefined();
   });
+
+  it.each([{ vcpu: 0.5, memory_mib: 3072 }, { instance_type: "huge" }])(
+    "rejects %j, which Cloudflare refuses",
+    async (size) => {
+      const result = await validate({ image: "img:1", ...size });
+      expect(result.issues).toBeDefined();
+    },
+  );
 
   it("accepts a configuration with every supported key", async () => {
     const result = await validate({
@@ -1099,6 +1104,9 @@ describe("ContainerApplication constraints", () => {
   it.each([
     { regions: ["WEUR"] },
     { regions: ["WEUR", "ME"] },
+    // Cloudflare accepts them on their own from an account with the
+    // capability for them.
+    { regions: ["ME", "OC", "AFR"] },
     { jurisdiction: "fedramp" },
     { regions: ["EEUR", "WEUR"], jurisdiction: "eu" },
     { regions: ["WNAM"], jurisdiction: "us" },
@@ -1109,7 +1117,6 @@ describe("ContainerApplication constraints", () => {
   it.each([
     { regions: [] },
     { regions: ["weur"] },
-    { regions: ["ME", "OC", "AFR"] },
     { regions: ["ENAM"], jurisdiction: "eu" },
     { regions: ["WEUR"], jurisdiction: "us" },
     { jurisdiction: "EU" },

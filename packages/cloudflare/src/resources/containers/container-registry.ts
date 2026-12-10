@@ -23,6 +23,14 @@ const authSchema = v.strictObject({
 
 type RegistryAuth = v.InferOutput<typeof authSchema>;
 
+// The list gives `default` for the account's Cloudflare registry, which no
+// call configures: the create refuses it.
+const configurableKinds = values.kind.filter(
+  (kind): kind is Exclude<ImageRegistryKind, "default"> => kind !== "default",
+);
+
+type ConfigurableKind = (typeof configurableKinds)[number];
+
 export type ContainerRegistrySchema = {
   Key: { AccountId: string; Domain: string };
   CreateParams: {
@@ -30,7 +38,7 @@ export type ContainerRegistrySchema = {
     /** The registry's hostname, such as `docker.io`, without a scheme or path. */
     Domain: string;
     /** `DockerHub` for `docker.io`, `ECR` for AWS ECR, or `GAR` for Google Artifact Registry. */
-    Kind: ImageRegistryKind;
+    Kind: ConfigurableKind;
     Auth: RegistryAuth;
   };
   UpdateParams: {};
@@ -70,7 +78,7 @@ const containerRegistrySchema = containerRegistry.defineSchema({
     propertyType: "param",
     presence: "required",
     immutable: true,
-    value: v.picklist(values.kind),
+    value: v.picklist(configurableKinds),
   },
   // The private part of the credential is a reference to a Secrets Store
   // secret, not its value, so nothing here is sensitive.
@@ -93,7 +101,7 @@ const alreadyConfigured = (account: string, domain: string) =>
  * registry. The read doesn't return `Auth`, so a change made outside notation
  * to it is not seen. A delete leaves the Secrets Store secret.
  *
- * Follows the blueprint `cloudflare/containers/registry` at version 1.3.0.
+ * Follows the blueprint `cloudflare/containers/registry` at version 1.4.0.
  */
 export const ContainerRegistry = containerRegistrySchema
   .defineOperations({

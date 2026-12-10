@@ -699,7 +699,7 @@ describe("$worker", () => {
       buildArgs: { VERSION: "1" },
     },
     maxInstances: 2,
-    instanceType: "basic",
+    instanceType: "basic" as const,
     environmentVariables: { MODE: "test" },
   };
 

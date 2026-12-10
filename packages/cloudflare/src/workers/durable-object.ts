@@ -1,4 +1,5 @@
 import { getDeclaredIn, perCollection, type Input } from "@notation/resource";
+import type { ApplicationConfigurationInstanceType } from "@notation/blueprints-cloudflare/containers/application";
 import type { ContainerConstraints } from "src/api/containers";
 import { assertNamespaceId } from "src/id";
 import type {
@@ -63,7 +64,7 @@ export type DurableObjectContainerConfig = {
    * Such as `"lite"`, `"basic"` or `"standard-1"`. Set either this, or
    * `vcpu` and `memoryMib`. Without any of them, Cloudflare uses `lite`.
    */
-  instanceType?: string;
+  instanceType?: ApplicationConfigurationInstanceType;
   vcpu?: number;
   memoryMib?: number;
   /** The disk size in MB. Set it only with `vcpu` and `memoryMib`. */
