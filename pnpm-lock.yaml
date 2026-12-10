@@ -245,15 +245,6 @@ importers:
 
   packages/aws:
     dependencies:
-      '@aws-sdk/client-eventbridge':
-        specifier: ^3.1164.0
-        version: 3.1164.0
-      '@aws-sdk/client-iam':
-        specifier: ^3.1164.0
-        version: 3.1164.0
-      '@aws-sdk/client-lambda':
-        specifier: ^3.1164.0
-        version: 3.1164.0
       '@aws-sdk/client-sts':
         specifier: ^3.1164.0
         version: 3.1164.0
@@ -303,6 +294,15 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0(typescript@7.0.2)
     devDependencies:
+      '@aws-sdk/client-eventbridge':
+        specifier: ^3.1164.0
+        version: 3.1164.0
+      '@aws-sdk/client-iam':
+        specifier: ^3.1164.0
+        version: 3.1164.0
+      '@aws-sdk/client-lambda':
+        specifier: ^3.1164.0
+        version: 3.1164.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler

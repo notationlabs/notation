@@ -28,9 +28,6 @@
     "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --project e2e packages/aws/"
   },
   "dependencies": {
-    "@aws-sdk/client-eventbridge": "^3.1164.0",
-    "@aws-sdk/client-iam": "^3.1164.0",
-    "@aws-sdk/client-lambda": "^3.1164.0",
     "@aws-sdk/client-sts": "^3.1164.0",
     "@notation/blueprints-aws-apigatewayv2": "^0.2.0",
     "@notation/blueprints-aws-cloudwatch-logs": "^0.2.1",
@@ -49,6 +46,9 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-eventbridge": "^3.1164.0",
+    "@aws-sdk/client-iam": "^3.1164.0",
+    "@aws-sdk/client-lambda": "^3.1164.0",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*"
   }
