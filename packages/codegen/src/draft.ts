@@ -905,7 +905,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   const { blueprint, name } = context;
   const { params, operations, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
-  const itemsName = `${lowerFirst(name)}Items`;
+  const itemsName = `${camel(name)}Items`;
 
   const uses = { values: false };
   const schema = schemaItems(context, params, operations.create);
@@ -948,11 +948,11 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
     dependencies.length > 0
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
       : "",
-    `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${lowerFirst(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
+    `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
     ...requests.code,
     read.code,
-    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${lowerFirst(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
+    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
 
