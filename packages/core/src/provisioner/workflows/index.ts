@@ -20,3 +20,4 @@ export {
 export * from "./workflow.deploy";
 export * from "./workflow.destroy";
 export * from "./workflow.plan";
+export * from "./hold-deployment";

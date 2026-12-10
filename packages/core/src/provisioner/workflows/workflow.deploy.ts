@@ -7,7 +7,6 @@ import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import {
-  createNotationRouter,
   resolveDeployRunOptions,
   type DeployRunOptions,
 } from "../router";
@@ -53,22 +52,16 @@ export async function deployApp({
     maxOperationAttempts,
     overrides,
   };
-  await runHoldingDeployment(
-    { deployment, runtime, databasePath, executionId, signal },
-    (activeRuntime, lease) =>
-      activeRuntime.run(
-        createNotationRouter({
-          resources: graph.resources,
-          state: activeRuntime.state,
-          lease,
-          registry,
-          emit,
-        }),
-        {
-          workflowId: "deploy",
-          executionId,
-          params: resolveDeployRunOptions(options),
-        },
-      ),
-  );
+  await runHoldingDeployment({
+    deployment,
+    runtime,
+    databasePath,
+    executionId,
+    signal,
+    resources: graph.resources,
+    registry,
+    emit,
+    workflowId: "deploy",
+    params: resolveDeployRunOptions(options),
+  });
 }

@@ -7,7 +7,6 @@ import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import {
-  createNotationRouter,
   resolveRunOptions,
   type NotationRunOptions,
 } from "../router";
@@ -46,22 +45,16 @@ export async function destroyApp({
     { declarationChecks: false },
   );
   const options: NotationRunOptions = { dryRun, maxOperationAttempts };
-  await runHoldingDeployment(
-    { deployment, runtime, databasePath, executionId, signal },
-    (activeRuntime, lease) =>
-      activeRuntime.run(
-        createNotationRouter({
-          resources: graph.resources,
-          state: activeRuntime.state,
-          lease,
-          registry,
-          emit,
-        }),
-        {
-          workflowId: "destroy",
-          executionId,
-          params: resolveRunOptions(options),
-        },
-      ),
-  );
+  await runHoldingDeployment({
+    deployment,
+    runtime,
+    databasePath,
+    executionId,
+    signal,
+    resources: graph.resources,
+    registry,
+    emit,
+    workflowId: "destroy",
+    params: resolveRunOptions(options),
+  });
 }
