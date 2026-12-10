@@ -75,7 +75,7 @@ describe("SecretsStore", () => {
     let lists = 0;
     mockFetch((call) => {
       if (call.method === "POST")
-        return fail(400, 1001, "maximum_stores_exceeded");
+        return fail(400, 1003, "maximum_stores_exceeded");
       lists += 1;
       return lists === 1 ? ok([]) : ok([{ id: "theirs", name: "x" }]);
     });
@@ -83,6 +83,19 @@ describe("SecretsStore", () => {
     await expect(store.create({ AccountId: "acc" })).resolves.toEqual({
       StoreId: "theirs",
     });
+  });
+
+  it("fails with the quota error when the account's store is still missing after it", async () => {
+    mockFetch((call) =>
+      call.method === "POST"
+        ? fail(400, 1003, "maximum_stores_exceeded")
+        : ok([]),
+    );
+
+    await expect(store.create({ AccountId: "acc" })).rejects.toThrow(
+      "maximum_stores_exceeded",
+    );
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "GET"]);
   });
 
   it("fails with Cloudflare's error when the create fails and there is still no store", async () => {

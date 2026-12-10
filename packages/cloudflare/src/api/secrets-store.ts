@@ -1,15 +1,18 @@
-import { CloudflareApiError, cloudflare } from "./client";
+import { SecretsStore } from "@notation/blueprints-cloudflare/secrets-store";
+import { apiToken, CloudflareApiError, cloudflare } from "./client";
+
+/**
+ * The client of Cloudflare Secrets Store. It reads the API token before each
+ * call, so a call without `CLOUDFLARE_API_TOKEN` fails with a message that
+ * says which token deploy needs.
+ */
+export const secretsStore = new SecretsStore({ token: apiToken });
 
 // Cloudflare returns this code for several errors. The message names the
 // error, such as `secret_not_found`.
 const INVALID_REQUEST = 1001;
 
 const PAGE_SIZE = 100;
-
-/** The name that the dashboard gives the store it creates. */
-export const DEFAULT_STORE_NAME = "default_secrets_store";
-
-export type Store = { id: string; name: string };
 
 export type StoreSecret = {
   id: string;
@@ -25,7 +28,7 @@ const hasError = (error: unknown, code: number, name: string): boolean =>
     (item) => item.code === code && item.message.includes(name),
   );
 
-export const isStoreNotFound = (error: unknown): boolean =>
+const isStoreNotFound = (error: unknown): boolean =>
   hasError(error, INVALID_REQUEST, "store_not_found");
 
 const isSecretNotFound = (error: unknown): boolean =>
@@ -39,31 +42,6 @@ const storePath = (account: string, store: string) =>
 
 const secretPath = (account: string, store: string, secretId: string) =>
   `${storePath(account, store)}/secrets/${encodeURIComponent(secretId)}`;
-
-/** Returns the account's stores. Cloudflare allows one per account. */
-export async function listStores(account: string): Promise<Store[]> {
-  return (await cloudflare<Store[] | null>("GET", storesPath(account))) ?? [];
-}
-
-/** Returns `undefined` if the store doesn't exist. */
-export async function getStore(
-  account: string,
-  store: string,
-): Promise<Store | undefined> {
-  try {
-    return await cloudflare<Store>("GET", storePath(account, store));
-  } catch (error) {
-    if (isStoreNotFound(error)) return undefined;
-    throw error;
-  }
-}
-
-export async function createStore(
-  account: string,
-  name: string,
-): Promise<Store> {
-  return await cloudflare<Store>("POST", storesPath(account), { name });
-}
 
 /**
  * Returns the secret named `name` in the store, or `undefined` if there is
