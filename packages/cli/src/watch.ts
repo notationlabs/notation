@@ -1,5 +1,4 @@
 import chokidar from "chokidar";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import path from "node:path";
 import { bundleInputFiles } from "@notation/build";
@@ -86,15 +85,9 @@ export async function watch(
 
     async function run() {
       try {
-        // The child logs the execution ID itself.
-        const executionId = randomUUID();
         // A fresh process per deploy: importing the rebuilt infra in this
         // long-lived process would leak a copy of the bundle every time.
-        await deployInChild({
-          deployment,
-          executionId,
-          logger,
-        });
+        await deployInChild({ deployment, logger });
       } catch (err) {
         logger.error(err);
       }

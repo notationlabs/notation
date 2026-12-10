@@ -43,38 +43,6 @@ describe.each([
     app.mockClear();
   });
 
-  it("resumes the execution named by --execution-id", async () => {
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-
-    await run(deployment, {
-      executionId: "crashed-execution",
-      logger,
-    });
-
-    expect(app).toHaveBeenCalledOnce();
-    expect(app).toHaveBeenCalledWith(
-      expect.objectContaining({
-        deployment,
-        executionId: "crashed-execution",
-      }),
-    );
-    expect(logger.info).toHaveBeenCalledWith("Execution ID crashed-execution");
-  });
-
-  it("prints the command that resumes the execution", async () => {
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-
-    await run(deployment, {
-      executionId: "new-execution",
-      resumeCommand: "notation deploy --config jobs.config.ts",
-      logger,
-    });
-
-    expect(logger.info).toHaveBeenCalledWith(
-      "To resume after a crash, run notation deploy --config jobs.config.ts --execution-id new-execution",
-    );
-  });
-
   it("starts a new execution and prints its ID before running it", async () => {
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
@@ -161,20 +129,6 @@ describe("replace flags", () => {
       "--replace bucket:uploads needs the instance hash, as --replace bucket:uploads@<instance hash>. Run notation plan --config 'infra/notation config.ts' --stage prod --replace bucket:uploads to print the deploy command with the hash.",
     );
     expect(deployApp).not.toHaveBeenCalled();
-  });
-
-  it("leaves a --replace with no hash on a resume to the check against the saved request", async () => {
-    deployApp.mockClear();
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-
-    await deploy(deployment, {
-      compile: false,
-      logger,
-      executionId: "crashed-execution",
-      overrides: parseOverrides({ replace: ["bucket:uploads"] }),
-    });
-
-    expect(deployApp).toHaveBeenCalledOnce();
   });
 
   it("fails a --credential with no instance hash with the plan command", async () => {

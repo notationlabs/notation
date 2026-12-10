@@ -10,7 +10,6 @@ import { createPrettyRenderer } from "./output";
 
 export type DeployChildOptions = {
   deployment: DeploymentIdentity;
-  executionId: string;
   logger: Logger;
   spawn?: typeof nodeSpawn;
   proc?: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid">;
@@ -33,7 +32,6 @@ const forwardedSignals = ["SIGINT", "SIGTERM"] as const;
  */
 export function deployInChild({
   deployment,
-  executionId,
   logger,
   spawn = nodeSpawn,
   proc = process,
@@ -50,8 +48,6 @@ export function deployInChild({
     "--json",
     "--no-compile",
     "--no-drift-detection",
-    "--execution-id",
-    executionId,
   ];
 
   return new Promise((resolve, reject) => {

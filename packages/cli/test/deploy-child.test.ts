@@ -34,11 +34,11 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
     });
 
+    expect(calls[0]).not.toContain("--execution-id");
     expect(calls[0]).toEqual(
       expect.arrayContaining([
         "deploy",
@@ -49,8 +49,6 @@ describe("deployInChild", () => {
         "--json",
         "--no-compile",
         "--no-drift-detection",
-        "--execution-id",
-        "exec-1",
       ]),
     );
   });
@@ -67,7 +65,6 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: log,
       spawn,
     });
@@ -83,7 +80,6 @@ describe("deployInChild", () => {
     await expect(
       deployInChild({
         deployment: { app: "orders-app", stage: "prod" },
-        executionId: "exec-1",
         logger: logger(),
         spawn,
       }),
@@ -96,7 +92,6 @@ describe("deployInChild", () => {
 
     const deploying = deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
       proc: proc as any,
@@ -116,7 +111,6 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
       proc: proc as any,
@@ -137,7 +131,6 @@ it("gives the child no stdin", async () => {
 
   await deployInChild({
     deployment: { app: "orders-app", stage: "prod" },
-    executionId: "exec-1",
     logger: logger(),
     spawn: recordingSpawn,
   });
