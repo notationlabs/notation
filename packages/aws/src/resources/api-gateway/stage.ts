@@ -94,10 +94,10 @@ const stageSchema = stage.defineSchema({
   },
   /**
    * A setting that config no longer gives goes back to the value of a new
-   * stage, except the throttling limits: API Gateway can't remove a limit
-   * once it is set, so deploy fails when one is removed from config. A stage
-   * given one limit gets the account's value of the other, which drift
-   * detection doesn't compare.
+   * stage. The throttling limits are an exception. API Gateway can't remove a
+   * limit once it is set, so deploy fails when a limit is removed from config.
+   * When a stage is given only one of the limits, it gets the account's value
+   * for the other limit, and deploy doesn't compare that limit with config.
    */
   DefaultRouteSettings: {
     propertyType: "param",
@@ -120,9 +120,10 @@ const stageSchema = stage.defineSchema({
     value: v.string(),
   },
   /**
-   * An entry given one throttling limit gets the account's value of the
-   * other, which drift detection doesn't compare, so a change made to that
-   * limit outside notation isn't detected.
+   * When an entry is given only one of the throttling limits, it gets the
+   * account's value for the other limit. Deploy doesn't compare that limit
+   * with config, so it doesn't detect a change made to that limit outside
+   * notation.
    */
   RouteSettings: {
     propertyType: "param",
@@ -286,14 +287,15 @@ type RouteSettings = UpdateStageInput["DefaultRouteSettings"];
 type RouteSettingsMap = CreateStageInput["RouteSettings"];
 
 /**
- * The stage's default route settings, without those that API Gateway fills
- * in and `desired` doesn't set, so that drift doesn't compare them with
- * config. A stage reads DetailedMetricsEnabled `false`, and on a WebSocket
- * API DataTraceEnabled `false` and LoggingLevel `OFF`, when no request set
- * them: each is left out when it has that value. A stage given one
- * throttling limit reads the account's value of the other, which deploy
- * can't remove: each limit that `desired` doesn't set is left out. A
- * setting with another value is kept, so that deploy resets it.
+ * Returns the stage's default route settings without the settings that API
+ * Gateway fills in and `desired` doesn't set, so that deploy doesn't compare
+ * them with config. A stage reads DetailedMetricsEnabled `false`, and on a
+ * WebSocket API DataTraceEnabled `false` and LoggingLevel `OFF`, when no
+ * request set them. Each of these settings is left out when it has that
+ * value. A stage that is given only one throttling limit reads the account's
+ * value for the other limit, which deploy can't remove. So each limit that
+ * `desired` doesn't set is left out. A setting with another value is kept,
+ * so that deploy resets it.
  */
 function readDefaultRouteSettings(
   current: RouteSettings,
@@ -323,9 +325,10 @@ function readDefaultRouteSettings(
 }
 
 /**
- * The stage's route settings, without the throttling limit that API Gateway
- * fills in for an entry that `desired` gives only the other limit, so that
- * drift doesn't compare it with config. That limit has the account's value.
+ * Returns the stage's route settings without the throttling limit that API
+ * Gateway fills in for an entry that `desired` gives only the other limit, so
+ * that deploy doesn't compare that limit with config. That limit has the
+ * account's value.
  */
 function readRouteSettings(
   current: GetStageOutput["RouteSettings"],
@@ -390,10 +393,10 @@ function updateRequest(
 }
 
 /**
- * `desired`, with the value of a new stage for each setting that `current`
- * has and `desired` leaves out. A new stage of an HTTP API has no
- * DataTraceEnabled or LoggingLevel, which it refuses, so a reset is sent
- * only for a setting that has another value.
+ * Returns `desired`, with the value of a new stage for each setting that
+ * `current` has and `desired` leaves out. A new stage of an HTTP API has no
+ * DataTraceEnabled or LoggingLevel, and a stage of an HTTP API refuses these
+ * settings. So a reset is sent only for a setting that has another value.
  */
 function withResetSettings(
   current: RouteSettings,

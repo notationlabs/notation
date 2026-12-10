@@ -105,7 +105,7 @@ type WorkerScriptParams = {
   Bindings?: WorkerBinding[];
   /**
    * The `secret_text` bindings by name, each a credential of another
-   * resource, such as `source.credentials.value`. State holds a marker in
+   * resource, such as `source.credentials.value`. State stores a marker in
    * place of each value. A create sends every secret. An update sends the
    * value of each secret whose credential has a new version, and has the new
    * version inherit each other secret from the deployed version. A secret
@@ -213,8 +213,8 @@ async function deleteReferencedScript(
   // Cloudflare refused for a reason that the references don't show.
   if (references.workers.length === 0) throw mapToStandardError(refusal);
   // With `force`, Cloudflare deletes the Worker, and the bindings to it stay
-  // broken until each Worker that holds one deploys a new version, even when a
-  // Worker with the same name is created again.
+  // broken until each Worker that has such a binding deploys a new version,
+  // even when a Worker with the same name is created again.
   try {
     await workers.deleteWorker({ ...workerRequest(key), force: true });
   } catch (error) {
@@ -225,10 +225,10 @@ async function deleteReferencedScript(
 }
 
 /**
- * The references that a forced delete of the Worker would break: the names
- * of the other Workers that bind it as a service, bind a Durable Object
- * namespace that it hosts, or send it tail events, and whether a Pages
- * project binds it.
+ * Returns the references that a forced delete of the Worker would break.
+ * These are the names of the other Workers that bind it as a service, bind a
+ * Durable Object namespace that it hosts, or send it tail events, and whether
+ * a Pages project binds it.
  */
 async function scriptReferences(
   key: WorkerScriptSchema["Key"],
@@ -399,8 +399,8 @@ export const WorkerScript = workerScriptSchema
         });
       } catch (error) {
         const known = matchError(error, workers.createWorker);
-        // A plain error, so that deploy doesn't take the Worker over: it may
-        // belong to something that notation doesn't manage.
+        // Throws a plain error so that deploy doesn't take the Worker over.
+        // The Worker may belong to something that notation doesn't manage.
         if (known?.kind === "already exists") {
           throw new Error(alreadyExists(params), { cause: error });
         }
@@ -418,17 +418,7 @@ export const WorkerScript = workerScriptSchema
     },
 
     // Reads the settings from the Worker, and the compatibility settings and
-    // the secrets from the version that serves its traffic. A Worker with no
-    // deployment, such as one whose create failed after the Worker was made,
-    // has no compatibility settings. Returns only the entries of `Secrets`
-    // that the deployed version has, so a secret deleted outside notation
-    // shows as drift and the update sends it again. Cloudflare never returns
-    // secret values, so a changed value is not detected. Each log setting is
-    // returned only when the params set it. A read after create or update is
-    // recorded as the output, so the output of a Worker whose params leave a
-    // setting out doesn't hold it. Only the Worker's not found means that it
-    // is gone: a not found of its deployments or of the deployed version is
-    // read again for up to 20 seconds, as Cloudflare lags behind a deploy.
+    // the secrets from the version that serves its traffic.
     read: async (key, context, params) => {
       const lag = lagOf(context);
       let worker: GetWorkerOutput;
@@ -436,8 +426,9 @@ export const WorkerScript = workerScriptSchema
         worker = await workers.getWorker(workerRequest(key));
       } catch (error) {
         const known = matchError(error, workers.getWorker);
-        // Only the Worker's not found, not that of its deployments or of a
-        // version, means that the Worker is gone.
+        // Only a not found of the Worker means that it is gone. A not found of
+        // its deployments or of the deployed version is read again for up to
+        // 20 seconds, because Cloudflare lags behind a deploy.
         if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Worker was not found");
         }
@@ -455,6 +446,8 @@ export const WorkerScript = workerScriptSchema
           `The deployments of the Worker ${key.ScriptName} aren't found yet`,
         );
       }
+      // A Worker with no deployment, such as one whose create failed after the
+      // Worker was made, has no compatibility settings.
       const versionId = deployedVersionId(deployment);
       const version =
         versionId === undefined
@@ -467,18 +460,25 @@ export const WorkerScript = workerScriptSchema
         CompatibilityFlags: version?.compatibility_flags
           ? sortedFlags(version.compatibility_flags)
           : undefined,
+        // Returns only the entries of `Secrets` that the deployed version
+        // has, so a secret deleted outside notation shows as drift and the
+        // update sends it again. Cloudflare never returns secret values, so a
+        // changed value is not detected.
         ...(params?.Secrets
           ? { Secrets: presentSecrets(params.Secrets, version) }
           : {}),
+        // Each log setting is returned only when the params set it. A read
+        // after create or update is recorded as the output, so the output of
+        // a Worker whose params leave a setting out doesn't include it.
         ...readLogSettings(worker, params),
       };
     },
 
     // A deployed version replaces the whole code and bindings, so the patch
-    // is not used. The version compares the namespaces in state with the new
-    // ones, to rename, delete or move those that changed. A version has only
-    // the bindings that it sends, so a secret that the params no longer list
-    // is removed.
+    // is not used. The update compares the namespaces in state with the new
+    // ones, so that the version renames, deletes or moves those that changed.
+    // A version has only the bindings that it sends, so a secret that the
+    // params no longer list is removed.
     update: async (key, _patch, params, state, context) => {
       const waiting = deployedVersionOf(context);
       if (waiting) return awaitDeployment(key, waiting, { created: false });
@@ -563,7 +563,7 @@ export function sortedFlags(flags: string[]): string[] {
 
 type Deployment = ListDeploymentsOutput["result"]["deployments"][number];
 
-/** The deployment that serves the Worker's traffic, if it has one. */
+/** Returns the deployment that serves the Worker's traffic, if it has one. */
 async function latestDeployment(
   key: WorkerScriptSchema["Key"],
 ): Promise<Deployment | undefined> {
@@ -576,8 +576,9 @@ async function latestDeployment(
 }
 
 /**
- * The version that serves the most of the deployment's traffic. In a gradual
- * rollout, which an update refuses, that is one of two versions.
+ * Returns the id of the version that serves the most of the deployment's
+ * traffic. In a gradual rollout, which an update refuses, that is one of two
+ * versions.
  */
 function deployedVersionId(
   deployment: Deployment | undefined,
@@ -614,7 +615,7 @@ function assertNoRollout(
 // 10007, then an empty list, then the deployment for a new Worker, and lists
 // the previous deployment as the newest for an existing one.
 //
-// Not yet backed by a blueprint: the numbers are provisional, from live tests
+// Not yet backed by a blueprint. The numbers are provisional, from live tests
 // that saw each lag end within 15 seconds. Deploy tries again for 20 seconds
 // after the first lagging read, waiting 1, 2, 4 and then 8 seconds between
 // tries. The blueprint release that records the lag gives the final numbers.
@@ -637,16 +638,16 @@ const isLagError = (error: unknown): boolean => {
 };
 
 /**
- * How long an operation has waited for Cloudflare: the time of its first
- * lagging read, and the number of tries since. Each pending attempt passes
- * it to the next in its callback context.
+ * How long an operation has waited for Cloudflare. `since` is the time of its
+ * first lagging read, and `tries` is the number of tries since then. Each
+ * pending attempt passes the lag to the next attempt in its callback context.
  */
 type Lag = { since: number; tries: number };
 
 const LAG_SINCE = "LagSince";
 const LAG_TRIES = "LagTries";
 
-/** The lag that `context` records, or a new one that starts now. */
+/** Returns the lag that `context` records, or a new one that starts now. */
 function lagOf(context: ResourceOperationContext | undefined): Lag {
   const since = context?.[LAG_SINCE];
   const tries = context?.[LAG_TRIES];
@@ -656,7 +657,7 @@ function lagOf(context: ResourceOperationContext | undefined): Lag {
 }
 
 /**
- * The wait before the next try and the context to pass to it, or
+ * Returns the wait before the next try and the context to pass to it, or
  * `undefined` once the lag has lasted 20 seconds. The last wait ends at the
  * 20 seconds.
  */
@@ -678,9 +679,9 @@ function nextTry(
 }
 
 /**
- * Returns the error to throw for `error` of a read: a pending error with
- * `message` while Cloudflare may still be lagging, and otherwise what
- * `mapToStandardError` returns.
+ * Returns the error to throw for `error` of a read. While Cloudflare may
+ * still be lagging, this is a pending error with `message`. Otherwise it is
+ * what `mapToStandardError` returns.
  */
 function lagError(error: unknown, lag: Lag, message: string): unknown {
   const next = isLagError(error) ? nextTry(lag) : undefined;
@@ -714,7 +715,10 @@ async function getDeployedVersion(
   }
 }
 
-/** The version that a create or an update deployed, and how long it has waited. */
+/**
+ * The version that a create or an update deployed, and how long it has
+ * waited.
+ */
 type DeploymentWait = Lag & { versionId: string };
 
 const DEPLOYED_VERSION = "DeployedVersionId";
@@ -726,7 +730,10 @@ const startDeploymentWait = (versionId: string): DeploymentWait => ({
   tries: 0,
 });
 
-/** The wait that `context` records, from a create or an update that deployed. */
+/**
+ * Returns the wait that `context` records, from a create or an update that
+ * deployed.
+ */
 function deployedVersionOf(
   context: ResourceOperationContext | undefined,
 ): DeploymentWait | undefined {
@@ -739,21 +746,22 @@ function deployedVersionOf(
  * Returns once Cloudflare lists the version that a create or an update just
  * deployed as the latest deployment, and, after a create, finds the Worker.
  * Until then it throws a pending error whose callback context records the
- * version, so that the next attempt only checks again. The read after the
- * create or update then reads the new version, not the previous one or a
- * Worker that seems to be missing. The read itself can't tell this lag from
- * a Worker that is really gone or was changed outside notation, as it isn't
- * given the version that deploy just deployed.
- *
- * It returns after 20 seconds, and on any other error: the read reports
- * what Cloudflare shows then. An error here would fail a create after the
- * Worker exists.
+ * version, so that the next attempt only checks again. It also returns after
+ * 20 seconds, and on any other error, so that the read reports what
+ * Cloudflare shows then.
  */
 async function awaitDeployment(
   key: WorkerScriptSchema["Key"],
   wait: DeploymentWait,
   { created }: { created: boolean },
 ): Promise<void> {
+  // Because of the wait, the read after the create or update reads the new
+  // version, not the previous one or a Worker that seems to be missing. The
+  // read itself can't tell this lag from a Worker that is really gone or was
+  // changed outside notation, as it isn't given the version that deploy just
+  // deployed. The wait returns instead of throwing after 20 seconds or on
+  // another error, because an error here would fail a create after the
+  // Worker exists.
   const lagging = await deploymentLag(key, wait.versionId, created);
   if (!lagging) return;
   const next = nextTry(wait);
@@ -797,7 +805,7 @@ async function deploymentLag(
   return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;
 }
 
-/** The names of the version's secrets. */
+/** Returns the names of the version's secrets. */
 const secretNames = (version: GetVersionOutput | undefined): Set<string> =>
   new Set(
     (version?.bindings ?? []).flatMap((binding) =>
@@ -807,7 +815,7 @@ const secretNames = (version: GetVersionOutput | undefined): Set<string> =>
     ),
   );
 
-/** The entries of `secrets` whose secret the deployed version has. */
+/** Returns the entries of `secrets` whose secret the deployed version has. */
 function presentSecrets(
   secrets: Record<string, string>,
   version: GetVersionOutput | undefined,
@@ -833,11 +841,12 @@ function secretBindings(
 }
 
 /**
- * The secret bindings of an update's version: the value of each secret that
- * has one, and an `inherit` binding of each other secret that the deployed
- * version has, which keeps its value. A secret without a value that the
- * deployed version lacks is left out: Cloudflare would refuse to inherit it,
- * and the next read shows it as drift, so that deploy sends its value.
+ * Returns the secret bindings of an update's version. Each secret that has a
+ * value is sent with its value. Each other secret that the deployed version
+ * has gets an `inherit` binding, which keeps its value. A secret without a
+ * value that the deployed version lacks is left out, because Cloudflare
+ * would refuse to inherit it. The next read shows it as drift, so that
+ * deploy sends its value.
  */
 async function secretsOfUpdate(
   key: WorkerScriptSchema["Key"],
@@ -867,7 +876,7 @@ async function secretsOfUpdate(
 }
 
 /**
- * The settings of the Worker. Cloudflare keeps a setting that a change
+ * Returns the settings of the Worker. Cloudflare keeps a setting that a change
  * leaves out, so each one is sent, and a setting changed in the dashboard is
  * reset. Deploy never sets the trace settings or `logs.persist`, which a
  * change of the Worker doesn't change.
@@ -881,9 +890,9 @@ const workerSettings = (params: WorkerScriptParams) => ({
 });
 
 /**
- * The deployed version of the Worker, with the bindings of `params` and
- * `secrets`. `previous` is the namespaces in state, which the `exports` map
- * renames or deletes.
+ * Returns the request that deploys a version of the Worker, with the bindings
+ * of `params` and `secrets`. `previous` is the namespaces in state, which
+ * the `exports` map renames or deletes.
  */
 async function versionRequest(
   params: WorkerScriptParams,
@@ -977,17 +986,18 @@ const NAMESPACE_PAGE_SIZE = 1000;
 const MAX_NAMESPACE_PAGES = 100;
 
 /**
- * Whether a listed namespace belongs to a Worker preview, which a move must
- * not count. Not yet backed by a blueprint: that the list returns such
- * namespaces, marked by `preview`, which the client's type leaves out.
+ * Returns whether a listed namespace belongs to a Worker preview, which a
+ * move must not count. The list returns such namespaces, marked by a
+ * `preview` field that the client's type leaves out. This is not yet backed
+ * by a blueprint.
  */
 function isPreviewNamespace(item: object): boolean {
   return "preview" in item && Boolean(item.preview);
 }
 
 /**
- * Lists the account's Durable Object namespaces, one page after another
- * until a page is empty. Leaves out the namespaces of Worker previews.
+ * Lists the account's Durable Object namespaces. Leaves out the namespaces of
+ * Worker previews.
  */
 async function listAccountNamespaces(
   account: string,
@@ -1262,10 +1272,10 @@ export function rejectNamespaceLoss(
     }
   }
 
-  // The first version of a move would apply the renames and deletes. If the
-  // move then failed, the next deploy would send them again from the old
-  // state. Plan can't tell a move from a new namespace without the
-  // account's namespaces, so it rejects both.
+  // The version that expects the moved namespaces would also apply the
+  // renames and deletes. If the move then failed, the next deploy would send
+  // them again from the old state. Plan can't tell a move from a new
+  // namespace without the account's namespaces, so it rejects both.
   const sources = kept?.DurableObjectTransferSources ?? [];
   const arriving = hosted.filter(
     (namespace) =>
@@ -1287,11 +1297,11 @@ export function rejectNamespaceLoss(
 }
 
 /**
- * Makes the Durable Object `exports` map of the version. Cloudflare refuses a
- * deployed version that omits a previous namespace, so each one is listed as renamed
- * (same id, new class) or deleted (no longer hosted). A namespace that the
- * Worker binds on another Worker is left out: its new host's deploy, which
- * runs first, moved it there.
+ * Makes the Durable Object `exports` map of the version. Cloudflare refuses
+ * a deployed version that omits a previous namespace, so each one is listed
+ * as renamed (same id, new class) or deleted (no longer hosted). A namespace
+ * that the Worker binds on another Worker is left out, because its new host's
+ * deploy, which runs first, moved it there.
  */
 export function durableObjectExports(
   hosted: HostedNamespace[],

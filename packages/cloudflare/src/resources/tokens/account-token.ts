@@ -169,7 +169,7 @@ const accountTokenSchema = accountToken.defineSchema({
  * that is lost, and deploy leaves it in the account, because Cloudflare
  * doesn't keep token names unique, so deploy can't tell that token from
  * another with the same name. The error names the token, so that you can
- * delete one that the deployment doesn't track. A change to the
+ * delete a token that the deployment doesn't track. A change to the
  * policies, the condition or the times updates the token in place, and the
  * token keeps its value. When a resource that takes the value needs it and
  * deploy no longer holds it, deploy rolls the token.
@@ -181,7 +181,7 @@ const accountTokenSchema = accountToken.defineSchema({
  * disabled.
  */
 export const AccountToken = accountTokenSchema.defineOperations({
-  // There is no `find`. A token found by its name could be one that
+  // There is no `find`. A token found by its name could be a token that
   // another deployment or a person made, as Cloudflare doesn't keep names
   // unique, and a token that the create made can't be taken over, as its
   // value is lost. So an unknown outcome stays unknown.

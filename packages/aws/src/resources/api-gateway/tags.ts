@@ -3,7 +3,7 @@ import { removedKeys } from "./changes";
 
 /**
  * Makes the tags of the API or stage at `ResourceArn` equal to `desired`.
- * `current` holds the tags that it has now.
+ * `current` is the tags that the API or stage has now.
  */
 export async function setTags(
   ResourceArn: string,

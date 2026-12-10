@@ -227,8 +227,9 @@ export const Api = apiSchema.defineOperations({
           ? await apiGatewayV2.getApi(key)
           : undefined;
       // UpdateApi changes only the CORS members that it is given, and has no
-      // value that removes MaxAge or AllowCredentials, so a CORS
-      // configuration that loses a member is deleted and then set again.
+      // value that removes MaxAge or AllowCredentials. So when config removes
+      // a CORS member, update deletes the CORS configuration and then sets it
+      // again.
       if ("CorsConfiguration" in patch) {
         const desired = params.CorsConfiguration;
         const cors = current?.CorsConfiguration;

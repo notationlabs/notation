@@ -92,8 +92,8 @@ export type LambdaRolePolicyAttachmentInstance = InstanceType<
   typeof LambdaRolePolicyAttachment
 >;
 
-// No call reads one attachment, so this pages through every policy attached
-// to the role. A role that is gone has no attachments.
+// IAM has no call that reads a single attachment, so this pages through
+// every policy attached to the role. A role that is gone has no attachments.
 async function isAttached(key: AttachRolePolicyInput): Promise<boolean> {
   const iam = iamClient();
   let Marker: string | undefined;

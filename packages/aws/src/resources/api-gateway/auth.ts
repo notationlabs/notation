@@ -60,7 +60,7 @@ const apiSchema = authorizer.defineSchema({
     primaryKey: true,
     value: v.string(),
   },
-  /** Unique within the API: AWS refuses the name of another authorizer. */
+  /** Unique within the API. AWS refuses a name that another authorizer has. */
   Name: {
     propertyType: "param",
     presence: "required",

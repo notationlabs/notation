@@ -60,9 +60,10 @@ function createStepRunnerDouble() {
 }
 
 /**
- * A resource whose key, `name`, is a param, and whose create the provider
- * refuses with a plain error when the resource exists, as WorkerScript and
- * R2Bucket do. `remote` holds the resources that exist, by name.
+ * Defines a resource whose key, `name`, is a param, and whose create the
+ * provider refuses with a plain error when the resource exists, as
+ * WorkerScript and R2Bucket do. `remote` maps the name of each resource that
+ * exists to the resource.
  */
 function defineNamed(
   type: ResourceType,
@@ -114,7 +115,7 @@ function defineNamed(
   return { Named, remote, create, read };
 }
 
-/** The "creating" record that an earlier create of `name` left. */
+/** Returns the "creating" record that an earlier create of `name` left. */
 function creatingRecord(id: string, type: string, name: string): StateNode {
   return {
     version: 1,

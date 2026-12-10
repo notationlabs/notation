@@ -11,7 +11,7 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { secretsStore } from "src/api/secrets-store";
 import type { SecretsStoreInstance } from "./secrets-store";
 
-// The largest page that the list accepts.
+/** The largest page that Cloudflare accepts for the secret list. */
 const PAGE_SIZE = 100;
 
 // A new or changed secret becomes active within seconds.
@@ -104,8 +104,8 @@ const storeRequest = (key: SecretsStoreSecretKey) => ({
 });
 
 /**
- * Returns the secret that has the key's name, or `undefined` if there is
- * none, or if the store doesn't exist. A secret with the status `deleted`
+ * Returns the secret that has the key's name, or `undefined` if the store has
+ * no such secret or doesn't exist. A secret with the status `deleted`
  * doesn't count.
  */
 async function findSecret(
@@ -172,8 +172,8 @@ async function setValue(
 }
 
 /**
- * Writes the value to the secret that has the key's name: it creates the
- * secret, scoped to Workers, or sets the value of the one that exists.
+ * Writes the value to the secret that has the key's name. It creates the
+ * secret, scoped to Workers, or sets the value of the existing secret.
  */
 async function writeSecret(
   key: SecretsStoreSecretKey,
@@ -182,7 +182,8 @@ async function writeSecret(
   const existing = await findSecret(key);
   if (existing) return await setValue(key, existing.id, value);
   try {
-    // The create takes a list of secrets. This sends a list of one.
+    // Cloudflare's create call takes a list of secrets, so this sends a list
+    // with only this secret.
     const [created] = await secretsStore.createSecrets({
       ...storeRequest(key),
       body: [{ name: key.Name, value, scopes: ["workers"] }],
@@ -200,10 +201,10 @@ async function writeSecret(
 }
 
 /**
- * Cloudflare makes each write `pending`, and the secret `active` within
- * seconds. Until then, this throws a pending error with the secret's ID in
- * its callback context, and the reconciler calls the operation again. The
- * next attempt only reads the secret.
+ * Throws a pending error, with the secret's ID in its callback context, until
+ * the secret is `active`. Cloudflare makes each write `pending`, and the
+ * secret `active` within seconds. After the pending error, the reconciler
+ * calls the operation again, and the next attempt only reads the secret.
  */
 function awaitActive(key: SecretsStoreSecretKey, secret: SecretState): void {
   if (secret.status === "active") return;

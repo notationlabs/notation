@@ -211,7 +211,10 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
 
 type Role = GetRoleOutput["Role"];
 
-/** Succeeds when the role already has no boundary. */
+/**
+ * Deletes the role's permissions boundary. Succeeds when the role already has
+ * no boundary.
+ */
 async function deletePermissionsBoundary(RoleName: string): Promise<void> {
   const iam = iamClient();
   try {

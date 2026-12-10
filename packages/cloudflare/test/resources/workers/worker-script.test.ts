@@ -61,8 +61,8 @@ const script = new WorkerScript("worker:api", {
 const ACCOUNT_URL = "https://api.cloudflare.com/client/v4/accounts/acc";
 
 /**
- * The call's method and path after the account's workers path, without the
- * query, such as `POST /workers/app--dev--api/versions`.
+ * Returns the call's method and path after the account's workers path,
+ * without the query, such as `POST /workers/app--dev--api/versions`.
  */
 const route = (call: Call) => {
   const url = new URL(call.url);
@@ -138,13 +138,13 @@ function mockWorkers(routes: Routes = {}) {
   });
 }
 
-/** The calls that change something, as routes. */
+/** Returns the calls that change something, as routes. */
 const changes = () => calls.filter((call) => call.method !== "GET").map(route);
 
 const isVersion = (call: Call) =>
   route(call) === "POST /workers/app--dev--api/versions";
 
-/** The body of each version that the calls created. */
+/** Returns the body of each version that the calls created. */
 const versions = () =>
   calls.filter(isVersion).map((call) => JSON.parse(call.body as string));
 
@@ -856,7 +856,7 @@ describe("WorkerScript", () => {
       vi.spyOn(Date, "now").mockImplementation(() => now);
     });
 
-    /** The error that `promise` rejects with. */
+    /** Returns the error that `promise` rejects with. */
     const rejection = (promise: Promise<unknown>) =>
       promise.then(
         () => {

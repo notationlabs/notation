@@ -34,8 +34,8 @@ import {
 
 type Targets = PutTargetsInput["Targets"];
 
-// The rule's tags are left out: PutRule sets them only when it creates the
-// rule, and ignores them after that.
+// The rule's tags are left out, because PutRule sets them only when it
+// creates the rule, and ignores them after that.
 type RuleParams = Omit<PutRuleInput, "Tags"> & { Targets: Targets };
 
 export type EventBridgeRuleSchema = AwsSchema<{
@@ -55,13 +55,16 @@ export type EventBridgeRuleDependencies = {
   eventBus?: EventBusInstance | DefaultEventBusInstance;
 };
 
-// A failed entry of this code can succeed when the call is made again.
+/**
+ * The error code of a failed entry that can succeed when the call is made
+ * again.
+ */
 const RETRYABLE_TARGET_ERROR = "ConcurrentModificationException";
 
 // PutTargets and RemoveTargets can answer 200 and still not put or remove a
 // target, listing it in FailedEntries, so a partially failed call has to be
-// detected here. A failed entry is a failed call, and is retried when each
-// failed entry can succeed later.
+// detected here. A call with a failed entry counts as a failed call. The
+// call is retried when every failed entry can succeed later.
 function assertNoFailedTargets(
   action: string,
   rule: string | undefined,
@@ -378,9 +381,9 @@ export const EventBridgeRule = eventBridgeRuleSchema
   });
 
 /**
- * Deletes the rule, then throws: the error of PutTargets when deploy can
- * try the create again, and otherwise an error that says the rule was
- * deleted.
+ * Deletes the rule, then throws. When deploy can try the create again, it
+ * throws the error of PutTargets. Otherwise it throws an error that says the
+ * rule was deleted.
  */
 async function deleteCreatedRule(
   key: DescribeRuleInput,

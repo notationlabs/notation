@@ -3,9 +3,9 @@ import { declaredBy, parseModule, unwrap, type Node } from "./ast";
 
 /**
  * Returns the code of a bundled Worker module with its default-exported
- * class also exported by name, or undefined if the module needs no change:
- * its default export isn't a class declared in the module, or another name
- * already exports the class.
+ * class also exported by name. Returns undefined if the module needs no
+ * change, because its default export isn't a class declared in the module,
+ * or because another name already exports the class.
  *
  * Cloudflare refuses to upload a Worker whose default export has no event
  * handler, such as a `WorkerEntrypoint` class with only RPC methods, unless
@@ -68,8 +68,10 @@ export function exportEntrypointByName(
   return `${code}${separator}export { ${specifier} };\n`;
 }
 
-// Adds the names of the classes that a top-level statement declares, as
-// `class Github {}` or as `var Github = class {}`, which Rolldown writes.
+/**
+ * Adds the names of the classes that a top-level statement declares, as
+ * `class Github {}` or as `var Github = class {}`, which Rolldown writes.
+ */
 function addClasses(node: Node, classes: Set<string>) {
   if (node.type === "ClassDeclaration" && node.id) {
     classes.add(node.id.name);
@@ -89,8 +91,8 @@ function addClasses(node: Node, classes: Set<string>) {
 const nameOf = (node: Node): string => node.name ?? node.value;
 
 /**
- * Exports the default-exported class of a Worker's bundle by name, with
- * `exportEntrypointByName`.
+ * A Rolldown plugin that exports the default-exported class of a Worker's
+ * bundle by name. See `exportEntrypointByName`.
  */
 export const entrypointExportPlugin: Plugin = {
   name: "notation-workerd-entrypoint-export",

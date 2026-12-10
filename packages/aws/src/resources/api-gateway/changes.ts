@@ -1,8 +1,8 @@
 // API Gateway's update calls change only the members and entries that they
-// are given, so removing one takes a call or a value of its own. These
-// helpers find what a change removes.
+// are given, so removing a member or an entry takes a separate call or a
+// special value. These helpers find what a change removes.
 
-/** Whether `current` has a member that `desired` leaves out. */
+/** Returns whether `current` has a member that `desired` leaves out. */
 export function losesMember(
   current: object | undefined,
   desired: object,
@@ -12,7 +12,7 @@ export function losesMember(
   );
 }
 
-/** The keys of `current` that `desired` leaves out. */
+/** Returns the keys of `current` that `desired` leaves out. */
 export function removedKeys(
   current: Record<string, unknown> | undefined,
   desired: Record<string, unknown> | undefined,
@@ -21,8 +21,9 @@ export function removedKeys(
 }
 
 /**
- * `desired`, with an entry of `""` for each key of `current` that it leaves
- * out, which an update call that takes such a map reads as a removal.
+ * Returns `desired`, with an entry of `""` for each key of `current` that
+ * `desired` leaves out. An update call that takes such a map reads `""` as a
+ * removal.
  */
 export function withRemovedEntries(
   current: Record<string, string> | undefined,
@@ -37,9 +38,10 @@ export function withRemovedEntries(
 }
 
 /**
- * `desired`, with `{}` for each status code of `current` that it leaves out,
- * and `""` for each mapping that it leaves out of a status code that it
- * keeps, which UpdateIntegration reads as removals of response parameters.
+ * Returns `desired`, with `{}` for each status code of `current` that
+ * `desired` leaves out, and `""` for each mapping that it leaves out of a
+ * status code that it keeps. UpdateIntegration reads these values as removals
+ * of response parameters.
  */
 export function withRemovedMappings(
   current: Record<string, Record<string, string>> | undefined,

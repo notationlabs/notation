@@ -375,8 +375,10 @@ describe("an R2CustomDomain create whose certificate wait runs out of attempts",
   const BUCKETS_URL =
     "https://api.cloudflare.com/client/v4/accounts/acc/r2/buckets";
 
-  // The bucket and the domain exist once they are created, and the domain's
-  // certificate is in the state that `ssl` returns.
+  /**
+   * Mocks R2 so that the bucket and the domain exist once they are created,
+   * and the domain's certificate is in the state that `ssl` returns.
+   */
   function fakeR2(ssl: () => string) {
     let bucket = false;
     let attached = false;

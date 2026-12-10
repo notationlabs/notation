@@ -114,8 +114,8 @@ const LAYOUTS: Record<string, Layout> = {
     // The client of the service `secrets-store` is `secretsStore`.
     client: (service) => ({ name: lowerFirst(pascal(service)) }),
     errorsModule: "src/api/errors",
-    // The client returns the JSON of Cloudflare's API, which has the
-    // timestamp's ISO 8601 string.
+    // The client returns the JSON of Cloudflare's API, which gives a
+    // timestamp as an ISO 8601 string.
     timestamp: { validator: "v.string()", type: "string" },
   },
   aws: {
@@ -154,7 +154,10 @@ type BlueprintOperation = Blueprint["operations"][number] & {
 
 type Step = BlueprintOperation["steps"][number];
 
-// A step can name alternative calls. The draft makes the first.
+/**
+ * Returns the call that the draft makes for a step. A step can name
+ * alternative calls, and the draft makes the call that the step names first.
+ */
 function stepCall(step: Step): string {
   return callList(step.call)[0]!;
 }
@@ -472,9 +475,11 @@ function draftRequiredOperation(
   return draftOperation(context, operation, stepToMake(operation));
 }
 
-// A call sends a top-level field when it sends the field or a field inside
-// it, as a POST sends `durable_objects` by sending
-// `durable_objects.namespace_id`.
+/**
+ * Returns the top-level fields that a call sends. A call sends a top-level
+ * field when it sends the field or a field inside it, as a POST sends
+ * `durable_objects` by sending `durable_objects.namespace_id`.
+ */
 function sentFields(index: FieldIndex, call: Call): string[] {
   return [
     ...new Set(
@@ -665,8 +670,10 @@ function configParam(
   };
 }
 
-// The input fields inside a field that the test takes, without looking inside
-// those that it takes or skips.
+/**
+ * Returns the input fields inside the field at `path` that the test takes,
+ * without looking inside the fields that it takes or skips.
+ */
 function outermostInside(
   index: FieldIndex,
   path: string,
@@ -847,7 +854,7 @@ type ReadShape = {
   /**
    * The list in the read's response that holds the resource as an entry, such
    * as `logGroups`, `""` when the response is the list, or `undefined` when
-   * the response holds the resource.
+   * the response is the resource.
    */
   list?: string;
 
@@ -1155,7 +1162,7 @@ function paramTypes(
 
 // A request built from the key leaves out a field that the call accepts
 // without, such as a filter of a read that lists the resources. An update
-// leaves out an immutable param that it sends only fields inside of.
+// leaves out an immutable param when it sends only fields inside the param.
 function requestEntries(
   index: FieldIndex,
   operation: DraftOperation,

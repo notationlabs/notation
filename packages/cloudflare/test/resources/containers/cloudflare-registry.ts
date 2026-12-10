@@ -112,9 +112,11 @@ export async function repositoryTags(repository: string): Promise<string[]> {
   return tags.filter((tag) => !tag.startsWith("sha256:"));
 }
 
-// Deletes each tag of the repository, as `wrangler containers images delete`
-// does, since ContainerImage's delete leaves images in the registry. Called
-// only with the name of a repository that the test pushed to.
+/**
+ * Deletes each tag of the repository, as `wrangler containers images delete`
+ * does, since ContainerImage's delete leaves images in the registry. Called
+ * only with the name of a repository that the test pushed to.
+ */
 export async function deleteRepository(repository: string): Promise<void> {
   const base = `https://${REGISTRY}/v2/${await registryNamespace()}/${repository}`;
   const auth = await registryAuth();

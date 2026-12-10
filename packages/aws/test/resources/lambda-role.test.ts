@@ -167,7 +167,10 @@ describe("LambdaIamRole drift detection", () => {
 });
 
 describe("LambdaIamRole config change", () => {
-  // Plans a role whose state holds `previous` params, against config `next`.
+  /**
+   * Plans a role whose state records the params `previous`, against config
+   * `next`.
+   */
   async function planConfigChange(
     previous: DurableObject,
     next: DurableObject,

@@ -12,19 +12,23 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 
 // The object is strict, so that a misspelt key fails before the request.
 const authSchema = v.strictObject({
-  /** The Secrets Store secret that holds the private part of the credential. */
+  /**
+   * The Secrets Store secret that stores the private part of the credential.
+   */
   private_credential: v.strictObject({
     store_id: v.string(),
     secret_name: v.string(),
   }),
-  /** An AWS access key ID, a Docker Hub username, or a service account email. */
+  /**
+   * An AWS access key ID, a Docker Hub username, or a service account email.
+   */
   public_credential: v.string(),
 });
 
 type RegistryAuth = v.InferOutput<typeof authSchema>;
 
-// The list gives `default` for the account's Cloudflare registry, which no
-// call configures: the create refuses it.
+// Cloudflare lists `default` for the account's Cloudflare registry. No call
+// configures that registry, and the create refuses `default`.
 const configurableKinds = values.kind.filter(
   (kind): kind is Exclude<ImageRegistryKind, "default"> => kind !== "default",
 );
@@ -107,7 +111,8 @@ export const ContainerRegistry = containerRegistrySchema
   .defineOperations({
     // Check first, so that the create doesn't take over a registry that it
     // didn't make. The check's errors go to `mapToStandardError`, not the
-    // create's mapper: if the check throws, nothing was created.
+    // create's mapper, because the create call hasn't been made when the
+    // check throws.
     create: async (params) => {
       if (await findRegistry(params.AccountId, params.Domain)) {
         throw new Error(alreadyConfigured(params.AccountId, params.Domain));
@@ -120,7 +125,7 @@ export const ContainerRegistry = containerRegistrySchema
           auth: params.Auth,
         });
       } catch (error) {
-        // A plain error, so that deploy doesn't take the registry over: the
+        // A plain error, so that deploy doesn't take the registry over. The
         // credentials may belong to something that notation doesn't manage.
         const known = matchError(error, containers.createImageRegistry);
         if (known?.kind === "already exists") {
@@ -158,14 +163,12 @@ export const ContainerRegistry = containerRegistrySchema
 
 export type ContainerRegistryInstance = InstanceType<typeof ContainerRegistry>;
 
-/**
- * Returns the registry configured for `domain`, or `undefined`. No call reads
- * one registry, so this lists them.
- */
+/** Returns the registry configured for `domain`, or `undefined`. */
 async function findRegistry(
   account: string,
   domain: string,
 ): Promise<Registry | undefined> {
+  // Cloudflare has no call that reads a single registry, so this lists them.
   let registries: ListImageRegistriesOutput;
   try {
     registries = await containers.listImageRegistries({ account_id: account });

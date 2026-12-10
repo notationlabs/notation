@@ -254,8 +254,8 @@ describeWithAws("ContainerRegistry", () => {
       );
     }
     // The registry is in the deployment's state, so destroy deletes it. The
-    // domain had no record before this run, so one that is left after a
-    // failed destroy is this run's.
+    // domain had no record before this run, so a registry that is left after
+    // a failed destroy is this run's.
     project.onCleanup(async () => {
       await deleteRegistry(domain);
       if (await findRegistry(domain)) {

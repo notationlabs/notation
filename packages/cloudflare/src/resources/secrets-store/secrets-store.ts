@@ -36,7 +36,8 @@ const secretsStoreSchema = secretsStoreResource.defineSchema({
   },
 } as const);
 
-// An account has at most one store, so the first page of the list holds it.
+// An account has at most one store, so the store is on the first page of the
+// list.
 async function adoptStore(account: string) {
   try {
     const { result } = await secretsStore.listStores({ account_id: account });

@@ -22,7 +22,7 @@ const compatibilityDate = "2026-10-12";
 const scope = { app: "shop", stage: "dev" };
 
 type FakeWorker = {
-  // The plain text bindings of the deployed version, by name.
+  /** The plain text bindings of the deployed version, by name. */
   text: Record<string, string>;
   served: boolean;
 };
@@ -41,9 +41,11 @@ const fail = (status: number, code: number, message = "failed") =>
     { status },
   );
 
-// The Workers API of one account whose workers.dev subdomain is "acme", with
-// only the routes that deploy of a Worker with a workers.dev URL uses. The
-// log names a deployed version an upload.
+/**
+ * Fakes the Workers API of one account whose workers.dev subdomain is "acme",
+ * with only the routes that deploy of a Worker with a workers.dev URL uses.
+ * The log names a deployed version an upload.
+ */
 function fakeCloudflare() {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));

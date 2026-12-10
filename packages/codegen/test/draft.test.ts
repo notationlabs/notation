@@ -341,8 +341,10 @@ describe("a blueprint of another provider than AWS with a call without a functio
   });
 });
 
-// Returns a copy of the blueprint with the fields at the top level given new
-// types.
+/**
+ * Returns a copy of the blueprint with the fields at the top level given new
+ * types.
+ */
 function retyped(blueprint: Blueprint, types: Record<string, string>) {
   const copy: Blueprint = structuredClone(blueprint);
   for (const field of copy.fields) {
@@ -373,8 +375,10 @@ describe("a timestamp field", () => {
   });
 });
 
-// Returns a copy of the bucket blueprint whose call sends the given fields
-// too, as `[path, field]`.
+/**
+ * Returns a copy of the bucket blueprint whose call sends the given fields
+ * too, as `[path, field]`.
+ */
 function sendingInside(call: string, sends: [string, string][]) {
   const copy: Blueprint = structuredClone(bucket);
   copy.calls
@@ -522,8 +526,10 @@ describe("the client of a service", () => {
   });
 });
 
-// Returns a copy of the custom domain blueprint whose read returns the given
-// entries.
+/**
+ * Returns a copy of the custom domain blueprint whose read returns the given
+ * entries.
+ */
 function readReturns(returns: (path: string) => string) {
   const blueprint: Blueprint = structuredClone(customDomain);
   const read = blueprint.calls.find(
@@ -620,7 +626,7 @@ describe("writeDraft", () => {
     );
   });
 
-  // Copies the blueprint to `file` in the repo, and returns its path.
+  /** Copies the blueprint to `file` in the repo, and returns its path. */
   const install = (blueprint: Blueprint, file: string) => {
     const full = path.join(repo, file);
     fs.mkdirSync(path.dirname(full), { recursive: true });

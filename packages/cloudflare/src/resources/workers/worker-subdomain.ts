@@ -74,7 +74,7 @@ async function accountSubdomain(account: string): Promise<string> {
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({
     // Turning the subdomain on is idempotent, so a failed create is safe to
-    // retry. Preview URLs are turned on too, as the legacy subdomain call did.
+    // retry. Preview URLs are turned on too.
     create: async (params) => {
       try {
         await workers.editWorker({

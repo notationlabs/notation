@@ -33,7 +33,10 @@ export const fail = (
     { status },
   );
 
-/** A page of a KV key list with the keys `names`, and `cursor` to the next page. */
+/**
+ * Returns a page of a KV key list with the keys `names`, and `cursor` to the
+ * next page.
+ */
 export const keyList = (names: string[], cursor = ""): Response =>
   Response.json({
     success: true,

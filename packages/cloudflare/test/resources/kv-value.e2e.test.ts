@@ -9,7 +9,10 @@ import {
   useProject,
 } from "../e2e";
 
-/** The text of the key, or `undefined` if the namespace has no such key. */
+/**
+ * Returns the text of the key, or `undefined` if the namespace has no such
+ * key.
+ */
 async function getText(namespaceId: string, key: string) {
   try {
     const { body } = await kv.getValue({

@@ -151,8 +151,8 @@ const integrationSchema = integration.defineSchema({
 /**
  * The integration of an API Gateway API with a Lambda function, which routes
  * target. Each create makes a new integration, so a create whose outcome is
- * unknown can leave a second one. Delete succeeds when the integration or its
- * API is already gone.
+ * unknown can leave a second integration. Delete succeeds when the integration
+ * or its API is already gone.
  *
  * Follows the blueprint `aws/apigatewayv2/integration` at version 2.1.0.
  */

@@ -244,7 +244,7 @@ describe("AccountToken", () => {
   });
 
   // Cloudflare doesn't keep token names unique, so a token with the name
-  // may not be the one that the create made.
+  // may not be the token that the create made.
   it("lists and deletes no token after a create with an unknown outcome, and names the token in the error", async () => {
     route({ createToken: () => fail(502, 0, "bad gateway") });
 

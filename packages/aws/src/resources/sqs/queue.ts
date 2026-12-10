@@ -307,8 +307,8 @@ export const Queue = queueSchema.defineOperations({
       ),
       MaximumMessageSize: Number(Attributes.MaximumMessageSize),
       // SQS returns a redrive policy only when the queue has one. A missing
-      // policy is read as "", and not undefined, so that drift detection
-      // finds a policy that was removed outside Notation.
+      // policy is read as "", and not undefined, so that deploy detects a
+      // policy that was removed outside Notation.
       RedrivePolicy: Attributes.RedrivePolicy
         ? JSON.parse(Attributes.RedrivePolicy)
         : "",
@@ -369,8 +369,8 @@ type QueueAttributeInput = SetQueueAttributesInput["Attributes"];
 // queue whose name does. The check runs before create looks the name up, so
 // that create doesn't report a queue of the other type as this one, which
 // deploy would take over. For a standard queue it also gives a clearer
-// message: SQS answers that the name can only include alphanumeric
-// characters, hyphens and underscores.
+// message than SQS, which answers that the name can only include
+// alphanumeric characters, hyphens and underscores.
 function checkQueueName(params: QueueParams) {
   const { QueueName, FifoQueue } = params;
   const endsInFifo = QueueName.endsWith(".fifo");

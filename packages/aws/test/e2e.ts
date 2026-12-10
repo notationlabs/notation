@@ -88,8 +88,8 @@ export type Project = {
  * `notation.config.ts` whose app is `runPrefix`. After the tests, destroys
  * the deployment, which deletes what its state records, and checks that the
  * account has no resource left whose name starts with `runPrefix`. It fails
- * and names any it finds, but doesn't delete them, as the account also holds
- * resources that the tests didn't create.
+ * and names any it finds, but doesn't delete them, as the account also
+ * contains resources that the tests didn't create.
  */
 export function useProject({ stage = "e2e" } = {}): Project {
   const scope = `${runPrefix}--${stage}--`;
@@ -234,7 +234,10 @@ export async function resourcesWithPrefix(
   };
 }
 
-/** One line for each resource in `found`, such as `IAM role ne2e-...`. */
+/**
+ * Returns one line for each resource in `found`, such as
+ * `IAM role ne2e-...`.
+ */
 export function describeResources(found: AccountResources): string[] {
   return [
     ...found.roles.map((name) => `IAM role ${name}`),

@@ -214,7 +214,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
     value: v.picklist(values.PackageType),
     immutable: true,
   },
-  /** Sent to CreateFunction only. No call reads it. */
+  /** Sent to CreateFunction only. Lambda has no call that reads it. */
   Publish: {
     propertyType: "param",
     presence: "optional",
@@ -338,8 +338,9 @@ export const LambdaFunction = lambdaFunctionSchema
         throw mapToStandardError(error);
       }
 
-      // The read's shapes carry fields that the params don't have, which
-      // would read as drift, so each param is returned as it is configured.
+      // GetFunction returns shapes with fields that the params don't have.
+      // Deploy would see those fields as drift, so each param is returned in
+      // the shape that it is configured in.
       const { Environment, SnapStart, VpcConfig } = Configuration;
       return {
         FunctionName: Configuration.FunctionName,
@@ -369,8 +370,8 @@ export const LambdaFunction = lambdaFunctionSchema
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
         SnapStart: { ApplyOn: SnapStart.ApplyOn },
         TracingConfig: Configuration.TracingConfig,
-        // A function whose VPC was removed still reads a VpcConfig, with
-        // empty lists, so that reads as no VPC.
+        // GetFunction still returns a VpcConfig with empty lists for a
+        // function whose VPC was removed, so that VpcConfig is read as no VPC.
         VpcConfig: hasVpc(VpcConfig)
           ? {
               SubnetIds: VpcConfig.SubnetIds,
@@ -503,7 +504,7 @@ type ConfigurationChanges = Omit<
   "FunctionName" | "RevisionId"
 >;
 
-// The params that UpdateFunctionConfiguration changes.
+/** The params that UpdateFunctionConfiguration changes. */
 const CONFIGURATION_PARAMS = [
   "Role",
   "Handler",
@@ -537,21 +538,21 @@ function configurationChanges(
   if (names.length === 0) return undefined;
   const changes: ConfigurationChanges = {};
   for (const name of names) Object.assign(changes, { [name]: patch[name] });
-  // An Environment with no `Variables` changes nothing, so an empty object
-  // of variables is sent to clear them.
+  // Lambda leaves the variables as they are when Environment has no
+  // `Variables`, so an empty object of variables is sent to clear them.
   if ("Environment" in patch) {
     const encoded = encodeEnvironment(functionName, patch.Environment);
     changes.Environment = { Variables: encoded?.Variables ?? {} };
   }
-  // Leaving VpcConfig out changes nothing, so empty lists are sent to remove
-  // the function from its VPC.
+  // Lambda leaves the VPC as it is when VpcConfig is left out, so empty lists
+  // are sent to remove the function from its VPC.
   if ("VpcConfig" in patch && !patch.VpcConfig) {
     changes.VpcConfig = { SubnetIds: [], SecurityGroupIds: [] };
   }
   return changes;
 }
 
-/** Whether a read VpcConfig puts the function in a VPC. */
+/** Returns whether a read VpcConfig puts the function in a VPC. */
 function hasVpc(
   vpcConfig: GetFunctionOutput["Configuration"]["VpcConfig"],
 ): vpcConfig is NonNullable<typeof vpcConfig> {
@@ -572,7 +573,8 @@ async function setTags(
     FunctionName: functionName,
   });
   const Resource = Configuration.FunctionArn;
-  // UntagResource refuses an empty list of keys, and TagResource no tags.
+  // UntagResource refuses an empty list of keys, and TagResource refuses an
+  // empty set of tags.
   const removed = Object.keys(current).filter((name) => !(name in tags));
   if (removed.length > 0) {
     await lambda.untagResource({ Resource, TagKeys: removed });

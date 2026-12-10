@@ -265,7 +265,8 @@ type Removable =
   | "Target";
 
 // UpdateRoute leaves a field that it isn't given as it is. An empty string
-// removes a field that config no longer sets, and an empty list the scopes.
+// removes a field that config no longer sets, and an empty list removes the
+// scopes.
 function updateRequest(
   key: DeleteRouteInput,
   patch: Partial<CreateRouteInput>,

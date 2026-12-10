@@ -29,7 +29,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** An Active function with no update in progress, as GetFunction reads it. */
+/**
+ * Returns a GetFunction response for an Active function with no update in
+ * progress.
+ */
 function settled(configuration: Record<string, unknown> = {}) {
   return {
     Configuration: {

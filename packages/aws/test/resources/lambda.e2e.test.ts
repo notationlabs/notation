@@ -27,7 +27,7 @@ const functionName = `${runPrefix}-fn`;
 const roleName = `${runPrefix}-fn-role`;
 const queueName = `${runPrefix}-queue`;
 
-/** A zip archive that stores `index.js`, uncompressed. */
+/** Returns a zip archive that stores `index.js`, uncompressed. */
 function zipOf(source: string): Buffer {
   const name = Buffer.from("index.js");
   const data = Buffer.from(source);
@@ -155,9 +155,9 @@ describeE2e("Lambda resources", () => {
     roleArn = Role!.Arn!;
   });
 
-  // Each step runs on its own, so one failure doesn't leave the later
-  // resources behind. The errors are thrown together at the end, each named
-  // by its step, so a failed cleanup shows its cause.
+  // Each step runs on its own, so a failed step doesn't leave the resources
+  // of the later steps behind. The errors are thrown together at the end,
+  // each named by its step, so a failed cleanup shows its cause.
   afterAll(async () => {
     const failures: string[] = [];
     async function step(name: string, run: () => Promise<unknown>) {
@@ -290,7 +290,8 @@ describeE2e("Lambda resources", () => {
       StatementId: `${runPrefix}-statement`,
       Action: "lambda:InvokeFunction",
       Principal: "events.amazonaws.com",
-      // A rule that doesn't exist, so nothing can invoke the function.
+      // A rule that doesn't exist, so the permission lets no caller invoke the
+      // function.
       SourceArn: `arn:aws:events:${region}:${account}:rule/${runPrefix}-rule`,
     };
     const permissionKey = {

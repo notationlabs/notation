@@ -49,11 +49,12 @@ export function scrubSecretValues(text: string): string {
 }
 
 /**
- * Removes recorded secret values from every string an error holds: its
- * message and stack, its other fields, such as the raw body of a provider's
- * answer, and the objects, arrays and errors nested in them, such as `cause`
- * and `errors`. It changes the error in place and returns it, so that the
- * error keeps its class. A thrown string is returned scrubbed.
+ * Removes recorded secret values from every string in an error. These are
+ * the strings in its message and stack, in its other fields, such as the raw
+ * body of a provider's answer, and in the objects, arrays and errors nested
+ * in them, such as `cause` and `errors`. It changes the error in place and
+ * returns it, so that the error keeps its class. A thrown string is returned
+ * scrubbed.
  */
 export function scrubError<T>(error: T): T {
   if (registry().values.size === 0) return error;
@@ -67,7 +68,7 @@ function scrubObject(target: unknown, seen: Set<object>): void {
     return;
   }
   seen.add(target);
-  // Binary data holds no text to scrub, and has a field for each byte.
+  // Binary data contains no text to scrub, and it has a field for each byte.
   if (ArrayBuffer.isView(target)) return;
   const fields = target as Record<string, unknown>;
   // V8 can give an error's stack as a getter, so the stack and message are

@@ -39,10 +39,12 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   return { packageDir, file, written: true };
 }
 
-// The layouts that a blueprint of the id `provider/service/name` can be at:
-// in the blueprints repo, in the Cloudflare package, which ships a directory
-// for each service, and in an AWS package, which ships a package for each
-// service with its blueprints flat.
+/**
+ * The layouts that a blueprint of the id `provider/service/name` can be in.
+ * They are the blueprints repo, the Cloudflare package, which ships a
+ * directory for each service, and an AWS package, which ships a package for
+ * each service with its blueprints flat.
+ */
 const layouts: ((id: Id) => string)[] = [
   (id) => `${id.provider}/${id.service}/${id.name}.json`,
   (id) => `blueprints-${id.provider}/${id.service}/${id.name}.json`,
@@ -62,8 +64,8 @@ function parseId(id: string): Id {
 
 /**
  * Returns a function that gives the file of a blueprint by its id, in the
- * layout that the blueprint's file is in. The blueprint's `id` names it, so
- * the file's path must end in the id's path in one of the layouts.
+ * layout that the blueprint's file is in. The path of `file` must end in the
+ * path of the blueprint's `id` in one of the layouts, or this throws.
  */
 function blueprintFiles(
   file: string,

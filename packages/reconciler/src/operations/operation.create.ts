@@ -69,16 +69,17 @@ const READ_AFTER_CREATE_RETRY_MS = 2_000;
  * A resource that already exists is taken over: it is read and recorded with
  * the params the read returned. The result has `tookOver: true`, and the
  * caller compares the record with the desired params, as for any recorded
- * resource. There are four ways to a takeover:
+ * resource. A takeover happens in these cases:
  * 1. `find` finds the resource. This runs before every create of a class
  *    with `find`, so that a resource whose key the provider assigns is not
  *    made a second time.
  * 2. The create starts from a "creating" record, and a read of the key in
  *    params finds the resource. This runs for a class with no `find`, whose
- *    key is made only of params and that has `read`: the same rule as the
- *    create effect's lookup. An earlier create may have made the resource
- *    and stopped before it recorded it, and some providers refuse to create
- *    over an existing resource with an error that is not "already exists".
+ *    key is made only of params and that has `read`. This is the same rule
+ *    as the create effect's lookup. An earlier create may have made the
+ *    resource and stopped before it recorded it, and some providers refuse
+ *    to create over an existing resource with an error that is not "already
+ *    exists".
  * 3. The create attempt's outcome was unknown, and its lookup found the
  *    resource.
  * 4. The provider reports that the resource already exists.
@@ -95,8 +96,8 @@ const READ_AFTER_CREATE_RETRY_MS = 2_000;
  * resource exists and deploy cannot take it over, the create of a replacement writes back the
  * record of the replaced resource instead. An unknown outcome keeps the
  * "creating" record. A create that is still pending after its last attempt
- * has an unknown outcome when that attempt carried a callback context, as
- * the provider's call had then applied. See `appliedPendingError`.
+ * has an unknown outcome when that attempt carried a callback context,
+ * because the provider's call had then applied. See `appliedPendingError`.
  */
 export async function* createResourceOperation(
   step: StepRunner,
@@ -120,10 +121,10 @@ export async function* createResourceOperation(
         return yield* takeOver(step, params, key);
       }
     } else if (
-      // Open point: the resource found here is taken over without proof that
-      // this deploy's earlier create made it, so a resource made outside
-      // notation after a crash or an unknown outcome is taken over too, as the
-      // effect lookup does. See notationlabs/notation#191.
+      // The resource found here is taken over without proof that this
+      // deploy's earlier create made it. So a resource made outside notation
+      // after a crash or an unknown outcome is taken over too, as the effect
+      // lookup does. This is an open question. See notationlabs/notation#191.
       isCreatingRecord(params.prior) &&
       readsKeyFromParams(resource) &&
       (yield* existsAtParamsKey(step, resource, params))
@@ -460,8 +461,8 @@ function isHoldLost(error: unknown): boolean {
  * after its last attempt, when that attempt carried a callback context. A
  * provider sets the context only once its call has applied, so the resource
  * may exist, and the "creating" record is kept for the next deploy to check.
- * A pending attempt with no context made nothing, as after a rate limit, and
- * this returns `undefined`.
+ * A pending attempt with no context did not apply its call, such as after a
+ * rate limit, and this returns `undefined`.
  */
 function appliedPendingError(
   resource: BaseResource,
@@ -616,8 +617,9 @@ type CreateAttemptResult = {
  * including `ResourceAlreadyExistsError`, which `createResourceOperation`
  * answers with a takeover, and `ResourceOperationPendingError`, which sends
  * the caller to the next attempt. A pending attempt with no callback context
- * made nothing. One with a context applied, and the next attempt only waits
- * or checks; see `appliedPendingError`.
+ * did not apply its call. A pending attempt with a callback context applied
+ * its call, and the next attempt only waits or checks. See
+ * `appliedPendingError`.
  *
  * Each attempt has its own effect ID, because a pending attempt fails its
  * effect and the next attempt calls create again with a new callback
@@ -770,8 +772,8 @@ function getLookupFunction(
 }
 
 /**
- * True for a resource that has `read` and a key made only of params, so that
- * it can be read before deploy knows that it exists.
+ * Returns whether a resource has `read` and a key made only of params, so
+ * that it can be read before deploy knows that it exists.
  */
 function readsKeyFromParams(
   resource: BaseResource,

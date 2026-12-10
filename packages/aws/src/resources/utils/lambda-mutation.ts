@@ -6,12 +6,13 @@ import { ResourceOperationPendingError } from "@notation/resource";
 // propagated through IAM. The function blueprint notes that a new role can't
 // be assumed for some seconds, and the IAM role-policy blueprint that a policy
 // can take a few seconds to apply. The function blueprint also proves that
-// CreateFunction's refusal of a dead-letter queue and UpdateFunctionConfiguration's
-// refusal of a VPC clear once the role's new permissions apply, and the
-// event-source-mapping blueprint proves the same for CreateEventSourceMapping.
-// That CreateFunction's refusal of a VPC clears is not yet backed by a
-// blueprint. A role that is wrong gets the same messages, so it is retried
-// until the reconciler gives up.
+// CreateFunction's refusal of a dead-letter queue and
+// UpdateFunctionConfiguration's refusal of a VPC clear once the role's new
+// permissions apply, and the event-source-mapping blueprint proves the same
+// for CreateEventSourceMapping. That CreateFunction's refusal of a VPC clears
+// is not yet backed by a blueprint. Lambda gives the same messages for a role
+// that is wrong, so a call with a wrong role is retried until the reconciler
+// gives up.
 const IAM_PROPAGATION_MESSAGES = [
   "The role defined for the function cannot be assumed by Lambda.",
   "The provided execution role does not have permissions",

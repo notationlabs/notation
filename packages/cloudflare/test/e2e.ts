@@ -66,8 +66,8 @@ export type Project = {
    * Registers `cleanup` to delete something that the test created outside
    * the deployment, by the ID or name that the test got when it created it.
    * The cleanups run after the deployment is destroyed, the last registered
-   * first, and before the check for leftovers. One that fails doesn't stop
-   * the others.
+   * first, and before the check for leftovers. A failed cleanup doesn't stop
+   * the remaining cleanups.
    */
   onCleanup(cleanup: () => Promise<void>): void;
 };
@@ -79,7 +79,7 @@ export type Project = {
  * that the tests registered, and checks that the account has no Worker, R2
  * bucket, KV namespace or container application left whose name starts with
  * `runPrefix`. It fails and names any it finds, but doesn't delete them, as
- * the account also holds resources that the tests didn't create.
+ * the account also contains resources that the tests didn't create.
  */
 export function useProject({
   stage = "e2e",
@@ -193,9 +193,9 @@ export function useProject({
 }
 
 /**
- * One line for each resource whose name starts with `runPrefix`, such as
- * `Worker ne2e-...`. Only lists, so it never touches a resource that the
- * tests didn't create.
+ * Returns a line for each resource whose name starts with `runPrefix`, such
+ * as `Worker ne2e-...`. It only lists resources, so it never touches a
+ * resource that the tests didn't create.
  */
 async function leftovers({
   accountTokens,

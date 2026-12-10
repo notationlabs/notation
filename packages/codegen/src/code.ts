@@ -29,8 +29,8 @@ export function lowerFirst(name: string): string {
 }
 
 /**
- * A class name in camelCase, with a leading acronym in lower case: `IAM`
- * becomes `iam`, and `APIGatewayV2` becomes `apiGatewayV2`.
+ * Returns a class name in camelCase, with a leading acronym in lower case,
+ * so `IAM` becomes `iam`, and `APIGatewayV2` becomes `apiGatewayV2`.
  */
 export function camel(name: string): string {
   return name.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (head) => head.toLowerCase());

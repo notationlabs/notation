@@ -183,8 +183,8 @@ type Params = ContainerApplicationSchema["CreateParams"];
  * Cloudflare refuses an application name that is empty, is longer than 253
  * bytes, starts with a dash or a digit, ends with a dash, or contains two
  * consecutive dashes. So the name can't take the `<app>--<stage>--` form of
- * generated Worker names. The name is unique in the account, and a create
- * with a name that another application has fails: deploy doesn't take that
+ * generated Worker names. The name is unique in the account, so a create
+ * fails when another application has the name, and deploy doesn't take that
  * application over.
  *
  * Follows the blueprint `cloudflare/containers/application` at version 1.2.0.
@@ -193,9 +193,9 @@ export const ContainerApplication = containerApplicationSchema
   .defineOperations({
     // Cloudflare refuses a second application for a namespace or a second
     // application with the name, so the create can't take over an existing
-    // application. `find` can: after a create whose outcome is unknown, it
-    // adopts the application with the name and the namespace, even if this
-    // deploy didn't make it.
+    // application. `find` can take over an application. After a create whose
+    // outcome is unknown, it adopts the application with the name and the
+    // namespace, even if this deploy didn't make it.
     create: async (params) => {
       const namespaceId = await namespaceIdOf(params);
       if (!namespaceId) {
@@ -383,8 +383,8 @@ function rejectNetworkModeChange(
   return `Cloudflare can't change the network mode of the container application ${previous.Name} from ${before} to ${after}. Set the network mode back to ${before}, or also change Name so that deploy deletes the application and creates it again with the new mode. The containers stop until the new application has instances.`;
 }
 
-// A rollout with no instances finished in about 17 seconds in tests, and
-// one with an instance in up to about 124 seconds. A rollout whose new
+// A rollout with no instances finished in about 17 seconds in tests, and a
+// rollout with an instance in up to about 124 seconds. A rollout whose new
 // instance never becomes healthy runs on and never reverts, so the update
 // stops waiting 10 minutes after it sent the rollout. With the default of 30
 // attempts, a check every 25 seconds keeps the reconciler retrying past that
@@ -447,8 +447,8 @@ async function checkRolloutDone(
   if (Date.now() - sentAt < ROLLOUT_DONE_WITHIN_MS) {
     throw rolloutPending(name, sentAt);
   }
-  // The rollout's read gives the reason that its current step is stuck. The
-  // error will add it once the client has that read.
+  // Cloudflare's read of a rollout returns the reason that its current step is
+  // stuck. The error will add the reason once the client has that read.
   throw new Error(
     `The rollout ${rolloutId} of the container application ${name} (${key.ApplicationId}) didn't finish within 10 minutes. Cloudflare keeps running it and doesn't revert it, so the application may run the old configuration on some instances and the new one on others. A rollout stops here when its new instances don't become healthy: check that the image starts. Deploy again to send a new rollout, which replaces this one.`,
   );
@@ -456,7 +456,7 @@ async function checkRolloutDone(
 
 /**
  * Returns the ID of the namespace that Cloudflare lists for the class, or
- * `undefined` if it lists none.
+ * `undefined` if Cloudflare lists no namespace for the class.
  */
 async function namespaceIdOf(params: Params): Promise<string | undefined> {
   return await findScriptNamespace(
@@ -486,17 +486,18 @@ async function listApplicationsNamed(
 }
 
 /**
- * Returns the error that the create throws. Nothing is made after any of the
- * errors that the create handles itself.
+ * Returns the error that the create throws. Each error that the create
+ * handles itself means that Cloudflare didn't make the application.
  *
  * Cloudflare refuses an application for a namespace with 1606 until the
  * Worker upload that makes the namespace has returned, and for up to about a
  * minute after. That error becomes a `ResourceOperationPendingError`, so the
  * reconciler tries again.
  *
- * An application with the name, or one for the namespace, fails the create
- * with a plain error, so that deploy doesn't take the application over: it
- * may belong to something that notation doesn't manage.
+ * When an application has the name, or an application exists for the
+ * namespace, the create fails with a plain error, so that deploy doesn't take
+ * the application over. The application may belong to something that
+ * notation doesn't manage.
  */
 function createError(
   params: Params,

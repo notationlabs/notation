@@ -94,7 +94,7 @@ export const configurationSchema = v.pipe(
     "Set disk only with vcpu and memory_mib. An instance type sets its own disk size",
   ),
   // Without vcpu and memory_mib, Cloudflare uses those of `lite`, which
-  // can't take a custom disk size. Not yet backed by a blueprint: the
+  // can't take a custom disk size. Not yet backed by a blueprint. The
   // application blueprint only proves that `disk` and `instance_type` can't
   // be set together.
   v.check(
@@ -123,7 +123,7 @@ export const constraintsSchema = v.pipe(
   v.strictObject({
     /**
      * The regions where the containers can run, such as `["WEUR", "EEUR"]`.
-     * `ME`, `OC` and `AFR` have limited capacity: Cloudflare refuses a list
+     * `ME`, `OC` and `AFR` have limited capacity. Cloudflare refuses a list
      * of only these regions unless the account has the capability for them.
      */
     regions: v.optional(

@@ -30,11 +30,13 @@ export const kvResourceMeta = (className: string): DefineResourceMeta => ({
   replaceCreatesFirst: true,
 });
 
-// The printable ASCII characters that Cloudflare percent-encodes in a key's
-// path. It encodes the key itself, whatever the client sent.
+/**
+ * The printable ASCII characters that Cloudflare percent-encodes in a key's
+ * path. Cloudflare encodes the key itself, whatever the client sent.
+ */
 const ENCODED_ASCII = new Set(' `"#%/<>?\\^{}');
 
-/** The length of a key as Cloudflare counts it in the URL's path. */
+/** Returns the length of a key as Cloudflare counts it in the URL's path. */
 function percentEncodedLength(key: string): number {
   let length = 0;
   for (const char of key) {
@@ -70,7 +72,7 @@ export const kvKeyParams = {
     value: v.string(),
   },
   /**
-   * The key's name: 1 to 512 bytes once percent-encoded, as Cloudflare
+   * The key's name, 1 to 512 bytes once percent-encoded, as Cloudflare
    * counts it in the URL, and not `.` or `..`. A non-ASCII character is 3
    * bytes for each of its UTF-8 bytes, so `é` is 6 and `😀` is 12. A space,
    * a backtick and each of `"`, `#`, `%`, `/`, `<`, `>`, `?`, `\`, `^`, `{`
@@ -168,13 +170,14 @@ async function getText(
 }
 
 /**
- * Returns whether the namespace has the key. The key list shows a write or a
- * delete at once, while a read can return an older answer for about a
- * minute. A read that found no key is also cached, and would hide this
- * create's own write from `confirmWrite` for up to a minute. Throws
- * `NamespaceNotFound` when the KV calls don't find the namespace.
+ * Returns whether the namespace has the key. Throws `NamespaceNotFound` when
+ * the KV calls don't find the namespace.
  */
 async function keyExists(key: KVKey): Promise<boolean> {
+  // The key list shows a write or a delete at once, while a read can return
+  // an older answer for about a minute. A read that found no key is also
+  // cached, and would hide this create's own write from `confirmWrite` for up
+  // to a minute.
   let cursor: string | undefined;
   do {
     let page;
@@ -247,8 +250,8 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
     // Check the key list first, so that create doesn't overwrite a key that
     // existed before. An attempt after this create's own write skips the
     // check, because it would find that write. The check's errors go to
-    // `mapToStandardError`, not the create's mapper: if the check throws,
-    // nothing was written.
+    // `mapToStandardError`, not the create's mapper, because the write hasn't
+    // been made when the check throws.
     create: async (
       params: KVKey & { Value: V },
       context?: ResourceOperationContext,
@@ -276,8 +279,8 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
         if (!(error instanceof NamespaceNotFound)) throw error;
         // A namespace created in the same deploy can be missing from the KV
         // calls for some seconds after the namespace calls return it. This
-        // is not yet backed by a blueprint: `cloudflare/kv/value` 1.1.0
-        // dropped it until it is proved.
+        // is not yet backed by a blueprint. `cloudflare/kv/value` 1.1.0
+        // dropped this behaviour until it is proved.
         throw new ResourceOperationPendingError(
           `The KV namespace ${params.NamespaceId} in the Cloudflare account ${params.AccountId} isn't found yet. If it is still missing after about a minute, it may have been deleted outside notation.`,
           {

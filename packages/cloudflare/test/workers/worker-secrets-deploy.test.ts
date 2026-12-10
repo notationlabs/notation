@@ -43,17 +43,21 @@ type FakeDeployment = {
 let directory: string;
 let runtime: NodeDurableRuntime;
 let workers: Map<string, FakeWorker>;
-// The deployments that the fake API reports, by Worker name, latest first.
-// A Worker with none listed has one deployment of its newest version. A
-// version that deploy uploads is added as the latest deployment.
+/**
+ * The deployments that the fake API reports, by Worker name, latest first.
+ * The fake API reports a Worker without an entry as deployed with its newest
+ * version. A version that deploy uploads is added as the latest deployment.
+ */
 let deployments: Map<string, FakeDeployment[]>;
-// The answers that the next reads give in place of the real ones, as
-// Cloudflare answers for a while after a create or an update. A read of a
-// version takes them from the version's id, such as "v1". A read of the
-// Worker, or of its deployments, takes them from "worker v1", or from
-// "deployments v1", while v1 is the Worker's newest version.
+/**
+ * The answers that the next reads give in place of the real ones, as
+ * Cloudflare answers for a while after a create or an update. A read of a
+ * version takes them from the version's id, such as "v1". A read of the
+ * Worker, or of its deployments, takes them from "worker v1", or from
+ * "deployments v1", while v1 is the Worker's newest version.
+ */
 let lagging: Map<string, (() => Response)[]>;
-// The ids of the versions that reads asked for, in order.
+/** The ids of the versions that reads asked for, in order. */
 let versionReads: string[];
 // The writes that reached the fake API, in order.
 let log: string[];
@@ -69,14 +73,16 @@ const fail = (status: number, code: number, message = "failed") =>
 const notFound = () =>
   fail(404, 10007, "This Worker does not exist on your account.");
 
-/** The secrets of the version that serves the Worker's traffic. */
+/** Returns the secrets of the version that serves the Worker's traffic. */
 const deployedSecrets = (name: string) =>
   workers.get(name)!.versions.at(-1)!.secrets;
 
-// The Workers API of one account, with only the routes that deploy and
-// destroy of a Worker with secrets use. A version has only the bindings that
-// it sends, and an `inherit` binding takes a secret from another version, as
-// Cloudflare does.
+/**
+ * Fakes the Workers API of one account, with only the routes that deploy and
+ * destroy of a Worker with secrets use. A version has only the bindings that
+ * it sends, and an `inherit` binding takes a secret from another version, as
+ * Cloudflare does.
+ */
 function fakeCloudflare() {
   let versionCount = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

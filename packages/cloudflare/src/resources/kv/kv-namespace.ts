@@ -77,7 +77,7 @@ const kvNamespaceSchema = kvNamespace.defineSchema({
 const titleTakenMessage = (account: string, title: string) =>
   `The Cloudflare account ${account} already has a KV namespace titled ${JSON.stringify(title)}. Give this namespace another title, or delete the other namespace if you no longer need it. If a previous deploy failed partway, the namespace may be the one it made, so check it before you delete it.`;
 
-// The largest page that the list accepts.
+/** The largest page that Cloudflare accepts for the namespace list. */
 const LIST_PAGE_SIZE = 1000;
 
 /** Returns `undefined` if the account has no namespace with the title. */
@@ -117,7 +117,7 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
   // existed before. This only holds if the attempt reached the check. If the
   // process stops before it, `find` can still match an existing namespace by
   // title. The check's errors go to `mapToStandardError`, not the create's
-  // mapper: if the check throws, nothing was created.
+  // mapper, because the create call hasn't been made when the check throws.
   create: async (params) => {
     if (await findByTitle(params.AccountId, params.Title)) {
       throw new Error(titleTakenMessage(params.AccountId, params.Title));
@@ -130,8 +130,8 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
       });
       return { NamespaceId: namespace.id };
     } catch (error) {
-      // A plain error, so that deploy doesn't take the namespace over: it
-      // may belong to something that notation doesn't manage.
+      // A plain error, so that deploy doesn't take the namespace over. The
+      // namespace may belong to something that notation doesn't manage.
       const known = matchError(error, kv.createNamespace);
       if (known?.kind === "already exists") {
         throw new Error(titleTakenMessage(params.AccountId, params.Title), {

@@ -6,10 +6,12 @@ import { describeE2e, poll, useProject } from "../e2e";
 describeE2e("worker()", () => {
   const project = useProject();
 
-  // Sets each file's mtime a minute back. The CLI starts the build well
-  // within a second of the write, and the build doesn't record its inputs
-  // when one has an mtime that close to its start, as the file may have been
-  // modified during it.
+  /**
+   * Sets each file's mtime a minute back. The CLI starts the build well
+   * within a second of the write, and the build doesn't record its inputs
+   * when an input has an mtime that close to its start, as the file may have
+   * been modified during it.
+   */
   function write(file: string, contents: string) {
     project.write(file, contents);
     const past = new Date(Date.now() - 60_000);

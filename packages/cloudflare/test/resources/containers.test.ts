@@ -562,8 +562,10 @@ describe("ContainerApplication", () => {
         context as any,
       );
 
-    // Answers the rollout POST, and each read of the application with the
-    // next of `rollouts` as its `active_rollout_id`.
+    /**
+     * Answers the rollout POST, and each read of the application with the
+     * next ID in `rollouts` as its `active_rollout_id`.
+     */
     function mockRollout(rollouts: (string | undefined)[]) {
       mockFetch((call) => {
         if (call.method === "POST") return ok({ id: "r1" });
@@ -572,8 +574,10 @@ describe("ContainerApplication", () => {
       });
     }
 
-    // Runs `update` as the reconciler does: again with the callback context
-    // of each pending error. Returns the pending errors.
+    /**
+     * Runs `update` as the reconciler does, calling it again with the
+     * callback context of each pending error. Returns the pending errors.
+     */
     async function runUpdate() {
       const pending: ResourceOperationPendingError[] = [];
       let context: object | undefined;
@@ -978,7 +982,7 @@ describe("ContainerRegistry", () => {
     );
   });
 
-  // The list gives `default` for the account's Cloudflare registry, and the
+  // Cloudflare lists `default` for the account's Cloudflare registry, and the
   // create refuses it.
   it("rejects the kind default, and accepts the kinds that a create takes", async () => {
     const validate = (kind: string) =>

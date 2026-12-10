@@ -51,7 +51,10 @@ function mockClient(answers: Answers = {}) {
 
 const calledMethods = () => calls.map(({ method }) => method);
 
-/** Makes the error that the client's method for `call` throws, as the client would. */
+/**
+ * Makes the error that the client's method for `call` throws, as the client
+ * would.
+ */
 function awsError(
   Class: typeof AwsError,
   call: string,
