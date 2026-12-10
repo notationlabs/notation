@@ -588,6 +588,26 @@ describe("WorkerScript", () => {
       });
     });
 
+    it("doesn't count the namespaces of a Worker preview or of a Worker in a dispatch namespace", async () => {
+      mockWorkers(
+        listing([
+          { ...namespace("app--dev--web", "Room"), preview: true },
+          {
+            ...namespace("app--dev--web", "Room"),
+            dispatch_namespace: "tenants",
+          },
+        ]),
+      );
+
+      await script.update!(key, {} as any, arriving, params);
+
+      expect(versions()).toHaveLength(1);
+      expect(lastVersion().exports.Room).toEqual({
+        type: "durable-object",
+        storage: "sqlite",
+      });
+    });
+
     it("lists the account's namespaces until a page is empty, as a page can have fewer than asked for", async () => {
       mockWorkers({
         ...listing([]),

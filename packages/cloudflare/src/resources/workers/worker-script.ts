@@ -772,8 +772,22 @@ const NAMESPACE_PAGE_SIZE = 1000;
 const MAX_NAMESPACE_PAGES = 100;
 
 /**
+ * Whether a listed namespace belongs to a Worker preview or to a Worker in a
+ * dispatch namespace, which a move must not count. Not yet backed by a
+ * blueprint: that the list returns such namespaces, marked by `preview` or
+ * `dispatch_namespace`, which the client's type leaves out.
+ */
+function isPreviewOrDispatchNamespace(item: object): boolean {
+  return (
+    ("dispatch_namespace" in item && Boolean(item.dispatch_namespace)) ||
+    ("preview" in item && Boolean(item.preview))
+  );
+}
+
+/**
  * Lists the account's Durable Object namespaces, one page after another
- * until a page is empty.
+ * until a page is empty. Leaves out the namespaces of Worker previews and of
+ * Workers in dispatch namespaces.
  */
 async function listAccountNamespaces(
   account: string,
@@ -796,6 +810,7 @@ async function listAccountNamespaces(
       throw mapToStandardError(error);
     }
     for (const item of items) {
+      if (isPreviewOrDispatchNamespace(item)) continue;
       namespaces.push({
         script: item.script,
         className: item.class,
