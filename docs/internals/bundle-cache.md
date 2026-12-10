@@ -41,7 +41,7 @@ For disk entries, `readEntry` resolves `path.resolve(projectRoot(), entry)` and 
 `Bundle` integrates compilation and verification into standard reconciler lifecycle methods:
 
 - **`deriveParams`** – Computes `key = await bundleKey(source)`, checks `currentFileSha256(id, key, root, FilePath)`, and falls back to `(await cachedBuild(id, source, key)).fileSha256` on a cache miss.
-- **`create` / `update` (`#write`)** – Skips disk writes when `currentFileSha256` already matches `params.FileSha256`. On a miss, awaits `cachedBuild`, aborts if `built.fileSha256 !== params.FileSha256` (protecting resumed or post-plan deploys against modified inputs or non-determinism), writes `index.mjs` (plus `index.zip` on `"node"`), and calls `recordInputs`.
+- **`create` / `update` (`#write`)** – Skips disk writes when `currentFileSha256` already matches `params.FileSha256`. On a miss, awaits `cachedBuild`, aborts if `built.fileSha256 !== params.FileSha256` (protecting re-runs and post-plan deploys against modified inputs or non-determinism), writes `index.mjs` (plus `index.zip` on `"node"`), and calls `recordInputs`.
 - **`read`** – Reads `FilePath` on disk and returns its current base64 SHA-256 (throwing `ResourceNotFoundError` on `ENOENT`). Drift detection can then repair missing or cross-stage overwritten outputs.
 - **`delete`** – Recursively removes `dist/.bundles/<id>/`.
 

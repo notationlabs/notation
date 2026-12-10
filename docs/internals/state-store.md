@@ -13,7 +13,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 ```
 
-Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for tests. `readExecutionDeployment()` checks `fs.existsSync(databasePath)` before opening a file-backed database so inspecting an execution ID in an undeployed project never creates an empty file.
+Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for tests.
 
 ## Store Tables
 
@@ -127,25 +127,35 @@ During reconciliation, `persistResourceState` (`store.updateFrom`) and `removeRe
 
 ### `notation/deployment-hold`
 
-`deploymentHoldStore` enforces mutual exclusion per deployment (`<app>:<stage>`):
+`deploymentHoldStore` enforces mutual exclusion per deployment (`<app>:<stage>`). The record names the holding execution and the time its lease ends, in milliseconds since the epoch:
 
 ```ts [packages/reconciler/src/durable/stores.ts]
 export const deploymentHoldStore = defineStore(
   "notation/deployment-hold",
-  v.object({ holder: v.nullable(v.string()) }),
+  v.object({
+    holder: v.nullable(
+      v.union([
+        v.object({ executionId: v.string(), expiresAt: v.number() }),
+        // The format before leases: the ID of the holding execution. It is
+        // read as an expired lease.
+        v.string(),
+      ]),
+    ),
+  }),
   { initial: () => ({ holder: null }) },
 );
 ```
 
-Hold lifecycle helpers manage ownership through conditional updates:
+Every write to the record is conditional, so two runs never both take the hold:
 
-| Helper | Behavior |
+| Writer | Write |
 | :--- | :--- |
-| `acquireDeploymentHold` | Inspects `notation:hold:inspect` and takes `notation:hold:acquire` |
-| `withDeploymentHold` | Releases via `notation:hold:release` on completion or permanent failure |
-| `clearDeploymentHold` | Clears an abandoned hold only when `holder === fromExecutionId` |
+| `acquireDeploymentHold` (workflow) | `updateFrom` under `notation:hold:acquire:<n>`, when `holder` is `null` or its `expiresAt` has passed |
+| `keepDeploymentHold` (host process) | `updateFrom` every 15 s that extends `expiresAt` to 60 s from now, only while `holder.executionId` is this execution |
+| `withDeploymentHold` (workflow) | `update` under `notation:hold:release` that sets `holder` to `null` if it names this execution, on completion or a terminal error |
+| `lease.release()` (host process) | `updateFrom` that sets `holder` to `null` if it names this execution, on `SIGINT` or `SIGTERM` |
 
-When another `holderExecutionId` owns the hold, `acquireDeploymentHold` emits `reconciler.hold.waiting` and suspends until `holder === null || holder === opts.executionId`. `withDeploymentHold` leaves the hold intact on `InfrastructureError` or process termination so `--execution-id` resumes keep ownership.
+`keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
 
 ## State Backends
 
@@ -195,9 +205,8 @@ Before starting `ExecutionDispatcher`, `run(router, opts)` calls `#admit(opts)` 
 | :--- | :--- |
 | New execution ID | Admits with `"accepted"` and binds `deploymentId` and `workflowId` |
 | Existing execution ID | Loads `ExecutionRecord` on `"EXECUTION_ID_CONFLICT"` and verifies matching IDs |
-| Failed prior execution | Refuses resumption so the caller starts a new run from persisted state |
-| Changed override flags | Invokes `opts.assertResumable` to reject mismatched overrides on resume |
+| Failed prior execution | Refuses to run it again, so the caller starts a new execution from persisted state |
 
-On `"EXECUTION_ID_CONFLICT"`, `#admit` verifies `record.workflowId === workflowId` and `record.params?.deploymentId === this.deploymentId` before invoking `opts.assertResumable?.(record.params ?? {})`.
+On `"EXECUTION_ID_CONFLICT"`, `#admit` verifies `record.workflowId === workflowId` and `record.params?.deploymentId === this.deploymentId`.
 
 After admission succeeds, `NodeDurableRuntime` starts `ExecutionDispatcher` with `concurrency: 1` and `filter: { executionIds: [opts.executionId] }`. Filtering claims strictly to `[opts.executionId]` ensures a process never picks up an unrelated execution in `.notation/workflows.db`.

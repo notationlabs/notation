@@ -193,7 +193,7 @@ On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/l
 
 - **IAM propagation** – `runLambdaMutation` (`packages/aws/src/resources/utils/lambda-mutation.ts`) catches `InvalidParameterValueException` errors indicating an un-assumable or un-propagated execution role and throws `ResourceOperationPendingError` (`retryAfterMs: 1_000`).
 - **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State === "Active"` and `Configuration.RevisionId` is present.
-- **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so resumed deploys detect stale build artifacts.
+- **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so a deploy detects build artifacts that changed since the plan.
 - **Environment variables** – `encodeEnvironment` enforces `LAMBDA_ENVIRONMENT_MAX_BYTES = 4096`. On update, removed variables are cleared by sending `Environment: { Variables: {} }`.
 - **Reserved concurrency** – `LambdaFunctionConcurrency` sets `blocksDeleteOf: [LambdaFunction.type]` so replacements delete the reservation before replacing the function.
 

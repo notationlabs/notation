@@ -11,7 +11,7 @@ The reconciler emits a discriminated union `ReconcilerEvent` (`packages/reconcil
 | `reconciler.operation.lifecycle` | Tracks `create`, `read`, `update`, `delete`, `rotate`, and `load` outcomes |
 | `reconciler.deploy.decision` | Reports planned resource actions and replacement or placeholder details |
 | `reconciler.drift.detected` | Emits the computed `diff` record when remote state diverges |
-| `reconciler.hold.waiting` | Warns when an execution blocks behind `holderExecutionId` on `deploymentId` |
+| `reconciler.hold.waiting` | Warns when an execution blocks behind `holderExecutionId` on `deploymentId`, with the lease length `leaseDuration` |
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and its `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when dynamic import of a persisted `provider` fails during orphan cleanup |
 | `reconciler.source.warning` | Forwards `warn` diagnostics raised by a credential source `read` |

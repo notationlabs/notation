@@ -237,7 +237,7 @@ Each `InfisicalSecret` instance exposes:
 | `"hmac"` | Compares a salted HMAC-SHA256 digest of the expanded value using `NOTATION_TRACK_KEY` |
 | `"scrypt"` | Compares a salted scrypt digest of the expanded value with no external key |
 
-Use `"hmac"` for arbitrary secrets, `${...}` references, and imported secrets (`NOTATION_TRACK_KEY` must be set), and use `"scrypt"` only for high-entropy generated secrets. Leaving `track` unset on `${...}` references fetches the live expanded value on resume, so consumers updated before and after a mid-deploy edit can receive different values. If an expanded value changes mid-deploy or `track` changes relative to state, `deploy` aborts cleanly and prompts you to re-run.
+Use `"hmac"` for arbitrary secrets, `${...}` references, and imported secrets (`NOTATION_TRACK_KEY` must be set), and use `"scrypt"` only for high-entropy generated secrets. Leaving `track` unset on `${...}` references fetches the live expanded value again in a later delivery of the deploy, such as after a retry delay, so consumers updated before and after a mid-deploy edit can receive different values. If an expanded value changes mid-deploy or `track` changes relative to state, `deploy` aborts cleanly and prompts you to re-run.
 
 ### Errors
 
