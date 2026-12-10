@@ -13,8 +13,8 @@ import {
   useProject,
 } from "../e2e";
 
-// The trust policy that the provider sets, with a Sid added. Deploy updates
-// drift in the trust policy in place.
+// The trust policy that the provider sets, with its Sid changed. Deploy
+// updates drift in the trust policy in place.
 const driftedTrustPolicy = JSON.stringify({
   Version: "2012-10-17",
   Statement: [
@@ -92,7 +92,7 @@ describeE2e("LambdaIamRole", () => {
     const trustPolicy = JSON.parse(
       decodeURIComponent(Role!.AssumeRolePolicyDocument!),
     );
-    expect(trustPolicy.Statement[0]).not.toHaveProperty("Sid");
+    expect(trustPolicy.Statement[0].Sid).toBe("AllowAssumeRole");
   });
 
   it("destroys the function, its role and its log group", async () => {

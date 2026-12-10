@@ -85,8 +85,9 @@ describeE2e("KVValue", () => {
     });
     project.write("infra/main.ts", infraModule(title, "taken", '{"a":2}'));
 
+    // Off a terminal the CLI writes NDJSON, which escapes the quotes.
     await expect(project.notation("deploy")).rejects.toThrow(
-      `already has the key "taken"`,
+      /already has the key \\?"taken\\?"/,
     );
     expect(await getText(namespaceId, "taken")).toBe("theirs");
   });
