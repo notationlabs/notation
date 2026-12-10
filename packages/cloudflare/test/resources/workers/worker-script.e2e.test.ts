@@ -160,6 +160,10 @@ describeE2e("WorkerScript log settings", () => {
 
   // Reads the Worker with the log params that `$worker` gives it, and
   // returns the read and the drift decision.
+  // A read straight after a change of the log settings can still show them
+  // as they were, as one run saw for Logpush, so the tests poll the read.
+  const settled = { timeout: 40_000, interval: 1_000 };
+
   const readLogs = async (
     name: string,
     logs: {
@@ -191,9 +195,9 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: false,
       TailConsumers: [],
     };
-    const { read, action } = await readLogs(await nameOf("plain"), off);
-    expect(read).toMatchObject(off);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(async () => readLogs(await nameOf("plain"), off), settled)
+      .toMatchObject({ read: off, action: { decision: "noop" } });
   });
 
   it("reads Workers Logs, Logpush and a tail consumer as they were deployed, with no drift", async () => {
@@ -206,9 +210,9 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: true,
       TailConsumers: [{ service: await nameOf("sink") }],
     };
-    const { read, action } = await readLogs(await nameOf("producer"), logs);
-    expect(read).toMatchObject(logs);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(async () => readLogs(await nameOf("producer"), logs), settled)
+      .toMatchObject({ read: logs, action: { decision: "noop" } });
   });
 
   it("shows Logpush turned on outside notation as drift, and deploy turns it off", async () => {
@@ -226,14 +230,17 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: false,
       TailConsumers: [],
     };
-    const drifted = await readLogs(name, off);
-    expect(drifted.read).toMatchObject({ Logpush: true });
-    expect(drifted.action.decision).toBe("drift-update");
+    await expect
+      .poll(() => readLogs(name, off), settled)
+      .toMatchObject({
+        read: { Logpush: true },
+        action: { decision: "drift-update" },
+      });
 
     await project.notation("deploy");
-    const { read, action } = await readLogs(name, off);
-    expect(read).toMatchObject(off);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(() => readLogs(name, off), settled)
+      .toMatchObject({ read: off, action: { decision: "noop" } });
   });
 });
 

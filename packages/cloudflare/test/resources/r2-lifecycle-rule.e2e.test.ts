@@ -112,6 +112,11 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
     return response.result.rules.sort((a, b) => (a.id < b.id ? -1 : 1));
   }
 
+  // After a change, Cloudflare can read the r2.dev access of a bucket as it
+  // was, flipping between the old and the new value for 12 seconds in one
+  // probe, so the tests poll until it shows what deploy sent.
+  const settled = { timeout: 40_000, interval: 1_000 };
+
   async function managedDomain(name: string) {
     const response = await readBucket<{ enabled: boolean; domain: string }>(
       `/r2/buckets/${name}/domains/managed`,
@@ -169,10 +174,12 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
         },
       },
     ]);
-    expect(await managedDomain(uploads)).toMatchObject({
-      enabled: true,
-      domain: expect.stringMatching(/^pub-[0-9a-f]{32}\.r2\.dev$/),
-    });
+    await expect
+      .poll(() => managedDomain(uploads), settled)
+      .toMatchObject({
+        enabled: true,
+        domain: expect.stringMatching(/^pub-[0-9a-f]{32}\.r2\.dev$/),
+      });
   });
 
   it("plans no change after the deploy, so the read matches the config", async () => {
@@ -224,7 +231,9 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
       defaultRule.id,
       "abort-uploads",
     ]);
-    expect(await managedDomain(uploads)).toMatchObject({ enabled: false });
+    await expect
+      .poll(() => managedDomain(uploads), settled)
+      .toMatchObject({ enabled: false });
   });
 
   it("recreates a rule that was deleted outside notation", async () => {
@@ -259,7 +268,9 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
       conditions: {},
       deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
     });
-    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+    await expect
+      .poll(() => managedDomain(uploads), settled)
+      .toMatchObject({ enabled: true });
   });
 
   it("recreates the rule and public access when the bucket was deleted outside notation", async () => {
@@ -275,7 +286,9 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
       defaultRule.id,
       "expire",
     ]);
-    expect(await managedDomain(uploads)).toMatchObject({ enabled: true });
+    await expect
+      .poll(() => managedDomain(uploads), settled)
+      .toMatchObject({ enabled: true });
   });
 
   it("deletes the rules and buckets on destroy", async () => {
