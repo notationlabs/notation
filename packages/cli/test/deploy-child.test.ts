@@ -34,11 +34,11 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
     });
 
+    expect(calls[0]).not.toContain("--execution-id");
     expect(calls[0]).toEqual(
       expect.arrayContaining([
         "deploy",
@@ -49,8 +49,6 @@ describe("deployInChild", () => {
         "--json",
         "--no-compile",
         "--no-drift-detection",
-        "--execution-id",
-        "exec-1",
       ]),
     );
   });
@@ -67,7 +65,6 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: log,
       spawn,
     });
@@ -83,29 +80,57 @@ describe("deployInChild", () => {
     await expect(
       deployInChild({
         deployment: { app: "orders-app", stage: "prod" },
-        executionId: "exec-1",
         logger: logger(),
         spawn,
       }),
     ).resolves.toBe(1);
   });
 
-  it("passes a signal on to the child, then re-raises it", async () => {
+  it("passes a signal on to the child, and re-raises it once the child exits", async () => {
     const { spawn, children } = fakeSpawn([], 0);
     const proc = Object.assign(new EventEmitter(), { pid: 42, kill: vi.fn() });
 
     const deploying = deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
       proc: proc as any,
     });
     proc.emit("SIGTERM", "SIGTERM");
+    // The child releases the deployment hold before it exits.
+    expect(proc.kill).not.toHaveBeenCalled();
     await deploying;
 
     expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");
     expect(proc.kill).toHaveBeenCalledWith(42, "SIGTERM");
+    expect(proc.listenerCount("SIGINT")).toBe(0);
+    expect(proc.listenerCount("SIGTERM")).toBe(0);
+  });
+
+  it("passes on every signal, and waits for the child to exit before it re-raises the first", async () => {
+    const { spawn, children } = fakeSpawn([], 0);
+    const proc = Object.assign(new EventEmitter(), { pid: 42, kill: vi.fn() });
+
+    const deploying = deployInChild({
+      deployment: { app: "orders-app", stage: "prod" },
+      logger: logger(),
+      spawn,
+      proc: proc as any,
+    });
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGTERM", "SIGTERM");
+    // The handlers stay, so the parent outlives the child.
+    expect(proc.listenerCount("SIGINT")).toBe(1);
+    expect(proc.kill).not.toHaveBeenCalled();
+    await deploying;
+
+    expect(children[0]!.kill.mock.calls).toEqual([
+      ["SIGINT"],
+      ["SIGINT"],
+      ["SIGTERM"],
+    ]);
+    expect(proc.kill.mock.calls).toEqual([[42, "SIGINT"]]);
     expect(proc.listenerCount("SIGINT")).toBe(0);
     expect(proc.listenerCount("SIGTERM")).toBe(0);
   });
@@ -116,7 +141,6 @@ describe("deployInChild", () => {
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      executionId: "exec-1",
       logger: logger(),
       spawn,
       proc: proc as any,
@@ -137,7 +161,6 @@ it("gives the child no stdin", async () => {
 
   await deployInChild({
     deployment: { app: "orders-app", stage: "prod" },
-    executionId: "exec-1",
     logger: logger(),
     spawn: recordingSpawn,
   });

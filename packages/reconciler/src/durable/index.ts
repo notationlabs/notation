@@ -2,7 +2,7 @@
  * The durable reconciler driver: `deploy` and `destroy` as generators that a
  * @notation/durable workflow composes, and the store-backed state they run against.
  *
- * Step keys are persisted: a resumed execution matches its cached work by
+ * Step keys are persisted: a redelivery matches its cached work by
  * key, so changing one re-executes the work behind it. The shapes in use are:
  *
  *   notation:providers         @notation/core's list of provider
@@ -37,7 +37,10 @@
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
  *   *:emit:<event>[:<operation>:<status>]   event delivery checkpoint
- *   notation:hold:*            deployment hold: inspect/acquire/release
+ *   notation:hold:<step>:<n>   deployment hold: inspect, now, acquire and
+ *                              wait, in attempt <n> to acquire it
+ *   notation:hold:emit:*       the event that the run waits for the hold
+ *   notation:hold:release      the release of the deployment hold
  *   state:persist:<id>         conditional create or update of a resource
  *                              record
  *   state:persist:<id>:creating   conditional write of the "creating"
@@ -104,8 +107,11 @@ import "./errors";
 export { deploy } from "./deploy";
 export { destroy } from "./destroy";
 export {
-  clearDeploymentHold,
-  type DeploymentHoldClearance,
+  DEPLOYMENT_HOLD_LEASE_DURATION,
+  DEPLOYMENT_HOLD_RENEW_INTERVAL,
+  DeploymentHoldLostError,
+  keepDeploymentHold,
+  type DeploymentHoldLease,
 } from "./deployment-hold";
 export { DurableStateBackend } from "./state-backend";
 export { deploymentHoldStore, resourceStateStore } from "./stores";

@@ -20,25 +20,22 @@ When a takeover or read lacks a marker, `addCredentialMarkers` inserts a `null` 
 
 ## In-Memory Credential Tracking
 
-`packages/reconciler/src/credentials.ts` maintains three process-local structures that never leave memory:
+`packages/reconciler/src/credentials.ts` maintains two process-local structures that never leave memory:
 
 | Structure | Role |
 | :--- | :--- |
 | `held` | Maps each credential `version` to its plaintext value |
-| `given` | Records credential versions injected into consumer operations |
 | `unobtainable` | Stores deferred `UnobtainableCredentialError` instances per consumer and credential |
 
-`held` is a `Map<string, unknown>` populated via `holdCredential(value, version = randomUUID())`, so resumed deploys start with an empty `held` map. `given` is a `WeakMap<BaseResource, Set<string>>` populated by `revealCredentials` and left empty for journal-replayed operations. `unobtainable` is a `WeakMap<BaseResource, Map<string, Error>>` keyed by `taker` and `${resource}.${name}` via `deferUnobtainable`.
+`held` is a `Map<string, unknown>` populated via `holdCredential(value, version = randomUUID())`, so each deploy process starts with an empty `held` map. `unobtainable` is a `WeakMap<BaseResource, Map<string, Error>>` keyed by `taker` and `${resource}.${name}` via `deferUnobtainable`.
 
 When a resource operation runs, `revealCredentials(value, taker, recorded)` walks `value` with `mapChangedCredentials`.
 
-If a marker matches `recorded` at the exact same object path, it substitutes `undefined` because the consumer already holds that version. Otherwise, it resolves the secret from `held` and records the version in `given`, or throws from `unobtainable`.
+If a marker matches `recorded` at the exact same object path, it substitutes `undefined` because the consumer already holds that version. Otherwise, it resolves the secret from `held`, or throws from `unobtainable`.
 
-Because deferred errors throw only inside `revealCredentials`, a resumed deploy whose consumer operation replays from the journal succeeds without failing on unheld non-rotatable secrets.
+Because deferred errors throw only inside `revealCredentials`, a delivery that replays a consumer operation from the journal succeeds without failing on unheld non-rotatable secrets.
 
 On `create`, `holdCreated(resource, result)` extracts each schema `credential` property, validates it under `"create"`, registers it in `held`, and returns `{ key, credentials, invalid }`.
-
-After applying an action, `findCredentialsNotReceived` inspects `given` (excluding credential sources and non-rotatable credentials). If a resumed consumer replayed an operation whose credential later rotated, `reconcileResource` re-reconciles it with `staleCredentials` passed to `markCredentialsStale`, resetting those marker versions to `null` in recorded `params` so the consumer updates.
 
 ## Credential Minting
 
@@ -88,7 +85,7 @@ A `SourcePrefetchError` names each failed source, its type and its message:
 | `deploy` | `deploy()` (`packages/reconciler/src/durable/deploy.ts`), inside `withDeploymentHold`, with the recorded outputs of the `notation:recorded-outputs` step. In the `notation:prefetch` step right after it, until that step has once succeeded. After that, at the first `read` or `loadCredential` that runs in a delivery | The first `reconcileResource` or `reconcileCycle`, until the `notation:prefetch` step has once succeeded |
 | `destroy` | Not called | |
 
-**The eager call in `deploy()` is in the `notation:prefetch` step, but the step journals only `null`.** The durable runtime runs `deploy()` from the top on every delivery of the workflow, and replays the steps that finished from the journal. The result of `prefetch` is only in memory, so a delivery uses nothing that an earlier delivery fetched. A delivery ends when the deploy suspends, so a deploy has more than one delivery when it is resumed, and when it wakes after a suspend, such as a retry delay.
+**The eager call in `deploy()` is in the `notation:prefetch` step, but the step journals only `null`.** The durable runtime runs `deploy()` from the top on every delivery of the workflow, and replays the steps that finished from the journal. The result of `prefetch` is only in memory, so a delivery uses nothing that an earlier delivery fetched. A delivery ends when the deploy suspends, so a deploy has more than one delivery when it wakes after a suspend, such as a retry delay.
 
 - **The `notation:prefetch` step** calls `prefetchSources` right after the `notation:recorded-outputs` step. This is after `notation:validate` and after the deployment hold is acquired. So a validation or override error comes before any prompt that a `prefetch` shows, and a deploy that waits for the hold shows no prompt while it waits. Nothing has changed at that point. The step function runs in each delivery until it has once succeeded. So if the process stops during the step, for example at the 1Password prompt, the next delivery calls `prefetch` again before any change. If the step fails, the journal holds its `SourcePrefetchError`, and a delivery that replays the step fails with the same error.
 - **A delivery that replays the `notation:prefetch` step** calls `prefetchSources` at most once, and only when a `read` or `loadCredential` of a source that `canPrefetch` accepts runs. `DeployContext.getPrefetched` is a function that starts the call the first time it is called, and returns the same promise after that. The promise keeps a rejection, because the deploy fails anyway. `sourceContext` calls it inside the `read` step, so a `read` that is replayed from the journal does not call it. `loadSourceCredential` calls it before `loadCredential`. A `read` or `loadCredential` of a source that `canPrefetch` rejects, such as a source of a class with no `prefetch`, does not call it. A delivery that replays every `read` and loads no value calls no `prefetch`. A delivery that does need values fetches all the sources in one call for each class, so it shows at most one prompt.

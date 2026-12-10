@@ -759,35 +759,33 @@ describe("a create that returns a credential its validator rejects", () => {
   });
 });
 
-describe("a deploy that is resumed after it created a credential", () => {
-  const crashAfterStep = "notation:deploy:token:create:remote:effect:0";
+describe("a re-run after a crash in the create of a resource that takes a credential", () => {
+  const crashAfterStep = "notation:deploy:secret%3Aa:create:remote:effect:0";
 
-  it("rotates the credential for the resource that takes it", async () => {
+  it("rotates the credential, and finishes the create with the new value", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const runtime = createRuntime({ crashAfterStep });
-    const resources = declare(types, { secrets: ["a"] });
-    await expect(runtime.deploy("first", resources)).rejects.toThrow(
-      "simulated process crash",
-    );
+    await expect(
+      runtime.deploy("first", declare(types, { secrets: ["a"] })),
+    ).rejects.toThrow("simulated process crash");
+    expect(isCreatingRecord((await runtime.state.get("secret:a"))!)).toBe(true);
 
-    await runtime.nextProcess("first", declare(types, { secrets: ["a"] }));
+    await runtime.abandon("first");
+    await runtime.nextProcess("second", declare(types, { secrets: ["a"] }));
 
     expect(provider.calls).toEqual([
       "create token-0",
+      "create a",
       "rotate token-0",
       "create a",
     ]);
     expect(provider.secrets.get("a")).toBe("token-value-2");
     expect(runtime.dump()).not.toContain("token-value");
-
-    provider.calls.length = 0;
-    await runtime.nextProcess("second", declare(types, { secrets: ["a"] }));
-    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 
-  it("fails without rotate, and the next deploy can replace the credential's resource", async () => {
+  it("fails without rotate, and the next deploy takes a value that --credential passes", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: false });
     const runtime = createRuntime({ crashAfterStep });
@@ -795,125 +793,39 @@ describe("a deploy that is resumed after it created a credential", () => {
       runtime.deploy("first", declare(types, { secrets: ["a"] })),
     ).rejects.toThrow("simulated process crash");
 
+    await runtime.abandon("first");
     await expect(
-      runtime.nextProcess("first", declare(types, { secrets: ["a"] })),
+      runtime.nextProcess("second", declare(types, { secrets: ["a"] })),
     ).rejects.toThrow(
-      "`secret:a` takes `token.Value`, and the deploy run that received its value has ended.",
+      "An earlier deploy did not finish the create of `secret:a`, which takes `token.Value`.",
     );
 
-    const resources = declare(types, { secrets: ["a"] });
-    const hash = instanceHash(
-      "credentials",
-      resources[0]!,
-      (await runtime.state.get("token"))!,
-    );
-    await runtime.nextProcess("second", resources, {
-      replace: [{ id: "token", instanceHash: hash }],
-    });
-    expect(provider.secrets.get("a")).toBe("token-value-2");
-    runtime.close();
-  });
-});
-
-describe("a deploy that is resumed after a resource took a credential", () => {
-  it("updates that resource when it rotates the credential for the next one", async () => {
-    const provider = createProvider();
-    const types = defineResources(provider, { rotate: true });
-    const runtime = createRuntime({
-      crashAfterStep: "notation:deploy:secret%3Aa:create:remote:effect:0",
-    });
-    await expect(
-      runtime.deploy("first", declare(types, { secrets: ["a", "b"] })),
-    ).rejects.toThrow("simulated process crash");
-    expect(provider.calls).toEqual(["create token-0", "create a"]);
-
-    await runtime.nextProcess("first", declare(types, { secrets: ["a", "b"] }));
-
-    expect(provider.calls).toEqual([
-      "create token-0",
-      "create a",
-      "rotate token-0",
-      "update a",
-      "create b",
-    ]);
-    expect(provider.secrets.get("a")).toBe("token-value-2");
-    expect(provider.secrets.get("b")).toBe("token-value-2");
-    expect(provider.tokens.get("token-0")).toBe("token-value-2");
-
-    provider.calls.length = 0;
-    await runtime.nextProcess(
-      "second",
-      declare(types, { secrets: ["a", "b"] }),
-    );
-    expect(provider.calls).toEqual([]);
-    runtime.close();
-  });
-});
-
-describe("a deploy that is resumed after a resource took a credential without rotate", () => {
-  it("completes, as the replayed create does not need the value", async () => {
-    const provider = createProvider();
-    const types = defineResources(provider, { rotate: false });
-    const runtime = createRuntime({
-      crashAfterStep: "notation:deploy:secret%3Aa:create:remote:effect:0",
-    });
-    await expect(
-      runtime.deploy("first", declare(types, { secrets: ["a"] })),
-    ).rejects.toThrow("simulated process crash");
-
-    await runtime.nextProcess("first", declare(types, { secrets: ["a"] }));
-
-    expect(provider.calls).toEqual(["create token-0", "create a"]);
-    expect(provider.secrets.get("a")).toBe("token-value-1");
-    const record = await runtime.state.get("secret:a");
-    expect(record).toBeDefined();
-    expect(isCreatingRecord(record!)).toBe(false);
-    runtime.close();
-  });
-});
-
-describe("a deploy that is resumed after an update of a resource that takes two credentials", () => {
-  it("gives the resource again only the credential that it did not receive", async () => {
-    const provider = createProvider();
-    const rotatable = defineResources(provider, { rotate: true });
-    const fixed = defineResources(provider, { rotate: false });
-    const declareBoth = (secrets: string[]) => {
-      const rotating = new rotatable.Token("rotating", {
-        config: { scope: "read" },
+    process.env.TEST_TOKEN_VALUE = "passed-value";
+    try {
+      const resources = declare(types, { secrets: ["a"] });
+      const hash = instanceHash(
+        "credentials",
+        resources[0]!,
+        (await runtime.state.get("token"))!,
+      );
+      await runtime.nextProcess("third", resources, {
+        replace: [],
+        credential: [
+          {
+            id: "token",
+            name: "Value",
+            instanceHash: hash,
+            variable: "TEST_TOKEN_VALUE",
+          },
+        ],
       });
-      const unrotatable = new fixed.Token("fixed", {
-        config: { scope: "read" },
-      });
-      return [
-        rotating,
-        unrotatable,
-        ...secrets.map(
-          (name) =>
-            new rotatable.Secret(`secret:${name}`, {
-              config: {
-                name,
-                Value: rotating.credentials.Value,
-                ...(name === "a"
-                  ? { label: unrotatable.credentials.Value }
-                  : {}),
-              },
-            }),
-        ),
-      ];
-    };
-    const runtime = createRuntime({
-      crashAfterStep: "notation:deploy:secret%3Aa:update:remote:attempt:0",
-    });
-    await runtime.deploy("first", declareBoth(["a"]));
-
-    await expect(
-      runtime.nextProcess("second", declareBoth(["a", "b"])),
-    ).rejects.toThrow("simulated process crash");
-    await runtime.nextProcess("second", declareBoth(["a", "b"]));
-
-    const rotated = provider.tokens.get("token-0");
-    expect(provider.secrets.get("a")).toBe(rotated);
-    expect(provider.secrets.get("b")).toBe(rotated);
+    } finally {
+      delete process.env.TEST_TOKEN_VALUE;
+    }
+    expect(provider.secrets.get("a")).toBe("passed-value");
+    expect(isCreatingRecord((await runtime.state.get("secret:a"))!)).toBe(
+      false,
+    );
     runtime.close();
   });
 });

@@ -11,7 +11,7 @@ Both `deploy` (`packages/reconciler/src/durable/deploy.ts`) and `destroy` (`pack
 Before acquiring the deployment hold, `deploy` runs two checks:
 
 - **Dependency presence** – `assertDependenciesPresent(opts.resources)` verifies that every dependency is in the deployment or already has an output.
-- **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Resumed runs skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
+- **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Later deliveries of the execution replay the step, so they skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
 
 Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), walks `orderDeployUnits(opts.resources)` (`reconcileCycle` or `reconcileResource`), and finishes with `sweepOrphans`.
 
@@ -20,7 +20,7 @@ Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation
 `packages/reconciler/src/durable/stores.ts` defines two Valibot-backed stores prefixed with `notation/` so they never collide with application stores on a shared `StoreClient`:
 
 - **`notation/resource-state`** – `resourceStateStore`, initialized to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
-- **`notation/deployment-hold`** – `deploymentHoldStore`, initialized to `{ holder: null }` per `deploymentId`.
+- **`notation/deployment-hold`** – `deploymentHoldStore`, initialized to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
 
 ### Conditional State Sessions
 
@@ -57,8 +57,11 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:validate` | Pre-hold overrides and known-param check |
 | `notation:overrides` | Post-hold override re-validation |
 | `notation:recorded-outputs` | Initial `~state` reference snapshot |
-| `notation:hold:inspect` | Initial hold holder check |
-| `notation:hold:acquire` | Exclusive hold take |
+| `notation:hold:inspect:<n>` | Read of the hold record in acquire attempt `<n>` |
+| `notation:hold:now:<n>` | Clock reading in acquire attempt `<n>` |
+| `notation:hold:acquire:<n>` | Compare-and-set that takes the hold in attempt `<n>` |
+| `notation:hold:wait:<n>` | Wait for the holder to change or its lease to end, in attempt `<n>` |
+| `notation:hold:emit:*` | `reconciler.hold.waiting` delivery |
 | `notation:hold:release` | Hold release on completion or failure |
 | `notation:deploy:<id>:*` | Single-unit reconciliation scope |
 | `notation:deploy:<id>:placeholder:*` | Cycle first-pass placeholder scope |
@@ -96,7 +99,6 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:credentials:needed` | Check of producer credentials needing minting |
 | `*:credential:<name>:rotate` | Proactive credential rotation |
 | `*:credential-passed:<name>:passed` | `--credential` env value validation and version |
-| `*:credentials:refresh:<versions>:*` | Post-resume refresh for un-received credentials |
 | `*:source-read:read` | Credential source read and warnings |
 | `*:emit:<event>[:<operation>:<status>]` | Event delivery checkpoint |
 
@@ -207,8 +209,6 @@ Every create effect ID depends on `(executionId, resourceId, attempt)`. Creating
 
 `reconcileCycle` tracks `created` across all passes and throws `recreateError` (`ResourceCycleError`) in `onDecision` if a resource hits `create`, `drift-recreate`, `replace`, or `drift-replace` twice. The error distinguishes replacements caused by changing cycle outputs from re-creates caused by cascading deletes.
 
-Inside `reconcileResource`, if a resumed execution replays an operation whose rotated credential is no longer in memory (`findCredentialsNotReceived`), it re-reconciles under `credentials:refresh:<versions>` with `staleCredentials` so the consumer receives the new value.
-
 ## Pending Operation Retries
 
 Cloud operations that have not converged throw `ResourceOperationPendingError`, which `retryPending` (`packages/reconciler/src/operations/operation.pending.ts`) translates into non-blocking durable waits.
@@ -231,30 +231,77 @@ Providers pass opaque progress cursors or polling tokens in `ResourceOperationPe
 
 ## Deployment Hold
 
-`packages/reconciler/src/durable/deployment-hold.ts` serializes workflows targeting the same `deploymentId` using `deploymentHoldStore`.
+`packages/reconciler/src/durable/deployment-hold.ts` serializes workflows targeting the same `deploymentId` using `deploymentHoldStore`. The hold is a lease: the record names the holding execution and the time its lease ends.
+
+```ts [packages/reconciler/src/durable/stores.ts]
+holder: v.nullable(
+  v.union([
+    v.object({ executionId: v.string(), expiresAt: v.number() }),
+    v.string(), // the format before leases, read as an expired lease
+  ]),
+),
+```
+
+Two parts keep the hold. The workflow acquires, checks and releases it, and the host process renews it with `keepDeploymentHold`. The workflow gets the host's `DeploymentHoldLease` as `opts.lease`. `withDeploymentHold` throws if the lease belongs to another execution or deployment.
 
 ### Hold Acquisition
 
-`acquireDeploymentHold` inspects `notation:hold:inspect`:
+`acquireDeploymentHold` can't wait with `hold.take`. `take` wakes only when the store changes, and a lease that expires writes nothing, so a run waiting in `take` for a crashed holder would never wake. Instead, it loops over attempts `n`:
 
-- **Contention warning** – If `snapshot.state.holder !== null && snapshot.state.holder !== opts.executionId`, it emits `reconciler.hold.waiting` under scope `notation:hold` naming `holderExecutionId`.
-- **Blocking take** – Calls `hold.take("notation:hold:acquire", (state) => state.holder === null || state.holder === opts.executionId, (draft) => { draft.holder = opts.executionId; })`. Competing executions suspend as durable waiters until the holder releases.
+```ts
+const snapshot = yield* hold.get(`notation:hold:inspect:${n}`);
+const now = yield* step.run(`notation:hold:now:${n}`, () => {
+  if (lease.released) throw new DeploymentHoldLostError(deploymentId, executionId); // ← an aborted run
+  return lease.clock();
+}); // ← recorded, so a replay takes the same branch
 
-### Hold Retention
+if (holder === null || leaseEnd(holder) <= now) {
+  const result = yield* hold.updateFrom(`notation:hold:acquire:${n}`, snapshot, (draft) => {
+    draft.holder = { executionId, expiresAt: now + lease.duration };
+  });
+  if (result.updated) return hold;
+  continue; // ← another run wrote the hold first
+}
 
-`withDeploymentHold` (`packages/reconciler/src/durable/deployment-hold.ts`) releases the hold under `notation:hold:release` when `body()` completes normally or throws a terminal error. Two non-terminal cases retain the hold:
-
-- **Durable suspension** – Suspended workflows skip `catch` and replay `hold.take` from cache on resume, keeping concurrent mutations blocked while waiting.
-- **Infrastructure error** – When `InfrastructureError.is(error)` is true, `withDeploymentHold` rethrows without releasing so the dispatcher can redeliver under the same hold.
-
-### Manual Hold Clearance
-
-If a process holding a deployment crashes permanently and will never be resumed, operators clear the lock with `clearDeploymentHold` (`packages/reconciler/src/durable/deployment-hold.ts`):
-
-```ts [packages/reconciler/src/durable/deployment-hold.ts]
-export type DeploymentHoldClearance =
-  | { cleared: true; previousHolder: string }
-  | { cleared: false; holder: string | null };
+// first wait only: emit reconciler.hold.waiting
+yield* hold.when(
+  `notation:hold:wait:${n}`,
+  (state) => holderId(state.holder) !== holderExecutionId,
+  { deadline: leaseEnd(holder) }, // ← wakes when the lease it read runs out
+);
 ```
 
-`clearDeploymentHold` calls `hold.updateFrom` to check `snapshot.state.holder === fromExecutionId`. It returns `{ cleared: true, previousHolder: fromExecutionId }` on success, or `{ cleared: false, holder }` if the hold is `null` or owned by another execution.
+- **Compare-and-set** – `updateFrom` fails if the record changed after the read. When several runs wait for the same crashed holder, the first write wins and the others read the new lease and wait again.
+- **Timed wait** – `when` wakes when the holder changes (a release or another execution taking the hold), or at the `expiresAt` that the run read. A live holder has renewed by then, so the next attempt reads a later `expiresAt` and waits again.
+- **Redelivery** – A delivery after an infrastructure error or a suspension replays the recorded `inspect`, `now` and `acquire` steps and returns the hold from the recorded `updateFrom`. The store's applied-steps ledger returns that result even if the process crashed between the write and its record. A new delivery never finds its own execution as the holder, because admission accepts only new execution IDs.
+- **Released lease** – A run whose lease was released while it waited, such as after Ctrl-C in a host that goes on running it, fails with `DeploymentHoldLostError` in its next `now` step instead of taking the hold. The check runs inside the step, so a replay takes the same branch.
+- **Journal growth** – Each wait behind a live holder adds three steps (`inspect`, `now`, `wait`), about one cycle per lease duration. A holder that runs for an hour adds about 200 steps, which a replay reads back without waiting.
+- **Old format** – `leaseEnd` returns `0` for a string holder, so the first attempt takes it.
+- **Waiting event** – `reconciler.hold.waiting` is emitted once per run under scope `notation:hold`, with `holderExecutionId`.
+
+### Lease Renewal
+
+The workflow can't renew its own lease. The runtime replays workflow code on each delivery, and between deliveries, such as during a `step.delay` for a retry, no workflow code runs. `keepDeploymentHold` runs in the host process instead:
+
+- **Interval** – Every `DEPLOYMENT_HOLD_RENEW_INTERVAL` (15 s), it reads the record through the `StoreClient` and, if this execution is the holder, extends `expiresAt` to `clock() + DEPLOYMENT_HOLD_LEASE_DURATION` (60 s) with `updateFrom`. The write is not a workflow step.
+- **Before acquisition** – The record doesn't name the execution yet, so the renewal does nothing.
+- **Callers** – `runHoldingDeployment` (`packages/core/src/provisioner/workflows/hold-deployment.ts`), which `deployApp` and `destroyApp` use, calls it, passes the lease to `createNotationRouter`, and calls `lease.stop()` when the run ends. `NodeDurableRuntime.run` doesn't, because it runs any workflow with a router that is already built. It exposes `storeClient` for hosts that call `keepDeploymentHold` themselves.
+
+### Lease Checks
+
+`withDeploymentHold` gives `body` a step wrapped by `guardStep`, which calls `lease.assertHeld()` inside every `step.run` and inside the `perform` of every `step.effect`, except event delivery. This covers each step inside the hold, not only cloud operations. Because the check runs inside the step, a step that replays its recorded result skips it. `guardStep` also requires a string key on every `step.run`, because a step without a key is keyed by its call site, which would be inside `guardStep`.
+
+`assertHeld()` resolves when the lease that this process last wrote has not expired by `lease.clock()`. Otherwise it renews, and throws `DeploymentHoldLostError` if the record no longer names this execution. A `null` holder counts as lost too: another execution took the hold and released it, and this run would otherwise apply the resource graph it loaded before that execution deployed. The lease records the loss, so later checks throw without a read.
+
+`DeploymentHoldLostError` is registered with `registerErrorClass` and is terminal. In a `step.effect`, the check throws from `perform`, and the effect's own `failsOn` decides whether the runtime looks up its outcome. The create effect (`operation.create.ts`) fails on any error other than `ResourceCreationUnknownError`, so a lost hold fails it without a lookup.
+
+`assertHeld()` runs before a step, not during it. A cloud call that is in flight when the lease is lost completes, and its state write is checked only by the record's version (`VersionConflict`).
+
+### Hold Release
+
+`withDeploymentHold` releases the hold under `notation:hold:release` when `body()` completes or throws a terminal error. The release clears `holder` only if it still names this execution, so a run that failed with `DeploymentHoldLostError` leaves the new holder alone. Two cases keep the hold:
+
+- **Infrastructure error** – When `InfrastructureError.is(error)` is true, `withDeploymentHold` rethrows without releasing so the dispatcher can redeliver under the same hold.
+- **Process stops** – A crashed process never reaches the release step. Its renewals stop, and the lease expires within 60 seconds.
+
+On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which calls `lease.release()`. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The CLI exits after the release, so the execution stays unfinished in `.notation/workflows.db`. In a long-lived host the runtime goes on running the execution until it fails with `DeploymentHoldLostError`, at its next `assertHeld()` or, if it was still waiting for the hold, at its next `notation:hold:now:<n>` step, and a runtime that the host supplied stays busy until then.

@@ -148,7 +148,7 @@ Three design details make tracked local sources safe in teams and CI:
 
 ## Stale read protection
 
-Because `read` runs before consumer reconciliation – or in an earlier interrupted deploy before resume – an external vault secret can be updated, deleted, or recreated before `loadCredential` runs.
+Because `read` runs before consumer reconciliation – or in an earlier delivery of the deploy workflow – an external vault secret can be updated, deleted, or recreated before `loadCredential` runs.
 
 Pin both the secret's immutable ID and version number in `revision`, then verify both inside `loadCredential`:
 

@@ -366,7 +366,7 @@ describe("prefetch", () => {
     );
     outside.calls.length = 0;
     // The fake `loadCredential` does not check the revision, so the value
-    // that the resume creates shows which fetch it came from.
+    // that the redelivery creates shows which fetch it came from.
     outside.values.set("A2", "a2-new");
 
     await runtime.nextProcess("first", declare(types));
@@ -387,8 +387,8 @@ describe("prefetch", () => {
     const outside = createOutside();
     setValues(outside);
     const types = defineResources(outside);
-    // The sources first, so that the resume replays every read, and creates
-    // `plain` before it loads a value.
+    // The sources first, so that the redelivery replays every read, and
+    // creates `plain` before it loads a value.
     const declareSourcesFirst = () => {
       const [plain, ...rest] = declare(types);
       return [...rest.slice(0, 3), plain!, ...rest.slice(3)];
@@ -764,18 +764,19 @@ describe("prefetch", () => {
       durable.deploymentHoldStore,
       runtime.state.deploymentId,
     );
-    await hold.update(() => ({ holder: "other-execution" }));
+    await hold.update(() => ({
+      holder: {
+        executionId: "other-execution",
+        expiresAt: Date.now() + 60_000,
+      },
+    }));
 
     const waiting = await runtime.deploy("waiter", declare(types));
 
     expect(waiting.status).toBe("suspended");
     expect(outside.calls).toEqual([]);
 
-    await durable.clearDeploymentHold({
-      storeClient: runtime.stores,
-      deploymentId: runtime.state.deploymentId,
-      fromExecutionId: "other-execution",
-    });
+    await hold.update(() => ({ holder: null }));
     await runtime.deploy("waiter", declare(types));
 
     expect(outside.calls.slice(0, 2)).toEqual([

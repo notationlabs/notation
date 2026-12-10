@@ -1,6 +1,6 @@
 # notation destroy
 
-`notation destroy` removes all Notation-managed cloud resources in a stage in reverse dependency order and deletes their state records. Every run logs an execution ID upfront so an interrupted teardown can resume with `--execution-id`.
+`notation destroy` removes all Notation-managed cloud resources in a stage in reverse dependency order and deletes their state records. If a destroy stops partway, running it again deletes the resources that are left.
 
 ## Usage
 
@@ -23,7 +23,7 @@ notation destroy --config apps/orders/notation.config.ts --stage staging
 
 Before deleting resources, `destroy` compiles your entry file and evaluates the graph without declaration checks so validation errors never block teardown.
 
-It then prints `<app>:<stage>`, an execution UUID, and the resume command:
+It then prints `<app>:<stage>` and an execution UUID:
 
 ```text [Terminal]
 Compiling infrastructure /project/infra/orders.ts
@@ -31,7 +31,6 @@ Compiling runtime modules
 Destroying orders:dev
 
 Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
-To resume after a crash, run notation destroy --execution-id 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 … delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
 ✓ delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
 … delete lambda:create-order aws/lambda/LambdaFunction
@@ -44,7 +43,7 @@ Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles firs
 
 ## Options
 
-`notation destroy` accepts project, output, and execution flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
+`notation destroy` accepts project and output flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
 
 | Flag | Purpose |
 | :--- | :--- |
@@ -52,7 +51,6 @@ Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles firs
 | `--stage <stage>` | Targets a specific stage instead of `defaultStage` |
 | `--json` | Emits versioned NDJSON events on `stdout` |
 | `--pretty` | Forces readable terminal lines |
-| `--execution-id <id>` | Resumes an interrupted destroy execution or assigns the execution UUID |
 
 If neither `--stage` nor `defaultStage` is set, the command exits with an error before compiling or acquiring a stage hold.
 
@@ -101,15 +99,15 @@ Most resources execute their provider delete APIs directly, with these exception
 | `cloudflare/workers/WorkerScript` | Fails deletion if external Workers or Pages projects still bind to it |
 | `cloudflare/r2/R2Bucket` | Fails deletion if objects remain in the bucket |
 
-## Resuming an interrupted destroy
+## Interrupted destroys
 
-If `notation destroy` stops mid-run due to a crash or network failure, pass the printed execution ID to `--execution-id`:
+If `notation destroy` stops partway, run the same command again:
 
 ```sh [Terminal]
-notation destroy --execution-id 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
+notation destroy --stage prod
 ```
 
-Omit `--stage` when resuming so Notation reads the saved stage from state, and note that only `destroy` execution IDs can resume `notation destroy`. Failed executions cannot resume – fix the blocker and run `notation destroy` without `--execution-id`, or see [Recovery](../core/recovery.md) if a crashed run left a stale stage hold.
+The new destroy deletes the resources whose state records are left. After Ctrl-C (`SIGINT`) or `SIGTERM`, the process releases the stage hold before it exits, so the re-run starts at once. After a crash, the re-run waits up to 60 seconds for the old run's lease on the hold to expire. If the destroy failed with an error, fix the blocker and run it again. See [Recovery](../core/recovery.md) for details.
 
 ## Exit codes
 

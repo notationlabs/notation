@@ -3,7 +3,7 @@ import { readdir, readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
   createPlan,
   createResourceRegistry,
@@ -157,32 +157,30 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      state: runtime.state,
-      emit: (event) => {
-        events.push(event);
-      },
-    }),
-    { workflowId: "deploy", executionId },
-  );
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry,
+    emit: (event) => {
+      events.push(event);
+    },
+    workflowId: "deploy",
+    executionId,
+  });
 }
 
 async function destroy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      state: runtime.state,
-      emit: (event) => {
-        events.push(event);
-      },
-    }),
-    { workflowId: "destroy", executionId },
-  );
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry,
+    emit: (event) => {
+      events.push(event);
+    },
+    workflowId: "destroy",
+    executionId,
+  });
 }
 
 async function plan() {

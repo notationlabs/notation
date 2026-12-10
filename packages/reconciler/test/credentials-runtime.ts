@@ -77,12 +77,28 @@ export function createRuntime(
   let resources: BaseResource[] = [];
   let currentOverrides: Overrides | undefined;
   const events: ReconcilerEvent[] = [];
+  // One lease for each execution, as if each ran in its own process.
+  const leases = new Map<string, durable.DeploymentHoldLease>();
+  const leaseOf = (executionId: string) => {
+    let lease = leases.get(executionId);
+    if (!lease) {
+      lease = durable.keepDeploymentHold({
+        storeClient: sqliteRuntime.stores,
+        deploymentId: state.deploymentId,
+        executionId,
+        clock: sqliteRuntime.clock,
+      });
+      leases.set(executionId, lease);
+    }
+    return lease;
+  };
   const router = createWorkflowRouter({
     deploy: workflow(async function* (step, event) {
       yield* durable.deploy(step, {
         executionId: event.executionId,
         resources,
         state,
+        lease: leaseOf(event.executionId),
         registry: options.registry,
         driftDetection: options.driftDetection ?? false,
         app: "shop",
@@ -98,6 +114,7 @@ export function createRuntime(
         executionId: event.executionId,
         resources,
         state,
+        lease: leaseOf(event.executionId),
         registry: options.registry,
         emit: (event) => {
           events.push(event);
@@ -175,6 +192,15 @@ export function createRuntime(
       clearHeldCredentials();
       return deploy(executionId, declared, overrides);
     },
+    /**
+     * Stops the process of the execution, as a crash does, and moves the
+     * clock past the end of its lease.
+     */
+    async abandon(executionId: string) {
+      await leases.get(executionId)?.stop();
+      leases.delete(executionId);
+      skew += durable.DEPLOYMENT_HOLD_LEASE_DURATION;
+    },
     /** Every row of every table, as text. */
     dump(): string {
       const tables = database
@@ -197,6 +223,7 @@ export function createRuntime(
         .join("\n");
     },
     close() {
+      for (const lease of leases.values()) void lease.stop();
       database.close();
     },
   };

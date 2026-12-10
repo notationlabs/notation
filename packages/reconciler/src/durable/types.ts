@@ -3,12 +3,18 @@ import type { ReconcilerEventEmitter } from "../events";
 import type { Overrides } from "../overrides";
 import type { PrefetchedValues } from "../prefetch";
 import type { ResourceRegistry } from "../resource-registry";
+import type { DeploymentHoldLease } from "./deployment-hold";
 import type { DurableStateBackend } from "./state-backend";
 
 export type DurableWorkflowOptions = {
   executionId: string;
   resources: BaseResource[];
   state: DurableStateBackend;
+  /**
+   * The lease of this execution on the deployment hold, which the process
+   * that runs the execution keeps. See `keepDeploymentHold`.
+   */
+  lease: DeploymentHoldLease;
   registry?: ResourceRegistry;
   dryRun?: boolean;
   emit?: ReconcilerEventEmitter;
@@ -22,8 +28,8 @@ export type DurableDeployOptions = DurableWorkflowOptions & {
   /** The stage that follows the app in each generated physical name. */
   stage: string;
   /**
-   * The replaces and credentials that the user asked for. A resume must
-   * pass the overrides that the execution started with, or the replay decides
+   * The replaces and credentials that the user asked for. Each delivery of
+   * the execution must pass the same overrides, or the replay decides
    * differently.
    */
   overrides?: Overrides;

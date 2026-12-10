@@ -71,7 +71,7 @@ Pass `--config` to target an application outside your current working directory:
 @pm.run("notation", "plan --config apps/orders/notation.config.ts --stage prod")
 ```
 
-`plan`, `deploy`, and `destroy` preserve `--config` in printed follow-up and resume commands.
+`plan` preserves `--config` in the follow-up commands it prints.
 
 ### `--stage`
 
@@ -83,7 +83,7 @@ Target a stage on the command line without editing `notation.config.ts`:
 @pm.run("notation", "deploy --stage prod")
 ```
 
-If neither `--stage` nor `defaultStage` is set, the command exits with an error. When resuming `deploy` or `destroy` with `--execution-id`, omit `--stage` so Notation reads the saved stage from state.
+If neither `--stage` nor `defaultStage` is set, the command exits with an error.
 
 ## Output formatting
 

@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
 import {
   ExecutionDispatcher,
   WorkflowCancelledError,
@@ -12,10 +11,10 @@ import {
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
 import { DurableStateBackend } from "@notation/reconciler/durable";
 import type { DurableValue } from "@notation/resource";
+import type { StoreClient } from "@notation/durable/runtime";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
 import {
-  parseDeploymentId,
   resolveDeploymentId,
   type DeploymentIdentity,
 } from "src/config/deployment";
@@ -30,29 +29,22 @@ export type NodeDurableRuntimeOptions = {
   databasePath?: string;
   logger?: Logger;
   /**
-   * How long a delivery's lease lasts unless renewed, in milliseconds. A
-   * resumed execution whose process was killed waits up to this long for the
-   * old lease to expire.
+   * How long a delivery's lease lasts unless renewed, in milliseconds. This
+   * is the dispatcher's lease on one delivery, not the deployment hold.
    */
   leaseDuration?: number;
 };
 
 /**
- * The execution ID is required rather than defaulted: it is the handle for
- * resuming a crashed execution, so the caller that starts a run must already
- * hold it. Generation belongs to the outermost caller (e.g. the CLI, which
- * prints the ID before any provider work).
+ * The execution ID is required rather than defaulted, so that the caller
+ * knows it before the run starts. Generation belongs to the outermost caller
+ * (e.g. the CLI, which prints the ID before any provider work).
  */
 export type RunWorkflowOptions = {
   workflowId: string;
   executionId: string;
-  /**
-   * Saved with a new execution. A resume gets the params that the execution
-   * started with, not these.
-   */
+  /** Saved with the new execution, and given to each delivery of it. */
   params?: Record<string, DurableValue>;
-  /** Called with the saved params on a resume. Throws to refuse it. */
-  assertResumable?: (saved: Record<string, unknown>) => void;
 };
 
 /** Resident durable runtime used by Notation application commands. */
@@ -60,6 +52,11 @@ export class NodeDurableRuntime {
   readonly deployment: DeploymentIdentity;
   readonly deploymentId: string;
   readonly state: DurableStateBackend;
+  /**
+   * The stores of the runtime's database, for `keepDeploymentHold` in a host
+   * that runs the deploy or destroy workflow itself.
+   */
+  readonly storeClient: StoreClient;
   readonly #database: ReturnType<typeof createSqliteDb>;
   readonly #runtime: SqliteRuntime;
   readonly #logger: Logger;
@@ -75,6 +72,7 @@ export class NodeDurableRuntime {
       path: opts.databasePath ?? resolveDatabasePath(),
     });
     this.#runtime = new SqliteRuntime(this.#database);
+    this.storeClient = this.#runtime.stores;
     this.state = new DurableStateBackend(
       this.#runtime.stores,
       this.deploymentId,
@@ -83,7 +81,7 @@ export class NodeDurableRuntime {
 
   /**
    * Runs one execution until it ends and returns its result. The dispatcher
-   * delivers only this execution, so this process never resumes another
+   * delivers only this execution, so this process never runs another
    * execution in the same database against its own resources.
    */
   async run(
@@ -112,8 +110,8 @@ export class NodeDurableRuntime {
     });
     try {
       // Admission runs before the dispatcher starts, because the dispatcher
-      // claims a due execution at once and would deliver one bound to
-      // another workflow or deployment before the check throws.
+      // claims a due execution at once and would deliver an existing
+      // execution with this ID before admission rejects it.
       await this.#admit(opts);
       dispatcher.start();
       const outcome = await createExecutionObserver(this.#runtime.executions, {
@@ -145,15 +143,14 @@ export class NodeDurableRuntime {
   }
 
   /**
-   * Admits a new execution, or checks that an existing one belongs to this
-   * deployment and workflow, so a reused ID cannot replay one workflow's
-   * recorded steps inside another.
+   * Admits a new execution. An ID that already names an execution is
+   * rejected rather than resumed, so a run never replays recorded steps
+   * against a deployment that has changed since they ran.
    */
   async #admit({
     workflowId,
     executionId,
     params,
-    assertResumable,
   }: RunWorkflowOptions): Promise<void> {
     const admission = await this.#runtime.executions.admit({
       executionId,
@@ -168,29 +165,10 @@ export class NodeDurableRuntime {
     ) {
       throw new ExecutionAdmissionError(admission.code, admission.message);
     }
-
-    const record = await this.#runtime.executions.get(executionId);
-    if (!record) {
-      throw new Error(`Execution ${executionId} has no record`);
-    }
-    const deploymentId = record.params?.deploymentId;
-    if (
-      record.workflowId !== workflowId ||
-      deploymentId !== this.deploymentId
-    ) {
-      throw new Error(
-        `Execution ${executionId} is bound to deployment ${String(deploymentId)} workflow ${record.workflowId}, not deployment ${this.deploymentId} workflow ${workflowId}`,
-      );
-    }
-    // A failed execution never runs again. The next run plans from persisted
-    // state and skips the resources that already converged.
-    if (record.outcome?.status === "failed") {
-      throw new Error(
-        `Execution ${executionId} failed and cannot be resumed. Run ${workflowId} again without --execution-id to start a new execution. ${record.outcome.error.message}`,
-        { cause: record.outcome.error },
-      );
-    }
-    assertResumable?.(record.params ?? {});
+    throw new ExecutionAdmissionError(
+      "EXECUTION_ID_CONFLICT",
+      `Execution ${executionId} already exists, and an execution runs only once. Run ${workflowId} with a new execution ID.`,
+    );
   }
 
   close(): void {
@@ -200,34 +178,6 @@ export class NodeDurableRuntime {
       );
     }
     this.#database.close();
-  }
-}
-
-/**
- * Reads the deployment saved with an execution when it started. Returns
- * `undefined` when there is no execution with the ID, or when its saved state
- * key is not `<app>:<stage>`.
- */
-export async function readExecutionDeployment(
-  executionId: string,
-  opts: { databasePath?: string } = {},
-): Promise<DeploymentIdentity | undefined> {
-  const databasePath = opts.databasePath ?? resolveDatabasePath();
-  // Opening the database would create it, so a project that has never
-  // deployed would get an empty database from a lookup.
-  if (databasePath !== ":memory:" && !fs.existsSync(databasePath)) {
-    return undefined;
-  }
-  const database = createSqliteDb({ path: databasePath });
-  try {
-    const record = await new SqliteRuntime(database).executions.get(
-      executionId,
-    );
-    const deploymentId = record?.params?.deploymentId;
-    if (typeof deploymentId !== "string") return undefined;
-    return parseDeploymentId(deploymentId);
-  } finally {
-    database.close();
   }
 }
 

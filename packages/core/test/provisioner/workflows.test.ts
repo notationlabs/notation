@@ -1,11 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as durable from "@notation/reconciler/durable";
 import { resource } from "@notation/resource";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import {
-  assertResumable,
   deployApp,
   destroyApp,
   formatOverrides,
@@ -52,121 +52,6 @@ it("destroyApp evaluates infra without declaration checks", async () => {
   });
 });
 
-describe("assertResumable with overrides", () => {
-  const saved = {
-    replace: [
-      { id: "role", instanceHash: "3c1f9a02" },
-      { id: "bucket", instanceHash: "9e04b7d1" },
-    ],
-    overrideLossProtection: ["bucket"],
-  };
-
-  it("allows a resume that leaves out the flags, or passes the same ones in any order", () => {
-    expect(() => assertResumable("e", { overrides: saved }, {})).not.toThrow();
-    expect(() =>
-      assertResumable(
-        "e",
-        { overrides: saved },
-        {
-          overrides: {
-            replace: [...saved.replace].reverse(),
-            overrideLossProtection: ["bucket"],
-          },
-        },
-      ),
-    ).not.toThrow();
-  });
-
-  it("accepts a resume that repeats a flag", () => {
-    expect(() =>
-      assertResumable(
-        "e",
-        { overrides: saved },
-        {
-          overrides: {
-            replace: [...saved.replace, saved.replace[0]!],
-            overrideLossProtection: ["bucket", "bucket"],
-          },
-        },
-      ),
-    ).not.toThrow();
-  });
-
-  it("refuses a resume with other flags", () => {
-    expect(() =>
-      assertResumable(
-        "e",
-        { overrides: saved },
-        { overrides: { replace: [saved.replace[0]!] } },
-      ),
-    ).toThrow(
-      "Execution e was started with --replace bucket@9e04b7d1 --replace role@3c1f9a02 --override-loss-protection bucket. Leave out --replace and --credential, or pass the same flags.",
-    );
-    expect(() =>
-      assertResumable("e", {}, { overrides: { replace: [saved.replace[0]!] } }),
-    ).toThrow(
-      "Execution e was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.",
-    );
-  });
-
-  it("refuses a resume with another --credential", () => {
-    const credential = { id: "app", name: "privateKey", variable: "KEY" };
-    expect(() =>
-      assertResumable(
-        "e",
-        {
-          overrides: {
-            replace: [],
-            credential: [{ ...credential, instanceHash: "7b1e52c0" }],
-          },
-        },
-        {
-          overrides: {
-            replace: [],
-            credential: [{ ...credential, instanceHash: "3c90a1f4" }],
-          },
-        },
-      ),
-    ).toThrow(
-      "Execution e was started with --credential app.privateKey@7b1e52c0=KEY.",
-    );
-  });
-
-  it("formats no request as no flags", () => {
-    expect(formatOverrides(undefined)).toBe("");
-  });
-});
-
-describe("assertResumable with run options", () => {
-  it("allows a resume that passes the saved options or leaves them out", () => {
-    const saved = { driftDetection: false, maxOperationAttempts: 3 };
-    expect(() =>
-      assertResumable("e", saved, { driftDetection: false }),
-    ).not.toThrow();
-    expect(() => assertResumable("e", saved, {})).not.toThrow();
-  });
-
-  it("refuses a resume with another option value", () => {
-    expect(() =>
-      assertResumable("e", { driftDetection: false }, { driftDetection: true }),
-    ).toThrow(
-      "Execution e was started with driftDetection false, not true. Resume it with the same options.",
-    );
-    expect(() => assertResumable("e", {}, { maxOperationAttempts: 2 })).toThrow(
-      "Execution e was started with maxOperationAttempts 30, not 2",
-    );
-  });
-
-  it("checks a resume against the defaults when the execution saved no options", () => {
-    expect(() =>
-      assertResumable("e", {}, { driftDetection: true, dryRun: false }),
-    ).not.toThrow();
-    expect(() => assertResumable("e", {}, { driftDetection: false })).toThrow(
-      "Execution e was started with driftDetection true, not false",
-    );
-  });
-});
-
 describe("deployApp run options", () => {
   const Thing = resource({ type: "test/workflows/thing", provider: "test" })
     .defineSchema({})
@@ -175,7 +60,7 @@ describe("deployApp run options", () => {
       delete: async () => undefined,
     });
 
-  it("saves the default options, and checks a resume against them", async () => {
+  it("saves the default options with the execution", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-options-"));
     const databasePath = path.join(directory, "workflows.db");
     getResourceGraph.mockResolvedValue({
@@ -201,14 +86,202 @@ describe("deployApp run options", () => {
         maxOperationAttempts: 30,
         deploymentId: "orders-app:prod",
       });
-
-      await expect(deploy({ driftDetection: true })).resolves.toBeUndefined();
-      await expect(deploy({ dryRun: false })).resolves.toBeUndefined();
-      await expect(deploy({ driftDetection: false })).rejects.toThrow(
-        "Execution e was started with driftDetection true, not false",
-      );
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("deployApp's signal", () => {
+  const holder = async (runtime: NodeDurableRuntime) => {
+    const hold = runtime.storeClient.store(
+      durable.deploymentHoldStore,
+      runtime.deploymentId,
+    );
+    return (await hold.get()).state.holder;
+  };
+
+  /**
+   * A first resource whose first create waits until `finish` is called, and
+   * a second resource that depends on it.
+   */
+  function defineBlocked(type: `test/workflows/${string}`) {
+    const calls: string[] = [];
+    let started!: () => void;
+    const startedCreate = new Promise<void>((resolve) => (started = resolve));
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const Blocked = resource({ type, provider: "test" })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          calls.push("create");
+          if (calls.length === 1) {
+            started();
+            await finished;
+          }
+        },
+        delete: async () => undefined,
+      });
+    const Next = resource({ type: `${type}-next` as const, provider: "test" })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          calls.push("create next");
+        },
+        delete: async () => undefined,
+      });
+    const blocked = new Blocked("blocked");
+    const next = new Next("next", { dependencies: { blocked } });
+    return { resources: [blocked, next], calls, startedCreate, finish };
+  }
+
+  async function withDatabase(
+    fn: (databasePath: string) => Promise<void>,
+  ): Promise<void> {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-signal-"));
+    try {
+      await fn(path.join(directory, "workflows.db"));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  it("releases the hold when it aborts, so a re-run starts without waiting", async () => {
+    await withDatabase(async (databasePath) => {
+      const { resources, calls, startedCreate, finish } = defineBlocked(
+        "test/workflows/ctrl-c",
+      );
+      getResourceGraph.mockResolvedValue({ resources } as never);
+      const first = new NodeDurableRuntime({ deployment, databasePath });
+      const controller = new AbortController();
+      const interrupted = deployApp({
+        deployment,
+        runtime: first,
+        executionId: "first",
+        emit: () => {},
+        signal: controller.signal,
+      });
+      await startedCreate;
+
+      const reason = new Error("interrupted");
+      controller.abort(reason);
+      await expect(interrupted).rejects.toBe(reason);
+      await expect(holder(first)).resolves.toBeNull();
+
+      // The lease lasts 60 seconds, so this test would time out if the second
+      // run waited for it.
+      await deployApp({
+        deployment,
+        executionId: "second",
+        databasePath,
+        emit: () => {},
+      });
+      expect(calls).toEqual(["create", "create", "create next"]);
+
+      finish();
+      await vi.waitFor(() => first.close());
+      expect(calls).toEqual(["create", "create", "create next"]);
+    });
+  });
+
+  it("fails the aborted run at its next cloud operation", async () => {
+    await withDatabase(async (databasePath) => {
+      const { resources, calls, startedCreate, finish } = defineBlocked(
+        "test/workflows/ctrl-c-next",
+      );
+      getResourceGraph.mockResolvedValue({ resources } as never);
+      const runtime = new NodeDurableRuntime({ deployment, databasePath });
+      const controller = new AbortController();
+      const interrupted = deployApp({
+        deployment,
+        runtime,
+        executionId: "first",
+        emit: () => {},
+        signal: controller.signal,
+      });
+      await startedCreate;
+      controller.abort(new Error("interrupted"));
+      await expect(interrupted).rejects.toThrow("interrupted");
+
+      // The create returns after the release, and the run goes on.
+      finish();
+      await vi.waitFor(() => runtime.close());
+
+      const reader = new NodeDurableRuntime({ deployment, databasePath });
+      const record = await reader.execution("first");
+      await expect(holder(reader)).resolves.toBeNull();
+      reader.close();
+      expect(record?.outcome).toMatchObject({
+        status: "failed",
+        error: { name: "DeploymentHoldLostError" },
+      });
+      expect(calls).toEqual(["create"]);
+    });
+  });
+
+  it("leaves the hold with the other execution when it aborts while the run waits for the hold", async () => {
+    await withDatabase(async (databasePath) => {
+      const { resources, startedCreate, finish } = defineBlocked(
+        "test/workflows/ctrl-c-waiting",
+      );
+      getResourceGraph.mockResolvedValue({ resources } as never);
+      const holding = deployApp({
+        deployment,
+        executionId: "holding",
+        databasePath,
+        emit: () => {},
+      });
+      await startedCreate;
+
+      const waiting = new NodeDurableRuntime({ deployment, databasePath });
+      const controller = new AbortController();
+      let announce!: () => void;
+      const announced = new Promise<void>((resolve) => (announce = resolve));
+      const interrupted = deployApp({
+        deployment,
+        runtime: waiting,
+        executionId: "waiting",
+        emit: (event) => {
+          if (event.event === "reconciler.hold.waiting") announce();
+        },
+        signal: controller.signal,
+      });
+      await announced;
+
+      controller.abort(new Error("interrupted"));
+      await expect(interrupted).rejects.toThrow("interrupted");
+      await expect(holder(waiting)).resolves.toMatchObject({
+        executionId: "holding",
+      });
+
+      // The runtime goes on running the aborted execution. Once the hold is
+      // free, the execution fails instead of taking it.
+      finish();
+      await holding;
+      await vi.waitFor(() => waiting.close());
+
+      const reader = new NodeDurableRuntime({ deployment, databasePath });
+      const record = await reader.execution("waiting");
+      reader.close();
+      expect(record?.outcome).toMatchObject({
+        status: "failed",
+        error: { name: "DeploymentHoldLostError" },
+      });
+    });
+  });
+
+  it("rejects without running when the signal has already aborted", async () => {
+    getResourceGraph.mockResolvedValue({ resources: [] } as never);
+    const controller = new AbortController();
+    controller.abort(new Error("interrupted"));
+
+    await expect(
+      destroyApp({
+        deployment,
+        executionId: "e",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("interrupted");
   });
 });

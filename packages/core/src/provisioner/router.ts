@@ -1,7 +1,6 @@
 import { createWorkflowRouter, workflow } from "@notation/durable";
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
-  formatOverrides,
   type Overrides,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
@@ -16,7 +15,7 @@ import {
 
 /**
  * What the host gives the router. None of it is saved with an execution, so
- * a host that resumes an execution must give the same resources.
+ * the host must give the same resources to each delivery of an execution.
  *
  * The host must add `deploymentId` to the params when it admits an
  * execution. `NodeDurableRuntime.run` does this.
@@ -24,16 +23,22 @@ import {
 export type NotationRouterOptions = {
   resources: BaseResource[];
   state: durable.DurableStateBackend;
+  /**
+   * The lease on the deployment hold that this process keeps for the
+   * execution, from `keepDeploymentHold`. Each workflow throws if the lease
+   * belongs to another execution or deployment, so the router runs only the
+   * execution that the lease belongs to.
+   */
+  lease: durable.DeploymentHoldLease;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
 };
 
 /**
- * The options of one run. They are saved with a new execution. A resume uses
- * the saved values, and fails if a value that it passes differs from the
- * saved one. An option that is not set gets its value from
- * `RUN_OPTION_DEFAULTS`.
+ * The options of one run. They are saved with a new execution, and each
+ * delivery of the execution uses the saved values. An option that is not set
+ * gets its value from `RUN_OPTION_DEFAULTS`.
  */
 export type NotationRunOptions = {
   dryRun?: boolean;
@@ -100,6 +105,7 @@ type WithDeploymentId<Params> = Params & { deploymentId: string };
 export function createNotationRouter({
   resources,
   state,
+  lease,
   registry,
   emit = () => {},
 }: NotationRouterOptions) {
@@ -133,6 +139,7 @@ export function createNotationRouter({
         executionId: event.executionId,
         resources,
         state,
+        lease,
         registry: fullRegistry,
         emit,
         ...options,
@@ -151,6 +158,7 @@ export function createNotationRouter({
         executionId: event.executionId,
         resources,
         state,
+        lease,
         registry: fullRegistry,
         emit,
         ...options,
@@ -179,49 +187,4 @@ function assertDeployment(
       `Execution belongs to deployment ${deploymentId}, but the router's state belongs to ${stateDeploymentId}`,
     );
   }
-}
-
-/**
- * Throws if a resume passes a run option or overrides that differ from the
- * ones that the execution started with. A resume runs with the saved values,
- * so a different value would be ignored without this check. A value that the
- * resume does not pass is not checked. A run option that is missing from the
- * saved params counts as its default value, because the workflow runs with
- * the default.
- */
-export function assertResumable(
-  executionId: string,
-  saved: Record<string, unknown>,
-  given: DeployRunOptions,
-): void {
-  assertSameOverrides(
-    executionId,
-    saved.overrides as Overrides | undefined,
-    given.overrides,
-  );
-  const started: Record<string, unknown> = resolveDeployRunOptions(
-    saved as DeployRunOptions,
-  );
-  for (const [name, value] of Object.entries(given)) {
-    if (name === "overrides" || value === undefined) continue;
-    if (started[name] === value) continue;
-    throw new Error(
-      `Execution ${executionId} was started with ${name} ${String(started[name])}, not ${String(value)}. Resume it with the same options.`,
-    );
-  }
-}
-
-function assertSameOverrides(
-  executionId: string,
-  saved: Overrides | undefined,
-  given: Overrides | undefined,
-): void {
-  if (given === undefined) return;
-  const started = formatOverrides(saved);
-  if (formatOverrides(given) === started) return;
-  throw new Error(
-    started
-      ? `Execution ${executionId} was started with ${started}. Leave out --replace and --credential, or pass the same flags.`
-      : `Execution ${executionId} was started without --replace or --credential. Leave out --replace, --override-loss-protection and --credential.`,
-  );
 }

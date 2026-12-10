@@ -1,11 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DurableStateBackend } from "@notation/reconciler/durable";
+import {
+  DurableStateBackend,
+  keepDeploymentHold,
+  type DeploymentHoldLease,
+} from "@notation/reconciler/durable";
 import { resource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import { createNotationRouter } from "src/provisioner/router";
+import { runHoldingDeployment } from "src/provisioner/workflows/hold-deployment";
 
 const Thing = resource({ type: "test/router/thing", provider: "test" })
   .defineSchema({})
@@ -25,6 +30,11 @@ beforeEach(async () => {
   });
 });
 
+// A lease that no workflow reaches, for a router that fails before the hold.
+function unusedLease(deploymentId: string): DeploymentHoldLease {
+  return { deploymentId, executionId: "unused" } as DeploymentHoldLease;
+}
+
 afterEach(async () => {
   runtime.close();
   await rm(directory, { recursive: true, force: true });
@@ -32,12 +42,9 @@ afterEach(async () => {
 
 describe("createNotationRouter", () => {
   it("deploys and destroys with state from the host and options from the params", async () => {
-    const router = createNotationRouter({
+    await runHoldingDeployment({
+      runtime,
       resources: [new Thing("thing")],
-      state: runtime.state,
-    });
-
-    await runtime.run(router, {
       workflowId: "deploy",
       executionId: "deploy-1",
       // An option that is set to undefined is not saved.
@@ -52,7 +59,9 @@ describe("createNotationRouter", () => {
       deploymentId: "shop:dev",
     });
 
-    await runtime.run(router, {
+    await runHoldingDeployment({
+      runtime,
+      resources: [new Thing("thing")],
       workflowId: "destroy",
       executionId: "destroy-1",
     });
@@ -67,6 +76,7 @@ describe("createNotationRouter", () => {
         undefined as never,
         "shop:prod",
       ),
+      lease: unusedLease("shop:prod"),
     });
 
     await expect(
@@ -81,7 +91,31 @@ describe("createNotationRouter", () => {
       createNotationRouter({
         resources: [],
         state: new DurableStateBackend(undefined as never, "not-valid"),
+        lease: unusedLease("not-valid"),
       }),
     ).toThrow("Deployment ID not-valid is not valid");
+  });
+
+  it("refuses a lease on another deployment than its state", async () => {
+    const lease = keepDeploymentHold({
+      storeClient: runtime.storeClient,
+      deploymentId: "shop:prod",
+      executionId: "deploy-1",
+    });
+    try {
+      const router = createNotationRouter({
+        resources: [new Thing("thing")],
+        state: runtime.state,
+        lease,
+      });
+      await expect(
+        runtime.run(router, { workflowId: "deploy", executionId: "deploy-1" }),
+      ).rejects.toThrow(
+        "The lease belongs to execution deploy-1 of shop:prod, not execution deploy-1 of shop:dev",
+      );
+      await expect(runtime.state.get("thing")).resolves.toBeUndefined();
+    } finally {
+      await lease.stop();
+    }
   });
 });

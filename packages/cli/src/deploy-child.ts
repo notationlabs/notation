@@ -10,7 +10,6 @@ import { createPrettyRenderer } from "./output";
 
 export type DeployChildOptions = {
   deployment: DeploymentIdentity;
-  executionId: string;
   logger: Logger;
   spawn?: typeof nodeSpawn;
   proc?: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid">;
@@ -33,7 +32,6 @@ const forwardedSignals = ["SIGINT", "SIGTERM"] as const;
  */
 export function deployInChild({
   deployment,
-  executionId,
   logger,
   spawn = nodeSpawn,
   proc = process,
@@ -50,8 +48,6 @@ export function deployInChild({
     "--json",
     "--no-compile",
     "--no-drift-detection",
-    "--execution-id",
-    executionId,
   ];
 
   return new Promise((resolve, reject) => {
@@ -60,12 +56,17 @@ export function deployInChild({
     });
 
     // A parent signalled on its own (e.g. by a task runner) would otherwise
-    // exit and leave the deploy running unobserved. Pass the signal on, then
-    // re-raise it so the parent still exits as it would without a handler.
+    // exit and leave the deploy running unobserved. Every signal is passed
+    // on, including a second Ctrl-C, and the child decides what to do with
+    // it. Once the child has exited, the first signal is raised again
+    // without a handler, so the parent exits as it would without one. The
+    // parent waits for the child because the child writes its events to the
+    // parent's stdout pipe: if the parent exited first, a write could fail
+    // before the child had released the deployment hold.
+    let received: NodeJS.Signals | undefined;
     const onSignal = (signal: NodeJS.Signals) => {
-      stopForwarding();
+      received ??= signal;
       child.kill(signal);
-      proc.kill(proc.pid, signal);
     };
     const stopForwarding = () => {
       for (const signal of forwardedSignals) proc.off(signal, onSignal);
@@ -85,10 +86,12 @@ export function deployInChild({
 
     child.once("error", (err) => {
       stopForwarding();
+      if (received) proc.kill(proc.pid, received);
       reject(err);
     });
     child.once("close", (code) => {
       stopForwarding();
+      if (received) proc.kill(proc.pid, received);
       resolve(code);
     });
   });

@@ -65,11 +65,6 @@ export function resolveBuild(project: Project): Build {
 
 export type ResolveDeploymentOptions = {
   stage?: string;
-  /**
-   * The execution being resumed, with the deployment saved when it started.
-   * The stage comes from the saved deployment.
-   */
-  execution?: { id: string; deployment: DeploymentIdentity };
 };
 
 /**
@@ -82,7 +77,6 @@ export function resolveDeploymentIdentity(
   opts: ResolveDeploymentOptions = {},
 ): DeploymentIdentity {
   const { config } = project;
-  if (opts.execution) return resolveExecutionIdentity(project, opts);
   const stage = opts.stage ?? config.defaultStage;
   if (stage === undefined) {
     throw new Error(
@@ -91,28 +85,6 @@ export function resolveDeploymentIdentity(
   }
   assertNameSafe(stage, "stage");
   return { app: config.app, stage };
-}
-
-// The config can't be read from the execution, because the entry file comes
-// from it. So the app is checked against the config, not taken from the
-// execution.
-function resolveExecutionIdentity(
-  project: Project,
-  opts: ResolveDeploymentOptions,
-): DeploymentIdentity {
-  const { id, deployment } = opts.execution!;
-  const configFile = path.basename(configPath());
-  if (deployment.app !== project.config.app) {
-    throw new Error(
-      `Execution ${id} is for app ${deployment.app}, but ${configFile} has app ${project.config.app}. Pass --config with the config of app ${deployment.app}`,
-    );
-  }
-  if (opts.stage !== undefined && opts.stage !== deployment.stage) {
-    throw new Error(
-      `Execution ${id} is for stage ${deployment.stage}, not ${opts.stage}. Leave out --stage, or pass --stage ${deployment.stage}`,
-    );
-  }
-  return { ...deployment };
 }
 
 /**

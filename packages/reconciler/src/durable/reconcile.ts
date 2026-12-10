@@ -77,8 +77,6 @@ import {
   getChangedCredentials,
   refreshCredentialMarkers,
   setRecordedOutput,
-  markCredentialsStale,
-  findCredentialsNotReceived,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials, obtainCredentials } from "./credentials";
@@ -142,12 +140,6 @@ export type ReconcileOptions = {
    * created again, whatever its params.
    */
   driftRead?: DriftRead;
-  /**
-   * Credential versions that the resource's record holds and the resource
-   * has not received. Deploy decides as if the record held no version where
-   * it holds one of these, so that it gives the resource those values again.
-   */
-  staleCredentials?: readonly string[];
 };
 
 /**
@@ -220,17 +212,12 @@ export async function* reconcileResource(
     ? undefined
     : findReplaceOverride(opts.overrides, resource.id);
   // The params that an update compares credentials with: it receives the
-  // value of each credential whose version they do not hold.
-  const recordedParams =
-    options.staleCredentials && session.node
-      ? markCredentialsStale(session.node.params, options.staleCredentials)
-      : session.node?.params;
+  // value of each credential whose version they do not hold. Read before
+  // `mintNeededCredentials`, which records the versions that it makes.
+  const recordedParams = session.node?.params;
   let action = decideAction({
     resource,
-    stateNode:
-      session.node && recordedParams
-        ? { ...session.node, params: recordedParams }
-        : session.node,
+    stateNode: session.node,
     params,
     replaceOverride,
   });
@@ -296,11 +283,10 @@ export async function* reconcileResource(
     action.decision === "drift-update"
       ? { ...recordedParams, ...action.remote }
       : recordedParams;
-  const receivedCredentials = (): CredentialMarker[] =>
+  const received: CredentialMarker[] =
     "patch" in action && updates
       ? getChangedCredentials(action.patch, comparedParams)
       : findCredentialMarkers(params);
-  let received = receivedCredentials();
   if (
     !opts.dryRun &&
     action.decision !== "noop" &&
@@ -314,7 +300,6 @@ export async function* reconcileResource(
         patch: refreshCredentialMarkers(action.patch, opts.resources),
       };
     }
-    received = receivedCredentials();
   }
 
   options.onDecision?.(action.decision);
@@ -356,26 +341,6 @@ export async function* reconcileResource(
     options.excludeContributionsFrom ? undefined : options.replaceWithout,
   );
   opts.reconciled.add(resource);
-
-  // A resumed deploy replays an operation that ran before it was resumed,
-  // so the resource holds the value that the operation received then, and a
-  // rotation since has revoked that value. The resource is reconciled again
-  // as one that has not taken the credentials, which updates it.
-  const ungiven =
-    !opts.dryRun && !options.staleCredentials && action.decision !== "noop"
-      ? findCredentialsNotReceived(resource, received, opts.resources).map(
-          ({ $credential }) => $credential.version ?? "",
-        )
-      : [];
-  if (ungiven.length > 0) {
-    const versions = ungiven.join(",");
-    yield* reconcileResource(
-      step.scope(`credentials:refresh:${versions}`, `credentials:${versions}`),
-      resource,
-      { ...opts, driftDetection: false },
-      { quietNoop: true, staleCredentials: ungiven },
-    );
-  }
 }
 
 async function* emitDecision(

@@ -104,39 +104,6 @@ describe("parseDeploymentId", () => {
   );
 });
 
-describe("resolveDeployment of a resumed execution", () => {
-  const execution = {
-    id: "crashed-execution",
-    deployment: { app: "orders-app", stage: "prod" },
-  };
-  const withDefault = { config: { ...config, defaultStage: "dev" } };
-
-  it("takes the stage from the execution, not the default stage", () => {
-    expect(resolveDeployment(withDefault, { execution }).stage).toBe("prod");
-  });
-
-  it("accepts a given stage that matches the execution", () => {
-    expect(resolveDeployment(project, { stage: "prod", execution }).stage).toBe(
-      "prod",
-    );
-  });
-
-  it("rejects a given stage that does not match the execution", () => {
-    expect(() =>
-      resolveDeployment(withDefault, { stage: "dev", execution }),
-    ).toThrow(
-      "Execution crashed-execution is for stage prod, not dev. Leave out --stage, or pass --stage prod",
-    );
-  });
-
-  it("rejects a config with another app", () => {
-    const jobs = { config: { ...config, app: "orders-jobs" } };
-    expect(() => resolveDeployment(jobs, { execution })).toThrow(
-      "Execution crashed-execution is for app orders-app, but notation.config.ts has app orders-jobs. Pass --config with the config of app orders-app",
-    );
-  });
-});
-
 describe("resolveDeploymentIdentity", () => {
   it("does not need the entry file to exist", () => {
     const missing = { config: { ...config, entry: "infra/gone.ts" } };

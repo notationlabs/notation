@@ -94,7 +94,7 @@ export const deployTokenSecret =
   });
 ```
 
-Notation holds the minted token in memory while creating or updating consumers and writes only an opaque version marker to state. On a later deploy or resumed process, if a consumer needs the credential again:
+Notation holds the minted token in memory while creating or updating consumers and writes only an opaque version marker to state. On a later deploy, in a new process, if a consumer needs the credential again:
 
 - **Credential sources** – Reload the secret automatically under the same version.
 - **Rotatable resources** – Issue a fresh value via rotation (such as `AccountToken`) and update affected consumers.

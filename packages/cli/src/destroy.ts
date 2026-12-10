@@ -6,13 +6,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
+import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 
 export type DestroyCommandOptions = {
   output?: OutputMode;
-  executionId?: string;
-  // Printed with the execution ID, such as `notation deploy`.
-  resumeCommand?: string;
   logger?: Logger;
 };
 
@@ -25,13 +23,10 @@ export async function destroy(
 
   await compile(deployment, { logger });
   logger.info(`Destroying ${resolveDeploymentId(deployment)}\n`);
-  const executionId = opts.executionId ?? randomUUID();
+  const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);
-  if (opts.resumeCommand) {
-    logger.info(
-      `To resume after a crash, run ${opts.resumeCommand} --execution-id ${executionId}`,
-    );
-  }
 
-  await destroyApp({ deployment, emit, executionId });
+  await runInterruptibly((signal) =>
+    destroyApp({ deployment, emit, executionId, signal }),
+  );
 }

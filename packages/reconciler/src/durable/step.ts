@@ -67,8 +67,19 @@ export function durableEmitter(
 ): EmitStep {
   return async function* (event) {
     if (!emit) return;
-    yield* step.run(emitKey(event), () => emit(event));
+    const deliver = () => emit(event);
+    emitSteps.add(deliver);
+    yield* step.run(emitKey(event), deliver);
   };
+}
+
+// The step functions that deliver an event, which the deployment hold's
+// guard leaves out.
+const emitSteps = new WeakSet<() => unknown>();
+
+/** Returns true for a step function that `durableEmitter` made. */
+export function isEmitStep(fn: unknown): boolean {
+  return typeof fn === "function" && emitSteps.has(fn as () => unknown);
 }
 
 function emitKey(event: ReconcilerEvent): string {

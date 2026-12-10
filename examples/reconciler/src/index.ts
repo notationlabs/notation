@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
 import { StaticSite } from "./static-site";
 
@@ -23,19 +23,18 @@ const resources = [
   }),
 ];
 
-const router = createNotationRouter({
-  resources,
-  state: runtime.state,
-  registry: createResourceRegistry([StaticSite]),
-});
-
-// The resume handle for this run: rerunning with the same ID replays
-// checkpointed work instead of repeating it.
+// Each run is a new execution. A run after a crash reads state and skips
+// the resources that are already deployed.
 const executionId = randomUUID();
 console.log(`Execution ID ${executionId}`);
 
+// `runHoldingDeployment` keeps this execution's hold on the deployment while
+// it runs.
 try {
-  await runtime.run(router, {
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry: createResourceRegistry([StaticSite]),
     workflowId: "deploy",
     executionId,
   });

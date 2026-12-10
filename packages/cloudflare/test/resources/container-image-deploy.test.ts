@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  createNotationRouter,
+  runHoldingDeployment,
   setConfigFile,
 } from "@notation/core";
 import { createPlan } from "@notation/reconciler";
@@ -136,16 +136,12 @@ const collect = () =>
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-    },
-  );
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    workflowId: "deploy",
+    executionId,
+  });
 }
 
 async function plan() {

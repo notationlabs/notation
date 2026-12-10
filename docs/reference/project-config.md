@@ -37,7 +37,7 @@ export function defineConfig<
 | :--- | :--- |
 | `app` | Application identifier validated against `NameSafe<S>` rules |
 | `entry` | Infrastructure entry file path relative to the config directory |
-| `defaultStage` | Fallback stage when `--stage` and `--execution-id` are omitted |
+| `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
 
 `app` and `entry` are required; `defaultStage` and `files` are optional.
@@ -143,10 +143,9 @@ During `notation watch`, editing the active config file waits for any running de
 
 Notation identifies each deployment by `<app>:<stage>` (for example `orders-app:prod`). Except for `notation compile`, which does not resolve a stage, CLI commands determine the active stage in strict precedence order:
 
-1. **Resumed execution** – Passing `--execution-id <id>` uses the stage recorded on that execution and fails if `config.app` mismatches or if `--stage` passes a different stage.
-2. **CLI flag** – Passing `--stage <stage>` overrides `defaultStage`.
-3. **Config default** – If `--stage` is omitted, Notation uses `config.defaultStage`.
-4. **Missing stage** – Commands fail if neither `--stage` nor `defaultStage` is provided.
+1. **CLI flag** – Passing `--stage <stage>` overrides `defaultStage`.
+2. **Config default** – If `--stage` is omitted, Notation uses `config.defaultStage`.
+3. **Missing stage** – Commands fail if neither `--stage` nor `defaultStage` is provided.
 
 ### Reading active deployment
 
