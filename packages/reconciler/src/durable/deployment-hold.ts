@@ -304,16 +304,18 @@ export async function* withDeploymentHold(
  * the failure of the operation that found it.
  */
 function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
-  const run = ((...args: any[]) => {
-    const index = typeof args[0] === "string" ? 1 : 0;
-    const fn = args[index];
-    if (!isEmitStep(fn)) {
-      args[index] = async () => {
-        await lease.assertHeld();
-        return fn();
-      };
+  const run = ((key: unknown, fn: () => unknown, ...rest: unknown[]) => {
+    // A step without a key is keyed by its call site, which would be here.
+    if (typeof key !== "string") {
+      throw new Error("A step inside the deployment hold needs a key");
     }
-    return (step.run as (...args: any[]) => any)(...args);
+    const guarded = isEmitStep(fn)
+      ? fn
+      : async () => {
+          await lease.assertHeld();
+          return fn();
+        };
+    return (step.run as (...args: unknown[]) => any)(key, guarded, ...rest);
   }) as DurableStep["run"];
 
   const effect: DurableStep["effect"] = (key, descriptor) =>

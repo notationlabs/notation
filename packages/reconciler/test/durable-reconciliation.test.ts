@@ -2705,6 +2705,35 @@ describe("deployment hold lease", () => {
     runtime.close();
   });
 
+  it("fails a destroy before its next delete when another execution took the hold", async () => {
+    const remove = vi.fn(async () => {
+      if (remove.mock.calls.length > 1) return;
+      runtime.advance(LEASE * 2);
+      await holdOf(runtime, "lease-destroy").update(() => ({
+        holder: { executionId: "other", expiresAt: Date.now() + 60_000 },
+      }));
+    });
+    const Resource = resource({
+      type: "test/durable/lease-destroy",
+      provider: "test",
+    })
+      .defineSchema({})
+      .defineOperations({ create: async () => undefined, delete: remove });
+    const runtime = createRuntime(
+      [new Resource("first"), new Resource("second")],
+      "lease-destroy",
+      { leaseDuration: LEASE },
+    );
+    await runtime.run("deploy");
+
+    await expect(runtime.destroy("destroy")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(remove).toHaveBeenCalledOnce();
+    expect(await readHolder(runtime, "lease-destroy")).toBe("other");
+    runtime.close();
+  });
+
   it("acquires a hold in the format before leases without waiting", async () => {
     const { Resource, create } = defineCounted("test/durable/lease-old");
     const events: ReconcilerEvent[] = [];
