@@ -1,5 +1,19 @@
 # @notation/core
 
+## 0.31.0
+
+### Minor Changes
+
+- 2fac64b: Remove resume. `createNotationRouter` now requires a `lease` option, the deployment hold lease from `keepDeploymentHold` (`@notation/reconciler/durable`), and its workflows run only the execution that the lease belongs to. `deployApp` and `destroyApp` keep the lease themselves, and take a `signal` option: when it aborts, they release the hold and reject. Add `runHoldingDeployment`, which keeps the lease, builds the router and runs one execution of its `deploy` or `destroy` workflow, for a host that runs the router. `deployApp` and `destroyApp` use it. `NodeDurableRuntime` exposes `storeClient` for a host that calls `keepDeploymentHold` itself. `NodeDurableRuntime.run` now throws `ExecutionAdmissionError` with code `EXECUTION_ID_CONFLICT` for an execution ID that already exists, instead of running that execution again: each run needs a new execution ID. Remove `assertResumable`, the `assertResumable` option of `NodeDurableRuntime.run`, `readExecutionDeployment`, and the `execution` option of `resolveDeployment` and `resolveDeploymentIdentity`. The run options are still saved with the execution, but are no longer compared with a later run.
+
+### Patch Changes
+
+- Updated dependencies [2fac64b]
+  - @notation/reconciler@0.31.0
+  - @notation/resource@0.31.0
+  - @notation/state@0.31.0
+  - @notation/utils@0.31.0
+
 ## 0.30.0
 
 ### Minor Changes

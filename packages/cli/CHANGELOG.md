@@ -1,5 +1,18 @@
 # @notation/cli
 
+## 0.31.0
+
+### Minor Changes
+
+- 2fac64b: Remove `--execution-id` from `deploy` and `destroy`, and the "To resume after a crash, run …" line that they printed. After a deploy or destroy stops partway, run the same command again: it skips the resources that finished and takes over a create that was cut off. Ctrl-C (`SIGINT`) and `SIGTERM` now release the deployment hold before the process exits, so a re-run starts at once. After a crash, a re-run waits up to 60 seconds for the old run's lease on the hold to expire, and no longer waits forever. The waiting message is now "waiting for execution <id> to finish". `watch` no longer passes an execution ID to its deploy process.
+
+### Patch Changes
+
+- Updated dependencies [2fac64b]
+  - @notation/core@0.31.0
+  - @notation/build@0.31.0
+  - @notation/dashboard@0.31.0
+
 ## 0.30.0
 
 ### Patch Changes
