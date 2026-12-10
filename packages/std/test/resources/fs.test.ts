@@ -2,10 +2,8 @@ import crypto from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  NodeDurableRuntime,
-  createNotationRouter,
-} from "@notation/core";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import type { BaseResource } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { File, Zip } from "src/resources/fs";
@@ -26,22 +24,32 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function deploy(
+async function deploy(
   resources: BaseResource[],
   executionId: string,
   driftDetection: boolean,
 ) {
-  return runtime.run(
-    createNotationRouter({
-      resources,
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-      params: { driftDetection },
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    return await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        state: runtime.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+        params: { driftDetection },
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function sha256Base64(filePath: string) {

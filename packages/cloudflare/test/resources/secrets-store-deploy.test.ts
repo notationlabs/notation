@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   createPlan,
   createResourceRegistry,
@@ -157,32 +158,52 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      state: runtime.state,
-      emit: (event) => {
-        events.push(event);
-      },
-    }),
-    { workflowId: "deploy", executionId },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        registry,
+        state: runtime.state,
+        emit: (event) => {
+          events.push(event);
+        },
+      }),
+      { workflowId: "deploy", executionId },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function destroy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      state: runtime.state,
-      emit: (event) => {
-        events.push(event);
-      },
-    }),
-    { workflowId: "destroy", executionId },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        registry,
+        state: runtime.state,
+        emit: (event) => {
+          events.push(event);
+        },
+      }),
+      { workflowId: "destroy", executionId },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function plan() {

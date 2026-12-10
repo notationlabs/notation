@@ -7,6 +7,7 @@ import {
   createNotationRouter,
   setConfigFile,
 } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import { createPlan } from "@notation/reconciler";
 import { collectResourceGraph } from "@notation/resource";
 import { fs } from "@notation/std/resources";
@@ -136,16 +137,26 @@ const collect = () =>
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        state: runtime.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function plan() {

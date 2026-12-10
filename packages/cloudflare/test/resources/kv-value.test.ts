@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   collectResourceGraph,
   ResourceCreationUnknownError,
@@ -401,16 +402,26 @@ describe("KVValue in a deploy", () => {
       },
       { scope: { app: "shop", stage: "dev" } },
     );
-    await runtime.run(
-      createNotationRouter({
-        resources,
-        state: runtime.state,
-      }),
-      {
-        workflowId: "deploy",
-        executionId,
-      },
-    );
+    const lease = keepDeploymentHold({
+      storeClient: runtime.storeClient,
+      deploymentId: runtime.deploymentId,
+      executionId,
+    });
+    try {
+      await runtime.run(
+        createNotationRouter({
+          lease,
+          resources,
+          state: runtime.state,
+        }),
+        {
+          workflowId: "deploy",
+          executionId,
+        },
+      );
+    } finally {
+      await lease.stop();
+    }
   }
 
   beforeEach(async () => {

@@ -11,10 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as v from "valibot";
-import {
-  NodeDurableRuntime,
-  createNotationRouter,
-} from "@notation/core";
+import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import { createPlan } from "@notation/reconciler";
 import {
   isResourceClass,
@@ -269,22 +267,32 @@ function appItems(stripeVersion = 1, stripeKey = "sk_live_1") {
   };
 }
 
-function deploy(resources: BaseResource[], executionId: string) {
+async function deploy(resources: BaseResource[], executionId: string) {
   runtime ??= new NodeDurableRuntime({
     deployment: { app: "shop", stage: "prod" },
     databasePath: path.join(directory, "workflows.db"),
   });
-  return runtime!.run(
-    createNotationRouter({
-      resources,
-      state: runtime!.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-      params: { driftDetection: false },
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime!.storeClient,
+    deploymentId: runtime!.deploymentId,
+    executionId,
+  });
+  try {
+    return await runtime!.run(
+      createNotationRouter({
+        lease,
+        resources,
+        state: runtime!.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+        params: { driftDetection: false },
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 describe("OnePasswordSecret", () => {

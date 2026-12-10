@@ -8,6 +8,7 @@ import {
   createNotationRouter,
   setConfigFile,
 } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   createPlan,
   createResourceRegistry,
@@ -177,34 +178,54 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      emit: (event) => void events.push(event),
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        registry,
+        emit: (event) => void events.push(event),
+        state: runtime.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function destroy(executionId: string) {
   const { resources } = await collect();
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      emit: (event) => void events.push(event),
-      state: runtime.state,
-    }),
-    {
-      workflowId: "destroy",
-      executionId,
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        registry,
+        emit: (event) => void events.push(event),
+        state: runtime.state,
+      }),
+      {
+        workflowId: "destroy",
+        executionId,
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function decisions() {

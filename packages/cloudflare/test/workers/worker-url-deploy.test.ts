@@ -7,6 +7,7 @@ import {
   createNotationRouter,
   setConfigFile,
 } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   createPlan,
   createResourceRegistry,
@@ -122,19 +123,29 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string, overrides?: Overrides) {
   const { resources } = await collectResourceGraph(infra, { scope });
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      emit: () => {},
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-      params: { overrides },
-    },
-  );
+  const lease = keepDeploymentHold({
+    storeClient: runtime.storeClient,
+    deploymentId: runtime.deploymentId,
+    executionId,
+  });
+  try {
+    await runtime.run(
+      createNotationRouter({
+        lease,
+        resources,
+        registry,
+        emit: () => {},
+        state: runtime.state,
+      }),
+      {
+        workflowId: "deploy",
+        executionId,
+        params: { overrides },
+      },
+    );
+  } finally {
+    await lease.stop();
+  }
 }
 
 async function decisions() {
