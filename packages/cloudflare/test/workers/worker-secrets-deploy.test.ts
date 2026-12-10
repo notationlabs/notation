@@ -44,11 +44,17 @@ let directory: string;
 let runtime: NodeDurableRuntime;
 let workers: Map<string, FakeWorker>;
 // The deployments that the fake API reports, by Worker name, latest first.
-// A Worker with none listed has one deployment of its newest version.
+// A Worker with none listed has one deployment of its newest version. A
+// version that deploy uploads is added as the latest deployment.
 let deployments: Map<string, FakeDeployment[]>;
-// The failures that the next reads of a version answer with, by version id,
-// as Cloudflare answers for a while after a create or an update.
+// The answers that the next reads give in place of the real ones, as
+// Cloudflare answers for a while after a create or an update. A read of a
+// version takes them from the version's id, such as "v1". A read of the
+// Worker, or of its deployments, takes them from "worker v1", or from
+// "deployments v1", while v1 is the Worker's newest version.
 let lagging: Map<string, (() => Response)[]>;
+// The ids of the versions that reads asked for, in order.
+let versionReads: string[];
 // The writes that reached the fake API, in order.
 let log: string[];
 let events: ReconcilerEvent[];
@@ -96,8 +102,14 @@ function fakeCloudflare() {
     const sub = rest.map(decodeURIComponent).join("/");
     const worker = workers.get(name);
     if (!worker) return notFound();
+    const laggedRead = (read: string) => {
+      const newest = worker.versions.at(-1);
+      return newest && lagging.get(`${read} ${newest.id}`)?.shift();
+    };
     if (collection === "workers" && sub === "") {
       if (method === "GET") {
+        const lagged = laggedRead("worker");
+        if (lagged) return lagged();
         return ok({
           id: name,
           name,
@@ -147,10 +159,14 @@ function fakeCloudflare() {
       ).toString();
       const id = `v${++versionCount}`;
       worker.versions.push({ id, code, secrets });
+      deployments
+        .get(name)
+        ?.unshift({ versions: [{ version_id: id, percentage: 100 }] });
       return ok({ id, number: worker.versions.length });
     }
     const versionId = sub.match(/^versions\/(.+)$/)?.[1];
     if (method === "GET" && versionId) {
+      versionReads.push(versionId);
       const lag = lagging.get(versionId)?.shift();
       if (lag) return lag();
       const version = worker.versions.find((other) => other.id === versionId);
@@ -167,6 +183,8 @@ function fakeCloudflare() {
       });
     }
     if (method === "GET" && sub === "deployments") {
+      const lagged = laggedRead("deployments");
+      if (lagged) return lagged();
       const newest = worker.versions.at(-1);
       const listed =
         deployments.get(name) ??
@@ -290,6 +308,7 @@ beforeEach(async () => {
   workers = new Map();
   deployments = new Map();
   lagging = new Map();
+  versionReads = [];
   log = [];
   events = [];
   bindings = "both";
@@ -519,7 +538,7 @@ describe("a gradual rollout", () => {
   });
 });
 
-describe("a deployed version that Cloudflare doesn't return yet", () => {
+describe("reads that lag behind a deploy", () => {
   const workerMissing = () =>
     fail(404, 10007, "This Worker does not exist on your account.");
   const versionMissing = () =>
@@ -571,6 +590,63 @@ describe("a deployed version that Cloudflare doesn't return yet", () => {
       ]),
     );
     expect((await decisions())["worker:api"]).toBe("noop");
+  });
+
+  it("records a new Worker once Cloudflare finds it and lists its deployment, without creating it again", async () => {
+    const emptyList = () => ok({ deployments: [] });
+    lagging.set("worker v1", [workerMissing]);
+    lagging.set("deployments v1", [workerMissing, emptyList]);
+
+    await deploy("first");
+
+    const name = onlyWorker();
+    expect(log).toEqual([
+      `create ${name}`,
+      `upload ${name} with ADMIN,API_KEY`,
+    ]);
+    expect(lagging.get("worker v1")).toEqual([]);
+    expect(lagging.get("deployments v1")).toEqual([]);
+    expect(errors()).toEqual([]);
+    expect(versionReads).toEqual(["v1"]);
+    const record = await runtime.state.get("worker:api");
+    expect(record?.lastOperation).toBe("create");
+    expect(record?.output?.CompatibilityDate).toBe(compatibilityDate);
+    expect(record?.output?.Secrets).toEqual(record?.params.Secrets);
+    expect((await decisions())["worker:api"]).toBe("noop");
+    // Deploy waits 1, 2 and then 4 seconds.
+  }, 15_000);
+
+  it("reads the new version after an update while Cloudflare lists the previous deployment as the latest", async () => {
+    await deploy("first");
+    const name = onlyWorker();
+    log = [];
+    versionReads = [];
+    const previous = () =>
+      ok({
+        deployments: [
+          { id: "d0", versions: [{ version_id: "v1", percentage: 100 }] },
+        ],
+      });
+    lagging.set("deployments v2", [previous, previous]);
+
+    bindings = "apiKey";
+    await deploy("second");
+
+    expect(log).toEqual([`upload ${name}`]);
+    expect(lagging.get("deployments v2")).toEqual([]);
+    expect(errors()).toEqual([]);
+    // The update reads v1 for the secret that it keeps, and the read after
+    // it reads v2.
+    expect(versionReads).toEqual(["v1", "v2"]);
+    expect((await decisions())["worker:api"]).toBe("noop");
+  });
+
+  it("reports a Worker that is gone as not found in a later drift check", async () => {
+    await deploy("first");
+    const name = onlyWorker();
+    workers.delete(name);
+
+    expect((await decisions())["worker:api"]).toBe("drift-recreate");
   });
 });
 

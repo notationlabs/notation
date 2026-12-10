@@ -5,6 +5,7 @@ import path from "node:path";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import type {
   CreateVersionInput,
+  CreateVersionOutput,
   GetVersionOutput,
   GetWorkerOutput,
   ListDeploymentsOutput,
@@ -17,6 +18,7 @@ import {
   ResourceOperationPendingError,
   type RejectChangeContext,
   type ResourceDeletion,
+  type ResourceOperationContext,
 } from "@notation/resource";
 import type { BundleLike } from "@notation/build/resources";
 import type { fs } from "@notation/std/resources";
@@ -374,7 +376,8 @@ const alreadyExists = (params: WorkerScriptParams) =>
  * Create makes the Worker with its settings, and then a version that it
  * deploys. An update changes the settings first, so a refused setting leaves
  * the code as it was, and then deploys a new version. Create fails when a
- * Worker with the name exists already.
+ * Worker with the name exists already. Create and update return once
+ * Cloudflare lists the new version as deployed, or after about 20 seconds.
  *
  * Follows the blueprints `cloudflare/workers/worker` at version 1.3.0,
  * `cloudflare/workers/version` at version 2.0.0 and
@@ -382,7 +385,15 @@ const alreadyExists = (params: WorkerScriptParams) =>
  */
 export const WorkerScript = workerScriptSchema
   .defineOperations({
-    create: async (params) => {
+    // A pending attempt records the version that it deployed in its callback
+    // context. An attempt with that context only waits for the deployment.
+    create: async (params, context) => {
+      const key = {
+        AccountId: params.AccountId,
+        ScriptName: params.ScriptName,
+      };
+      const waiting = deployedVersionOf(context);
+      if (waiting) return awaitDeployment(key, waiting, { created: true });
       const found = await findTransfers(params, []);
       if (found.transfers.length > 0) {
         throw new Error(newHostError(params, found.transfers));
@@ -405,11 +416,15 @@ export const WorkerScript = workerScriptSchema
         }
         throw mapToStandardCreateError(error, { known });
       }
+      let deployed: CreateVersionOutput;
       try {
-        await workers.createVersion(version);
+        deployed = await workers.createVersion(version);
       } catch (error) {
         throw mapToCreatedError(error);
       }
+      await awaitDeployment(key, startDeploymentWait(deployed.id), {
+        created: true,
+      });
     },
 
     // Reads the settings from the Worker, and the compatibility settings and
@@ -421,8 +436,11 @@ export const WorkerScript = workerScriptSchema
     // secret values, so a changed value is not detected. Each log setting is
     // returned only when the params set it. A read after create or update is
     // recorded as the output, so the output of a Worker whose params leave a
-    // setting out doesn't hold it.
-    read: async (key, _context, params) => {
+    // setting out doesn't hold it. Only the Worker's not found means that it
+    // is gone: a not found of its deployments or of the deployed version is
+    // read again for up to 20 seconds, as Cloudflare lags behind a deploy.
+    read: async (key, context, params) => {
+      const lag = lagOf(context);
       let worker: GetWorkerOutput;
       try {
         worker = await workers.getWorker(workerRequest(key));
@@ -439,13 +457,19 @@ export const WorkerScript = workerScriptSchema
       try {
         deployment = await latestDeployment(key);
       } catch (error) {
-        throw mapToStandardError(error);
+        // The Worker was just found, so the list lags, or the Worker was
+        // deleted since. The next attempt reads the Worker again.
+        throw lagError(
+          error,
+          lag,
+          `The deployments of the Worker ${key.ScriptName} aren't found yet`,
+        );
       }
       const versionId = deployedVersionId(deployment);
       const version =
         versionId === undefined
           ? undefined
-          : await getDeployedVersion(key, versionId);
+          : await getDeployedVersion(key, versionId, lag);
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
@@ -465,7 +489,9 @@ export const WorkerScript = workerScriptSchema
     // ones, to rename, delete or move those that changed. A version has only
     // the bindings that it sends, so a secret that the params no longer list
     // is removed.
-    update: async (key, _patch, params, state) => {
+    update: async (key, _patch, params, state, context) => {
+      const waiting = deployedVersionOf(context);
+      if (waiting) return awaitDeployment(key, waiting, { created: false });
       let deployment: Deployment | undefined;
       try {
         deployment = await latestDeployment(key);
@@ -475,7 +501,12 @@ export const WorkerScript = workerScriptSchema
       assertNoRollout(params, deployment);
       const previous = state.DurableObjectNamespaces ?? [];
       const found = await findTransfers(params, previous);
-      const secrets = await secretsOfUpdate(key, params, deployment);
+      const secrets = await secretsOfUpdate(
+        key,
+        params,
+        deployment,
+        lagOf(context),
+      );
       const version = await versionRequest(params, previous, { secrets });
       try {
         await workers.editWorker({
@@ -493,11 +524,15 @@ export const WorkerScript = workerScriptSchema
           found.account,
         );
       }
+      let deployed: CreateVersionOutput;
       try {
-        await workers.createVersion(version);
+        deployed = await workers.createVersion(version);
       } catch (error) {
         throw mapToStandardError(error);
       }
+      await awaitDeployment(key, startDeploymentWait(deployed.id), {
+        created: false,
+      });
     },
 
     delete: async (key, _state, _context, deletion) => {
@@ -583,32 +618,97 @@ function assertNoRollout(
   );
 }
 
-/** The wait before deploy reads a deployed version again that isn't found yet. */
-const VERSION_READ_RETRY_MS = 2_000;
+// Straight after a create or an update, Cloudflare's reads lag behind the
+// write. getWorker answers 10007 for a new Worker, getVersion answers 10007
+// for a new Worker or 10071 for a new version, and listDeployments answers
+// 10007, then an empty list, then the deployment for a new Worker, and lists
+// the previous deployment as the newest for an existing one.
+//
+// Not yet backed by a blueprint: the numbers are provisional, from live tests
+// that saw each lag end within 15 seconds. Deploy tries again for 20 seconds
+// after the first lagging read, waiting 1, 2, 4 and then 8 seconds between
+// tries. The blueprint release that records the lag gives the final numbers.
+const LAG_LIMIT_MS = 20_000;
+const LAG_FIRST_RETRY_MS = 1_000;
+const LAG_MAX_RETRY_MS = 8_000;
 
-/** Cloudflare's codes for a deployed version that isn't found yet. */
-const VERSION_LAG_CODES = new Set([
-  // "This Worker does not exist on your account", seen after a create.
+/** Cloudflare's codes for a Worker or a version that isn't found yet. */
+const LAG_CODES = new Set([
+  // "This Worker does not exist on your account."
   "10007",
-  // "The requested Worker version could not be found", seen after an update.
+  // "The requested Worker version could not be found, please check the ID
+  // being passed and try again."
   "10071",
 ]);
 
+const isLagError = (error: unknown): boolean => {
+  const code = errorMetadata(error)?.code;
+  return code !== undefined && LAG_CODES.has(code);
+};
+
+/**
+ * How long an operation has waited for Cloudflare: the time of its first
+ * lagging read, and the number of tries since. Each pending attempt passes
+ * it to the next in its callback context.
+ */
+type Lag = { since: number; tries: number };
+
+const LAG_SINCE = "LagSince";
+const LAG_TRIES = "LagTries";
+
+/** The lag that `context` records, or a new one that starts now. */
+function lagOf(context: ResourceOperationContext | undefined): Lag {
+  const since = context?.[LAG_SINCE];
+  const tries = context?.[LAG_TRIES];
+  return typeof since === "number" && typeof tries === "number"
+    ? { since, tries }
+    : { since: Date.now(), tries: 0 };
+}
+
+/**
+ * The wait before the next try and the context to pass to it, or
+ * `undefined` once the lag has lasted 20 seconds. The last wait ends at the
+ * 20 seconds.
+ */
+function nextTry(
+  lag: Lag,
+):
+  | { retryAfterMs: number; callbackContext: Record<string, number> }
+  | undefined {
+  const left = lag.since + LAG_LIMIT_MS - Date.now();
+  if (left <= 0) return undefined;
+  return {
+    retryAfterMs: Math.min(
+      LAG_FIRST_RETRY_MS * 2 ** lag.tries,
+      LAG_MAX_RETRY_MS,
+      left,
+    ),
+    callbackContext: { [LAG_SINCE]: lag.since, [LAG_TRIES]: lag.tries + 1 },
+  };
+}
+
+/**
+ * Returns the error to throw for `error` of a read: a pending error with
+ * `message` while Cloudflare may still be lagging, and otherwise what
+ * `mapToStandardError` returns.
+ */
+function lagError(error: unknown, lag: Lag, message: string): unknown {
+  const next = isLagError(error) ? nextTry(lag) : undefined;
+  if (!next) return mapToStandardError(error);
+  return new ResourceOperationPendingError(message, { ...next, cause: error });
+}
+
 /**
  * Reads the version `versionId` that the latest deployment of the Worker
- * lists. For a short while after a create or an update, Cloudflare can
- * answer that the Worker or the version doesn't exist, though the Worker and
- * its deployment were just read. This then throws a pending error, so that
- * deploy reads again.
- *
- * Not yet backed by a blueprint: `cloudflare/workers/version` 2.0.0 doesn't
- * record the lag. Until it gives how long the lag lasts, the wait is bounded
- * only by deploy's limit on attempts, which with the default of 30 is about a
- * minute; a bound of its own will be set from the blueprint.
+ * lists. For a while after a create or an update, Cloudflare can answer that
+ * the Worker or the version doesn't exist, though the Worker and its
+ * deployment were just read. This then throws a pending error, so that
+ * deploy reads again, for up to 20 seconds.
  */
 async function getDeployedVersion(
   key: WorkerScriptSchema["Key"],
   versionId: string,
+  lag: Lag,
 ): Promise<GetVersionOutput> {
   try {
     return await workers.getVersion({
@@ -616,15 +716,95 @@ async function getDeployedVersion(
       version_id: versionId,
     });
   } catch (error) {
-    const code = errorMetadata(error)?.code;
-    if (code !== undefined && VERSION_LAG_CODES.has(code)) {
-      throw new ResourceOperationPendingError(
-        `The deployed version ${versionId} of the Worker ${key.ScriptName} isn't found yet`,
-        { retryAfterMs: VERSION_READ_RETRY_MS, cause: error },
-      );
-    }
-    throw mapToStandardError(error);
+    throw lagError(
+      error,
+      lag,
+      `The deployed version ${versionId} of the Worker ${key.ScriptName} isn't found yet`,
+    );
   }
+}
+
+/** The version that a create or an update deployed, and how long it has waited. */
+type DeploymentWait = Lag & { versionId: string };
+
+const DEPLOYED_VERSION = "DeployedVersionId";
+
+/** Starts the wait for the version `versionId`, which was just deployed. */
+const startDeploymentWait = (versionId: string): DeploymentWait => ({
+  versionId,
+  since: Date.now(),
+  tries: 0,
+});
+
+/** The wait that `context` records, from a create or an update that deployed. */
+function deployedVersionOf(
+  context: ResourceOperationContext | undefined,
+): DeploymentWait | undefined {
+  const versionId = context?.[DEPLOYED_VERSION];
+  if (typeof versionId !== "string") return undefined;
+  return { versionId, ...lagOf(context) };
+}
+
+/**
+ * Returns once Cloudflare lists the version that a create or an update just
+ * deployed as the latest deployment, and, after a create, finds the Worker.
+ * Until then it throws a pending error whose callback context records the
+ * version, so that the next attempt only checks again. The read after the
+ * create or update then reads the new version, not the previous one or a
+ * Worker that seems to be missing. The read itself can't tell this lag from
+ * a Worker that is really gone or was changed outside notation, as it isn't
+ * given the version that deploy just deployed.
+ *
+ * It returns after 20 seconds, and on any other error: the read reports
+ * what Cloudflare shows then. An error here would fail a create after the
+ * Worker exists.
+ */
+async function awaitDeployment(
+  key: WorkerScriptSchema["Key"],
+  wait: DeploymentWait,
+  { created }: { created: boolean },
+): Promise<void> {
+  const lagging = await deploymentLag(key, wait.versionId, created);
+  if (!lagging) return;
+  const next = nextTry(wait);
+  if (!next) return;
+  throw new ResourceOperationPendingError(lagging, {
+    retryAfterMs: next.retryAfterMs,
+    callbackContext: {
+      ...next.callbackContext,
+      [DEPLOYED_VERSION]: wait.versionId,
+    },
+  });
+}
+
+/**
+ * Describes how Cloudflare's reads still lag behind the deployment of
+ * `versionId`, or returns `undefined` when they show it, or fail otherwise.
+ */
+async function deploymentLag(
+  key: WorkerScriptSchema["Key"],
+  versionId: string,
+  created: boolean,
+): Promise<string | undefined> {
+  if (created) {
+    try {
+      await workers.getWorker(workerRequest(key));
+    } catch (error) {
+      return isLagError(error)
+        ? `The new Worker ${key.ScriptName} isn't found yet`
+        : undefined;
+    }
+  }
+  let deployment: Deployment | undefined;
+  try {
+    deployment = await latestDeployment(key);
+  } catch (error) {
+    return isLagError(error)
+      ? `The deployments of the Worker ${key.ScriptName} aren't found yet`
+      : undefined;
+  }
+  if (deployedVersionId(deployment) === versionId) return undefined;
+  return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;
 }
 
 /** The names of the version's secrets. */
@@ -673,6 +853,7 @@ async function secretsOfUpdate(
   key: WorkerScriptSchema["Key"],
   params: WorkerScriptParams,
   deployment: Deployment | undefined,
+  lag: Lag,
 ): Promise<VersionBinding[]> {
   const secrets: Record<string, string | undefined> = params.Secrets ?? {};
   const kept = Object.keys(secrets).filter(
@@ -682,7 +863,7 @@ async function secretsOfUpdate(
   if (kept.length === 0 || versionId === undefined) {
     return secretBindings(secrets);
   }
-  const names = secretNames(await getDeployedVersion(key, versionId));
+  const names = secretNames(await getDeployedVersion(key, versionId, lag));
   return [
     ...secretBindings(secrets),
     ...kept
