@@ -254,9 +254,19 @@ describe("deployApp's signal", () => {
         executionId: "holding",
       });
 
+      // The runtime goes on running the aborted execution. Once the hold is
+      // free, the execution fails instead of taking it.
       finish();
       await holding;
       await vi.waitFor(() => waiting.close());
+
+      const reader = new NodeDurableRuntime({ deployment, databasePath });
+      const record = await reader.execution("waiting");
+      reader.close();
+      expect(record?.outcome).toMatchObject({
+        status: "failed",
+        error: { name: "DeploymentHoldLostError" },
+      });
     });
   });
 

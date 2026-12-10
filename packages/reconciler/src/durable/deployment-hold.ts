@@ -51,9 +51,12 @@ export type DeploymentHoldLease = {
   stop(): Promise<void>;
   /**
    * Stops the renewal and clears the hold, if this execution holds it. Every
-   * `assertHeld` after this throws.
+   * `assertHeld` after this throws, and a run that is still waiting for the
+   * hold fails instead of taking it.
    */
   release(): Promise<void>;
+  /** True once `release` has been called. */
+  readonly released: boolean;
 };
 
 /**
@@ -113,6 +116,7 @@ export function keepDeploymentHold(params: {
   // The end of the lease that this process last wrote.
   let expiresAt = 0;
   let renewing: Promise<void> | undefined;
+  let released = false;
   // A function, so that TypeScript doesn't narrow `status` across an await.
   const isLost = () => status === "lost";
 
@@ -170,8 +174,12 @@ export function keepDeploymentHold(params: {
       clearInterval(timer);
       await renewing?.catch(() => {});
     },
+    get released() {
+      return released;
+    },
     async release() {
       clearInterval(timer);
+      released = true;
       status = "lost";
       for (;;) {
         const snapshot = await hold.get();
@@ -207,12 +215,23 @@ async function* acquireDeploymentHold(
   const hold = step.store(deploymentHoldStore, { id: opts.state.deploymentId });
   let announced = false;
 
+  // Each wait behind a live holder adds three steps to the journal: the
+  // inspect, the clock read and the wait. A wait lasts until the holder's
+  // lease ends, which is up to a lease duration away, so a holder that runs for
+  // an hour with the default lease adds about 200 steps. A replay reads those
+  // back from the journal without waiting, so that cost is small.
   for (let attempt = 0; ; attempt++) {
     const snapshot = yield* hold.get(`notation:hold:inspect:${attempt}`);
-    // A step, so that a replay takes the same branch.
-    const now = yield* step.run(`notation:hold:now:${attempt}`, () =>
-      lease.clock(),
-    );
+    // A step, so that a replay takes the same branch. The check of the lease
+    // runs inside it for the same reason. A run whose lease was released,
+    // for example after Ctrl-C, can go on running in a long-lived host, and
+    // must not take the hold once the holder lets it go.
+    const now = yield* step.run(`notation:hold:now:${attempt}`, () => {
+      if (lease.released) {
+        throw new DeploymentHoldLostError(opts.state.deploymentId, executionId);
+      }
+      return lease.clock();
+    });
     const { holder } = snapshot.state;
     if (holder === null || leaseEnd(holder) <= now) {
       const result = yield* hold.updateFrom(

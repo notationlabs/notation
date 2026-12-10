@@ -214,12 +214,13 @@ export type RunHoldingDeploymentOptions = Omit<
   NotationRouterOptions,
   "state" | "lease"
 > & {
-  runtime?: NodeDurableRuntime;
-  deployment?: DeploymentIdentity;
-  databasePath?: string;
   executionId: string;
   signal?: AbortSignal;
 } & (
+    | { runtime: NodeDurableRuntime; deployment?: DeploymentIdentity }
+    | { deployment: DeploymentIdentity; databasePath?: string }
+  ) &
+  (
     | { workflowId: "deploy"; params?: DeployRunOptions }
     | { workflowId: "destroy"; params?: NotationRunOptions }
   );
@@ -257,7 +258,7 @@ try {
 - **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`.
 - **Params** – `runHoldingDeployment` saves `params` as they are. An option that is not set runs with its default value, and to save the defaults too, pass the params through `resolveDeployRunOptions` or `resolveRunOptions` first, as `deployApp` and `destroyApp` do.
 - **Result** – The promise resolves with the result of `NodeDurableRuntime.run`, and rejects if the execution fails.
-- **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, because its lease is lost. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.
+- **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, or when it would take the hold, because its lease is released. A supplied runtime stays busy until the execution has failed. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.
 
 A host that builds the router itself calls `keepDeploymentHold` before `runtime.run`, passes the lease to `createNotationRouter`, and calls `lease.stop()` in a `finally`.
 
@@ -323,6 +324,9 @@ process.once("SIGINT", () => controller.abort());
 await deployApp({ deployment, executionId, signal: controller.signal });
 ```
 
-A run that is still waiting for the hold has nothing to release, so `release()` leaves the other execution as the holder. The execution stays unfinished in the database after the abort, as after a crash.
+A run that is still waiting for the hold has nothing to release, so `release()` leaves the other execution as the holder. What happens to the execution next depends on the process:
+
+- **The process exits** – The CLI exits after the rejection, so the execution stays unfinished in the database, as after a crash.
+- **The process goes on running** – In a long-lived host, the runtime goes on running the execution, which fails with `DeploymentHoldLostError` at its next cloud operation, or, if it is waiting for the hold, once the hold is free, without taking it. A runtime that the host supplied stays busy until then, so `close()` throws until the execution has failed.
 
 See [Durable Execution](../internals/durable-execution.md#deployment-hold) for how the workflow acquires and waits for the hold.

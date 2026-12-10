@@ -2652,6 +2652,46 @@ describe("deployment hold lease", () => {
     runtime.close();
   });
 
+  it("fails a waiting run whose lease was released instead of taking the hold", async () => {
+    let unblock!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    let started!: () => void;
+    const createStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length > 1) return;
+      started();
+      await blocked;
+    });
+    const { Resource } = defineCounted("test/durable/lease-aborted", create);
+    const runtime = createRuntime([new Resource("held")], "lease-aborted", {
+      leaseDuration: LEASE,
+    });
+
+    const first = runtime.run("holder");
+    await createStarted;
+    await expect(runtime.run("aborted")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    // As after Ctrl-C in a host that goes on running the execution.
+    await runtime.lease("aborted").release();
+
+    unblock();
+    await first;
+    const hold = holdOf(runtime, "lease-aborted");
+    const released = await hold.get();
+    await expect(runtime.run("aborted")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(create).toHaveBeenCalledOnce();
+    // The run wrote nothing to the hold: it neither took nor released it.
+    expect((await hold.get()).version).toBe(released.version);
+    runtime.close();
+  });
+
   it("renews an expired lease that no other run took, and continues", async () => {
     const create = vi.fn(async () => {
       // The process sleeps past the end of its lease.

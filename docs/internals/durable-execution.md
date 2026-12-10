@@ -250,7 +250,10 @@ Two parts keep the hold. The workflow acquires, checks and releases it, and the 
 
 ```ts
 const snapshot = yield* hold.get(`notation:hold:inspect:${n}`);
-const now = yield* step.run(`notation:hold:now:${n}`, () => lease.clock()); // ← recorded, so a replay takes the same branch
+const now = yield* step.run(`notation:hold:now:${n}`, () => {
+  if (lease.released) throw new DeploymentHoldLostError(deploymentId, executionId); // ← an aborted run
+  return lease.clock();
+}); // ← recorded, so a replay takes the same branch
 
 if (holder === null || leaseEnd(holder) <= now) {
   const result = yield* hold.updateFrom(`notation:hold:acquire:${n}`, snapshot, (draft) => {
@@ -271,6 +274,8 @@ yield* hold.when(
 - **Compare-and-set** – `updateFrom` fails if the record changed after the read. When several runs wait for the same crashed holder, the first write wins and the others read the new lease and wait again.
 - **Timed wait** – `when` wakes when the holder changes (a release or another execution taking the hold), or at the `expiresAt` that the run read. A live holder has renewed by then, so the next attempt reads a later `expiresAt` and waits again.
 - **Redelivery** – A delivery after an infrastructure error or a suspension replays the recorded `inspect`, `now` and `acquire` steps and returns the hold from the recorded `updateFrom`. The store's applied-steps ledger returns that result even if the process crashed between the write and its record. A new delivery never finds its own execution as the holder, because admission accepts only new execution IDs.
+- **Released lease** – A run whose lease was released while it waited, such as after Ctrl-C in a host that goes on running it, fails with `DeploymentHoldLostError` in its next `now` step instead of taking the hold. The check runs inside the step, so a replay takes the same branch.
+- **Journal growth** – Each wait behind a live holder adds three steps (`inspect`, `now`, `wait`), about one cycle per lease duration. A holder that runs for an hour adds about 200 steps, which a replay reads back without waiting.
 - **Old format** – `leaseEnd` returns `0` for a string holder, so the first attempt takes it.
 - **Waiting event** – `reconciler.hold.waiting` is emitted once per run under scope `notation:hold`, with `holderExecutionId` and `leaseDuration`. The CLI prints `If that run has stopped, this run starts within 60s.`, without the time left on the lease, because a live holder keeps extending it.
 
@@ -299,4 +304,4 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 - **Infrastructure error** – When `InfrastructureError.is(error)` is true, `withDeploymentHold` rethrows without releasing so the dispatcher can redeliver under the same hold.
 - **Process stops** – A crashed process never reaches the release step. Its renewals stop, and the lease expires within 60 seconds.
 
-On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which calls `lease.release()`. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The execution stays unfinished in `.notation/workflows.db`.
+On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which calls `lease.release()`. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The CLI exits after the release, so the execution stays unfinished in `.notation/workflows.db`. In a long-lived host the runtime goes on running the execution until it fails with `DeploymentHoldLostError`, at its next `assertHeld()` or, if it was still waiting for the hold, at its next `notation:hold:now:<n>` step, and a runtime that the host supplied stays busy until then.
