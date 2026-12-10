@@ -366,8 +366,10 @@ export const LambdaFunction = lambdaFunctionSchema
         ImageConfig: Configuration.ImageConfigResponse?.ImageConfig,
         KMSKeyArn: Configuration.KMSKeyArn,
         // Blueprint issue (a): the client types a layer's `Arn` as a list, but
-        // GetFunction answers one ARN string; remove when
-        // @notation/blueprints-aws-lambda fixes it.
+        // GetFunction answers one ARN string. Blueprint issue (b): the client
+        // types `Layers` as present, but a function without layers has none,
+        // hence the `?.`. Remove both when @notation/blueprints-aws-lambda
+        // fixes them.
         Layers: Configuration.Layers?.map(
           (layer) => layer.Arn as unknown as string,
         ),
