@@ -69,7 +69,7 @@ async function accountSubdomain(account: string): Promise<string> {
  * Serves a Worker at `https://<script>.<account subdomain>.workers.dev`, with
  * preview URLs. The account needs a workers.dev subdomain.
  *
- * Follows the blueprint `cloudflare/workers/worker` at version 1.3.0.
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.4.0.
  */
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({

@@ -555,8 +555,8 @@ describe("reads that lag behind a deploy", () => {
     );
   const errors = () => events.filter((event) => event.level === "error");
 
-  it("records the Worker when the read after its create fails once and then succeeds", async () => {
-    lagging.set("v1", [workerMissing]);
+  it("records the Worker when the read after its create is refused its version once and then succeeds", async () => {
+    lagging.set("v1", [versionMissing]);
 
     await deploy("first");
 
@@ -598,6 +598,7 @@ describe("reads that lag behind a deploy", () => {
     expect((await decisions())["worker:api"]).toBe("noop");
   });
 
+  // The blueprint doesn't record this lag of a new Worker. Soak tests saw it.
   it("records a new Worker once Cloudflare finds it and lists its deployment, without creating it again", async () => {
     const emptyList = () => ok({ deployments: [] });
     lagging.set("worker v1", [workerMissing]);

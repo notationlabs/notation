@@ -2,13 +2,14 @@ import * as v from "valibot";
 import crypto from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import path from "node:path";
-import { errorMetadata, matchError } from "@notation/blueprints-core";
+import { matchError } from "@notation/blueprints-core";
 import type {
   CreateVersionInput,
   CreateVersionOutput,
   GetVersionOutput,
   GetWorkerOutput,
   ListDeploymentsOutput,
+  ListDurableObjectNamespacesOutput,
 } from "@notation/blueprints-cloudflare/workers";
 import { fromProjectRoot } from "@notation/core/paths";
 import {
@@ -369,9 +370,9 @@ const alreadyExists = (params: WorkerScriptParams) =>
  * Worker with the name exists already. Create and update return once
  * Cloudflare lists the new version as deployed, or after about 20 seconds.
  *
- * Follows the blueprints `cloudflare/workers/worker` at version 1.3.0,
- * `cloudflare/workers/version` at version 2.0.0 and
- * `cloudflare/workers/deployment` at version 1.1.1.
+ * Follows the blueprints `cloudflare/workers/worker` at version 1.4.0,
+ * `cloudflare/workers/version` at version 2.1.0 and
+ * `cloudflare/workers/deployment` at version 1.2.0.
  */
 export const WorkerScript = workerScriptSchema
   .defineOperations({
@@ -426,9 +427,9 @@ export const WorkerScript = workerScriptSchema
         worker = await workers.getWorker(workerRequest(key));
       } catch (error) {
         const known = matchError(error, workers.getWorker);
-        // Only a not found of the Worker means that it is gone. A not found of
-        // its deployments or of the deployed version is read again for up to
-        // 20 seconds, because Cloudflare lags behind a deploy.
+        // Only a not found of the Worker means that it is gone. A 10071 of
+        // the deployed version is read again for up to 20 seconds, because
+        // Cloudflare lags behind the version's create.
         if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Worker was not found");
         }
@@ -438,13 +439,7 @@ export const WorkerScript = workerScriptSchema
       try {
         deployment = await latestDeployment(key);
       } catch (error) {
-        // The Worker was just found, so the list lags, or the Worker was
-        // deleted since. The next attempt reads the Worker again.
-        throw lagError(
-          error,
-          lag,
-          `The deployments of the Worker ${key.ScriptName} aren't found yet`,
-        );
+        throw mapToStandardError(error);
       }
       // A Worker with no deployment, such as one whose create failed after the
       // Worker was made, has no compatibility settings.
@@ -609,33 +604,26 @@ function assertNoRollout(
   );
 }
 
-// Straight after a create or an update, Cloudflare's reads lag behind the
-// write. getWorker answers 10007 for a new Worker, getVersion answers 10007
-// for a new Worker or 10071 for a new version, and listDeployments answers
-// 10007, then an empty list, then the deployment for a new Worker, and lists
-// the previous deployment as the newest for an existing one.
+// Straight after a version is created, Cloudflare's reads can lag behind it.
+// Blueprint `cloudflare/workers/version` 2.1.0 records that getVersion can
+// refuse the new version with 404 10071 for up to 2.2 seconds after its
+// create, and `cloudflare/workers/deployment` 1.2.0 that listDeployments can
+// leave out the new deployment for up to 2.1 seconds. On Workers older than
+// 30 seconds the version was refused only with 10071, never with 10007.
 //
-// Not yet backed by a blueprint. The numbers are provisional, from live tests
-// that saw each lag end within 15 seconds. Deploy tries again for 20 seconds
-// after the first lagging read, waiting 1, 2, 4 and then 8 seconds between
-// tries. The blueprint release that records the lag gives the final numbers.
+// A Worker that this deploy created can lag for longer. The blueprints don't
+// record this: the handling is based on notation's soak tests, in which
+// getWorker answered 10007 for up to 8.8 seconds after the create of a
+// Worker, and its list of deployments lagged for up to 14.3 seconds,
+// answering 10007 and then an empty list. So the wait after a create also
+// waits while getWorker or listDeployments answers 10007, which keeps the
+// read after the create from failing on a Worker that seems to be missing.
+//
+// Each wait ends 20 seconds after the first lagging read, waiting 1, 2, 4 and
+// then 8 seconds between tries.
 const LAG_LIMIT_MS = 20_000;
 const LAG_FIRST_RETRY_MS = 1_000;
 const LAG_MAX_RETRY_MS = 8_000;
-
-/** Cloudflare's codes for a Worker or a version that isn't found yet. */
-const LAG_CODES = new Set([
-  // "This Worker does not exist on your account."
-  "10007",
-  // "The requested Worker version could not be found, please check the ID
-  // being passed and try again."
-  "10071",
-]);
-
-const isLagError = (error: unknown): boolean => {
-  const code = errorMetadata(error)?.code;
-  return code !== undefined && LAG_CODES.has(code);
-};
 
 /**
  * How long an operation has waited for Cloudflare. `since` is the time of its
@@ -679,21 +667,9 @@ function nextTry(
 }
 
 /**
- * Returns the error to throw for `error` of a read. While Cloudflare may
- * still be lagging, this is a pending error with `message`. Otherwise it is
- * what `mapToStandardError` returns.
- */
-function lagError(error: unknown, lag: Lag, message: string): unknown {
-  const next = isLagError(error) ? nextTry(lag) : undefined;
-  if (!next) return mapToStandardError(error);
-  return new ResourceOperationPendingError(message, { ...next, cause: error });
-}
-
-/**
  * Reads the version `versionId` that the latest deployment of the Worker
- * lists. For a while after a create or an update, Cloudflare can answer that
- * the Worker or the version doesn't exist, though the Worker and its
- * deployment were just read. This then throws a pending error, so that
+ * lists. For a few seconds after the version's create, Cloudflare can answer
+ * that the version doesn't exist. This then throws a pending error, so that
  * deploy reads again, for up to 20 seconds.
  */
 async function getDeployedVersion(
@@ -707,10 +683,12 @@ async function getDeployedVersion(
       version_id: versionId,
     });
   } catch (error) {
-    throw lagError(
-      error,
-      lag,
+    const known = matchError(error, workers.getVersion);
+    const next = known?.code === "10071" ? nextTry(lag) : undefined;
+    if (!next) throw mapToStandardError(error, { known });
+    throw new ResourceOperationPendingError(
       `The deployed version ${versionId} of the Worker ${key.ScriptName} isn't found yet`,
+      { ...next, cause: error },
     );
   }
 }
@@ -778,6 +756,8 @@ async function awaitDeployment(
 /**
  * Describes how Cloudflare's reads still lag behind the deployment of
  * `versionId`, or returns `undefined` when they show it, or fail otherwise.
+ * Only for a Worker that this deploy `created` does a 10007 of getWorker or
+ * listDeployments count as lag.
  */
 async function deploymentLag(
   key: WorkerScriptSchema["Key"],
@@ -788,7 +768,7 @@ async function deploymentLag(
     try {
       await workers.getWorker(workerRequest(key));
     } catch (error) {
-      return isLagError(error)
+      return matchError(error, workers.getWorker)?.code === "10007"
         ? `The new Worker ${key.ScriptName} isn't found yet`
         : undefined;
     }
@@ -797,8 +777,9 @@ async function deploymentLag(
   try {
     deployment = await latestDeployment(key);
   } catch (error) {
-    return isLagError(error)
-      ? `The deployments of the Worker ${key.ScriptName} aren't found yet`
+    return created &&
+      matchError(error, workers.listDeployments)?.code === "10007"
+      ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
       : undefined;
   }
   if (deployedVersionId(deployment) === versionId) return undefined;
@@ -809,9 +790,7 @@ async function deploymentLag(
 const secretNames = (version: GetVersionOutput | undefined): Set<string> =>
   new Set(
     (version?.bindings ?? []).flatMap((binding) =>
-      binding.type === "secret_text" && binding.name !== undefined
-        ? [binding.name]
-        : [],
+      binding.type === "secret_text" ? [binding.name] : [],
     ),
   );
 
@@ -986,16 +965,6 @@ const NAMESPACE_PAGE_SIZE = 1000;
 const MAX_NAMESPACE_PAGES = 100;
 
 /**
- * Returns whether a listed namespace belongs to a Worker preview, which a
- * move must not count. The list returns such namespaces, marked by a
- * `preview` field that the client's type leaves out. This is not yet backed
- * by a blueprint.
- */
-function isPreviewNamespace(item: object): boolean {
-  return "preview" in item && Boolean(item.preview);
-}
-
-/**
  * Lists the account's Durable Object namespaces. Leaves out the namespaces of
  * Worker previews.
  */
@@ -1009,7 +978,7 @@ async function listAccountNamespaces(
         `Cloudflare listed more than ${MAX_NAMESPACE_PAGES} pages of Durable Object namespaces in the account ${account}, so deploy stopped listing them.`,
       );
     }
-    let items: { script: string; class: string; use_sqlite: boolean }[];
+    let items: ListDurableObjectNamespacesOutput["result"];
     try {
       ({ result: items } = await workers.listDurableObjectNamespaces({
         account_id: account,
@@ -1020,7 +989,9 @@ async function listAccountNamespaces(
       throw mapToStandardError(error);
     }
     for (const item of items) {
-      if (isPreviewNamespace(item)) continue;
+      // A preview's namespace has the Worker's script and class too.
+      // Blueprint `cloudflare/workers/version` 2.1.0 marks it by `preview`.
+      if (item.preview) continue;
       namespaces.push({
         script: item.script,
         className: item.class,

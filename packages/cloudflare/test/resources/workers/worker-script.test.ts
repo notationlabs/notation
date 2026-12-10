@@ -611,7 +611,12 @@ describe("WorkerScript", () => {
 
     it("doesn't count the namespaces of a Worker preview", async () => {
       mockWorkers(
-        listing([{ ...namespace("app--dev--web", "Room"), preview: true }]),
+        listing([
+          {
+            ...namespace("app--dev--web", "Room"),
+            preview: { id: "p1", slug: "feature", name: "feature" },
+          },
+        ]),
       );
 
       await script.update!(key, {} as any, arriving, params);
@@ -866,36 +871,40 @@ describe("WorkerScript", () => {
       );
 
     describe("read", () => {
-      it("reads the Worker as missing only when the read of the Worker says so, and reads the deployments again when their list says so", async () => {
+      it("fails with Cloudflare's error, without reading again, when the list of deployments says that the Worker doesn't exist", async () => {
         mockWorkers({
           "GET /scripts/app--dev--api/deployments": workerMissing,
         });
 
         const error = await rejection(script.read!(key, undefined, {} as any));
-        expect(error).toBeInstanceOf(ResourceOperationPendingError);
-        expect(error.retryAfterMs).toBe(1_000);
-        // The Worker was found, so a create lookup counts it as made.
-        expect(error.throttled).toBe(false);
-        expect(error.message).toContain("deployments");
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        // Only the read of the Worker reads it as missing.
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("does not exist");
       });
 
-      it.each([
-        ["the Worker", workerMissing],
-        ["the version", versionMissing],
-      ])(
-        "has deploy read again when Cloudflare reports %s of the deployed version as not found",
-        async (_, missing) => {
-          mockWorkers({ "GET /workers/app--dev--api/versions/v1": missing });
+      it("has deploy read again when Cloudflare refuses the deployed version with 10071", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
 
-          const error = await rejection(
-            script.read!(key, undefined, {} as any),
-          );
-          expect(error).toBeInstanceOf(ResourceOperationPendingError);
-          expect(error.retryAfterMs).toBe(1_000);
-          expect(error.throttled).toBe(false);
-          expect(error.message).toContain("version v1");
-        },
-      );
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.retryAfterMs).toBe(1_000);
+        expect(error.throttled).toBe(false);
+        expect(error.message).toContain("version v1");
+      });
+
+      it("fails with Cloudflare's error, without reading again, when the read of the version says that the Worker doesn't exist", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": workerMissing,
+        });
+
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("does not exist");
+      });
 
       it("waits longer before each read, and ends the last wait 20 seconds after the first lagging read", async () => {
         mockWorkers({
@@ -914,34 +923,20 @@ describe("WorkerScript", () => {
         expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 5_000]);
       });
 
-      it.each([
-        [
-          "the deployed version",
-          "GET /workers/app--dev--api/versions/v1",
-          versionMissing,
-        ],
-        [
-          "the list of deployments",
-          "GET /scripts/app--dev--api/deployments",
-          workerMissing,
-        ],
-      ])(
-        "fails with Cloudflare's error when %s is still not found 20 seconds after the first lagging read",
-        async (_, path, missing) => {
-          mockWorkers({ [path]: missing });
-          const first = await rejection(
-            script.read!(key, undefined, {} as any),
-          );
+      it("fails with Cloudflare's error when the deployed version is still refused 20 seconds after the first lagging read", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
+        const first = await rejection(script.read!(key, undefined, {} as any));
 
-          now = start + 20_000;
-          const error = await rejection(
-            script.read!(key, first.callbackContext, {} as any),
-          );
-          expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
-          expect(error).not.toBeInstanceOf(ResourceNotFoundError);
-          expect(error.message).toMatch(/does not exist|could not be found/);
-        },
-      );
+        now = start + 20_000;
+        const error = await rejection(
+          script.read!(key, first.callbackContext, {} as any),
+        );
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("could not be found");
+      });
 
       it("fails on another error of the version read", async () => {
         mockWorkers({
@@ -1016,6 +1011,12 @@ describe("WorkerScript", () => {
         },
       );
 
+      it("doesn't wait when the read of the new Worker answers 10071", async () => {
+        mockWorkers({ "GET /workers/app--dev--api": versionMissing });
+
+        await expect(script.create(params)).resolves.toBeUndefined();
+      });
+
       // An error here would fail a create after the Worker exists, and deploy
       // would not record it.
       it.each([
@@ -1062,6 +1063,19 @@ describe("WorkerScript", () => {
           error.callbackContext,
         );
         expect(changes()).toEqual([]);
+      });
+
+      // Only a Worker that this deploy created waits on 10007.
+      it("returns, and leaves the deployments to the read, when their list says that the Worker doesn't exist", async () => {
+        mockWorkers({ [DEPLOYMENTS_AFTER]: workerMissing });
+
+        await expect(
+          script.update!(key, {} as any, params, params),
+        ).resolves.toBeUndefined();
+        expect(changes()).toEqual([
+          "PATCH /workers/app--dev--api",
+          "POST /workers/app--dev--api/versions",
+        ]);
       });
 
       it("returns 20 seconds after the version was deployed though the list still shows the previous version", async () => {
