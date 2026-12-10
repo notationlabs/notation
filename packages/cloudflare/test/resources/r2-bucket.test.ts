@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { keepDeploymentHold } from "@notation/reconciler/durable";
 import {
   createPlan,
   createResourceRegistry,
@@ -488,6 +489,11 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
         registry: createResourceRegistry([R2Bucket]),
         emit: (event) => void events.push(event),
         state: runtime.state,
+        lease: keepDeploymentHold({
+          storeClient: runtime.storeClient,
+          deploymentId: runtime.deploymentId,
+          executionId,
+        }),
       }),
       { workflowId: "deploy", executionId },
     );
