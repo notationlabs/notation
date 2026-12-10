@@ -4,13 +4,11 @@ Programmatic deployments, custom workflows, test harnesses, and state tools inte
 
 ## Database configuration
 
-`NodeDurableRuntime`, `withRuntime` and `readExecutionDeployment` (`@notation/core`) resolve the SQLite database path in this order:
+`NodeDurableRuntime` and `withRuntime` (`@notation/core`) resolve the SQLite database path in this order:
 
 1. Explicit `databasePath` option (`":memory:"` for an ephemeral in-memory database).
 2. `process.env.NOTATION_DATABASE_PATH`.
 3. Default project database path `.notation/workflows.db` under the directory containing `notation.config.ts`.
-
-`readExecutionDeployment(executionId, opts?)` checks whether a file-backed database exists before opening it so lookups on undeployed projects do not create empty database files.
 
 ## State records
 
@@ -135,13 +133,13 @@ export type RunWorkflowOptions = {
   workflowId: string;
   executionId: string;
   params?: Record<string, DurableValue>;
-  assertResumable?: (saved: Record<string, unknown>) => void;
 };
 
 export class NodeDurableRuntime {
   readonly deployment: DeploymentIdentity;
   readonly deploymentId: string;
   readonly state: DurableStateBackend;
+  readonly storeClient: StoreClient;
 
   constructor(opts: NodeDurableRuntimeOptions);
 
@@ -155,8 +153,9 @@ Key runtime behaviors:
 
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.
-- **Admission checks** – Before dispatching, `run()` admits `executionId` with `{ ...params, deploymentId }`. On `EXECUTION_ID_CONFLICT`, it verifies matching `workflowId` and `deploymentId`, rejects executions with `outcome.status === "failed"`, and runs `assertResumable?.(record.params ?? {})`.
-- **Lease expiration** – `leaseDuration` configures the delivery lease TTL in milliseconds; resuming an execution after an ungraceful process kill waits up to this duration for the previous lease to expire.
+- **Admission checks** – Before dispatching, `run()` admits `executionId` with `{ ...params, deploymentId }`. An ID that already names an execution, whatever its workflow, deployment or status, throws `ExecutionAdmissionError` with code `EXECUTION_ID_CONFLICT`. Each run needs a new execution ID.
+- **Store client** – `storeClient` is the `StoreClient` of the runtime's database. A host that builds the router itself, without `runHoldingDeployment`, passes it to `keepDeploymentHold` (see [Deployment holds](#deployment-holds)).
+- **Delivery lease** – `leaseDuration` configures the dispatcher's lease on one delivery, in milliseconds. It is separate from the deployment hold's lease.
 - **Closing** – `close()` closes the SQLite connection and throws if a workflow is currently running.
 
 ### `withRuntime`
@@ -184,6 +183,7 @@ export async function withRuntime<T>(
 export type NotationRouterOptions = {
   resources: BaseResource[];
   state: DurableStateBackend;
+  lease: DeploymentHoldLease;
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
 };
@@ -203,32 +203,51 @@ export function createNotationRouter(
 ): NotationRouter;
 ```
 
-The options of a run go in the execution's params. They are saved with the execution, and a resume reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The host must add `deploymentId` to the params when it admits an execution. `NodeDurableRuntime.run` does this. Each workflow throws if the params have no `deploymentId`, or if `deploymentId` is not the deployment of `state`. `createNotationRouter` throws if the deployment ID of `state` is not valid.
+The options of a run go in the execution's params. They are saved with the execution, and each delivery of the execution reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The host must add `deploymentId` to the params when it admits an execution. `NodeDurableRuntime.run` does this. Each workflow throws if the params have no `deploymentId`, or if `deploymentId` is not the deployment of `state`. `createNotationRouter` throws if the deployment ID of `state` is not valid. Each workflow throws if `lease` belongs to another execution or deployment, so a router runs only the execution that its lease belongs to.
 
-A host that resumes an execution must give the router the same resources.
+### `runHoldingDeployment`
+
+A host that runs the router must keep the execution's lease on the deployment hold for as long as the execution runs (see [Keeping the lease](#keeping-the-lease)). `runHoldingDeployment` (`@notation/core`) does that for the host: it calls `keepDeploymentHold`, builds the router from `createNotationRouter` with the lease, runs one new execution with `NodeDurableRuntime.run`, and calls `lease.stop()` when the run settles. `deployApp` and `destroyApp` call it too.
+
+```ts [TypeScript]
+export type RunHoldingDeploymentOptions = Omit<
+  NotationRouterOptions,
+  "state" | "lease"
+> & {
+  executionId: string;
+  signal?: AbortSignal;
+} & (
+    | { runtime: NodeDurableRuntime; deployment?: DeploymentIdentity }
+    | { deployment: DeploymentIdentity; databasePath?: string }
+  ) &
+  (
+    | { workflowId: "deploy"; params?: DeployRunOptions }
+    | { workflowId: "destroy"; params?: NotationRunOptions }
+  );
+
+export function runHoldingDeployment(
+  opts: RunHoldingDeploymentOptions,
+): Promise<unknown>;
+```
+
+For example, a host deploys the resources of `orders` in `prod` without drift detection:
 
 ```ts [TypeScript]
 import { randomUUID } from "node:crypto";
-import {
-  NodeDurableRuntime,
-  createNotationRouter,
-  createResourceRegistry,
-} from "@notation/core";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
+import { createResourceRegistry } from "@notation/reconciler";
 
 const runtime = new NodeDurableRuntime({
   deployment: { app: "orders", stage: "prod" },
 });
 
-const router = createNotationRouter({
-  resources,
-  state: runtime.state,
-  registry: createResourceRegistry(extraClasses),
-});
-
 try {
-  await runtime.run(router, {
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry: createResourceRegistry(extraClasses),
     workflowId: "deploy",
-    executionId: randomUUID(),
+    executionId: randomUUID(), // a new ID for each run
     params: { driftDetection: false },
   });
 } finally {
@@ -236,42 +255,79 @@ try {
 }
 ```
 
-`assertResumable(executionId, saved, given)` (`@notation/core`) throws when a resume passes a run option or overrides with another value than the saved one. An option that the resume does not pass is not checked. A run option that is missing from the saved params counts as its default value. `deployApp` and `destroyApp` call it from the `assertResumable` option of `NodeDurableRuntime.run`.
+- **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`.
+- **Params** – `runHoldingDeployment` saves `params` as they are. An option that is not set runs with its default value, and to save the defaults too, pass the params through `resolveDeployRunOptions` or `resolveRunOptions` first, as `deployApp` and `destroyApp` do.
+- **Result** – The promise resolves with the result of `NodeDurableRuntime.run`, and rejects if the execution fails.
+- **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, or when it would take the hold, because its lease is released. A supplied runtime stays busy until the execution has failed. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.
+
+A host that builds the router itself calls `keepDeploymentHold` before `runtime.run`, passes the lease to `createNotationRouter`, and calls `lease.stop()` in a `finally`.
 
 ## Deployment holds
 
-`durable.deploy` and `durable.destroy` acquire an exclusive hold in `notation/deployment-hold` per `deploymentId`. Crashed executions that will not be resumed leave the hold occupied until cleared with `clearDeploymentHold` (`@notation/reconciler/durable`):
+`durable.deploy` and `durable.destroy` acquire an exclusive hold in the `notation/deployment-hold` store per `deploymentId`. The hold record names the holding execution and the time its lease ends, in milliseconds since the epoch:
 
 ```ts [TypeScript]
-export type DeploymentHoldClearance =
-  | { cleared: true; previousHolder: string }
-  | { cleared: false; holder: string | null };
+type DeploymentHoldState = {
+  holder: { executionId: string; expiresAt: number } | string | null;
+};
+```
 
-export async function clearDeploymentHold(params: {
+A `holder` that is a string is a hold written before leases. The workflow reads it as an expired lease and takes the hold without waiting.
+
+### Keeping the lease
+
+The workflow takes the hold, but it can't renew it: the runtime replays workflow code on each delivery, and between deliveries (a provider delay, a retry backoff) no workflow code runs. So the host process renews the lease with `keepDeploymentHold` (`@notation/reconciler/durable`):
+
+```ts [TypeScript]
+export function keepDeploymentHold(params: {
   storeClient: StoreClient;
   deploymentId: string;
-  fromExecutionId: string;
-}): Promise<DeploymentHoldClearance>;
+  executionId: string;
+  duration?: number; // default DEPLOYMENT_HOLD_LEASE_DURATION, 60_000
+  renewInterval?: number; // default DEPLOYMENT_HOLD_RENEW_INTERVAL, 15_000
+  clock?: () => number; // default Date.now
+}): DeploymentHoldLease;
+
+export type DeploymentHoldLease = {
+  readonly deploymentId: string;
+  readonly executionId: string;
+  readonly duration: number;
+  readonly clock: () => number;
+  readonly released: boolean; // set by release(); a waiting run then never takes the hold
+  assertHeld(): Promise<void>;
+  stop(): Promise<void>;
+  release(): Promise<void>;
+};
 ```
 
-`clearDeploymentHold` clears the hold conditionally only when `holder === fromExecutionId`:
+Every `renewInterval`, the lease reads the hold record and, if `executionId` is the holder, sets `expiresAt` to `clock() + duration` with a conditional write. Before the workflow has acquired the hold, the renewal does nothing, so the host calls `keepDeploymentHold` before it starts the run. `clock` must be the clock of the durable runtime, because the workflow reads the time with it when it acquires the hold and waits for an expiry.
+
+| Method | What it does |
+| :--- | :--- |
+| `assertHeld()` | Resolves if the lease is held. If the lease has expired but the record still names `executionId`, it renews the lease first. Otherwise it throws `DeploymentHoldLostError` |
+| `stop()` | Stops the renewal and waits for a renewal in flight. The hold stays with the execution until its lease expires |
+| `release()` | Stops the renewal, marks the lease as lost, and clears the hold if `executionId` holds it. Every later `assertHeld()` throws |
+
+**Once a lease is lost, it stays lost.** If `assertHeld()` or a renewal finds that another execution holds the record, or that the record is `null`, the lease never writes the hold again. A `null` holder means that another execution took the hold and released it, and that execution may have deployed newer config. Taking the hold back would apply the config that this execution loaded before it.
+
+### Checking the lease
+
+Inside the hold, the workflow calls `lease.assertHeld()` before each step it runs, other than event delivery. A step that replays its recorded result doesn't call it. When `assertHeld()` throws, `DeploymentHoldLostError` fails the execution, and the workflow's release step leaves the record alone because another execution is the holder.
+
+### Stopping a run
+
+`deployApp` and `destroyApp` take a `signal` option. When the signal aborts, they call `lease.release()` and reject, so a re-run doesn't wait for the lease to expire. The CLI aborts it on `SIGINT` and `SIGTERM`:
 
 ```ts [TypeScript]
-import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
-import { clearDeploymentHold } from "@notation/reconciler/durable";
+const controller = new AbortController();
+process.once("SIGINT", () => controller.abort());
 
-const db = createSqliteDb({ path: ".notation/workflows.db" });
-const durableRuntime = new SqliteRuntime(db);
-
-try {
-  const result = await clearDeploymentHold({
-    storeClient: durableRuntime.stores,
-    deploymentId: "orders:prod",
-    fromExecutionId: "abandoned-execution-id",
-  });
-} finally {
-  db.close();
-}
+await deployApp({ deployment, executionId, signal: controller.signal });
 ```
 
-Verify that `fromExecutionId` is dead and will not be resumed before calling `clearDeploymentHold`; clearing an active holder allows concurrent mutations on the same deployment. See [Durable Execution](../internals/durable-execution.md).
+A run that is still waiting for the hold has nothing to release, so `release()` leaves the other execution as the holder. What happens to the execution next depends on the process:
+
+- **The process exits** – The CLI exits after the rejection, so the execution stays unfinished in the database, as after a crash.
+- **The process goes on running** – In a long-lived host, the runtime goes on running the execution, which fails with `DeploymentHoldLostError` at its next cloud operation, or, if it is waiting for the hold, once the hold is free, without taking it. A runtime that the host supplied stays busy until then, so `close()` throws until the execution has failed.
+
+See [Durable Execution](../internals/durable-execution.md#deployment-hold) for how the workflow acquires and waits for the hold.

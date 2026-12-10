@@ -57,7 +57,7 @@ Both `watcher` and `bundleWatcher` invoke `debounceDeploy()`, which resets a `50
 
 `deployInChild` (`packages/cli/src/deploy-child.ts`) executes each deploy in a fresh Node child process (`process.execPath`). Importing rebuilt ESM bundles inside the long-lived `watch` process would leak every bundle revision in V8's module cache.
 
-Each run generates a fresh `randomUUID()` `executionId` and spawns the CLI entrypoint with fixed flags:
+Each run spawns the CLI entrypoint with fixed flags. The child generates its own execution ID, like any other deploy:
 
 ```ts [packages/cli/src/deploy-child.ts]
 const args = [
@@ -71,8 +71,6 @@ const args = [
   "--json",
   "--no-compile",
   "--no-drift-detection",
-  "--execution-id",
-  executionId,
 ];
 ```
 
@@ -88,7 +86,7 @@ const args = [
 
 ## Signal Forwarding
 
-`deployInChild` registers `SIGINT` and `SIGTERM` (`forwardedSignals`) listeners on the parent while a child deploy runs. If a signal arrives, `onSignal` detaches listeners (`stopForwarding()`), calls `child.kill(signal)`, and re-raises `proc.kill(proc.pid, signal)` so the parent exits with standard signal semantics. Normal child `"close"` and `"error"` events also call `stopForwarding()`.
+`deployInChild` registers `SIGINT` and `SIGTERM` (`forwardedSignals`) listeners on the parent while a child deploy runs. `onSignal` passes every signal on with `child.kill(signal)`, including a second Ctrl-C, and the child decides what it does with it (see `runInterruptibly`). The listeners stay until the child's `"close"` or `"error"` event, which calls `stopForwarding()` and then, if a signal arrived, re-raises the first one with `proc.kill(proc.pid, signal)` so the parent exits with standard signal semantics. The parent never exits before the child, because the child writes its events to the parent's `stdout` pipe, and a write after the parent exits would fail before the child has released the deployment hold.
 
 ## Config Change Exit
 

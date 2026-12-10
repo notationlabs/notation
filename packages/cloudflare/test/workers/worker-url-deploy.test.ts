@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  createNotationRouter,
+  runHoldingDeployment,
   setConfigFile,
 } from "@notation/core";
 import {
@@ -122,19 +122,14 @@ const registry = createResourceRegistry([
 
 async function deploy(executionId: string, overrides?: Overrides) {
   const { resources } = await collectResourceGraph(infra, { scope });
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      emit: () => {},
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-      params: { overrides },
-    },
-  );
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry,
+    workflowId: "deploy",
+    executionId,
+    params: { overrides },
+  });
 }
 
 async function decisions() {

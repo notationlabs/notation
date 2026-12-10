@@ -13,12 +13,10 @@ import { startDashboardServer } from "@notation/dashboard";
 import {
   NodeDurableRuntime,
   loadProject,
-  readExecutionDeployment,
   resolveDeployment,
   resolveDeploymentIdentity,
   resolveBuild,
   setConfigFile,
-  type Project,
 } from "@notation/core";
 
 // Maps stack frames in the compiled infra bundle back to the user's source,
@@ -95,7 +93,6 @@ program
   .description("Deploy Notation App")
   .option(...jsonOption)
   .addOption(prettyOption())
-  .option("--execution-id <id>", "resume a durable execution")
   .option("--no-compile", "deploy the existing build without compiling")
   .option("--no-drift-detection", "skip drift detection")
   .option(...replaceOption("@hash"))
@@ -103,16 +100,11 @@ program
   .option(...credentialOption("@hash"))
   .action(async (options) => {
     const project = await load(options);
-    const deployment = await resolveResumableDeployment(project, options);
+    const deployment = resolveDeployment(project, { stage: options.stage });
     await deploy(deployment, {
       output: outputMode(options),
-      executionId: options.executionId,
-      resumeCommand: resumeCommand("deploy", options),
       compile: options.compile,
-      // Commander sets driftDetection to true when the flag is absent. Only
-      // --no-drift-detection is passed on, so that a resume without the flag
-      // uses the saved value.
-      driftDetection: options.driftDetection === false ? false : undefined,
+      driftDetection: options.driftDetection,
       overrides: parseOverrides(options),
       config: options.config,
     });
@@ -125,15 +117,10 @@ program
   .description("Destroy Notation App")
   .option(...jsonOption)
   .addOption(prettyOption())
-  .option("--execution-id <id>", "resume a durable execution")
   .action(async (options) => {
     const project = await load(options);
-    const deployment = await resolveResumableDeployment(project, options);
-    await destroy(deployment, {
-      output: outputMode(options),
-      executionId: options.executionId,
-      resumeCommand: resumeCommand("destroy", options),
-    });
+    const deployment = resolveDeployment(project, { stage: options.stage });
+    await destroy(deployment, { output: outputMode(options) });
   });
 
 program
@@ -196,30 +183,6 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
 function load(options: { config?: string }) {
   if (options.config !== undefined) setConfigFile(options.config);
   return loadProject();
-}
-
-// An execution that already exists saved its stage when it started, so the
-// stage comes from the execution. An ID with no execution starts a new one.
-async function resolveResumableDeployment(
-  project: Project,
-  options: { stage?: string; executionId?: string },
-) {
-  const saved =
-    options.executionId === undefined
-      ? undefined
-      : await readExecutionDeployment(options.executionId);
-  return resolveDeployment(project, {
-    stage: options.stage,
-    execution: saved && { id: options.executionId!, deployment: saved },
-  });
-}
-
-// The command to print for resuming a crash. It omits --stage, because the
-// stage comes from the execution.
-function resumeCommand(command: string, options: { config?: string }) {
-  const config =
-    options.config === undefined ? "" : ` --config ${options.config}`;
-  return `notation ${command}${config}`;
 }
 
 process.exitCode = await runWithErrorHandling(

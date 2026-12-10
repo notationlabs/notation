@@ -1,6 +1,6 @@
 # State
 
-Notation stores deployed resource state alongside a durable workflow journal in SQLite. Keeping both in one local database lets interrupted runs resume safely, prevents overlapping writes from corrupting state, and keeps secrets off disk.
+Notation stores deployed resource state alongside a durable workflow journal in SQLite. Keeping both in one local database lets an interrupted run be re-run from state, prevents overlapping writes from corrupting state, and keeps secrets off disk.
 
 ## Local database
 
@@ -12,7 +12,7 @@ Set `NOTATION_DATABASE_PATH` to point Notation at a different path, such as a pe
 NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation deploy --stage prod
 ```
 
-Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and binds each `deploy` and `destroy` run to an execution ID for `--execution-id` recovery (see [Recovery](./recovery.md)).
+Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and gives each `deploy` and `destroy` run an execution ID, which names the run in the deployment hold (see [Recovery](./recovery.md)).
 
 ## Tracked records
 
@@ -32,7 +32,7 @@ The persisted `provider` package lets Notation load resource classes during orph
 
 Notation protects deployment state from concurrent modifications at two levels:
 
-- **Deployment holds** – Every `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>` before making provider calls, causing overlapping runs to warn and wait.
+- **Deployment holds** – Every `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>` before making provider calls, causing overlapping runs to warn and wait. The hold is a lease that the running process renews, so the hold of a crashed run expires within 60 seconds.
 - **Checkpointed mutations** – State updates execute inside durable workflow steps with optimistic concurrency checks so replayed steps never overwrite newer state.
 
 ## Secret markers

@@ -100,7 +100,7 @@ Two safety guards prevent a takeover from corrupting replacements or adopting th
 During a delete-first replacement (`params.replaces` is set), `refuseReplaced(params, key)` compares `resource.keyOf({ ...resourceParams, ...key })` against `resource.keyOf(replaces.output)` across all three takeover paths:
 
 - **Identical key refusal** – If `changedKeys` is empty, the existing resource may be the replaced instance still lingering in provider listings. `refuseReplaced` restores `params.replaces` via `restoreRecord` and throws `ResourceAlreadyExistsError` so the next deploy deletes and recreates cleanly.
-- **Scope limit** – `refuseReplaced` runs only inside the immediate delete-first replacement. Later deploys resuming from `"creating"` records, or `blocksDeleteOf` dependents recreated later in the same run, have `params.replaces === undefined`.
+- **Scope limit** – `refuseReplaced` runs only inside the immediate delete-first replacement. Later deploys that recover `"creating"` records, or `blocksDeleteOf` dependents recreated later in the same run, have `params.replaces === undefined`.
 
 ### Uniqueness Guard
 

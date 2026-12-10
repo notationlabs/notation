@@ -10,14 +10,12 @@ import {
 import { randomUUID } from "node:crypto";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
+import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 import { targetFlags, withDeployCommands } from "./plan";
 
 export type DeployCommandOptions = {
   output?: OutputMode;
-  executionId?: string;
-  // Printed with the execution ID, such as `notation deploy`.
-  resumeCommand?: string;
   // Off when the caller (e.g. watch) has already compiled.
   compile?: boolean;
   driftDetection?: boolean;
@@ -44,36 +42,31 @@ export async function deploy(
     await compile(deployment, { logger });
   }
   logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
-  const executionId = opts.executionId ?? randomUUID();
+  const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);
-  if (opts.resumeCommand) {
-    logger.info(
-      `To resume after a crash, run ${opts.resumeCommand} --execution-id ${executionId}`,
-    );
-  }
 
   await withDeployCommands(deployment, opts.config, () =>
-    deployApp({
-      deployment,
-      emit,
-      executionId,
-      driftDetection: opts.driftDetection,
-      overrides: opts.overrides,
-    }),
+    runInterruptibly((signal) =>
+      deployApp({
+        deployment,
+        emit,
+        executionId,
+        signal,
+        driftDetection: opts.driftDetection,
+        overrides: opts.overrides,
+      }),
+    ),
   );
 }
 
 /**
  * Throws if a `--replace` or a `--credential` has no instance hash, with the
  * plan command that prints the deploy command with them.
- * Skipped on a resume, so that `assertResumable` reports overrides that
- * differ from the saved one.
  */
 function assertHashesGiven(
   deployment: Deployment,
   opts: DeployCommandOptions,
 ): void {
-  if (opts.executionId !== undefined) return;
   const plan = `Run notation plan ${targetFlags(deployment, opts.config)} ${formatOverrides(opts.overrides)}`;
   const missing = opts.overrides?.replace.find(
     (target) => target.instanceHash === undefined,
@@ -96,8 +89,8 @@ function assertHashesGiven(
 
 /**
  * Reads `--replace`, `--override-loss-protection` and `--credential`.
- * Undefined when none is given, so that a resume uses the overrides that the
- * execution saved.
+ * Undefined when none is given, so that plan prints the deploy command only
+ * for a plan with overrides.
  */
 export function parseOverrides(options: {
   replace?: string[];

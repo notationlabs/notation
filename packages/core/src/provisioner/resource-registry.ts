@@ -261,13 +261,13 @@ export async function* loadStateProviderRegistry(
   resources: BaseResource[],
   emit: ReconcilerEventEmitter,
 ): AsyncGenerator<any, ResourceRegistry, any> {
-  // A step, so that a resumed execution loads the same packages after it has
-  // deleted some of the records.
+  // A step, so that a redelivery loads the same packages after the execution
+  // has deleted some of the records.
   const packages = yield* step.run("notation:providers", async () =>
     stateProviderPackages(await state.values(), resources),
   );
-  // Classes can't be journaled, so a resume imports the packages again. The
-  // warnings are steps, so a resume does not repeat them.
+  // Classes can't be journaled, so a redelivery imports the packages again.
+  // The warnings are steps, so a redelivery does not repeat them.
   const { registry, failures } = await loadProviderRegistry(packages);
   for (const failure of failures) {
     yield* step.run(

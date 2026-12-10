@@ -380,9 +380,9 @@ export const LambdaFunction = lambdaFunctionSchema
 export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;
 
 /**
- * Reads the archive to upload. A resumed deploy reuses the params of the
- * original run, and the file may have changed since then, so the bytes must
- * still match the recorded hash.
+ * Reads the archive to upload. A redelivery of the deploy reuses the params
+ * that the first delivery recorded, and the file may have changed since then,
+ * so the bytes must still match the recorded hash.
  */
 async function readCode(filePath: string, expectedSha256: string) {
   const code = await nodeFs.readFile(fromProjectRoot(filePath));

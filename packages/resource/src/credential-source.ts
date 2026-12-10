@@ -28,8 +28,8 @@ export type CredentialSourceContext<Prefetched = unknown> = {
   /** The ID of the source. */
   id: string;
   /**
-   * The ID of the deploy's execution, which a resumed deploy keeps. Each
-   * plan has an ID of its own.
+   * The ID of the deploy's execution, the same in each delivery of the
+   * deploy. Each plan has an ID of its own.
    */
   executionId: string;
   app: string;
@@ -94,11 +94,11 @@ export type CredentialSourceOperations<
    * source that depends on no other resource and whose params are known.
    * Deploy calls it after its validation and inside the deployment hold,
    * in each delivery of its workflow until one call has succeeded. A later
-   * delivery, such as a resume or a wake after a retry delay, calls it once
-   * at the first `read` or `loadCredential` that runs. The engine passes
-   * `prefetched` as `context.prefetched` to `read` and `loadCredential` of
-   * each source that depends on no other resource, and keeps it in memory
-   * only.
+   * delivery, such as one after an infrastructure error or a wake after a
+   * retry delay, calls it once at the first `read` or `loadCredential` that
+   * runs. The engine passes `prefetched` as `context.prefetched` to `read`
+   * and `loadCredential` of each source that depends on no other resource,
+   * and keeps it in memory only.
    * A source that is in `failed` fails the plan or deploy. A source that is
    * in neither `failed` nor `prefetched` is fetched by its own `read`.
    * Throws for a failure that concerns every source.

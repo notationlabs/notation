@@ -44,7 +44,7 @@ describe("createEventRenderer", () => {
     });
 
     expect(logger.warn).toHaveBeenCalledWith(
-      "! waiting for execution exec-1, which holds app:test",
+      "! waiting for execution exec-1 to finish",
     );
   });
 });

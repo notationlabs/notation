@@ -78,9 +78,22 @@ export const resourceStateStore = defineStore(
   { initial: () => null },
 );
 
+/**
+ * The execution that holds a deployment, and the time its lease ends, in
+ * milliseconds since the epoch. See `keepDeploymentHold`.
+ */
 export const deploymentHoldStore = defineStore(
   "notation/deployment-hold",
-  v.object({ holder: v.nullable(v.string()) }),
+  v.object({
+    holder: v.nullable(
+      v.union([
+        v.object({ executionId: v.string(), expiresAt: v.number() }),
+        // The format before leases: the ID of the holding execution. It is
+        // read as an expired lease.
+        v.string(),
+      ]),
+    ),
+  }),
   { initial: () => ({ holder: null }) },
 );
 

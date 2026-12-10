@@ -1,6 +1,6 @@
 # notation deploy
 
-`notation deploy` compiles your project, checks live drift, and converges cloud resources to match your code. Every run logs an execution ID so interrupted deploys can resume from the last checkpoint.
+`notation deploy` compiles your project, checks live drift, and converges cloud resources to match your code. If a deploy stops partway, running it again skips the resources that finished.
 
 ## Usage
 
@@ -17,7 +17,6 @@ Compiling infrastructure /project/infra/api.ts
 Compiling runtime modules
 Deploying orders-app:prod
 Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
-To resume after a crash, run notation deploy --execution-id 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
 → create orders-queue aws/sqs/Queue
 … create orders-queue aws/sqs/Queue
 ✓ create orders-queue aws/sqs/Queue
@@ -26,11 +25,11 @@ To resume after a crash, run notation deploy --execution-id 9f3c7e1a-4b2d-4c8e-a
 ✓ create create-order aws/lambda/LambdaFunction
 ```
 
-Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it.
+Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The hold is a lease that the deploy process renews while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
 
 ## Options
 
-`notation deploy` accepts project, output, execution, and override flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
+`notation deploy` accepts project, output, and override flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
 
 | Flag | Purpose |
 | :--- | :--- |
@@ -38,7 +37,6 @@ Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage
 | `--stage <stage>` | Targets a specific stage instead of `defaultStage` |
 | `--json` | Emits versioned NDJSON events on `stdout` |
 | `--pretty` | Forces readable terminal lines |
-| `--execution-id <id>` | Resumes an interrupted execution or assigns the execution UUID |
 | `--no-compile` | Deploys the existing build in `dist/` without recompiling |
 | `--no-drift-detection` | Skips live `read` drift checks for unchanged resources |
 | `--replace <id>@<hash>` | Forces replacement of a recorded resource |
@@ -62,15 +60,23 @@ Pass `--no-drift-detection` to skip live `read` calls for resources whose desire
 notation deploy --stage prod --no-drift-detection
 ```
 
-## Resuming interrupted deploys
+## Interrupted deploys
 
-If a deploy stops unexpectedly (`SIGINT`, `SIGKILL`, or host crash), pass the printed UUID to `--execution-id`:
+If a deploy stops partway, run the same command again:
 
 ```sh [Terminal]
-notation deploy --execution-id 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
+notation deploy --stage prod
 ```
 
-Omit `--stage` when resuming so Notation reads the target stage from state, and either omit override flags to reuse saved overrides or pass the exact same set. Failed executions cannot resume – run `notation deploy` without `--execution-id` to skip already-converged resources, or see [Recovery](../core/recovery.md) if a crashed run left a stale stage hold.
+The new deploy skips the resources that the old one finished, and takes over a create that was cut off. How soon it starts depends on how the old deploy stopped:
+
+| How the deploy stopped | When a re-run starts |
+| :--- | :--- |
+| Ctrl-C (`SIGINT`) or `SIGTERM` | At once, because the process releases the hold before it exits |
+| Crash (`SIGKILL`, power loss, out of memory) | Within 60 seconds, when the old deploy's lease on the hold expires |
+| Failed with an error | At once, after you fix the cause |
+
+A cloud call that was in flight when you pressed Ctrl-C is cut off, as in a crash, and the re-run recovers it from state. See [Recovery](../core/recovery.md) for details.
 
 ## Forced replacements
 

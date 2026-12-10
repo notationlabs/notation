@@ -41,7 +41,7 @@ describe("logger reconciler subscriber", () => {
       "… create resource-1 test/service/subscriber",
     );
     expect(warn).toHaveBeenCalledWith(
-      "! waiting for execution execution-1, which holds deployment-1",
+      "! waiting for execution execution-1 to finish",
     );
     expect(error).toHaveBeenCalledWith(
       "✗ delete resource-3 test/service/subscriber\n    DeleteFailed: boom",

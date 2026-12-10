@@ -134,7 +134,7 @@ export const WebhookHandler = resource({ type: "custom/webhooks/WebhookHandler",
   .deriveParams(({ deps }) => ({ CodeFilePath: deps.code.output.filePath, CodeSha256: deps.code.output.fileSha256 }));
 ```
 
-Marking `CodeFilePath` with `hidden: true` keeps local build paths out of state and diffing when the remote API only returns the deployed `CodeSha256`. Verifying `expectedSha256` before uploading guarantees resumed deploys never send stale or edited files.
+Marking `CodeFilePath` with `hidden: true` keeps local build paths out of state and diffing when the remote API only returns the deployed `CodeSha256`. Verifying `expectedSha256` before uploading guarantees that a deploy never sends files that changed after the build it planned with.
 
 ## Group helpers
 

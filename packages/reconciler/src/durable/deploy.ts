@@ -37,8 +37,8 @@ export async function* deploy(
   opts: DurableDeployOptions,
 ): AsyncGenerator<any, void, any> {
   assertDependenciesPresent(opts.resources);
-  // A step, so that a resumed execution does not run every resource's
-  // deriveParams again.
+  // A step, so that a redelivery does not run every resource's deriveParams
+  // again.
   yield* step.run("notation:validate", async () => {
     // Before `decideAction`, so that a wrong ID or hash fails with its own
     // message, not a class's refusal of the replace. Outside the hold, this
@@ -48,7 +48,7 @@ export async function* deploy(
     await validateKnownParams(opts);
     return null;
   });
-  yield* withDeploymentHold(step, opts, async function* () {
+  yield* withDeploymentHold(step, opts, async function* (step) {
     // Again inside the hold, so that a deploy that waited for another one
     // checks the hashes against the records that the other one left.
     if (opts.overrides) {
@@ -58,7 +58,7 @@ export async function* deploy(
       });
     }
     // Read once, inside the hold, so that every `~state` ref reads the
-    // records as they were at the start of the deploy, and a resumed deploy
+    // records as they were at the start of the deploy, and a redelivery
     // reads the same ones.
     const recordedOutputs = yield* step.run("notation:recorded-outputs", () =>
       readRecordedOutputs(opts.resources, opts.state),

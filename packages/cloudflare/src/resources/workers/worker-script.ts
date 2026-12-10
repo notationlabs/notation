@@ -864,8 +864,8 @@ export function durableObjectExports(
 
 /**
  * Reads the Worker's bundle and throws if its hash is not `expectedSha256`.
- * A resumed deploy reuses the params of the first attempt, and the file may
- * have changed since.
+ * A redelivery of the deploy reuses the params that the first delivery
+ * recorded, and the file may have changed since.
  */
 async function readCode(filePath: string, expectedSha256: string) {
   const code = await nodeFs.readFile(fromProjectRoot(filePath));

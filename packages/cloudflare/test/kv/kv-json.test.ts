@@ -11,7 +11,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan, createResourceRegistry } from "@notation/reconciler";
 import {
   collectResourceGraph,
@@ -90,17 +90,13 @@ const collect = (declare: Declare) =>
 
 async function deploy(executionId: string, declare: Declare) {
   const { resources } = await collect(declare);
-  await runtime.run(
-    createNotationRouter({
-      resources,
-      registry,
-      state: runtime.state,
-    }),
-    {
-      workflowId: "deploy",
-      executionId,
-    },
-  );
+  await runHoldingDeployment({
+    runtime,
+    resources,
+    registry,
+    workflowId: "deploy",
+    executionId,
+  });
 }
 
 async function plan(declare: Declare, driftDetection = false) {

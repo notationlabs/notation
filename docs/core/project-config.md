@@ -37,7 +37,7 @@ Notation identifies each isolated deployment by `<app>:<stage>`, such as `orders
 notation plan --stage prod
 ```
 
-When `--stage` is omitted, Notation falls back to `defaultStage` (or fails if neither is set), while `--execution-id` always resumes the stage recorded on that execution.
+When `--stage` is omitted, Notation falls back to `defaultStage` (or fails if neither is set).
 
 ### Reading the active stage
 

@@ -86,7 +86,7 @@ export type CredentialSourceContext<Prefetched = unknown> = {
 };
 ```
 
-`executionId` remains constant across resumes of a single deploy and is regenerated for each `plan`.
+`executionId` stays the same across the deliveries of one deploy, and is new for each `deploy` and each `plan`.
 
 `prefetched` is what the class's `prefetch` returned. It is undefined when the class has no `prefetch`, or when the source depends on another resource.
 
@@ -134,7 +134,7 @@ export type CredentialSourcePrefetchResult<Prefetched = unknown> = {
 };
 ```
 
-Plan and deploy call `prefetch` once for each class, before they plan or change any resource. They pass every source of the class whose params are known and that depends on no other resource. `destroy` does not call it. For when a resumed deploy calls it again, see [Secrets Engine](../internals/secrets-engine.md#source-prefetching).
+Plan and deploy call `prefetch` once for each class, before they plan or change any resource. They pass every source of the class whose params are known and that depends on no other resource. `destroy` does not call it. For when a later delivery of the deploy calls it again, see [Secrets Engine](../internals/secrets-engine.md#source-prefetching).
 
 `prefetch` returns two things:
 

@@ -172,4 +172,4 @@ When some items can't be fetched, `plan` and `deploy` fail at the start and list
 - **`OnePasswordError`** – An `op` call failed. It has `exitCode` and `stderr`, with secret values scrubbed.
 - **`ItemReplacedError`** – The item was deleted and another item with the same name was added during a deploy. Run `deploy` again.
 
-Without `track`, a deploy that is resumed also fails if the item changed since the deploy read it, because `op` can't fetch an old version. Run `deploy` again.
+Without `track`, a deploy also fails if the item changed between its `read` and a later delivery of the deploy workflow, such as after a retry delay, because `op` can't fetch an old version. Run `deploy` again.

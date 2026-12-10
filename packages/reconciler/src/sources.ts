@@ -68,9 +68,9 @@ export async function readSource(
  * Reads the source, emits the lifecycle events of the read and a warning for
  * each message that `read` passed to `warn`, and decides what deploy does
  * with the source. See `decideSource`. The read runs in a step of `step`, so
- * that a resumed deploy gets the same revision. `emit` gives the emitter for
- * a scope of `step`. `getContext` is called only when the read runs, and
- * not when the step is replayed from the journal.
+ * that a redelivery of the deploy gets the same revision. `emit` gives the
+ * emitter for a scope of `step`. `getContext` is called only when the read
+ * runs, and not when the step is replayed from the journal.
  */
 export async function* readAndDecideSource(
   step: StepRunner,
