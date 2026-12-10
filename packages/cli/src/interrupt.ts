@@ -25,10 +25,10 @@ export class InterruptedError extends Error {
  * process.
  *
  * Another signal before `fn` settles, such as one while the hold is being
- * released, exits at once, and the lease then expires as after a crash. The same signal within
- * `REPEATED_SIGNAL_WINDOW` of the first is ignored instead: under `watch`,
- * the deploy child gets SIGINT from the terminal and again from the parent,
- * which forwards it.
+ * released, exits at once, and the lease then expires as after a crash. The
+ * same signal within `REPEATED_SIGNAL_WINDOW` of the first is ignored
+ * instead: under `watch`, the deploy child gets SIGINT from the terminal and
+ * again from the parent, which forwards it.
  */
 export async function runInterruptibly<T>(
   fn: (signal: AbortSignal) => Promise<T>,

@@ -212,7 +212,8 @@ export async function* reconcileResource(
     ? undefined
     : findReplaceOverride(opts.overrides, resource.id);
   // The params that an update compares credentials with: it receives the
-  // value of each credential whose version they do not hold.
+  // value of each credential whose version they do not hold. Read before
+  // `mintNeededCredentials`, which records the versions that it makes.
   const recordedParams = session.node?.params;
   let action = decideAction({
     resource,

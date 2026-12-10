@@ -16,7 +16,7 @@ import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
  * execution ends. A process that must stop at once, such as the CLI after
  * Ctrl-C, exits after the rejection.
  */
-export function runHoldingDeployment(
+export async function runHoldingDeployment(
   opts: {
     deployment: DeploymentIdentity;
     runtime?: NodeDurableRuntime;
@@ -30,7 +30,7 @@ export function runHoldingDeployment(
   ) => Promise<unknown>,
 ): Promise<void> {
   const { executionId, signal } = opts;
-  if (signal?.aborted) return Promise.reject(signal.reason);
+  signal?.throwIfAborted();
 
   let lease: DeploymentHoldLease | undefined;
   const running = withRuntime(opts, async (runtime) => {
