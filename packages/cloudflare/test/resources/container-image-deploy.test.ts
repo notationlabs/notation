@@ -234,7 +234,17 @@ describe("ContainerImage in a deploy", () => {
       "sandbox:image": "replace",
       sandbox: "update",
     });
-    await deploy("second");
+    // The update waits for the rollout with a durable wait of 25 seconds, so
+    // the clock runs fast until the deploy ends.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let done = false;
+      const second = deploy("second").finally(() => (done = true));
+      while (!done) await vi.advanceTimersByTimeAsync(1_000);
+      await second;
+    } finally {
+      vi.useRealTimers();
+    }
 
     const secondTag = [...pushed.keys()].find((tag) => tag !== firstTag);
     expect(secondTag).toBeDefined();

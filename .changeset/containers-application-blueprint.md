@@ -7,3 +7,5 @@ A container application's create waits out Cloudflare's short refusal (1606) aft
 `MaxInstances` now accepts 0. A region list of only ME, OC and AFR is no longer refused. `instance_type`, `network`, `regions` and `jurisdiction` now accept only the values Cloudflare takes, and `vcpu` must be at least 1. A registry's `Kind` no longer accepts `default`, which Cloudflare refuses on create.
 
 `$durableObject`'s container `instanceType` is now typed with the instance types Cloudflare accepts, in place of any string.
+
+A change to a container application's `Configuration` now waits for its rollout to finish, so the deploy ends with the new configuration in place. It fails, naming the application and the rollout, when the rollout hasn't finished after 10 minutes, such as when the new instances never become healthy.

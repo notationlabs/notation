@@ -444,12 +444,14 @@ describe("ContainerApplication", () => {
     mockFetch(() => ok({ id: "app1" }));
     const configuration = { ...params.Configuration, image: "img:2" };
 
-    await application.update!(
-      key,
-      { MaxInstances: 10, Configuration: configuration } as any,
-      { ...params, MaxInstances: 10, Configuration: configuration },
-      {} as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { MaxInstances: 10, Configuration: configuration } as any,
+        { ...params, MaxInstances: 10, Configuration: configuration },
+        {} as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
 
     expect(calls).toEqual([
       {
@@ -475,12 +477,14 @@ describe("ContainerApplication", () => {
     mockFetch(() => ok({}));
     const configuration = { image: "img:3" };
 
-    await application.update!(
-      key,
-      { Configuration: configuration } as any,
-      params,
-      {} as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { Configuration: configuration } as any,
+        params,
+        {} as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
@@ -545,14 +549,122 @@ describe("ContainerApplication", () => {
   // Rolls out `desired` over `previous`, and returns the target it sent.
   async function rollOut(previous: object, desired: object) {
     mockFetch(() => ok({}));
-    await application.update!(
-      key,
-      { Configuration: desired } as any,
-      { ...params, Configuration: desired as any },
-      { ...params, Configuration: previous } as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { Configuration: desired } as any,
+        { ...params, Configuration: desired as any },
+        { ...params, Configuration: previous } as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
     return (calls[0]!.body as any).target_configuration;
   }
+
+  describe("waiting for a rollout", () => {
+    const configuration = { image: "img:2" };
+    const update = (context?: object) =>
+      application.update!(
+        key,
+        { Configuration: configuration } as any,
+        { ...params, Configuration: configuration },
+        params as any,
+        context as any,
+      );
+
+    // Answers the rollout POST, and each read of the application with the
+    // next of `rollouts` as its `active_rollout_id`.
+    function mockRollout(rollouts: (string | undefined)[]) {
+      mockFetch((call) => {
+        if (call.method === "POST") return ok({ id: "r1" });
+        const active_rollout_id = rollouts.shift();
+        return ok({ id: "app1", name: params.Name, active_rollout_id });
+      });
+    }
+
+    // Runs `update` as the reconciler does: again with the callback context
+    // of each pending error. Returns the pending errors.
+    async function runUpdate() {
+      const pending: ResourceOperationPendingError[] = [];
+      let context: object | undefined;
+      for (;;) {
+        try {
+          await update(context);
+          return pending;
+        } catch (error) {
+          if (!ResourceOperationPendingError.is(error)) throw error;
+          pending.push(error);
+          context = error.callbackContext;
+          vi.advanceTimersByTime(error.retryAfterMs);
+        }
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("waits while the read has an active rollout, and finishes when it clears", async () => {
+      mockRollout(["r1", "r1", undefined]);
+
+      const pending = await runUpdate();
+
+      expect(calls.map((call) => call.method)).toEqual([
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+      ]);
+      expect(pending).toHaveLength(3);
+      expect(pending[0]!.callbackContext).toEqual({ RolloutSentAt: 0 });
+      expect(pending[2]!.callbackContext).toEqual({ RolloutSentAt: 0 });
+    });
+
+    it("waits within the reconciler's default of 30 attempts", async () => {
+      mockRollout(Array(100).fill("r1"));
+
+      await expect(runUpdate()).rejects.toThrow();
+
+      expect(calls.filter((call) => call.method === "GET").length).toBeLessThan(
+        30,
+      );
+    });
+
+    it("gives up 10 minutes after it sent the rollout, naming the application and the rollout", async () => {
+      mockRollout(Array(100).fill("r1"));
+
+      await expect(runUpdate()).rejects.toThrow(
+        "The rollout r1 of the container application app-dev-sandbox (app1) didn't finish within 10 minutes.",
+      );
+      expect(Date.now()).toBeGreaterThanOrEqual(10 * 60 * 1000);
+    });
+
+    it("keeps the time it sent the rollout when a read is rate limited", async () => {
+      mockFetch(() => fail(400, 971, "Please wait"));
+
+      const error = await update({ RolloutSentAt: 0 }).catch((e) => e);
+
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error.callbackContext).toEqual({ RolloutSentAt: 0 });
+      expect(calls.map((call) => call.method)).toEqual(["GET"]);
+    });
+
+    it("doesn't wait when the update starts no rollout", async () => {
+      mockFetch(() => ok({}));
+
+      await application.update!(
+        key,
+        { MaxInstances: 10 } as any,
+        { ...params, MaxInstances: 10 },
+        params as any,
+      );
+
+      expect(calls.map((call) => call.method)).toEqual(["PATCH"]);
+    });
+  });
 
   it("clears the environment variables and the network that the new configuration leaves out", async () => {
     const target = await rollOut(

@@ -172,8 +172,12 @@ type Params = ContainerApplicationSchema["CreateParams"];
  * environment variables, the default network, the resources of the `lite`
  * instance type, and a 2000 MB disk next to `vcpu` and `memory_mib`.
  * Cloudflare can't change the network mode of an
- * application, so the plan rejects a change to it. A deploy soon after
- * another may fail while the earlier rollout is still running.
+ * application, so the plan rejects a change to it.
+ *
+ * The update waits for the rollout to finish, which takes from about 20
+ * seconds to a few minutes. It fails when the rollout hasn't finished after 10
+ * minutes, such as when the new instances never become healthy. Cloudflare
+ * keeps that rollout running, and the next deploy's rollout replaces it.
  *
  * Cloudflare refuses an application name that is empty, is longer than 253
  * bytes, starts with a dash or a digit, ends with a dash, or contains two
@@ -270,7 +274,13 @@ export const ContainerApplication = containerApplicationSchema
     // in state but not in the new configuration. A removed `Constraints` is
     // in the patch with no value. The PATCH replaces the whole of
     // `constraints`, so it sends every member.
-    update: async (key, patch, params, state) => {
+    //
+    // An attempt that sent a rollout ends pending with the time it sent it in
+    // its callback context. The attempts after it only check the rollout.
+    update: async (key, patch, params, state, context) => {
+      if (typeof context?.RolloutSentAt === "number") {
+        return checkRolloutDone(key, params.Name, context.RolloutSentAt);
+      }
       const application = {
         account_id: key.AccountId,
         application_id: key.ApplicationId,
@@ -289,29 +299,27 @@ export const ContainerApplication = containerApplicationSchema
           throw mapToStandardError(error);
         }
       }
-      if (patch.Configuration) {
-        // The rollout replaces the instances, 25% of them at a time, and
-        // Cloudflare finishes it after the call returns.
-        // Open point against the blueprint: it says to wait until
-        // `active_rollout_id` is gone before a configuration change is done,
-        // and this update doesn't wait. What a change during an active
-        // rollout does is not yet proved.
-        try {
-          await containers.createApplicationRollout({
-            ...application,
-            description: "Deployed by notation",
-            strategy: "rolling",
-            kind: "full_auto",
-            step_percentage: 25,
-            target_configuration: rolloutTarget(
-              state.Configuration,
-              patch.Configuration,
-            ),
-          });
-        } catch (error) {
-          throw mapToStandardError(error);
-        }
+      if (!patch.Configuration) return;
+      // The rollout replaces the instances, 25% of them at a time. A
+      // `full_auto` rollout moves on to each step by itself, where a
+      // `full_manual` one waits for a call to start the next step.
+      const sentAt = Date.now();
+      try {
+        await containers.createApplicationRollout({
+          ...application,
+          description: "Deployed by notation",
+          strategy: "rolling",
+          kind: "full_auto",
+          step_percentage: 25,
+          target_configuration: rolloutTarget(
+            state.Configuration,
+            patch.Configuration,
+          ),
+        });
+      } catch (error) {
+        throw mapToStandardError(error);
       }
+      throw rolloutPending(params.Name, sentAt);
     },
 
     delete: async (key) => {
@@ -375,6 +383,77 @@ function rejectNetworkModeChange(
   const after = networkMode(desired.Configuration);
   if (before === after) return undefined;
   return `Cloudflare can't change the network mode of the container application ${previous.Name} from ${before} to ${after}. Set the network mode back to ${before}, or also change Name so that deploy deletes the application and creates it again with the new mode. The containers stop until the new application has instances.`;
+}
+
+// A rollout with no instances finished in about 17 seconds in tests, and
+// one with an instance in up to about 124 seconds. A rollout whose new
+// instance never becomes healthy runs on and never reverts, so the update
+// stops waiting 10 minutes after it sent the rollout. With the default of 30
+// attempts, a check every 25 seconds keeps the reconciler retrying past that
+// time, so the update fails with its own error, not the reconciler's.
+const ROLLOUT_DONE_WITHIN_MS = 10 * 60 * 1000;
+const ROLLOUT_CHECK_INTERVAL_MS = 25 * 1000;
+
+/**
+ * Returns the pending error that makes the reconciler check the rollout again
+ * after a durable wait. The callback context carries `sentAt`, so the next
+ * attempt doesn't send the rollout again.
+ */
+function rolloutPending(
+  name: string,
+  sentAt: number,
+  options: { retryAfterMs?: number; throttled?: boolean; cause?: unknown } = {},
+): ResourceOperationPendingError {
+  return new ResourceOperationPendingError(
+    `The rollout of the container application ${name} is still running.`,
+    {
+      retryAfterMs: options.retryAfterMs ?? ROLLOUT_CHECK_INTERVAL_MS,
+      throttled: options.throttled,
+      callbackContext: { RolloutSentAt: sentAt },
+      cause: options.cause,
+    },
+  );
+}
+
+/**
+ * Returns once the application's read has no `active_rollout_id`, which is
+ * when the read shows the new configuration. While the rollout runs, it
+ * throws a pending error, and 10 minutes after `sentAt` it throws an error
+ * that says the rollout didn't finish.
+ *
+ * A read error that the reconciler can retry keeps `sentAt` in its context,
+ * so that the retry doesn't send the rollout again.
+ */
+async function checkRolloutDone(
+  key: ContainerApplicationSchema["Key"],
+  name: string,
+  sentAt: number,
+): Promise<void> {
+  let application: GetApplicationOutput;
+  try {
+    application = await containers.getApplication({
+      account_id: key.AccountId,
+      application_id: key.ApplicationId,
+    });
+  } catch (error) {
+    const mapped = mapToStandardError(error);
+    if (!ResourceOperationPendingError.is(mapped)) throw mapped;
+    throw rolloutPending(name, sentAt, {
+      retryAfterMs: mapped.retryAfterMs,
+      throttled: mapped.throttled,
+      cause: error,
+    });
+  }
+  const rolloutId = application.active_rollout_id;
+  if (!rolloutId) return;
+  if (Date.now() - sentAt < ROLLOUT_DONE_WITHIN_MS) {
+    throw rolloutPending(name, sentAt);
+  }
+  // The rollout's read gives the reason that its current step is stuck. The
+  // error will add it once the client has that read.
+  throw new Error(
+    `The rollout ${rolloutId} of the container application ${name} (${key.ApplicationId}) didn't finish within 10 minutes. Cloudflare keeps running it and doesn't revert it, so the application may run the old configuration on some instances and the new one on others. A rollout stops here when its new instances don't become healthy: check that the image starts. Deploy again to send a new rollout, which replaces this one.`,
+  );
 }
 
 /**
