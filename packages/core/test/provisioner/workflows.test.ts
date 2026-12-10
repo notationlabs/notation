@@ -105,7 +105,7 @@ describe("deployApp's signal", () => {
    * A first resource whose first create waits until `finish` is called, and
    * a second resource that depends on it.
    */
-  function defineBlocked(type: string) {
+  function defineBlocked(type: `test/workflows/${string}`) {
     const calls: string[] = [];
     let started!: () => void;
     const startedCreate = new Promise<void>((resolve) => (started = resolve));
@@ -123,7 +123,7 @@ describe("deployApp's signal", () => {
         },
         delete: async () => undefined,
       });
-    const Next = resource({ type: `${type}-next`, provider: "test" })
+    const Next = resource({ type: `${type}-next` as const, provider: "test" })
       .defineSchema({})
       .defineOperations({
         create: async () => {
