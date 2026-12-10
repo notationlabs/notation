@@ -2,6 +2,8 @@ import * as fs from "node:fs";
 import type {
   Blueprint,
   Call,
+  CallRef,
+  CallRefs,
   Calls,
   Condition,
   Error as BlueprintError,
@@ -15,6 +17,8 @@ export type {
   Blueprint,
   BlueprintError,
   Call,
+  CallRef,
+  CallRefs,
   Calls,
   Condition,
   ErrorRef,
@@ -36,6 +40,31 @@ export function loadBlueprint(filePath: string): Blueprint {
 export function callList(calls: Calls | null | undefined): string[] {
   if (calls === null || calls === undefined) return [];
   return typeof calls === "string" ? [calls] : calls;
+}
+
+/**
+ * The calls that a field's `changeCall` or `readCall`, or a refusal's `calls`,
+ * name, each by its name or as a call of another blueprint of the service.
+ */
+export function callRefList(calls: CallRefs | null | undefined): CallRef[] {
+  if (calls === null || calls === undefined) return [];
+  return Array.isArray(calls) ? calls : [calls];
+}
+
+/**
+ * The call's name, or, for a call that another blueprint lists, its name and
+ * that blueprint, such as `TagResource of aws/apigatewayv2/api`.
+ */
+export function callRefName(ref: CallRef): string {
+  return typeof ref === "string" ? ref : `${ref.call} of ${ref.blueprint}`;
+}
+
+/**
+ * True if the calls name the call of the blueprint itself. A call of another
+ * blueprint is never one of them, even when it has the same name.
+ */
+export function namesCall(calls: CallRefs | null | undefined, call: string) {
+  return callRefList(calls).includes(call);
 }
 
 /** The error's code, or status, and kind, such as `10052 already exists`. */

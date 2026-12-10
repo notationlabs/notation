@@ -2,10 +2,13 @@ import {
   BlueprintEmitter,
   FieldIndex,
   callList,
+  callRefList,
+  callRefName,
   describeCondition,
   errorId,
   isMapped,
   jsDocOf,
+  namesCall,
   parseType,
   propertyAccess,
   requestType,
@@ -590,7 +593,7 @@ function configAndComputedParams(
     } else {
       const calls = [
         ...callList(field.createCall),
-        ...callList(field.changeCall),
+        ...callRefList(field.changeCall).map(callRefName),
       ];
       todos.push(
         `${path} is not a param, since ${create.call.name} doesn't send it${calls.length > 0 ? `. It is set by ${calls.join(", ")}` : ""}`,
@@ -620,13 +623,13 @@ function configParam(
     );
   }
 
-  const change = callList(field.changeCall);
+  const change = callRefList(field.changeCall);
   let immutable = true;
-  if (update && change.includes(update.call.name)) {
+  if (update && namesCall(field.changeCall, update.call.name)) {
     immutable = false;
   } else if (change.length > 0) {
     todos.push(
-      `immutable, since it is changed by ${change.join(", ")}, which the update doesn't make`,
+      `immutable, since it is changed by ${change.map(callRefName).join(", ")}, which the update doesn't make`,
     );
   }
 
@@ -648,7 +651,7 @@ function configParam(
   }
   if (update && immutable) {
     const changed = outermostInside(context.index, path, (inside) =>
-      callList(context.index.get(inside).changeCall).includes(update.call.name)
+      namesCall(context.index.get(inside).changeCall, update.call.name)
         ? "take"
         : "descend",
     );
@@ -790,7 +793,7 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
 
     for (const refusal of field.refuses ?? []) {
       out.push(
-        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
+        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.map(callRefName).join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
       );
     }
 

@@ -675,3 +675,44 @@ describe("writeDraft", () => {
     );
   });
 });
+
+describe("a field that names a call of another blueprint of its service", () => {
+  const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
+  const other = { blueprint: "cloudflare/r2/other", call: patch };
+  const blueprint: Blueprint = structuredClone(bucket);
+  const field = (name: string) =>
+    blueprint.fields.find((entry) => entry.name === name)!;
+  field("location").changeCall = [other];
+  field("jurisdiction").refuses![0]!.calls = [
+    "POST /accounts/{account_id}/r2/buckets",
+    other,
+  ];
+  field("cors").changeCall = {
+    blueprint: "cloudflare/r2/other",
+    call: "PutCors",
+  };
+  // The TODOs as one line, without the comment markers that wrap them.
+  const todos = draft(blueprint, options()).code.replace(
+    /\s*\n\s*\/\/\s*/g,
+    " ",
+  );
+
+  it("is immutable when only the other blueprint's call changes it, even one with the update's name", () => {
+    expect(todos).toContain(
+      `immutable, since it is changed by ${patch} of cloudflare/r2/other, which the update doesn't make`,
+    );
+    expect(todos).toMatch(/Location: \{[^}]*immutable: true/);
+  });
+
+  it("names the other blueprint in a refusal's calls", () => {
+    expect(todos).toContain(
+      `refuses in POST /accounts/{account_id}/r2/buckets, ${patch} of cloudflare/r2/other with`,
+    );
+  });
+
+  it("names the other blueprint's call that sets a field that isn't a param", () => {
+    expect(todos).toContain(
+      "cors is not a param, since POST /accounts/{account_id}/r2/buckets doesn't send it. It is set by PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors, PutCors of cloudflare/r2/other",
+    );
+  });
+});
