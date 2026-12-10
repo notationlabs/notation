@@ -81,10 +81,15 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     value: v.string(),
     default: "",
   },
+  /**
+   * Defaults to 3600, the value IAM gives a role created without it, so
+   * removing it from config sets the role back to 3600.
+   */
   MaxSessionDuration: {
     propertyType: "param",
     presence: "optional",
     value: v.number(),
+    default: 3600,
   },
   Path: {
     propertyType: "param",

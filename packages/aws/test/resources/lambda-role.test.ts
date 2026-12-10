@@ -206,6 +206,14 @@ describe("LambdaIamRole config change", () => {
       diff: { updated: { Description: "" } },
     });
   });
+
+  it("sets the session duration back to 3600 when config no longer sets it", async () => {
+    const node = await planConfigChange({ MaxSessionDuration: 7200 }, {});
+    expect(node).toMatchObject({
+      decision: "update",
+      diff: { updated: { MaxSessionDuration: 3600 } },
+    });
+  });
 });
 
 describe("LambdaIamRole create", () => {
