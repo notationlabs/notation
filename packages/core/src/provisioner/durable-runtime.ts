@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
 import {
   ExecutionDispatcher,
   WorkflowCancelledError,
@@ -15,7 +14,6 @@ import type { DurableValue } from "@notation/resource";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
 import {
-  parseDeploymentId,
   resolveDeploymentId,
   type DeploymentIdentity,
 } from "src/config/deployment";
@@ -30,29 +28,26 @@ export type NodeDurableRuntimeOptions = {
   databasePath?: string;
   logger?: Logger;
   /**
-   * How long a delivery's lease lasts unless renewed, in milliseconds. A
-   * resumed execution whose process was killed waits up to this long for the
-   * old lease to expire.
+   * How long a delivery's lease lasts unless renewed, in milliseconds. This
+   * is the dispatcher's lease on one delivery, not the deployment hold.
    */
   leaseDuration?: number;
 };
 
 /**
- * The execution ID is required rather than defaulted: it is the handle for
- * resuming a crashed execution, so the caller that starts a run must already
- * hold it. Generation belongs to the outermost caller (e.g. the CLI, which
- * prints the ID before any provider work).
+ * The execution ID is required rather than defaulted, so that the caller
+ * knows it before the run starts. Generation belongs to the outermost caller
+ * (e.g. the CLI, which prints the ID before any provider work).
  */
 export type RunWorkflowOptions = {
   workflowId: string;
   executionId: string;
   /**
-   * Saved with a new execution. A resume gets the params that the execution
-   * started with, not these.
+   * Saved with a new execution, and given to each delivery of it. A run with
+   * the ID of an existing execution gets the params that it started with,
+   * not these.
    */
   params?: Record<string, DurableValue>;
-  /** Called with the saved params on a resume. Throws to refuse it. */
-  assertResumable?: (saved: Record<string, unknown>) => void;
 };
 
 /** Resident durable runtime used by Notation application commands. */
@@ -153,7 +148,6 @@ export class NodeDurableRuntime {
     workflowId,
     executionId,
     params,
-    assertResumable,
   }: RunWorkflowOptions): Promise<void> {
     const admission = await this.#runtime.executions.admit({
       executionId,
@@ -186,11 +180,10 @@ export class NodeDurableRuntime {
     // state and skips the resources that already converged.
     if (record.outcome?.status === "failed") {
       throw new Error(
-        `Execution ${executionId} failed and cannot be resumed. Run ${workflowId} again without --execution-id to start a new execution. ${record.outcome.error.message}`,
+        `Execution ${executionId} failed and cannot run again. Run ${workflowId} with a new execution ID. ${record.outcome.error.message}`,
         { cause: record.outcome.error },
       );
     }
-    assertResumable?.(record.params ?? {});
   }
 
   close(): void {
@@ -200,34 +193,6 @@ export class NodeDurableRuntime {
       );
     }
     this.#database.close();
-  }
-}
-
-/**
- * Reads the deployment saved with an execution when it started. Returns
- * `undefined` when there is no execution with the ID, or when its saved state
- * key is not `<app>:<stage>`.
- */
-export async function readExecutionDeployment(
-  executionId: string,
-  opts: { databasePath?: string } = {},
-): Promise<DeploymentIdentity | undefined> {
-  const databasePath = opts.databasePath ?? resolveDatabasePath();
-  // Opening the database would create it, so a project that has never
-  // deployed would get an empty database from a lookup.
-  if (databasePath !== ":memory:" && !fs.existsSync(databasePath)) {
-    return undefined;
-  }
-  const database = createSqliteDb({ path: databasePath });
-  try {
-    const record = await new SqliteRuntime(database).executions.get(
-      executionId,
-    );
-    const deploymentId = record?.params?.deploymentId;
-    if (typeof deploymentId !== "string") return undefined;
-    return parseDeploymentId(deploymentId);
-  } finally {
-    database.close();
   }
 }
 

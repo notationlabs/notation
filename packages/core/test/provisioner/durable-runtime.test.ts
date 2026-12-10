@@ -1,17 +1,13 @@
-import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as durable from "@notation/reconciler/durable";
 import { ResourceOperationPendingError, resource } from "@notation/resource";
-import { WorkflowRunner } from "@notation/durable/runtime";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
-import pino from "pino";
 import { createWorkflowRouter, workflow } from "@notation/durable";
 import { describe, expect, it, vi } from "vitest";
 import {
   NodeDurableRuntime,
-  readExecutionDeployment,
   withRuntime,
 } from "src/provisioner/durable-runtime";
 
@@ -68,105 +64,6 @@ describe("NodeDurableRuntime", () => {
       await rm(directory, { recursive: true, force: true });
     }
   }, 5_000);
-
-  it("resumes an interrupted execution from a new runtime on the same database", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-resume-"));
-    const databasePath = path.join(directory, "workflows.db");
-    let creates = 0;
-    const TestResource = resource({
-      type: "test/runtime/resume",
-      provider: "test",
-    })
-      .defineSchema({})
-      .defineOperations({
-        create: async () => {
-          creates += 1;
-        },
-        delete: async () => undefined,
-      });
-    const interrupted = new TestResource("interrupted");
-    const deployWorkflow = (state: durable.DurableStateBackend) =>
-      workflow(async function* (step, event) {
-        yield* durable.deploy(step, {
-          executionId: event.executionId,
-          resources: [interrupted],
-          state,
-          driftDetection: false,
-          app: "test",
-          stage: "test",
-        });
-      });
-
-    try {
-      // The first process records the provider call and then dies, which
-      // leaves its lease in place until the lease expires.
-      const database = createSqliteDb({ path: databasePath });
-      const crashed = new SqliteRuntime(database);
-      const runner = new WorkflowRunner(crashed, {
-        router: createWorkflowRouter({
-          deploy: deployWorkflow(
-            new durable.DurableStateBackend(
-              crashed.stores,
-              "test:resume-deployment",
-            ),
-          ),
-        }),
-        logger: pino({ level: "silent" }),
-      });
-      await crashed.executions.admit({
-        executionId: "resumed-execution",
-        workflowId: "deploy",
-        params: { deploymentId: "test:resume-deployment" },
-        context: new Map(),
-      });
-      const [lease] = await crashed.executions.claimDue({
-        limit: 1,
-        duration: 100,
-        filter: { executionIds: ["resumed-execution"] },
-      });
-      const controller = new AbortController();
-      const setOutput = interrupted.setOutput.bind(interrupted);
-      interrupted.setOutput = (output) => {
-        controller.abort(new Error("simulated process crash"));
-        return setOutput(output);
-      };
-      await expect(
-        runner.run(
-          {
-            workflowId: "deploy",
-            executionId: "resumed-execution",
-            params: { deploymentId: "test:resume-deployment" },
-            context: new Map(),
-          },
-          { lease: lease!, signal: controller.signal },
-        ),
-      ).rejects.toThrow("simulated process crash");
-      database.close();
-      interrupted.setOutput = setOutput;
-      expect(creates).toBe(1);
-
-      const runtime = new NodeDurableRuntime({
-        deployment: testDeployment("resume-deployment"),
-        databasePath,
-      });
-      try {
-        await runtime.run(
-          createWorkflowRouter({ deploy: deployWorkflow(runtime.state) }),
-          { workflowId: "deploy", executionId: "resumed-execution" },
-        );
-        await expect(runtime.state.get("interrupted")).resolves.toMatchObject({
-          id: "interrupted",
-          lastOperation: "create",
-        });
-      } finally {
-        runtime.close();
-      }
-      // The provider call was replayed from the heap, not repeated.
-      expect(creates).toBe(1);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
 
   it("binds an execution ID to its deployment and workflow", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-binding-"));
@@ -296,7 +193,7 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("rethrows the recorded error when a failed execution is resumed", async () => {
+  it("rethrows the recorded error when a failed execution is run again", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-failed-"));
     let runs = 0;
     const deploy = workflow(async function* () {
@@ -316,12 +213,12 @@ describe("NodeDurableRuntime", () => {
         }),
       ).rejects.toThrow("provider rejected the change");
 
-      const resumed = runtime.run(router, {
+      const again = runtime.run(router, {
         workflowId: "deploy",
         executionId: "failed-execution",
       });
-      await expect(resumed).rejects.toThrow("cannot be resumed");
-      await expect(resumed).rejects.toMatchObject({
+      await expect(again).rejects.toThrow("cannot run again");
+      await expect(again).rejects.toMatchObject({
         cause: { message: "provider rejected the change" },
       });
       expect(runs).toBe(1);
@@ -331,7 +228,7 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("returns when a completed execution is resumed", async () => {
+  it("returns when a completed execution is run again", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-done-"));
     let runs = 0;
     const deploy = workflow(async function* () {
@@ -358,7 +255,7 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("saves params with a new execution, and gives a resume the saved params", async () => {
+  it("saves params with a new execution, and runs an existing execution with its saved params", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-params-"));
     const databasePath = path.join(directory, "workflows.db");
     const seen: unknown[] = [];
@@ -385,52 +282,19 @@ describe("NodeDurableRuntime", () => {
         executionId: "new",
         params: { overrides: { replace: [{ id: "a" }] } },
       });
-      const assertResumable = vi.fn();
       await runtime.run(router, {
         workflowId: "deploy",
         executionId: "started",
         params: { overrides: { replace: [{ id: "b" }] } },
-        assertResumable,
       });
 
       expect(seen).toEqual([
         { deploymentId: "test:params", overrides: { replace: [{ id: "a" }] } },
         { deploymentId: "test:params", overrides: { replace: [] } },
       ]);
-      expect(assertResumable).toHaveBeenCalledWith({
-        deploymentId: "test:params",
-        overrides: { replace: [] },
-      });
     } finally {
       runtime.close();
       await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("does not run a resume that assertResumable refuses", async () => {
-    let runs = 0;
-    const deploy = workflow(async function* () {
-      runs += 1;
-    });
-    const router = createWorkflowRouter({ deploy });
-    const runtime = new NodeDurableRuntime({
-      deployment: testDeployment("refused"),
-      databasePath: ":memory:",
-    });
-    try {
-      await runtime.run(router, { workflowId: "deploy", executionId: "e" });
-      await expect(
-        runtime.run(router, {
-          workflowId: "deploy",
-          executionId: "e",
-          assertResumable: () => {
-            throw new Error("different flags");
-          },
-        }),
-      ).rejects.toThrow("different flags");
-      expect(runs).toBe(1);
-    } finally {
-      runtime.close();
     }
   });
 
@@ -444,54 +308,6 @@ describe("NodeDurableRuntime", () => {
       expect(runtime.state.deploymentId).toBe("orders-app:prod");
     } finally {
       runtime.close();
-    }
-  });
-});
-
-describe("readExecutionDeployment", () => {
-  it("reads the deployment saved with an execution", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-read-"));
-    const databasePath = path.join(directory, "workflows.db");
-    const database = createSqliteDb({ path: databasePath });
-    const executions = new SqliteRuntime(database).executions;
-    for (const [executionId, deploymentId] of [
-      ["staged", "orders-app:prod"],
-      ["unstaged", "infra/api.ts"],
-    ]) {
-      await executions.admit({
-        executionId: executionId!,
-        workflowId: "deploy",
-        params: { deploymentId },
-        context: new Map(),
-      });
-    }
-    database.close();
-
-    try {
-      await expect(
-        readExecutionDeployment("staged", { databasePath }),
-      ).resolves.toEqual({ app: "orders-app", stage: "prod" });
-      await expect(
-        readExecutionDeployment("unstaged", { databasePath }),
-      ).resolves.toBeUndefined();
-      await expect(
-        readExecutionDeployment("unknown", { databasePath }),
-      ).resolves.toBeUndefined();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  it("does not create a database that does not exist", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "notation-read-"));
-    const databasePath = path.join(directory, "workflows.db");
-    try {
-      await expect(
-        readExecutionDeployment("unknown", { databasePath }),
-      ).resolves.toBeUndefined();
-      expect(existsSync(databasePath)).toBe(false);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
     }
   });
 });
