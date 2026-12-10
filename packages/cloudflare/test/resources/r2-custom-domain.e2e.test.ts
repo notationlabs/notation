@@ -46,10 +46,11 @@ describeWithZone("R2CustomDomain", () => {
     );
   }
 
-  // For a few seconds after an update, Cloudflare can read a domain's
-  // `enabled` as it was, next to its other settings as they are now, so the
-  // tests poll until the domain shows what deploy sent.
-  const settled = { timeout: 20_000, interval: 1_000 };
+  // After an update, Cloudflare can read a domain's `enabled` as it was, even
+  // after a read that showed the new value, next to its other settings as
+  // they are now. This was proved for up to 5.75 seconds, and seen once at
+  // 26.5 seconds, so the tests poll until the domain shows what deploy sent.
+  const settled = { timeout: 40_000, interval: 1_000 };
 
   async function customDomain(): Promise<CustomDomain | undefined> {
     const response = await api<CustomDomain>(
