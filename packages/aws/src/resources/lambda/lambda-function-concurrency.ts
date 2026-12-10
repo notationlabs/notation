@@ -81,8 +81,9 @@ export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema
         }
         throw mapToStandardError(error, { known });
       }
-      // Lambda answers with no value for a function with no reservation,
-      // though the client types the value as always present.
+      // Blueprint issue (b): GetFunctionConcurrency omits the value for a
+      // function with no reservation, though the client types it as always
+      // present; remove when @notation/blueprints-aws-lambda fixes it.
       if (reserved === undefined) {
         throw new ResourceNotFoundError(
           `Lambda function ${key.FunctionName} has no reserved concurrency`,

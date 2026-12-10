@@ -361,16 +361,21 @@ export const LambdaFunction = lambdaFunctionSchema
         FileSystemConfigs: Configuration.FileSystemConfigs?.map(
           ({ Arn, LocalMountPath }) => ({ Arn, LocalMountPath }),
         ),
+        // Blueprint issue (b): ImageConfigResponse is missing for a zip
+        // function; remove when @notation/blueprints-aws-lambda fixes it.
         ImageConfig: Configuration.ImageConfigResponse?.ImageConfig,
         KMSKeyArn: Configuration.KMSKeyArn,
-        // The client types a layer's `Arn` as a list, but GetFunction answers
-        // the one ARN that the request sent.
+        // Blueprint issue (a): the client types a layer's `Arn` as a list, but
+        // GetFunction answers one ARN string; remove when
+        // @notation/blueprints-aws-lambda fixes it.
         Layers: Configuration.Layers?.map(
           (layer) => layer.Arn as unknown as string,
         ),
         LoggingConfig: Configuration.LoggingConfig,
         SigningJobArn: Configuration.SigningJobArn,
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
+        // Blueprint issue (b): SnapStart can be missing; remove the check
+        // when @notation/blueprints-aws-lambda fixes it.
         SnapStart: SnapStart && { ApplyOn: SnapStart.ApplyOn },
         TracingConfig: Configuration.TracingConfig,
         VpcConfig: VpcConfig && {

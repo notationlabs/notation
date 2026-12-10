@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import * as iam from "@aws-sdk/client-iam";
 import * as lambda from "@aws-sdk/client-lambda";
-import * as sqs from "@aws-sdk/client-sqs";
+import { matchError } from "@notation/blueprints-core";
 import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -80,7 +80,9 @@ async function ignoreNotFound(call: Promise<unknown>): Promise<void> {
   } catch (error) {
     if (error instanceof lambda.ResourceNotFoundException) return;
     if (error instanceof iam.NoSuchEntityException) return;
-    if (error instanceof sqs.QueueDoesNotExist) return;
+    if (matchError(error, clients.sqs.deleteQueue)?.kind === "not found") {
+      return;
+    }
     throw error;
   }
 }
@@ -149,9 +151,7 @@ describeE2e("Lambda resources", () => {
         ),
       );
       if (queueUrl) {
-        await ignoreNotFound(
-          clients.sqs.send(new sqs.DeleteQueueCommand({ QueueUrl: queueUrl })),
-        );
+        await ignoreNotFound(clients.sqs.deleteQueue({ QueueUrl: queueUrl }));
       }
       await ignoreNotFound(
         clients.iam.send(
@@ -255,16 +255,14 @@ describeE2e("Lambda resources", () => {
   });
 
   it("maps a queue to the function, finds, updates and deletes the mapping", async () => {
-    ({ QueueUrl: queueUrl } = await clients.sqs.send(
-      new sqs.CreateQueueCommand({ QueueName: queueName }),
-    ));
-    const { Attributes } = await clients.sqs.send(
-      new sqs.GetQueueAttributesCommand({
-        QueueUrl: queueUrl,
-        AttributeNames: ["QueueArn"],
-      }),
-    );
-    queueArn = Attributes!.QueueArn!;
+    ({ QueueUrl: queueUrl } = await clients.sqs.createQueue({
+      QueueName: queueName,
+    }));
+    const { Attributes } = await clients.sqs.getQueueAttributes({
+      QueueUrl: queueUrl,
+      AttributeNames: ["QueueArn"],
+    });
+    queueArn = Attributes.QueueArn;
     await clients.iam.send(
       new iam.PutRolePolicyCommand({
         RoleName: roleName,
