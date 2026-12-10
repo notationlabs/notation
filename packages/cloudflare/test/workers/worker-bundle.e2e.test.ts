@@ -1,8 +1,20 @@
+import { utimesSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
 import { describeE2e, poll, useProject } from "../e2e";
 
 describeE2e("worker()", () => {
   const project = useProject();
+
+  // Sets each file's mtime a minute back. The CLI starts the build well
+  // within a second of the write, and the build doesn't record its inputs
+  // when one has an mtime that close to its start, as the file may have been
+  // modified during it.
+  function write(file: string, contents: string) {
+    project.write(file, contents);
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(path.join(project.root, file), past, past);
+  }
 
   // A library in node_modules generates a router Worker from a route table.
   // The router hosts the rooms namespace, whose class the template exports.
@@ -11,7 +23,7 @@ describeE2e("worker()", () => {
   // Worker with a WorkerEntrypoint class, and adds it to the router with
   // addBindings(), so the router calls it over RPC.
   function writeProject(routes: Record<string, string>) {
-    project.write(
+    write(
       "node_modules/acme-router/package.json",
       JSON.stringify({
         name: "acme-router",
@@ -19,7 +31,7 @@ describeE2e("worker()", () => {
         exports: "./index.js",
       }),
     );
-    project.write(
+    write(
       "node_modules/acme-router/index.js",
       `
       import { fileURLToPath } from "node:url";
@@ -61,7 +73,7 @@ describeE2e("worker()", () => {
       }
       `,
     );
-    project.write(
+    write(
       "node_modules/acme-router/channel.js",
       `
       import { WorkerEntrypoint } from "cloudflare:workers";
@@ -73,7 +85,7 @@ describeE2e("worker()", () => {
       }
       `,
     );
-    project.write(
+    write(
       "node_modules/acme-router/template.js",
       `
       import { DurableObject } from "cloudflare:workers";
@@ -107,7 +119,7 @@ describeE2e("worker()", () => {
       };
       `,
     );
-    project.write(
+    write(
       "runtime/counter.ts",
       `
       import { DurableObject } from "cloudflare:workers";
@@ -124,7 +136,7 @@ describeE2e("worker()", () => {
       export const counters = $durableObject({ id: "counters", class: Counter });
       `,
     );
-    project.write(
+    write(
       "runtime/room.ts",
       `
       import { $durableObject } from "@notation/cloudflare/workers";
@@ -135,7 +147,7 @@ describeE2e("worker()", () => {
       export const rooms = $durableObject({ id: "rooms", class: Room });
       `,
     );
-    project.write(
+    write(
       "infra/router.ts",
       `
       import { channel, router as declareRouter } from "acme-router";
@@ -151,7 +163,7 @@ describeE2e("worker()", () => {
       channel({ id: "channel", into: router });
       `,
     );
-    project.write(
+    write(
       "runtime/api.ts",
       `
       import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
@@ -172,7 +184,7 @@ describeE2e("worker()", () => {
       } satisfies WorkerHandler<typeof worker>;
       `,
     );
-    project.write("infra/main.ts", `import "./router";`);
+    write("infra/main.ts", `import "./router";`);
   }
 
   let names: Record<"api" | "router", string>;
