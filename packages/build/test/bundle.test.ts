@@ -222,6 +222,22 @@ describe("Bundle", () => {
     expect(output.fileSha256).toBe(readInputs("router")!.fileSha256);
   });
 
+  it("also exports a default-exported class by name for workerd", async () => {
+    write(
+      "src/worker.ts",
+      [
+        `import { WorkerEntrypoint } from "cloudflare:workers";`,
+        `export default class Github extends WorkerEntrypoint {`,
+        `  repo() { return "notation"; }`,
+        `}`,
+      ].join("\n"),
+    );
+    await deploy(worker());
+    expect(read("dist/.bundles/router/index.mjs")).toMatch(
+      /export \{ Github as default \};\nexport \{ Github \};\n$/,
+    );
+  });
+
   it("writes index.mjs and a zip that holds it for node", async () => {
     write("src/handler.ts", `export const handler = async () => "ok";`);
     const resource = bundle({
