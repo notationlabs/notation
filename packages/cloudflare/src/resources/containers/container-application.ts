@@ -292,6 +292,10 @@ export const ContainerApplication = containerApplicationSchema
       if (patch.Configuration) {
         // The rollout replaces the instances, 25% of them at a time, and
         // Cloudflare finishes it after the call returns.
+        // Open point against the blueprint: it says to wait until
+        // `active_rollout_id` is gone before a configuration change is done,
+        // and this update doesn't wait. What a change during an active
+        // rollout does is not yet proved.
         try {
           await containers.createApplicationRollout({
             ...application,
