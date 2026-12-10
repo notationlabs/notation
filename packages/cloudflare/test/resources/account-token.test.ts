@@ -392,6 +392,35 @@ describe("AccountToken", () => {
     });
   });
 
+  // A rename to only whitespace in the dashboard reads as a null name
+  // (blueprint 2.4.0), which the read warns is invalid.
+  it("updates a token whose name reads as null back to its name", async () => {
+    route({ getToken: () => ok(readAnswer({ name: null })) });
+
+    const output = await token.read!(key);
+    expect(output).toMatchObject({ Name: null });
+    const action = decideDriftAction({
+      resource: token,
+      params,
+      driftRead: { kind: "present", output, invalidFields: ["Name"] },
+    });
+
+    expect(action).toMatchObject({
+      decision: "drift-update",
+      patch: { Name: params.Name },
+    });
+  });
+
+  it("refuses a name that is only whitespace, which Cloudflare doesn't keep", async () => {
+    const validate = (value: unknown) =>
+      token.schema.Name.value["~standard"].validate(value);
+
+    expect((await validate(" \t ")).issues?.[0]?.message).toBe(
+      "Give the token a name that isn't only whitespace",
+    );
+    expect((await validate(" shop ")).issues).toBeUndefined();
+  });
+
   it("refuses to create a token whose ExpiresOn has passed, before it calls Cloudflare", async () => {
     route({});
 

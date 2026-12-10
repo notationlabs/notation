@@ -385,7 +385,7 @@ export async function bucketsWithPrefix(
 
 export type AccountTokenSummary = {
   id: string;
-  name: string;
+  name: string | null;
   status: string;
   modified_on: string;
   policies: {
@@ -416,7 +416,9 @@ export async function tokensWithPrefix(
       );
     }
     const tokens = response.result ?? [];
-    found.push(...tokens.filter((token) => token.name.startsWith(prefix)));
+    found.push(
+      ...tokens.filter((token) => token.name?.startsWith(prefix) ?? false),
+    );
     if (tokens.length < 50) return found;
   }
 }

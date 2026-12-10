@@ -9,3 +9,5 @@ A new `Name` for an `AccountToken` now renames the token in place, where it used
 When Cloudflare refuses a token call because of the deploy token's permissions, the error now says that `CLOUDFLARE_API_TOKEN` needs Account API Tokens: Edit on the account in `CLOUDFLARE_ACCOUNT_ID`.
 
 A policy that names a permission group that a token can't be granted, which Cloudflare marks as not selectable, now fails before the create with a message naming the group, where Cloudflare's refusal didn't name it.
+
+A `Name` that is only whitespace now fails validation, as Cloudflare doesn't keep it. A token renamed to only whitespace in the dashboard is renamed back on the next deploy.

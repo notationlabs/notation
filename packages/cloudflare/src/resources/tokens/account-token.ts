@@ -117,10 +117,17 @@ const accountTokenSchema = accountToken.defineSchema({
   Name: {
     propertyType: "param",
     presence: "required",
+    // Cloudflare accepts a name of only whitespace but doesn't keep it: the
+    // token reads `null` as its name after a create, and an update keeps the
+    // old name (blueprint 2.4.0), so every deploy would plan a rename.
     value: v.pipe(
       v.string(),
       v.minLength(1),
       v.maxLength(TOKEN_NAME_MAX_LENGTH),
+      v.check(
+        (name) => name.trim() !== "",
+        "Give the token a name that isn't only whitespace",
+      ),
     ),
     physicalName: { maxLength: TOKEN_NAME_MAX_LENGTH },
   },
@@ -189,7 +196,7 @@ const accountTokenSchema = accountToken.defineSchema({
  * check the token's status, so a token that is disabled in the dashboard
  * stays disabled.
  *
- * Follows the blueprint `cloudflare/tokens/account-token` at version 2.3.0.
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.4.0.
  */
 export const AccountToken = accountTokenSchema.defineOperations({
   // There is no `find`. A token found by its name could be a token that

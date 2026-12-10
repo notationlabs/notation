@@ -195,23 +195,12 @@ function fromApiDate(date: string): string {
   return date.endsWith(MIDNIGHT) ? date.slice(0, 10) : date;
 }
 
-// The read returns `maxAge` for an `Age` condition and `date` for a `Date`
-// condition, because the PUT sends them. The client types both as optional. A
-// condition without its member is returned as it is, so the read's value fails
-// the param's validator: the plan warns about it, and deploy sends the
-// configured condition.
+// The read returns each condition as the PUT sent it, so an `Age` condition
+// has `maxAge` and a `Date` condition has `date` (blueprint 2.7.0).
 function fromApiCondition(condition: StoredCondition): Condition {
-  return (
-    condition.type === "Age"
-      ? { Type: "Age", MaxAge: condition.maxAge }
-      : {
-          Type: "Date",
-          Date:
-            condition.date === undefined
-              ? undefined
-              : fromApiDate(condition.date),
-        }
-  ) as Condition;
+  return condition.type === "Age"
+    ? { Type: "Age", MaxAge: condition.maxAge }
+    : { Type: "Date", Date: fromApiDate(condition.date) };
 }
 
 function toApiRule(id: string, params: R2LifecycleRuleParams): PutRule {
@@ -296,7 +285,7 @@ function checkHasTransition(
  * Create fails when the bucket already has a rule with the id. Objects are
  * typically removed within 24 hours of their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.6.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.7.0.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({
