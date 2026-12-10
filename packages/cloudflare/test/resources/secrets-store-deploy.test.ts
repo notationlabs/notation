@@ -21,6 +21,8 @@ let events: ReconcilerEvent[];
 let secrets: Map<string, { id: string; value: string }>;
 // The account's API tokens, by ID, each with its value.
 let tokens: Map<string, string>;
+// The name of each API token, by ID.
+let tokenNames: Map<string, string>;
 let issued: number;
 // Set to make Cloudflare echo the value back in an error, as an API can.
 let rejectWrites: boolean;
@@ -37,25 +39,46 @@ const TOKEN_VALUE = "token-5d2a9c40-value";
 
 // The API tokens of the account. Each create and each roll issues a new
 // value, numbered from 1.
-function fakeTokens(method: string, route: string): Response {
+function fakeTokens(
+  method: string,
+  route: string,
+  body: { name?: string } | undefined,
+): Response {
   const issue = (id: string) => {
     issued += 1;
     tokens.set(id, `${TOKEN_VALUE}-${issued}`);
     return tokens.get(id)!;
   };
   if (route === "/permission_groups") {
-    return ok([{ id: "g1", name: "Workers Scripts Write" }]);
+    return ok([
+      {
+        id: "g1",
+        name: "Workers Scripts Write",
+        scopes: ["com.cloudflare.api.account"],
+      },
+    ]);
   }
   if (route === "" && method === "GET") return ok([]);
   if (route === "" && method === "POST") {
     const id = `t${tokens.size + 1}`;
+    tokenNames.set(id, body!.name!);
     return ok({ id, value: issue(id) });
   }
   const [, id, action] = route.split("/");
-  if (!tokens.has(id!)) return fail("Invalid API Token");
+  if (!tokens.has(id!)) {
+    return Response.json(
+      {
+        success: false,
+        errors: [{ code: 1003, message: "token not found" }],
+        result: null,
+      },
+      { status: 404 },
+    );
+  }
   if (action === "value" && method === "PUT") return ok(issue(id!));
   if (method === "DELETE") tokens.delete(id!);
   return ok({
+    name: tokenNames.get(id!),
     policies: [
       {
         effect: "allow",
@@ -74,7 +97,7 @@ function fakeCloudflare() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const tokensPath = "/client/v4/accounts/acc/tokens";
     if (url.pathname.startsWith(tokensPath)) {
-      return fakeTokens(method, url.pathname.slice(tokensPath.length));
+      return fakeTokens(method, url.pathname.slice(tokensPath.length), body);
     }
     const route = url.pathname.replace(
       "/client/v4/accounts/acc/secrets_store/stores",
@@ -220,6 +243,7 @@ beforeEach(async () => {
   events = [];
   secrets = new Map();
   tokens = new Map();
+  tokenNames = new Map();
   issued = 0;
   declared = sourcedSecret;
   rejectWrites = false;

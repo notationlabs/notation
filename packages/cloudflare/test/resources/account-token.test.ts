@@ -82,8 +82,25 @@ const LOGS_WRITE = [
   },
 ];
 
+// A token as GET answers it, with the policies of `params`.
+const readAnswer = (fields: Record<string, unknown> = {}) => ({
+  id: "t1",
+  name: params.Name,
+  status: "active",
+  policies: [
+    {
+      id: "p1",
+      effect: "allow",
+      permission_groups: [{ id: "g1", name: "Workers Scripts Write" }],
+      resources: ACCOUNT,
+    },
+  ],
+  ...fields,
+});
+
 type Routes = {
   groups?: (name: string) => Response;
+  updateToken?: () => Response;
   createToken?: () => Response;
   getToken?: () => Response;
   deleteToken?: () => Response;
@@ -102,6 +119,7 @@ function route(routes: Routes) {
               id: "g1",
               name: "Workers Scripts Write",
               scopes: ["com.cloudflare.api.account"],
+              is_selectable: true,
             },
           ]))
       )(call.url.searchParams.get("name")!);
@@ -110,13 +128,16 @@ function route(routes: Routes) {
       return (routes.createToken ?? (() => ok({ id: "t1", value: VALUE })))();
     }
     if (path.startsWith(`${TOKENS}/`) && call.method === "GET") {
-      return (routes.getToken ?? (() => ok({ name: params.Name })))();
+      return (routes.getToken ?? (() => ok(readAnswer())))();
     }
     if (path.startsWith(`${TOKENS}/`) && call.method === "DELETE") {
       return (routes.deleteToken ?? (() => ok()))();
     }
     if (path.endsWith("/value") && call.method === "PUT") {
       return (routes.rollToken ?? (() => ok("rolled-value")))();
+    }
+    if (path.startsWith(`${TOKENS}/`) && call.method === "PUT") {
+      return (routes.updateToken ?? (() => ok(readAnswer())))();
     }
     return ok();
   });
@@ -176,7 +197,13 @@ describe("AccountToken", () => {
     it("replaces each name with the group's ID, and sorts the groups", async () => {
       route({
         groups: (name) =>
-          ok([{ id: name === "Workers Scripts Write" ? "g2" : "g1", name }]),
+          ok([
+            {
+              id: name === "Workers Scripts Write" ? "g2" : "g1",
+              name,
+              scopes: ["com.cloudflare.api.account"],
+            },
+          ]),
       });
 
       const params = await tokenWith([
@@ -190,10 +217,9 @@ describe("AccountToken", () => {
       ]);
     });
 
+    // The `name` filter matches exactly, so Cloudflare answers no group.
     it("fails for a name that Cloudflare doesn't have", async () => {
-      route({
-        groups: () => ok([{ id: "g2", name: "Workers Scripts Write Plus" }]),
-      });
+      route({ groups: () => ok([]) });
 
       await expect(token.getParams()).rejects.toThrow(
         `Cloudflare has no API token permission group named "Workers Scripts Write".`,
@@ -223,14 +249,14 @@ describe("AccountToken", () => {
       );
     });
 
-    it("adds the permission it needs to a 403", async () => {
+    it("names the permission that deploy's token needs after a 403", async () => {
       route({
         groups: () =>
           fail(403, 9109, "Unauthorized to access requested resource"),
       });
 
       await expect(token.getParams()).rejects.toThrow(
-        "it needs the Account API Tokens: Edit permission",
+        "Unauthorized to access requested resource. The API token in CLOUDFLARE_API_TOKEN needs the Account API Tokens: Edit permission",
       );
     });
   });
@@ -257,31 +283,41 @@ describe("AccountToken", () => {
     expect(calls.map((c) => c.method)).toEqual(["POST"]);
   });
 
-  it("reads the policies by group ID", async () => {
-    route({
-      getToken: () =>
-        ok({
-          name: params.Name,
-          policies: [
-            {
-              id: "p1",
-              effect: "allow",
-              permission_groups: [{ id: "g1" }],
-              resources: { "com.cloudflare.api.account.acc": "*" },
-            },
-          ],
-        }),
-    });
+  it("reads the name, and the policies by group ID", async () => {
+    route({});
 
     await expect(token.read!(key)).resolves.toEqual({
       ...key,
+      Name: params.Name,
       Policies: params.Policies,
       Condition: {},
     });
   });
 
+  it("fails the read of resources that aren't a map of `*` or of maps", async () => {
+    route({
+      getToken: () =>
+        ok(
+          readAnswer({
+            policies: [
+              {
+                id: "p1",
+                effect: "allow",
+                permission_groups: [
+                  { id: "g1", name: "Workers Scripts Write" },
+                ],
+                resources: { "com.cloudflare.api.account.acc": 1 },
+              },
+            ],
+          }),
+        ),
+    });
+
+    await expect(token.read!(key)).rejects.toThrow();
+  });
+
   it("reads a missing token as not found", async () => {
-    route({ getToken: () => fail(404, 1003, "Invalid API Token") });
+    route({ getToken: () => fail(404, 1003, "token not found") });
 
     await expect(token.read!(key)).rejects.toBeInstanceOf(
       ResourceNotFoundError,
@@ -303,6 +339,86 @@ describe("AccountToken", () => {
     expect(calls.at(-1)!.url.pathname).toBe(`${TOKENS}/t1`);
   });
 
+  it("renames the token in place", async () => {
+    route({});
+
+    const renamed = { ...params, Name: "shop--prod--deploy" };
+    await token.update!(key, renamed, renamed, {} as any);
+
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      `PUT ${TOKENS}/t1`,
+    ]);
+    expect(calls[0]!.body).toMatchObject({ name: "shop--prod--deploy" });
+  });
+
+  it("updates a token renamed in the dashboard back to its name", async () => {
+    route({ getToken: () => ok(readAnswer({ name: "renamed" })) });
+
+    const action = decideDriftAction({
+      resource: token,
+      params,
+      driftRead: {
+        kind: "present",
+        output: await token.read!(key),
+        invalidFields: [],
+      },
+    });
+
+    expect(action).toMatchObject({
+      decision: "drift-update",
+      patch: { Name: params.Name },
+    });
+  });
+
+  it("refuses to create a token whose ExpiresOn has passed, before it calls Cloudflare", async () => {
+    route({});
+
+    await expect(
+      token.create({ ...params, ExpiresOn: "2020-01-01T00:00:00Z" }),
+    ).rejects.toThrow(
+      "ExpiresOn is 2020-01-01T00:00:00Z, which has passed. Cloudflare would create the API token already expired. Set ExpiresOn to a time in the future, or remove it.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses to create a token that maps a resource to an empty map, before it calls Cloudflare", async () => {
+    route({});
+
+    await expect(
+      token.create({
+        ...params,
+        Policies: [
+          policy(["g1"], { "com.cloudflare.api.account.acc": {} } as any),
+        ],
+      }),
+    ).rejects.toThrow(
+      `A policy maps the resource "com.cloudflare.api.account.acc" to an empty map.`,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("fails a create that Cloudflare refuses with its error", async () => {
+    route({
+      createToken: () => fail(400, 1001, 'invalid CIDR: "192.0.2.1"'),
+    });
+
+    const error = await token.create(params).catch((error) => error);
+
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(error.message).toContain('invalid CIDR: "192.0.2.1"');
+  });
+
+  it("names the permission that deploy's token needs when an update is refused with a 403", async () => {
+    route({
+      updateToken: () =>
+        fail(403, 9109, "Unauthorized to access requested resource"),
+    });
+
+    await expect(token.update!(key, params, params, {} as any)).rejects.toThrow(
+      "needs the Account API Tokens: Edit permission",
+    );
+  });
+
   it("deletes the token", async () => {
     route({});
 
@@ -311,6 +427,20 @@ describe("AccountToken", () => {
     expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
       `DELETE ${TOKENS}/t1`,
     ]);
+  });
+
+  it("deletes a token that is already gone without failing", async () => {
+    route({ deleteToken: () => fail(404, 1003, "token not found") });
+
+    await expect(token.delete(key, {} as any)).resolves.toBeUndefined();
+  });
+
+  it("fails a roll of a token that is gone", async () => {
+    route({ rollToken: () => fail(404, 1003, "token not found") });
+
+    await expect(token.rotate!.Value!(key, {} as any)).rejects.toThrow(
+      "token not found",
+    );
   });
 
   describe("drift", () => {
@@ -322,14 +452,17 @@ describe("AccountToken", () => {
     const readPolicies = (policies: typeof twoGroups) => {
       route({
         getToken: () =>
-          ok({
-            name: params.Name,
-            policies: policies.map((policy) => ({
-              effect: policy.effect,
-              permission_groups: policy.permissionGroups.map((id) => ({ id })),
-              resources: policy.resources,
-            })),
-          }),
+          ok(
+            readAnswer({
+              policies: policies.map((policy) => ({
+                effect: policy.effect,
+                permission_groups: policy.permissionGroups.map((id) => ({
+                  id,
+                })),
+                resources: policy.resources,
+              })),
+            }),
+          ),
       });
       return token.read!(key);
     };
@@ -388,18 +521,7 @@ describe("AccountToken", () => {
 
     const readToken = (fields: Record<string, unknown>) => {
       route({
-        getToken: () =>
-          ok({
-            name: params.Name,
-            policies: [
-              {
-                effect: "allow",
-                permission_groups: [{ id: "g1" }],
-                resources: ACCOUNT,
-              },
-            ],
-            ...fields,
-          }),
+        getToken: () => ok(readAnswer(fields)),
       });
       return token.read!(key);
     };
@@ -466,19 +588,43 @@ describe("AccountToken", () => {
       });
     });
 
-    it("reads the IP ranges and times in the form of the config", async () => {
+    // Cloudflare returns a time as it was sent, so the read keeps it.
+    it("reads the IP ranges in the form of the config, and the times as Cloudflare returns them", async () => {
       await expect(
         readToken({
           condition: { request_ip: { in: RANGES, not_in: [] } },
-          expires_on: "2027-01-01T00:00:00.000Z",
-          not_before: null,
+          expires_on: "2027-01-01T00:00:00Z",
         }),
       ).resolves.toEqual({
         ...key,
+        Name: params.Name,
         Policies: params.Policies,
         Condition: { requestIp: { in: [...RANGES].sort() } },
         ExpiresOn: "2027-01-01T00:00:00Z",
       });
+    });
+
+    // An empty list doesn't restrict the token, as no condition doesn't.
+    it("sends no condition for empty IP lists, and sees no drift for them", async () => {
+      route({});
+
+      const derived = await tokenWithConfig({
+        Condition: { requestIp: { in: [], notIn: [] } },
+      }).getParams();
+      expect(derived.Condition).toBeUndefined();
+
+      const action = decideDriftAction({
+        resource: token,
+        params,
+        driftRead: {
+          kind: "present",
+          output: await readToken({
+            condition: { request_ip: { in: [], not_in: [] } },
+          }),
+          invalidFields: [],
+        },
+      });
+      expect(action).toMatchObject({ decision: "noop" });
     });
 
     it("sees no drift when neither the config nor the token has a condition", async () => {
@@ -487,7 +633,7 @@ describe("AccountToken", () => {
         params,
         driftRead: {
           kind: "present",
-          output: await readToken({ condition: null }),
+          output: await readToken({}),
           invalidFields: [],
         },
       });
