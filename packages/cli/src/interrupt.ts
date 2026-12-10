@@ -27,8 +27,11 @@ export class InterruptedError extends Error {
  * Another signal before `fn` settles, such as one while the hold is being
  * released, exits at once, and the lease then expires as after a crash. The
  * same signal within `REPEATED_SIGNAL_WINDOW` of the first is ignored
- * instead: under `watch`, the deploy child gets SIGINT from the terminal and
- * again from the parent, which forwards it.
+ * instead, because one Ctrl-C can arrive twice: once from the terminal, and
+ * once from a parent process that forwards it. Under `watch`, the parent is
+ * the watch process, which forwards every signal to its deploy child. Under
+ * an npm or pnpm script, it is the package manager, which forwards the
+ * signal to the script.
  */
 export async function runInterruptibly<T>(
   fn: (signal: AbortSignal) => Promise<T>,

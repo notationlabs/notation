@@ -107,6 +107,34 @@ describe("deployInChild", () => {
     expect(proc.listenerCount("SIGTERM")).toBe(0);
   });
 
+  it("passes on every signal, and waits for the child to exit before it re-raises the first", async () => {
+    const { spawn, children } = fakeSpawn([], 0);
+    const proc = Object.assign(new EventEmitter(), { pid: 42, kill: vi.fn() });
+
+    const deploying = deployInChild({
+      deployment: { app: "orders-app", stage: "prod" },
+      logger: logger(),
+      spawn,
+      proc: proc as any,
+    });
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGINT", "SIGINT");
+    proc.emit("SIGTERM", "SIGTERM");
+    // The handlers stay, so the parent outlives the child.
+    expect(proc.listenerCount("SIGINT")).toBe(1);
+    expect(proc.kill).not.toHaveBeenCalled();
+    await deploying;
+
+    expect(children[0]!.kill.mock.calls).toEqual([
+      ["SIGINT"],
+      ["SIGINT"],
+      ["SIGTERM"],
+    ]);
+    expect(proc.kill.mock.calls).toEqual([[42, "SIGINT"]]);
+    expect(proc.listenerCount("SIGINT")).toBe(0);
+    expect(proc.listenerCount("SIGTERM")).toBe(0);
+  });
+
   it("stops listening for signals once the child exits", async () => {
     const { spawn } = fakeSpawn([], 0);
     const proc = Object.assign(new EventEmitter(), { pid: 42, kill: vi.fn() });

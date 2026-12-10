@@ -56,14 +56,16 @@ export function deployInChild({
     });
 
     // A parent signalled on its own (e.g. by a task runner) would otherwise
-    // exit and leave the deploy running unobserved. Pass the signal on, and
-    // once the child has released the deployment hold and exited, re-raise
-    // it so the parent exits as it would without a handler. Another signal
-    // before then finds no handler, and the parent exits at once.
+    // exit and leave the deploy running unobserved. Every signal is passed
+    // on, also a second Ctrl-C, which the child decides on. Once the child
+    // has exited, the first signal is raised again without a handler, so the
+    // parent exits as it would without one. The parent doesn't exit before
+    // the child: the child writes its events to the parent's stdout pipe,
+    // and would fail to write after the parent exited, before it has
+    // released the deployment hold.
     let received: NodeJS.Signals | undefined;
     const onSignal = (signal: NodeJS.Signals) => {
-      stopForwarding();
-      received = signal;
+      received ??= signal;
       child.kill(signal);
     };
     const stopForwarding = () => {
