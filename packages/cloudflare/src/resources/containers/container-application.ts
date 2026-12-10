@@ -150,7 +150,8 @@ type Params = ContainerApplicationSchema["CreateParams"];
  * hosts. `HostedNamespaceId` picks the namespace from the Worker's
  * `DurableObjectNamespaces`, and that entry must set `container: true`. The
  * Worker is deployed first. The create then looks up the namespace's ID in
- * the namespaces that Cloudflare lists for the Worker.
+ * the namespaces that Cloudflare lists for the Worker, and fails, naming the
+ * class and the Worker, when Cloudflare lists none.
  *
  * An application that pulls its image from a private registry should
  * `dependOn` the `ContainerRegistry` for that registry.
@@ -198,11 +199,8 @@ export const ContainerApplication = containerApplicationSchema
     create: async (params) => {
       const namespaceId = await namespaceIdOf(params);
       if (!namespaceId) {
-        // Not yet backed by a blueprint: that the namespace list lags the
-        // Worker upload that makes the namespace.
-        throw new ResourceOperationPendingError(
-          `Cloudflare doesn't list a Durable Object namespace for the class ${params.ClassName} of the Worker ${params.ScriptName} yet. This lasts a short time after a Worker upload creates the namespace.`,
-          { retryAfterMs: 5_000 },
+        throw new Error(
+          `Cloudflare lists no Durable Object namespace for the class ${params.ClassName} of the Worker ${params.ScriptName}, so the container application has no namespace to run in. Check that the Worker exports ${params.ClassName}, and deploy again.`,
         );
       }
       try {
@@ -458,8 +456,7 @@ async function checkRolloutDone(
 
 /**
  * Returns the ID of the namespace that Cloudflare lists for the class, or
- * `undefined` if it lists none. A namespace that a Worker upload made may
- * not be listed straight away.
+ * `undefined` if it lists none.
  */
 async function namespaceIdOf(params: Params): Promise<string | undefined> {
   return await findScriptNamespace(
@@ -510,17 +507,6 @@ function createError(
   if (known?.code === "1606") {
     return new ResourceOperationPendingError(
       `Cloudflare doesn't accept the Durable Object namespace ${namespace} yet. This lasts up to about a minute after a Worker upload creates the namespace.`,
-      { retryAfterMs: 5_000, cause: error },
-    );
-  }
-  // Not yet backed by a blueprint: that a 1607 clears after the upload that
-  // lists the class in `containers`. `deriveParams` checks that the hosted
-  // entry sets `container: true`, and the Worker is uploaded before the
-  // create, so a 1607 is taken to mean that Cloudflare hasn't applied the
-  // container class to the namespace yet.
-  if (known?.code === "1607") {
-    return new ResourceOperationPendingError(
-      `The upload of the Worker ${params.ScriptName} declared the class ${params.ClassName} as a container class, but Cloudflare doesn't treat the Durable Object namespace ${namespace} as a container namespace yet. If this lasts, check that the account has access to Containers.`,
       { retryAfterMs: 5_000, cause: error },
     );
   }

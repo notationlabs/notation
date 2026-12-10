@@ -136,16 +136,16 @@ describe("ContainerApplication", () => {
     expect(application.readLagsCreate).toBe(true);
   });
 
-  it("tries again, and makes nothing, while Cloudflare doesn't list a namespace for the class", async () => {
+  it("fails, naming the class and the Worker, and makes nothing, when Cloudflare lists no namespace for the class", async () => {
     mockApi(
       () => ok({ id: "app1" }),
       [{ id: "ns2", class: "Counter", script: "app--dev--api" }],
     );
 
     const error = await application.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
     expect(error.message).toContain(
-      "Cloudflare doesn't list a Durable Object namespace for the class Sandbox of the Worker app--dev--api yet",
+      "Cloudflare lists no Durable Object namespace for the class Sandbox of the Worker app--dev--api",
     );
     expect(calls.map((call) => call.url)).toEqual([
       `${NAMESPACES}?page=1&per_page=1000`,
@@ -301,18 +301,15 @@ describe("ContainerApplication", () => {
     );
   });
 
-  it("tries again while Cloudflare doesn't treat the namespace as a container namespace", async () => {
+  it("fails, without trying again, when Cloudflare refuses the namespace as not container-enabled", async () => {
     mockApi(() =>
       fail(400, 1607, '{"error":"DURABLE_OBJECT_NOT_CONTAINER_ENABLED"}'),
     );
 
     const error = await application.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
-    expect(error.retryAfterMs).toBe(5_000);
-    expect(error.cause).toBeInstanceOf(CloudflareError);
-    expect(error.message).toContain(
-      "The upload of the Worker app--dev--api declared the class Sandbox as a container class, but Cloudflare doesn't treat the Durable Object namespace ns1 as a container namespace yet",
-    );
+    expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(error.message).toContain("DURABLE_OBJECT_NOT_CONTAINER_ENABLED");
   });
 
   it("reports a 500 that says Cloudflare can't create the application at this time as unknown", async () => {
