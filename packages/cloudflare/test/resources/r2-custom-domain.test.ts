@@ -214,10 +214,24 @@ describe("R2CustomDomain", () => {
     );
   });
 
-  it("fails an attach to a missing bucket with Cloudflare's invalid input error", async () => {
+  it("reports an attach to a bucket that Cloudflare answers is missing as pending, without the time of an attach", async () => {
     mockFetch(() => fail(404, 10006));
 
-    const attach = domain.create(params);
+    const error = await domain.create(params).catch((e: unknown) => e);
+
+    expect(ResourceOperationPendingError.is(error)).toBe(true);
+    expect(error).toMatchObject({
+      callbackContext: { LagSince: expect.any(Number), LagTries: 1 },
+    });
+  });
+
+  it("fails an attach to a bucket missing for 20 seconds with Cloudflare's invalid input error", async () => {
+    mockFetch(() => fail(404, 10006));
+
+    const attach = domain.create(params, {
+      LagSince: Date.now() - 20_000,
+      LagTries: 4,
+    });
 
     await expect(attach).rejects.toBeInstanceOf(CloudflareInvalidInputError);
     await expect(attach).rejects.toThrow(
@@ -248,6 +262,24 @@ describe("R2CustomDomain", () => {
       domain.update!(key, {} as any, tls13, {} as any),
     ).rejects.toThrow("A custom domain with MinTLS 1.3 can't set Ciphers");
     expect(calls).toEqual([]);
+  });
+
+  it("reports an update that Cloudflare answers has no bucket as pending, and fails it after 20 seconds", async () => {
+    mockFetch(() => fail(404, 10006));
+
+    const error = await domain.update!(key, {} as any, params, {} as any).catch(
+      (e: unknown) => e,
+    );
+    expect(ResourceOperationPendingError.is(error)).toBe(true);
+
+    const late = domain.update!(key, {} as any, params, {} as any, {
+      LagSince: Date.now() - 20_000,
+      LagTries: 4,
+    });
+    await expect(late).rejects.toThrow("The specified bucket does not exist.");
+    await expect(late).rejects.not.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
   });
 
   it("sends every param in an update, and an empty cipher list when the ciphers are left out", async () => {

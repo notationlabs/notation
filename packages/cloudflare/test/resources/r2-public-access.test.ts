@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { R2PublicAccess } from "src/resources/r2/r2-public-access";
 
@@ -96,12 +97,58 @@ describe("R2PublicAccess", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("fails to create public access for a bucket that doesn't exist", async () => {
-    mockResponses([noSuchBucket()]);
+  describe("while Cloudflare answers that a new bucket doesn't exist", () => {
+    const now = new Date("2026-01-01T00:00:00Z").getTime();
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(now);
+    });
+    afterEach(() => vi.useRealTimers());
 
-    await expect(access.create(key)).rejects.toThrow(
-      "The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc doesn't exist.",
-    );
+    it("reports the create as pending, and the next attempt checks again and turns the domain on", async () => {
+      mockResponses([
+        noSuchBucket(),
+        ok({ enabled: false, domain, bucketId }),
+        ok({ enabled: true, domain, bucketId }),
+      ]);
+
+      const error = await access.create(key).catch((e: unknown) => e);
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject({
+        retryAfterMs: 1_000,
+        callbackContext: { LagSince: now, LagTries: 1 },
+      });
+
+      vi.setSystemTime(now + 1_000);
+      await access.create(
+        key,
+        (error as ResourceOperationPendingError).callbackContext,
+      );
+
+      expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
+    });
+
+    it("reports a create whose PUT finds no bucket as pending, as the PUT wrote nothing", async () => {
+      mockResponses([ok({ enabled: false, domain, bucketId }), noSuchBucket()]);
+
+      await expect(access.create(key)).rejects.toBeInstanceOf(
+        ResourceOperationPendingError,
+      );
+    });
+
+    it("fails the create once the bucket has been missing for 20 seconds", async () => {
+      mockResponses([noSuchBucket()]);
+      vi.setSystemTime(now + 20_000);
+
+      const create = access.create(key, { LagSince: now, LagTries: 4 });
+
+      await expect(create).rejects.toThrow(
+        "The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc doesn't exist.",
+      );
+      await expect(create).rejects.not.toBeInstanceOf(
+        ResourceOperationPendingError,
+      );
+    });
   });
 
   it("reports a create whose PUT got a server error as unknown", async () => {

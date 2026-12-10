@@ -7,6 +7,7 @@ import type {
 } from "@notation/blueprints-cloudflare/r2";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketLagError } from "./bucket-lag";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
@@ -291,8 +292,10 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({
     // Check first, so an existing rule isn't taken as this create's. The
     // check's errors go to `mapToStandardError`, not the create's mapper: if
-    // the check throws, nothing was written.
-    create: async (params) => {
+    // the check throws, nothing was written. A not found of the bucket, from
+    // the check or the PUT, wrote nothing either, so the attempt after it
+    // reads the rules again.
+    create: async (params, context) => {
       const { AccountId, BucketName, Jurisdiction, RuleId, ...rest } = params;
       const key = { AccountId, BucketName, Jurisdiction, RuleId };
       checkHasTransition(key, rest);
@@ -302,7 +305,10 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       } catch (error) {
         const known = matchError(error, r2.getBucketLifecycle);
         if (known?.kind === "not found") {
-          throw new Error(`The ${bucketOf(key)} doesn't exist.`);
+          throw (
+            bucketLagError(context, error) ??
+            new Error(`The ${bucketOf(key)} doesn't exist.`)
+          );
         }
         throw mapToStandardError(error, { known });
       }
@@ -317,7 +323,14 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           rules: [...rules, toApiRule(RuleId, rest)],
         });
       } catch (error) {
-        throw mapToStandardCreateError(error);
+        const known = matchError(error, r2.putBucketLifecycle);
+        if (known?.kind === "not found") {
+          throw (
+            bucketLagError(context, error) ??
+            new Error(`The ${bucketOf(key)} doesn't exist.`)
+          );
+        }
+        throw mapToStandardCreateError(error, { known });
       }
     },
 
@@ -335,7 +348,9 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       throw new ResourceNotFoundError("R2 lifecycle rule was not found");
     },
 
-    update: async (key, _patch, params) => {
+    // A not found of the bucket, from the GET or the PUT, wrote nothing, so
+    // the attempt after it reads the rules again.
+    update: async (key, _patch, params, _state, context) => {
       checkHasTransition(key, params);
       try {
         const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
@@ -352,7 +367,10 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           r2.putBucketLifecycle,
         ]);
         if (known?.kind === "not found") {
-          throw new Error(`The ${bucketOf(key)} doesn't exist.`);
+          throw (
+            bucketLagError(context, error) ??
+            new Error(`The ${bucketOf(key)} doesn't exist.`)
+          );
         }
         throw mapToStandardError(error, { known });
       }

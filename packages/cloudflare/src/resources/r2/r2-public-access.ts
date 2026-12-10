@@ -4,6 +4,7 @@ import { matchError } from "@notation/blueprints-core";
 import type { GetManagedDomainOutput } from "@notation/blueprints-cloudflare/r2";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketLagError } from "./bucket-lag";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
@@ -88,8 +89,9 @@ export const R2PublicAccess = r2PublicAccessSchema
     // Check first, so access turned on elsewhere isn't taken as this
     // create's. Delete would turn it off. The check's errors go to
     // `mapToStandardError`, not the create's mapper: if the check throws,
-    // nothing was written.
-    create: async (params) => {
+    // nothing was written. A not found of the bucket, from the check or the
+    // PUT, wrote nothing either, so the attempt after it checks again.
+    create: async (params, context) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
       let domain: GetManagedDomainOutput;
@@ -98,7 +100,10 @@ export const R2PublicAccess = r2PublicAccessSchema
       } catch (error) {
         const known = matchError(error, r2.getManagedDomain);
         if (known?.kind === "not found") {
-          throw new Error(`${bucket} doesn't exist.`);
+          throw (
+            bucketLagError(context, error) ??
+            new Error(`${bucket} doesn't exist.`)
+          );
         }
         throw mapToStandardError(error, { known });
       }
@@ -110,7 +115,14 @@ export const R2PublicAccess = r2PublicAccessSchema
       try {
         await r2.putManagedDomain({ ...bucketRequest(params), enabled: true });
       } catch (error) {
-        throw mapToStandardCreateError(error);
+        const known = matchError(error, r2.putManagedDomain);
+        if (known?.kind === "not found") {
+          throw (
+            bucketLagError(context, error) ??
+            new Error(`${bucket} doesn't exist.`)
+          );
+        }
+        throw mapToStandardCreateError(error, { known });
       }
     },
 

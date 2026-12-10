@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { R2LifecycleRule } from "src/resources/r2/r2-lifecycle-rule";
 
@@ -129,12 +130,98 @@ describe("R2LifecycleRule", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("fails to create a rule in a bucket that doesn't exist", async () => {
-    mockResponses([noSuchBucket()]);
+  describe("while Cloudflare answers that a new bucket doesn't exist", () => {
+    const now = new Date("2026-01-01T00:00:00Z").getTime();
+    const missing =
+      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.";
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(now);
+    });
+    afterEach(() => vi.useRealTimers());
 
-    await expect(rule.create(params)).rejects.toThrow(
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
-    );
+    it("reports the create as pending, and the next attempt reads the rules again and adds the rule", async () => {
+      mockResponses([noSuchBucket(), ok({ rules: [defaultRule] }), ok()]);
+
+      const error = await rule.create(params).catch((e: unknown) => e);
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject({
+        retryAfterMs: 1_000,
+        callbackContext: { LagSince: now, LagTries: 1 },
+      });
+
+      vi.setSystemTime(now + 1_000);
+      await rule.create(
+        params,
+        (error as ResourceOperationPendingError).callbackContext,
+      );
+
+      expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
+      expect(calls[2]!.body).toEqual({ rules: [defaultRule, apiRule] });
+    });
+
+    it("reports a create whose PUT finds no bucket as pending, as the PUT wrote nothing", async () => {
+      mockResponses([ok({ rules: [defaultRule] }), noSuchBucket()]);
+
+      await expect(rule.create(params)).rejects.toBeInstanceOf(
+        ResourceOperationPendingError,
+      );
+    });
+
+    it("fails the create once the bucket has been missing for 20 seconds", async () => {
+      mockResponses([noSuchBucket()]);
+      vi.setSystemTime(now + 20_000);
+
+      const create = rule.create(params, { LagSince: now, LagTries: 4 });
+
+      await expect(create).rejects.toThrow(missing);
+      await expect(create).rejects.not.toBeInstanceOf(
+        ResourceOperationPendingError,
+      );
+    });
+
+    it("reports the update as pending, and the next attempt reads the rules again and replaces the rule", async () => {
+      mockResponses([
+        noSuchBucket(),
+        ok({ rules: [apiRule, defaultRule] }),
+        ok(),
+      ]);
+      const update = { ...params, Enabled: false };
+
+      const error = await rule.update!(key, {} as any, update, params).catch(
+        (e: unknown) => e,
+      );
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+
+      vi.setSystemTime(now + 1_000);
+      await rule.update!(
+        key,
+        {} as any,
+        update,
+        params,
+        (error as ResourceOperationPendingError).callbackContext,
+      );
+
+      expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
+      expect(calls[2]!.body).toEqual({
+        rules: [defaultRule, { ...apiRule, enabled: false }],
+      });
+    });
+
+    it("fails the update once the bucket has been missing for 20 seconds", async () => {
+      mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+      vi.setSystemTime(now + 20_000);
+
+      const update = rule.update!(key, {} as any, params, params, {
+        LagSince: now,
+        LagTries: 4,
+      });
+
+      await expect(update).rejects.toThrow(missing);
+      await expect(update).rejects.not.toBeInstanceOf(
+        ResourceOperationPendingError,
+      );
+    });
   });
 
   it("fails before any call for a rule without a transition", async () => {
@@ -241,14 +328,6 @@ describe("R2LifecycleRule", () => {
     expect(calls[1]!.body).toEqual({
       rules: [defaultRule, { ...apiRule, enabled: false }],
     });
-  });
-
-  it("fails to update a rule in a bucket that is deleted after the read", async () => {
-    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
-
-    await expect(rule.update!(key, {} as any, params, params)).rejects.toThrow(
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
-    );
   });
 
   it("deletes a rule whose bucket is deleted after the read", async () => {

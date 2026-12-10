@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { api, bucketsWithPrefix, describeE2e, useProject } from "../e2e";
+import {
+  api,
+  bucketsWithPrefix,
+  describeE2e,
+  useProject,
+  type ApiResponse,
+} from "../e2e";
 
 type Rule = { id: string; [key: string]: unknown };
 
@@ -74,11 +80,26 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
     );
   }
 
+  // A test reads straight after a deploy that may have created a bucket
+  // again, and for a few seconds after a bucket's create Cloudflare can
+  // answer reads of it with 10006, as if it didn't exist. The resources wait
+  // up to 20 seconds for this, and so do these reads.
+  async function readBucket<T>(
+    path: string,
+    headers?: Record<string, string>,
+  ): Promise<ApiResponse<T>> {
+    const until = Date.now() + 20_000;
+    for (;;) {
+      const response = await api<T>("GET", path, undefined, headers);
+      const missing = response.errors.some((error) => error.code === 10006);
+      if (!missing || Date.now() >= until) return response;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+
   async function rulesOf(name: string, jurisdiction: string): Promise<Rule[]> {
-    const response = await api<{ rules: Rule[] }>(
-      "GET",
+    const response = await readBucket<{ rules: Rule[] }>(
       `/r2/buckets/${name}/lifecycle`,
-      undefined,
       { "cf-r2-jurisdiction": jurisdiction },
     );
     if (!response.success) {
@@ -92,8 +113,7 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
   }
 
   async function managedDomain(name: string) {
-    const response = await api<{ enabled: boolean; domain: string }>(
-      "GET",
+    const response = await readBucket<{ enabled: boolean; domain: string }>(
       `/r2/buckets/${name}/domains/managed`,
     );
     if (!response.success) {

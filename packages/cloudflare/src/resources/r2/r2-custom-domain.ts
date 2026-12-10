@@ -12,6 +12,7 @@ import {
 } from "@notation/blueprints-cloudflare/r2/custom-domain";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { bucketLagError } from "./bucket-lag";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
@@ -263,7 +264,10 @@ export const R2CustomDomain = r2CustomDomain
   .defineOperations({
     // A pending attempt records the time of the attach in its callback
     // context. An attempt with that context doesn't attach again, because
-    // Cloudflare would refuse a domain that is already attached.
+    // Cloudflare would refuse a domain that is already attached. A 10006,
+    // which says that the bucket doesn't exist, attached nothing, so the
+    // attempt after it attaches again. The blueprint gives it the kind
+    // "invalid input" for this call, so the code is matched.
     create: async (params, context) => {
       if (typeof context?.AttachedAt === "number") {
         return checkActive(params, context.AttachedAt);
@@ -280,6 +284,12 @@ export const R2CustomDomain = r2CustomDomain
         });
       } catch (error) {
         const known = matchError(error, r2.createCustomDomain);
+        if (known?.code === "10006") {
+          throw (
+            bucketLagError(context, error) ??
+            mapToStandardCreateError(error, { known })
+          );
+        }
         if (known?.code === "10051") {
           throw new Error(
             "Cloudflare refused the domain for the zone. The domain must be in the zone given by ZoneId.",
@@ -322,8 +332,9 @@ export const R2CustomDomain = r2CustomDomain
 
     // The PUT sets `enabled` to true when it is left out, and removes the
     // ciphers when `minTLS` is sent without them, so the update sends every
-    // param.
-    update: async (key, _patch, params) => {
+    // param. A 10006, which says that the bucket doesn't exist, changed
+    // nothing, so the attempt after it sends the params again.
+    update: async (key, _patch, params, _state, context) => {
       checkCiphers(params);
       try {
         await r2.updateCustomDomain({
@@ -334,6 +345,12 @@ export const R2CustomDomain = r2CustomDomain
         });
       } catch (error) {
         const known = matchError(error, r2.updateCustomDomain);
+        if (known?.code === "10006") {
+          throw (
+            bucketLagError(context, error) ??
+            mapToStandardError(error, { known })
+          );
+        }
         if (known?.code === "10001") {
           throw new Error(
             "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
