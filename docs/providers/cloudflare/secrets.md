@@ -202,9 +202,9 @@ Reference `StoreId` via `.outputRef("StoreId")`. Creation adopts an existing acc
 | `StoreId` | Derived `string` store ID from `dependencies.store` |
 | `AccountId` | Derived `string` account ID from `dependencies.store` |
 
-`Value` accepts a credential reference from `@notation/std/resources`, [Infisical](../infisical/sources.md), or `AccountToken`. `Name` is capped at 255 characters (see [Physical Names](../../core/physical-names.md)).
+`Value` accepts a credential reference from `@notation/std/resources`, [Infisical](../infisical/sources.md), or `AccountToken`, and must be 1 to 65,536 bytes in UTF-8. `Name` is capped at 255 characters (see [Physical Names](../../core/physical-names.md)) and may hold only ASCII letters, digits, `-`, `_`, `[`, `\`, `]`, `^` and `` ` ``, so an app or stage name with other characters fails validation before deploy calls Cloudflare.
 
-Secrets are created with `scopes: ["workers"]`. Deletion matches by physical `Name` and succeeds quietly if the secret or store is already gone.
+Secrets are created with `scopes: ["workers"]`. Cloudflare marks each write `pending` until it takes effect, and deploy waits for the secret to become `active` before it deploys the Workers that bind it. Deletion matches by physical `Name` and succeeds quietly if the secret or store is already gone.
 
 ### `AccountToken`
 

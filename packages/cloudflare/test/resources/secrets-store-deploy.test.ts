@@ -25,10 +25,10 @@ let issued: number;
 // Set to make Cloudflare echo the value back in an error, as an API can.
 let rejectWrites: boolean;
 
-const fail = (message: string) =>
+const fail = (message: string, status = 400) =>
   Response.json(
     { success: false, errors: [{ code: 1001, message }], result: null },
-    { status: 400 },
+    { status },
   );
 const ok = (result: unknown) =>
   Response.json({ success: true, errors: [], result });
@@ -98,6 +98,11 @@ function fakeCloudflare() {
       return ok([{ id: `id-${name}`, name, status: "active" }]);
     }
     const patch = route.match(/^\/st\/secrets\/id-(.+)$/);
+    if (patch && method === "GET") {
+      const secret = secrets.get(patch[1]!);
+      if (!secret) return fail("secret_not_found", 404);
+      return ok({ id: secret.id, name: patch[1], status: "active" });
+    }
     if (patch && method === "DELETE") {
       secrets.delete(patch[1]!);
       return ok(null);
@@ -107,7 +112,7 @@ function fakeCloudflare() {
         return fail(`invalid secret value ${JSON.stringify(body.value)}`);
       }
       secrets.set(patch[1]!, { id: `id-${patch[1]}`, value: body.value });
-      return ok({ id: `id-${patch[1]}` });
+      return ok({ id: `id-${patch[1]}`, name: patch[1], status: "active" });
     }
     return fail(`unexpected ${method} ${url.pathname}`);
   });

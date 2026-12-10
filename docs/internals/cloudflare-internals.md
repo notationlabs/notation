@@ -254,9 +254,11 @@ When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers
 
 ### Secret synchronization
 
-`findSecretByName` (`packages/cloudflare/src/api/secrets-store.ts`) paginates `GET /accounts/<account>/secrets_store/stores/<store>/secrets` (`per_page=100`, `order=name`, `direction=asc`, `search=<name>`). Because `search` performs substring matching against names and comments, it filters for exact `item.name === name && item.status !== "deleted"`.
+`SecretsStoreSecret` (`packages/cloudflare/src/resources/secrets-store/secrets-store-secret.ts`) calls Cloudflare through the Blueprints `SecretsStore` client and follows the blueprint `cloudflare/secrets-store/secret`. `findSecret` pages through `listSecrets` (`per_page=100`, `order=name`, `direction=asc`, `search=<name>`). Because `search` also matches part of a name or a comment, it keeps only `item.name === name && item.status !== "deleted"`. A `not found` answer, such as `store_not_found`, means there is no secret.
 
-`createSecret` sends `POST .../secrets` with `[{ name, value, scopes: ["workers"] }]`, while `setSecretValue` uses `PATCH .../secrets/<secretId>` with `{ value }` so scopes and comments are preserved. `writeSecret` checks `findSecretByName` first to choose between `PATCH` and `POST`. `SecretsStoreSecret.delete` looks up the current `SecretId` by name before calling `DELETE`, ignoring `store_not_found` and `secret_not_found` (`INVALID_REQUEST = 1001`).
+`writeSecret` looks the secret up by name. It sets the value of one that exists with `updateSecret` (`PATCH .../secrets/<secretId>` with `{ value }`, which keeps scopes and comment), and otherwise calls `createSecrets` with `[{ name, value, scopes: ["workers"] }]`. When the create answers `already exists`, another write made the secret after the lookup, so it finds the secret again and sets its value.
+
+Cloudflare answers each write with the secret `pending`, and makes it `active` within seconds. Until then, create and update throw a `ResourceOperationPendingError` whose callback context holds the `SecretId`. The next attempt only reads that secret with `getSecret`, and writes the value again if the secret is gone. `SecretsStoreSecret.delete` looks up the current `SecretId` by name before calling `deleteSecret`, and ignores `not found`.
 
 ## Account tokens
 
