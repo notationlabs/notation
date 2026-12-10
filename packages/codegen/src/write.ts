@@ -11,9 +11,9 @@ import { draft, draftPaths, type Draft } from "./draft.ts";
 export function writeDraft(blueprintFile: string, repoDir: string) {
   const blueprint = loadBlueprint(blueprintFile);
   const related = new Map<string, Blueprint>();
-  const blueprintsDir = blueprintsDirOf(blueprintFile, blueprint);
+  const fileOf = blueprintFiles(blueprintFile, blueprint);
   for (const { id } of blueprint.related) {
-    const file = path.join(blueprintsDir, `${id}.json`);
+    const file = fileOf(id);
     if (fs.existsSync(file)) related.set(id, loadBlueprint(file));
   }
 
@@ -39,17 +39,46 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   return { packageDir, file, written: true };
 }
 
-/**
- * Returns the directory that the blueprint's id is relative to. A related
- * blueprint is at its id in this directory.
- */
-function blueprintsDirOf(file: string, blueprint: Blueprint): string {
-  const resolved = path.resolve(file);
-  const suffix = `${blueprint.id}.json`;
+// The layouts that a blueprint of the id `provider/service/name` can be at:
+// in the blueprints repo, in the Cloudflare package, which ships a directory
+// for each service, and in an AWS package, which ships a package for each
+// service with its blueprints flat.
+const layouts: ((id: Id) => string)[] = [
+  (id) => `${id.provider}/${id.service}/${id.name}.json`,
+  (id) => `blueprints-${id.provider}/${id.service}/${id.name}.json`,
+  (id) => `blueprints-${id.provider}-${id.service}/${id.name}.json`,
+];
 
-  if (!resolved.endsWith(suffix)) {
-    throw new Error(`${file} is not at a path that ends in ${suffix}`);
+type Id = { provider: string; service: string; name: string };
+
+function parseId(id: string): Id {
+  const [provider, ...rest] = id.split("/");
+  const name = rest.pop();
+  if (!provider || !name || rest.length === 0) {
+    throw new Error(`The blueprint id ${id} is not provider/service/name`);
+  }
+  return { provider, service: rest.join("/"), name };
+}
+
+/**
+ * Returns a function that gives the file of a blueprint by its id, in the
+ * layout that the blueprint's file is in. The blueprint's `id` names it, so
+ * the file's path must end in the id's path in one of the layouts.
+ */
+function blueprintFiles(
+  file: string,
+  blueprint: Blueprint,
+): (id: string) => string {
+  const resolved = path.resolve(file).split(path.sep).join("/");
+  const id = parseId(blueprint.id);
+  for (const layout of layouts) {
+    const suffix = `/${layout(id)}`;
+    if (!resolved.endsWith(suffix)) continue;
+    const root = resolved.slice(0, -suffix.length);
+    return (other) => path.join(root, layout(parseId(other)));
   }
 
-  return resolved.slice(0, -suffix.length);
+  throw new Error(
+    `${file} is not at a path that ends in ${layouts.map((layout) => layout(id)).join(", ")}`,
+  );
 }

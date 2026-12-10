@@ -392,12 +392,16 @@ function clientWriter(
  * Returns a function that turns a call's response path into a path in what
  * the call's method returns. A Cloudflare method returns the `result` of the
  * answer, unless the answer has `result_info`, the cursor of a list's pages.
- * Then it returns `{ result, result_info }`.
+ * Then it returns `{ result, result_info }`. A method whose answer is bytes,
+ * at the path `$`, returns them as `body`.
  */
 function outputPath(blueprint: Blueprint, call: Call) {
   const paged = call.returns.some((entry) => /^result_info\b/.test(entry.path));
-  if (blueprint.provider === "AWS" || paged) return (path: string) => path;
-  return (path: string) => path.replace(/^result\./, "");
+  if (blueprint.provider === "AWS") return (path: string) => path;
+  return (path: string) => {
+    if (path === "$") return "body";
+    return paged ? path : path.replace(/^result(\.|(?=\[\]))/, "");
+  };
 }
 
 function draftOperation(
@@ -776,7 +780,8 @@ function refId(index: FieldIndex, ref: ErrorRef): string {
 type ReadShape = {
   /**
    * The list in the read's response that holds the resource as an entry, such
-   * as `logGroups`, or `undefined` when the response holds the resource.
+   * as `logGroups`, `""` when the response is the list, or `undefined` when
+   * the response holds the resource.
    */
   list?: string;
 
@@ -796,7 +801,7 @@ function readShape(
     field: entry.field,
   }));
   const lists = new Set(
-    members.map((entry) => /^([^[]+?)\[\]\./.exec(entry.path)?.[1]),
+    members.map((entry) => /^([^[]*?)\[\]\./.exec(entry.path)?.[1]),
   );
   const [list] = lists;
   if (members.length === 0 || lists.size !== 1 || list === undefined) {
@@ -1192,16 +1197,18 @@ function readParams(
     );
 
   return {
-    code: `const readParams = (output: ${shape.list ? listEntryType(type, shape.list) : type}) => ({\n${entries.join("\n")}\n});`,
+    code: `const readParams = (output: ${shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
     type,
   };
 }
 
 /**
  * Returns the type of an entry of the list at `list` in the type `output`,
- * such as `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`.
+ * such as `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`, or
+ * `Output[number]` when `list` is `""`.
  */
 function listEntryType(output: string, list: string): string {
+  if (list === "") return `${output}[number]`;
   const member = list
     .split(".")
     .reduce(
@@ -1246,7 +1253,7 @@ function readLookup(
   keys: Param[],
   shape: ReadShape,
 ): { code: string; todos: string[] } {
-  if (!shape.list) {
+  if (shape.list === undefined) {
     return {
       code: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(output) };`,
       todos: [],
@@ -1266,12 +1273,12 @@ function readLookup(
       ? `find((entry) => ${conditions.join(" && ")})`
       : "at(0)";
   return {
-    code: `      const entry = output?.${shape.list.replace(/\./g, "?.")}?.${lookup};\n      if (!entry) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(entry) };`,
+    code: `      const entry = output?.${shape.list ? `${shape.list.replace(/\./g, "?.")}?.` : ""}${lookup};\n      if (!entry) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(entry) };`,
     todos:
       conditions.length > 0
         ? []
         : [
-            `find the resource's entry, since the entries of ${shape.list} have no field of the key`,
+            `find the resource's entry, since the entries of ${shape.list || "the list"} have no field of the key`,
           ],
   };
 }

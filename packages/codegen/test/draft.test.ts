@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBlueprint, type Blueprint } from "../src/blueprint.ts";
-import { draft, type DraftOptions } from "../src/draft.ts";
+import { draft, draftPaths, type DraftOptions } from "../src/draft.ts";
 import { writeDraft } from "../src/write.ts";
 
 const fixtures = fileURLToPath(
@@ -422,6 +422,50 @@ describe("the client of a service", () => {
   });
 });
 
+// Returns a copy of the custom domain blueprint whose read returns the given
+// entries.
+function readReturns(returns: (path: string) => string) {
+  const blueprint: Blueprint = structuredClone(customDomain);
+  const read = blueprint.calls.find(
+    (call) => call.function === "getCustomDomain",
+  )!;
+  read.returns = read.returns.map((entry) => ({
+    ...entry,
+    path: returns(entry.path),
+  }));
+  return draft(blueprint, options()).code;
+}
+
+describe("a Cloudflare read that returns a list without pages", () => {
+  const resource = readReturns((path) =>
+    path.replace(/^result\./, "result[]."),
+  );
+
+  it("reads the entries of the list that the method returns", () => {
+    expect(resource).toContain(
+      "const readParams = (output: GetCustomDomainOutput[number]) => ({",
+    );
+    expect(resource).toContain("ZoneName: output.zoneName,");
+  });
+
+  it("finds the resource's entry in the list by its key", () => {
+    expect(resource).toContain(
+      "const entry = output?.find((entry) => entry.domain === key.Domain);",
+    );
+  });
+});
+
+describe("a Cloudflare read that returns bytes", () => {
+  it("reads them from the body that the method returns", () => {
+    const resource = readReturns((path) =>
+      path === "result.zoneName" ? "$" : path,
+    );
+
+    expect(resource).toContain("ZoneName: output.body,");
+    expect(resource).not.toContain("output.$");
+  });
+});
+
 describe("writeDraft", () => {
   let repo: string;
 
@@ -473,6 +517,55 @@ describe("writeDraft", () => {
 
     expect(() => writeDraft(moved, repo)).toThrow(
       /is not at a path that ends in cloudflare\/r2\/custom-domain.json/,
+    );
+  });
+
+  // Copies the blueprint to `file` in the repo, and returns its path.
+  const install = (blueprint: Blueprint, file: string) => {
+    const full = path.join(repo, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, JSON.stringify(blueprint));
+    return full;
+  };
+
+  it("takes a blueprint at its path in the Cloudflare package, and finds a related blueprint in it", () => {
+    const blueprints =
+      "packages/cloudflare/node_modules/@notation/blueprints-cloudflare";
+    install(bucket, `${blueprints}/r2/bucket.json`);
+    const file = install(customDomain, `${blueprints}/r2/custom-domain.json`);
+    fs.writeFileSync(
+      path.join(repo, "packages/cloudflare/src/resources/r2/r2-bucket.ts"),
+      "",
+    );
+
+    const { file: written } = writeDraft(file, repo);
+
+    expect(fs.readFileSync(path.join(repo, written), "utf8")).toContain(
+      "bucket: R2BucketInstance;",
+    );
+  });
+
+  it("takes a blueprint at its path in an AWS package, and finds a related blueprint in the package of its service", () => {
+    const blueprints = "packages/aws/node_modules/@notation";
+    const key: Blueprint = {
+      ...structuredClone(logGroup),
+      id: "aws/kms/key",
+      service: "KMS",
+    };
+    install(key, `${blueprints}/blueprints-aws-kms/key.json`);
+    const file = install(
+      logGroup,
+      `${blueprints}/blueprints-aws-cloudwatch-logs/log-group.json`,
+    );
+    const keyModule = path.join(repo, "packages/aws", draftPaths(key).resource);
+    fs.mkdirSync(path.dirname(keyModule), { recursive: true });
+    fs.writeFileSync(keyModule, "");
+
+    const { file: written, written: wasWritten } = writeDraft(file, repo);
+
+    expect(wasWritten).toBe(true);
+    expect(fs.readFileSync(path.join(repo, written), "utf8")).not.toContain(
+      "depend on aws/kms/key, which has no resource",
     );
   });
 });
