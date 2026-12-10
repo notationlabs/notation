@@ -534,6 +534,112 @@ describe("API Gateway stage drift", () => {
       ThrottlingBurstLimit: 10,
     });
   });
+
+  it("leaves out of a route's settings the throttling limit that API Gateway fills in, only when config sets the other limit", async () => {
+    mockClient({
+      getStage: () => ({
+        RouteSettings: {
+          "GET /rate": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+          "GET /burst": {
+            ThrottlingBurstLimit: 20,
+            ThrottlingRateLimit: 10000,
+          },
+          "GET /both": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+          "GET /metrics": {
+            DetailedMetricsEnabled: true,
+            ThrottlingBurstLimit: 5000,
+          },
+          "GET /removed": {
+            ThrottlingBurstLimit: 5000,
+            ThrottlingRateLimit: 1,
+          },
+        },
+      }),
+    });
+    const stage = new Stage("stage", {
+      config: { StageName: "$default" } as any,
+      dependencies: {} as any,
+    });
+    const key = { ApiId: "api-1", StageName: "$default" };
+
+    const read = (await stage.read!(key, undefined, {
+      ...key,
+      RouteSettings: {
+        "GET /rate": { ThrottlingRateLimit: 50 },
+        "GET /burst": { ThrottlingBurstLimit: 20 },
+        "GET /both": { ThrottlingBurstLimit: 10, ThrottlingRateLimit: 50 },
+        "GET /metrics": { DetailedMetricsEnabled: true },
+      },
+    })) as Record<string, unknown>;
+
+    expect(read.RouteSettings).toEqual({
+      "GET /rate": { ThrottlingRateLimit: 50 },
+      "GET /burst": { ThrottlingBurstLimit: 20 },
+      "GET /both": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+      "GET /metrics": {
+        DetailedMetricsEnabled: true,
+        ThrottlingBurstLimit: 5000,
+      },
+      "GET /removed": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 1 },
+    });
+  });
+
+  it("reports no drift for a route's settings with one throttling limit", async () => {
+    const api = new Api("api", { config: { ProtocolType: "HTTP" } });
+    const RouteSettings = { $default: { ThrottlingRateLimit: 50 } };
+    const stage = new Stage("stage", {
+      config: { StageName: "$default", RouteSettings },
+      dependencies: { api },
+    });
+    const apiParams = { ProtocolType: "HTTP", Name: "app" };
+    const stageParams = {
+      StageName: "$default",
+      ApiId: "api-1",
+      RouteSettings,
+    };
+    mockClient({
+      getApi: () => ({ ApiId: "api-1", ...apiParams }),
+      getStage: () => ({
+        StageName: "$default",
+        RouteSettings: {
+          $default: { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+        },
+      }),
+    });
+    const record = (
+      id: string,
+      type: string,
+      params: Record<string, unknown>,
+      output: Record<string, unknown>,
+    ) => ({
+      version: 1,
+      id,
+      type,
+      provider: "test",
+      config: params,
+      params,
+      output,
+      lastOperation: "create",
+      lastOperationAt: "2026-07-22T00:00:00.000Z",
+    });
+
+    const plan = await createPlan({
+      app: "app",
+      stage: "test",
+      resources: [api, stage],
+      state: new MemoryStateBackend({
+        api: record("api", Api.type, apiParams, {
+          ...apiParams,
+          ApiId: "api-1",
+        }),
+        stage: record("stage", Stage.type, stageParams, stageParams),
+      } as any),
+    });
+
+    expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+      decision: "noop",
+    });
+  });
 });
 
 describe("API Gateway authorizer", () => {

@@ -29,7 +29,12 @@ export type StageSchema = AwsSchema<{
   Key: DeleteStageInput;
   CreateParams: CreateStageInput;
   UpdateParams: CreateStageInput;
-  ReadResult: Partial<GetStageOutput>;
+  // An entry of RouteSettings can be read without a throttling limit; see
+  // readRouteSettings.
+  ReadResult: Partial<
+    Omit<GetStageOutput, "RouteSettings"> &
+      Pick<CreateStageInput, "RouteSettings">
+  >;
 }>;
 
 type StageDependencies = {
@@ -114,6 +119,11 @@ const stageSchema = stage.defineSchema({
     presence: "optional",
     value: v.string(),
   },
+  /**
+   * An entry given one throttling limit gets the account's value of the
+   * other, which drift detection doesn't compare, so a change made to that
+   * limit outside notation isn't detected.
+   */
   RouteSettings: {
     propertyType: "param",
     presence: "optional",
@@ -175,7 +185,10 @@ export const Stage = stageSchema
         ),
         DeploymentId: output.DeploymentId,
         Description: output.Description,
-        RouteSettings: output.RouteSettings,
+        RouteSettings: readRouteSettings(
+          output.RouteSettings,
+          params?.RouteSettings,
+        ),
         StageVariables: output.StageVariables,
         Tags: output.Tags,
       };
@@ -270,6 +283,7 @@ export const Stage = stageSchema
 export type StageInstance = InstanceType<typeof Stage>;
 
 type RouteSettings = UpdateStageInput["DefaultRouteSettings"];
+type RouteSettingsMap = CreateStageInput["RouteSettings"];
 
 /**
  * The stage's default route settings, without those that API Gateway fills
@@ -304,6 +318,38 @@ function readDefaultRouteSettings(
   }
   if (desired.ThrottlingRateLimit === undefined) {
     delete read.ThrottlingRateLimit;
+  }
+  return read;
+}
+
+/**
+ * The stage's route settings, without the throttling limit that API Gateway
+ * fills in for an entry that `desired` gives only the other limit, so that
+ * drift doesn't compare it with config. That limit has the account's value.
+ */
+function readRouteSettings(
+  current: GetStageOutput["RouteSettings"],
+  desired: RouteSettingsMap | UnknownAfterApply | undefined,
+): RouteSettingsMap {
+  if (!current || !desired || isUnknownAfterApply(desired)) return current;
+  const read: RouteSettingsMap = { ...current };
+  for (const [RouteKey, settings] of Object.entries(current)) {
+    const given = desired[RouteKey];
+    if (!given) continue;
+    const entry: RouteSettings = { ...settings };
+    if (
+      given.ThrottlingBurstLimit === undefined &&
+      given.ThrottlingRateLimit !== undefined
+    ) {
+      delete entry.ThrottlingBurstLimit;
+    }
+    if (
+      given.ThrottlingRateLimit === undefined &&
+      given.ThrottlingBurstLimit !== undefined
+    ) {
+      delete entry.ThrottlingRateLimit;
+    }
+    read[RouteKey] = entry;
   }
   return read;
 }
