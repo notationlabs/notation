@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient` returns the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`, and `eventBridgeClient` the `EventBridge` client of `@notation/blueprints-aws-eventbridge`. The other factories return AWS SDK clients.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. The other factories return AWS SDK clients.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
