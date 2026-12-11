@@ -34,6 +34,17 @@
  *   notation:deploy:<id>:replace:dependents:params:<dependent id>   the
  *                              params that the dependent would be created
  *                              again with, for its `rejectChange`
+ *   notation:deploy:<id>:obtain:<consumer id>:*   the node that gets the
+ *                              credentials of <id> that the operation of
+ *                              <consumer id> receives
+ *   notation:deploy:<id>:refresh:<producer id>:<consumer id>:<versions>:*
+ *                              the node that updates <id> to the versions
+ *                              of the credentials of <producer id> that
+ *                              the obtain node of <consumer id> left.
+ *                              <versions> is a hash of those versions
+ *   *:recorded-versions        the versions of the credentials in the
+ *                              record of a resource that a refresh node
+ *                              reads
  *   notation:destroy:<id>:*    per-resource deletion steps
  *   notation:cleanup           the `step.dag` of the deletes of deploy's
  *                              cleanup, or of destroy
@@ -49,8 +60,9 @@
  *                              deploy deleted and whose dependency failed,
  *                              that each dependency still has a record
  *   *:blocking:list            the read of persisted state before a
- *                              delete-first replace that a takeover or a
- *                              rotation decided inside the apply node
+ *                              delete-first replace that a takeover
+ *                              decided inside the apply node, or that a
+ *                              refresh node decided
  *   *:drift-read:*             the drift read of a placeholder in its
  *                              first node
  *   *:physical-names           the names that deploy generates for a
@@ -78,6 +90,11 @@
  *   state:delete:<id>          conditional removal of one
  *   state:<write>:<id>:full    a write by the node that updates a
  *                              placeholder with its full params
+ *   state:persist:<id>:credential:<version>:obtain:<consumer id>   the
+ *                              write of a rotated version to the record of
+ *                              <id>, by its obtain node for <consumer id>
+ *   state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>:<versions>
+ *                              a write by a refresh node
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
  *                              takeover it follows
@@ -105,6 +122,8 @@
  *                              `--credential` passed
  *   *:credential:<name>:rotate the rotate of a credential that a resource
  *                              needs, before deploy reaches that resource
+ *   *:credential:<id>:<name>:<n>:rotate   attempt <n> of an obtain node
+ *                              to rotate a credential and hold its value
  *   *:taken-over:*             the decision and change that follow a
  *                              takeover
  *

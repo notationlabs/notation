@@ -166,7 +166,7 @@ A delete-first replacement runs across three nodes of the [apply graph](./durabl
 2. **Retired and active deletion** – `replace-delete:Y` (`deleteForReplace`), under `replace:delete`, calls `deleteRetiredInstances`, reads `readDeletion` (`dependents` step) if `deleteTakesDependents` is set, and runs `deleteResourceOperation` removing the store entry.
 3. **Fresh session create** – `apply:Y` opens a new `openStateSession` under `replace:create` because the prior store instance was deleted. It calls `createResourceOperation` with `prior: undefined` and `replaces: { ...session.node, retired: [] }`. A placeholder of a cycle is created without the contributions of the other members, and its `full` node adds them.
 
-A delete-first replace that a takeover or a credential refresh decides inside `apply:Y` runs steps 2 and 3 inline. It cannot delete blocking records first, so `assertNoBlockingDependents` (`blocking:list` step) fails with a message to deploy again if one exists.
+A delete-first replace that a takeover decides inside `apply:Y`, or that a `refresh` node of Y decides, runs steps 2 and 3 inline. It cannot delete blocking records first, so `assertNoBlockingDependents` (`blocking:list` step) fails with a message to deploy again if one exists.
 
 ## Output Backfill
 

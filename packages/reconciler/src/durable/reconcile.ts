@@ -535,10 +535,6 @@ export function withObtainedVersions(
  * versions, and updates the resource. The other credentials that it takes keep the versions in its
  * record, which their own producers' refresh nodes change. `step` must
  * already be scoped to the refresh and the versions.
- *
- * It reads the record rather than the params that the resource was applied
- * with: after a redelivery, the operation may have come from the journal
- * with an older version than the params hold.
  */
 export async function* refreshResource(
   step: DurableStepRunner,
@@ -547,7 +543,10 @@ export async function* refreshResource(
   versions: Record<string, string>,
   options: Pick<DecideOptions, "cycle"> = {},
 ): AsyncGenerator<any, void, any> {
-  // Only the versions, as the result is copied into the journal.
+  // The record, not the params that the resource was applied with: after a
+  // redelivery, the operation may have come from the journal with an older
+  // version than the params hold. Only the versions, as the result is
+  // copied into the journal.
   const recorded = yield* step.run("recorded-versions", async () => {
     const record = await opts.state.get(resource.id);
     if (!record || isCreatingRecord(record)) return null;

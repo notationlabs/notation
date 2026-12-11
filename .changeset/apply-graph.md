@@ -9,6 +9,8 @@ Deploy now creates, updates and replaces resources as a graph. Resources that do
 
 A dependency cycle is applied once: the placeholder is created or replaced without the contributions of the other members, the other members are applied, and the placeholder is then updated with the contributions. Deploy and plan now refuse, before any change, the cycles that this can't apply: members whose types block each other's delete, a placeholder whose type blocks the delete of a member it takes a contribution from, and a member that reads an output of the placeholder that an update can change. Before, such a cycle could fail partway through a deploy.
 
+When a resource needs a credential that deploy must rotate, the resources that take the same credential still run one at a time, and those that took the old value are updated right after the rotation, now alongside the resources that follow. If a resource that takes a credential fails, deploy no longer rotates that credential for a later resource, since the rotation would revoke the value that the failed resource still uses: the later resource is left as it is and reported. A deploy that was redelivered after a resource received a credential, and before deploy recorded it, now updates that resource in the same deploy rather than the next.
+
 A resource that moves away, in code, from a resource that the same deploy replaces delete-first is deleted and created again, where before it was updated.
 
 The step keys of deploy have changed, so don't resume a deploy that was interrupted before the upgrade. Start a new one.

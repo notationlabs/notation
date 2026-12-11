@@ -47,11 +47,15 @@ On `create`, `holdCreated(resource, result)` extracts each schema `credential` p
 
 ## Credential Acquisition
 
-`obtainCredentials` (`packages/reconciler/src/durable/credentials.ts`) runs immediately before a non-`noop` consumer operation whenever `findUnheldCredentials(received)` finds markers missing from `held`:
+A consumer's `decide` node lists in `received` the credentials that its operation receives: every marker in its params for a create or a replace, and the markers whose version changed for an update. The `obtain` node of each producer then runs `obtainCredentials` (`packages/reconciler/src/durable/credentials.ts`) on that producer's markers. A credential whose current version, in the producer's output, is held needs nothing. For any other credential:
 
 - **Credential sources** – Calls `loadSourceCredential`, which invokes `source.loadCredential`, validates under `"load"`, calls `recordSecretStrings`, and stores the value in `held` under the source's deterministic `version`.
 - **Non-rotatable credentials** – Calls `deferUnobtainable` with `reason: "not-held"` so the error surfaces only if `revealCredentials` runs.
-- **Rotatable credentials** – Loops `attempt = 0, 1, ...` calling `rotateStep` until `holdsCredential(version)` is true, skipping journaled attempts without an in-memory value. Once held, it updates the producer record, refreshes sibling consumers (`refresh:<id>`, `driftDetection: false`), and updates markers in `params`, `unnamedParams`, and `action.patch` via `refreshCredentialMarkers`.
+- **Rotatable credentials** – Loops `attempt = 0, 1, ...` calling `rotateStep` until `holdsCredential(version)` is true, skipping journaled attempts without an in-memory value. Once held, it writes the new version to the producer's record. If an earlier consumer of the producer failed, it rotates nothing and the consumer is blocked.
+
+The consumer's `apply` node sets each received credential to the version that the `obtain` node returned. The consumers that took the old value are updated by their `refresh` nodes. See [Durable Execution](./durable-execution.md#apply-graph) for the nodes and their order.
+
+A placeholder's `full` node decides again, and can receive a credential that its first node did not, such as one that only a contribution sets. No `obtain` node acts on that decision, so the `full` node treats a rotatable credential that deploy does not hold like a non-rotatable one, and defers the `not-held` error.
 
 ## Source Prefetching
 
