@@ -1137,7 +1137,7 @@ describe("a redelivery after a pending attempt of a resource that takes a creden
     ];
   };
 
-  it("records the version that the first attempt of an update sent", async () => {
+  it("refreshes a resource whose pending update sent an older version", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const PendingSecret = definePendingSecret(provider);
@@ -1153,18 +1153,29 @@ describe("a redelivery after a pending attempt of a resource that takes a creden
     const sent = await recordedVersion(runtime, "token", "output");
 
     await runtime.abandon("second");
+    provider.calls.length = 0;
     await runtime.nextProcess("second", next());
 
-    expect(provider.calls.slice(-1)).toEqual(["check p"]);
-    expect(staleSecrets(provider)).toEqual(["p"]);
-    expect(await recordedVersion(runtime, "secret:p")).toBe(sent);
-
-    await runtime.nextProcess("third", next());
+    // The attempt from the journal sent `sent`, and the next attempt only
+    // checked on it. The refresh sends the version that the redelivery
+    // rotated to.
+    expect(provider.calls.slice(-3)).toEqual([
+      "check p",
+      "update p",
+      "check p",
+    ]);
     expect(staleSecrets(provider)).toEqual([]);
+    const current = await recordedVersion(runtime, "token", "output");
+    expect(current).not.toBe(sent);
+    expect(await recordedVersion(runtime, "secret:p")).toBe(current);
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("third", next());
+    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 
-  it("records the version that the first attempt of a create sent", async () => {
+  it("refreshes a resource whose pending create sent an older version", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const PendingSecret = definePendingSecret(provider);
@@ -1179,14 +1190,25 @@ describe("a redelivery after a pending attempt of a resource that takes a creden
     const sent = await recordedVersion(runtime, "token", "output");
 
     await runtime.abandon("second");
+    provider.calls.length = 0;
     await runtime.nextProcess("second", next());
 
-    expect(provider.calls.slice(-1)).toEqual(["check p"]);
-    expect(staleSecrets(provider)).toEqual(["p"]);
-    expect(await recordedVersion(runtime, "secret:p")).toBe(sent);
-
-    await runtime.nextProcess("third", next());
+    // The attempt from the journal sent `sent`, and the next attempt only
+    // checked on it. The refresh sends the version that the redelivery
+    // rotated to.
+    expect(provider.calls.slice(-3)).toEqual([
+      "check p",
+      "update p",
+      "check p",
+    ]);
     expect(staleSecrets(provider)).toEqual([]);
+    const current = await recordedVersion(runtime, "token", "output");
+    expect(current).not.toBe(sent);
+    expect(await recordedVersion(runtime, "secret:p")).toBe(current);
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("third", next());
+    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 });
