@@ -8890,12 +8890,41 @@ describe("create-first replacement", () => {
 
     await runtime.abandon("deploy-2");
     await expect(runtime.destroy("destroy-1")).rejects.toThrow(
-      "Cannot delete a retired instance of bus: bus#1 is still in use. The instance and its record stay in state, and the next destroy tries to delete them again.",
+      "Cannot delete a retired instance of bus: bus#1 is still in use. Destroy deleted the current instance, and the record keeps the retired instance as its current one. The next destroy tries to delete it again.",
     );
     const record = await runtime.state.get("bus");
     expect(world.label(record!.params.name as string)).toBe("bus#1");
     expect(await retiredNames(runtime, world, "bus")).toEqual([]);
     expect(world.calls).toContain("delete bus#2");
+    runtime.close();
+  });
+
+  it("fails destroy with both errors when the provider refuses to delete a retired resource and then fails to delete the current one", async () => {
+    const world = defineNamedWorld();
+    const resources = declareBus(world, "/");
+    const runtime = createRuntime(resources, "cbd-destroy-refused-both");
+
+    await runtime.run("deploy-1");
+    resources.splice(0, resources.length, ...declareBus(world, "/new/"));
+    world.control.failDelete = (label) =>
+      label === "bus#1" ? new Error("bus#1 is still in use") : undefined;
+    await expect(runtime.run("deploy-2")).rejects.toThrow(
+      "bus#1 is still in use",
+    );
+
+    await runtime.abandon("deploy-2");
+    world.control.failDelete = (label) =>
+      label === "bus#1"
+        ? new Error("bus#1 is still in use")
+        : label === "bus#2"
+          ? new Error("bus#2 delete rejected")
+          : undefined;
+    await expect(runtime.destroy("destroy-1")).rejects.toThrow(
+      "Cannot delete a retired instance of bus: bus#1 is still in use. Destroy then failed to delete the current instance: bus#2 delete rejected. The record and its instances stay in state, and the next destroy tries to delete them again.",
+    );
+    const record = await runtime.state.get("bus");
+    expect(world.label(record!.params.name as string)).toBe("bus#2");
+    expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
     runtime.close();
   });
 

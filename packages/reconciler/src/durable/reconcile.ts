@@ -1173,33 +1173,55 @@ export async function* deleteResource(
   // destroy make progress. The oldest retired instance that is left becomes
   // the record's current instance.
   const [promoted, ...rest] = refused?.remaining ?? [];
-  yield* deleteResourceOperation(step, {
-    resource,
-    deletion: yield* readDeletion(step, opts, resource),
-    dryRun: opts.dryRun,
-    emit: (event) => emit({ ...event, ...cause }),
-    maxOperationAttempts: opts.maxOperationAttempts,
-    remove: promoted
-      ? () =>
-          session.persist(
-            {
-              ...toPersistedState(
-                {
-                  ...node,
-                  config: promoted.config,
-                  params: promoted.params,
-                  output: promoted.output,
-                },
-                promoted.dependsOn,
-              ),
-              retired: rest,
-            },
-            "promoted",
-          )
-      : session.remove,
-    creatingParams: isCreatingRecord(node) ? node.params : undefined,
-  });
-  if (refused) throw refused.error;
+  let writing = false;
+  try {
+    yield* deleteResourceOperation(step, {
+      resource,
+      deletion: yield* readDeletion(step, opts, resource),
+      dryRun: opts.dryRun,
+      emit: (event) => emit({ ...event, ...cause }),
+      maxOperationAttempts: opts.maxOperationAttempts,
+      remove: promoted
+        ? () => {
+            writing = true;
+            return session.persist(
+              {
+                ...toPersistedState(
+                  {
+                    ...node,
+                    config: promoted.config,
+                    params: promoted.params,
+                    output: promoted.output,
+                  },
+                  promoted.dependsOn,
+                ),
+                retired: rest,
+              },
+              "promoted",
+            );
+          }
+        : session.remove,
+      creatingParams: isCreatingRecord(node) ? node.params : undefined,
+    });
+  } catch (error) {
+    if (!refused || writing || mustPropagate(error)) throw error;
+    // Both errors are reported, the refusal first, as it came first.
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${refused.error.message} Destroy then failed to delete the current instance: ${reason}. The record and its instances stay in state, and the next destroy tries to delete them again.`,
+      { cause: error },
+    );
+  }
+  if (refused) {
+    const kept =
+      rest.length === 0
+        ? "the retired instance as its current one. The next destroy tries to delete it"
+        : "the retired instances, the oldest as its current one. The next destroy tries to delete them";
+    throw new Error(
+      `${refused.error.message} Destroy deleted the current instance, and the record keeps ${kept} again.`,
+      { cause: refused.error.cause },
+    );
+  }
   // In a dry run, the record stays.
   return !opts.dryRun;
 }
@@ -1331,14 +1353,7 @@ async function* deleteRetiredInstances(
       // as a `VersionConflict`, an infrastructure error, a lost hold and a
       // cancellation keep their class, which the runtime, the deployment hold
       // and the graphs of deploy and destroy act on.
-      if (
-        writing ||
-        InfrastructureError.is(error) ||
-        DeploymentHoldLostError.is(error) ||
-        error instanceof WorkflowCancelledError
-      ) {
-        throw error;
-      }
+      if (writing || mustPropagate(error)) throw error;
       const refusal = retiredDeleteError(opts, node.id, error, workflow);
       // Destroy goes on to the current instance. See `deleteResource`.
       if (workflow === "destroy") {
@@ -1350,6 +1365,19 @@ async function* deleteRetiredInstances(
   return undefined;
 }
 
+/**
+ * Whether an error from a delete must reach the runtime, the deployment
+ * hold or the graph with its class: an infrastructure error, a lost hold
+ * and a cancellation.
+ */
+function mustPropagate(error: unknown): boolean {
+  return (
+    InfrastructureError.is(error) ||
+    DeploymentHoldLostError.is(error) ||
+    error instanceof WorkflowCancelledError
+  );
+}
+
 function retiredDeleteError(
   opts: DurableWorkflowOptions,
   id: string,
@@ -1358,12 +1386,12 @@ function retiredDeleteError(
 ): Error {
   const reason = error instanceof Error ? error.message : String(error);
   // Destroy has deleted every record that depends on the record before it
-  // reaches the record, except the other members of its cycle.
+  // reaches the record, except the other members of its cycle. It then
+  // deletes the current instance, and `deleteResource` says how that went.
   if (workflow === "destroy") {
-    return new Error(
-      `Cannot delete a retired instance of ${id}: ${reason}. The instance and its record stay in state, and the next destroy tries to delete them again.`,
-      { cause: error },
-    );
+    return new Error(`Cannot delete a retired instance of ${id}: ${reason}.`, {
+      cause: error,
+    });
   }
   const dependents = opts.resources
     .filter(

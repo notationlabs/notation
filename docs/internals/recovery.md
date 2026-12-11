@@ -156,7 +156,7 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 `deleteRetiredInstances` (`packages/reconciler/src/durable/reconcile.ts`) iterates `node.retired ?? []` oldest first (`index = 0, 1, ...`) under `step.scope("retired:<index>")`:
 
 - **Per-instance slicing** – After `deleteResourceOperation` deletes instance `index` (passing `readRetiredDeletion` if `deleteTakesDependents` is set), its `remove` callback calls `session.persist({ ...toPersistedState(node, node.dependsOn!), retired: instances.slice(index + 1) }, "retired:<index>")`.
-- **Error attribution** – State-write errors (`writing === true`, such as `VersionConflict`), `InfrastructureError`, and `WorkflowCancelledError` rethrow as-is. Provider delete refusals throw `retiredDeleteError`, naming dependent resources declared in code during `"deploy"`.
+- **Error attribution** – State-write errors (`writing === true`, such as `VersionConflict`), `InfrastructureError`, and `WorkflowCancelledError` rethrow as-is. Provider delete refusals throw `retiredDeleteError`, naming dependent resources declared in code during `"deploy"`. During `"destroy"`, `deleteResource` deletes the current instance anyway and promotes the oldest retired instance that is left. It then throws the refusal, with a sentence that says whether the current instance was deleted, or with the current instance's error as well when that delete also failed.
 
 ### Delete-First Replacement
 
