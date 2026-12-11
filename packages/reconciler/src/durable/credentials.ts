@@ -1,5 +1,6 @@
 import {
   credentialMarker,
+  isCredentialMarker,
   isCredentialSource,
   validateValues,
   type BaseResource,
@@ -45,7 +46,8 @@ type RecordedSession = Extract<ResourceStateSession, { node: StateNode }>;
  *    the credential is updated.
  * 2. Each other credential that needs a value is rotated. See
  *    `getCredentialsToMint` for when a credential needs one. A credential
- *    without `rotate` fails the deploy.
+ *    whose value deploy still holds needs none, and a credential without
+ *    `rotate` fails the deploy.
  *
  * The new version is recorded at once, as a rotation revokes the value
  * before it. A dry run changes nothing.
@@ -91,6 +93,8 @@ export async function* mintNeededCredentials(
   const consumers = findCredentialConsumers(resource, opts.resources);
   if (consumers.length === 0) return current;
   const output = current.node.output;
+  // A value that deploy still holds reaches each consumer without a new one,
+  // as when the create of a cycle's placeholder returned it.
   const needed = yield* step.run("credentials:needed", async () =>
     (
       await getCredentialsToMint(
@@ -104,11 +108,13 @@ export async function* mintNeededCredentials(
         ),
         opts.recordedOutputs,
       )
-    ).map(({ name, consumer, reason }) => ({
-      name,
-      consumer: consumer.id,
-      reason,
-    })),
+    )
+      .filter(({ name }) => !holdsRecordedVersion(output, name))
+      .map(({ name, consumer, reason }) => ({
+        name,
+        consumer: consumer.id,
+        reason,
+      })),
   );
   for (const { name, consumer, reason } of needed) {
     if (passed.some((target) => target.name === name)) continue;
@@ -139,6 +145,17 @@ export async function* mintNeededCredentials(
     );
   }
   return current;
+}
+
+/** Whether deploy holds the value of the version that `output` records. */
+function holdsRecordedVersion(
+  output: Record<string, unknown>,
+  name: string,
+): boolean {
+  const marker = output[name];
+  return (
+    isCredentialMarker(marker) && holdsCredential(marker.$credential.version)
+  );
 }
 
 /**

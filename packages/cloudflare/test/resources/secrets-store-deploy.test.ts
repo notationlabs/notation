@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
+  clearHeldCredentials,
   createPlan,
   createResourceRegistry,
   type ReconcilerEvent,
@@ -384,6 +385,8 @@ describe("a secret that takes an account token's value", () => {
     await expect(deploy("first")).rejects.toThrow("invalid secret value");
     expect(secrets.size).toBe(0);
     rejectWrites = false;
+    // The next deploy runs in a new process, which holds no value.
+    clearHeldCredentials();
 
     await deploy("second");
 
