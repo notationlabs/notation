@@ -2133,9 +2133,12 @@ describe("durable values", () => {
     const after = new BytesResource("after", { dependencies: { bytes } });
     const runtime = createRuntime([bytes, after], "bytes-dependent");
 
-    await expect(runtime.run("bytes-dependent-execution")).rejects.toMatchObject(
-      { name: "WorkflowValueError", code: "INVALID_STEP_VALUE" },
-    );
+    await expect(
+      runtime.run("bytes-dependent-execution"),
+    ).rejects.toMatchObject({
+      name: "WorkflowValueError",
+      code: "INVALID_STEP_VALUE",
+    });
     runtime.close();
   });
 
