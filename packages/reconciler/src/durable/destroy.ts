@@ -1,4 +1,4 @@
-import { orderDeployUnits } from "../cycles";
+import { findStronglyConnected, orderDeployUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
 import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
@@ -178,10 +178,14 @@ function unblockLoops(
   graph: DeleteGraphNode[],
   edgesById: ReadonlyMap<string, readonly string[]>,
 ): DeleteGraphNode[] {
-  const loopOf = stronglyConnected(
-    graph.map(({ id }) => id),
-    edgesById,
-  );
+  const ids = graph.map(({ id }) => id);
+  const present = new Set(ids);
+  const loopOf = new Map<string, number>();
+  findStronglyConnected(ids, (id) =>
+    (edgesById.get(id) ?? []).filter((other) => present.has(other)),
+  ).forEach((component, index) => {
+    for (const id of component) loopOf.set(id, index);
+  });
   return graph.map(({ id, after }) => ({
     id,
     after: after.map((earlier) => ({
@@ -189,43 +193,4 @@ function unblockLoops(
       blocks: earlier.blocks && loopOf.get(earlier.id) !== loopOf.get(id),
     })),
   }));
-}
-
-/** Tarjan's algorithm. Maps each ID to the index of its component. */
-function stronglyConnected(
-  ids: string[],
-  edgesById: ReadonlyMap<string, readonly string[]>,
-): Map<string, number> {
-  const present = new Set(ids);
-  const index = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const component = new Map<string, number>();
-  let counter = 0;
-  const visit = (id: string) => {
-    index.set(id, counter);
-    low.set(id, counter++);
-    stack.push(id);
-    onStack.add(id);
-    for (const next of edgesById.get(id) ?? []) {
-      if (!present.has(next)) continue;
-      if (!index.has(next)) {
-        visit(next);
-        low.set(id, Math.min(low.get(id)!, low.get(next)!));
-      } else if (onStack.has(next)) {
-        low.set(id, Math.min(low.get(id)!, index.get(next)!));
-      }
-    }
-    if (low.get(id) === index.get(id)) {
-      let member: string;
-      do {
-        member = stack.pop()!;
-        onStack.delete(member);
-        component.set(member, index.get(id)!);
-      } while (member !== id);
-    }
-  };
-  for (const id of ids) if (!index.has(id)) visit(id);
-  return component;
 }
