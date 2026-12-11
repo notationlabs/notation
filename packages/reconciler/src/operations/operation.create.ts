@@ -44,9 +44,11 @@ import {
 import { firstDeferredError } from "./deferred-checks";
 import { distrustsInvalidValue } from "../plan";
 import {
+  getSentVersions,
   holdCreated,
   setRecordedOutput,
   revealCredentials,
+  withSentVersions,
 } from "../credentials";
 
 /** How long @notation/durable waits before it looks up a create with an unknown outcome again. */
@@ -172,13 +174,16 @@ export async function* createResourceOperation(
       const key = created.key ?? {};
       yield* refuseReplaced(params, key);
       yield* refuseUnreadable(params);
-      return yield* takeOver(step, params, key);
+      return yield* takeOver(step, params, key, created.sent);
     }
 
     const computedPrimaryKey = created.key;
     const credentials = credentialNames(resource.schema);
+    // A redelivery replays the effect, which returns the versions that the
+    // first delivery sent, and the record holds those.
+    const sentParams = withSentVersions(resourceParams, created.sent);
     setRecordedOutput(resource, {
-      ...resourceParams,
+      ...sentParams,
       ...Object.fromEntries(
         Object.entries(created.credentials ?? {}).map(([name, version]) => [
           name,
@@ -223,7 +228,7 @@ export async function* createResourceOperation(
           step,
           {
             resource,
-            resourceParams,
+            resourceParams: sentParams,
             persistedOutput: params.persistedOutput,
             emit: params.emit,
             maxOperationAttempts: params.maxOperationAttempts,
@@ -242,7 +247,7 @@ export async function* createResourceOperation(
     yield* params.persist(
       resourceRecord(params, {
         lastOperation: "create",
-        params: resource.toState(resourceParams),
+        params: resource.toState(sentParams),
         output: resource.toState(resource.output),
       }),
     );
@@ -335,13 +340,19 @@ async function* existsAtParamsKey(
 /**
  * Takes over the existing resource that has `key` and the key fields in
  * params: reads it, and records it with the params the read returned.
+ *
+ * `sent` holds the credential versions of the create that the lookup found,
+ * which the read and the record take in place of those in params. See
+ * `withSentVersions`.
  */
 async function* takeOver(
   step: StepRunner,
   params: CreateResourceParams,
   key: DurableObject,
+  sent?: Record<string, string>,
 ): AsyncGenerator<unknown, { tookOver: boolean }, unknown> {
-  const { resource, resourceParams } = params;
+  const { resource } = params;
+  const resourceParams = withSentVersions(params.resourceParams, sent);
   if (!resource.read) throw noReadError(resource);
   resource.setOutput({ ...resourceParams, ...key });
   const { output, remote, invalidFields } = yield* readRemoteOperation(
@@ -607,6 +618,11 @@ type CreateAttemptResult = {
   credentials?: Record<string, string>;
   /** The credentials whose value from create failed its validator. */
   invalid?: string[];
+  /**
+   * The version of each credential that create received. Absent from an
+   * effect recorded before effects returned versions.
+   */
+  sent?: Record<string, string>;
 };
 
 /**
@@ -680,6 +696,7 @@ async function* createAttempt(
             key: key ? resource.toResult(key) : undefined,
             ...(credentials ? { credentials } : {}),
             ...(invalid ? { invalid } : {}),
+            sent: getSentVersions(resourceParams),
           };
         } catch (error) {
           // The effect records the error. See `runPendingOperation`.
@@ -741,8 +758,13 @@ function getLookupFunction(
   resourceParams: Record<string, unknown>,
 ): (() => Promise<EffectLookup<CreateAttemptResult>>) | undefined {
   const { find } = resource;
+  // The create whose outcome the lookup settles received these params: the
+  // effect's input holds them, and an effect refuses a different input.
   const settled = (key?: DurableObject) =>
-    ({ status: "settled", result: { key, lookedUp: true } }) as const;
+    ({
+      status: "settled",
+      result: { key, lookedUp: true, sent: getSentVersions(resourceParams) },
+    }) as const;
   if (find) {
     return async () => {
       const key = await findResourceKey(resource, resourceParams);
