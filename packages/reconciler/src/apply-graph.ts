@@ -8,6 +8,7 @@ import type { BaseResource } from "@notation/resource";
 import type { StateNode } from "@notation/state";
 import { isCycle, remainingDependencies, type DeployUnit } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
+import { collectDependents } from "./dependency-graph";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
 import type { ResourceRegistry } from "./resource-registry";
 
@@ -109,24 +110,30 @@ export type CredentialConsumers = {
 export type ApplyGraph = {
   /** Each node comes after every node it waits for. */
   nodes: ApplyGraphNode[];
-  /**
-   * By the ID of a resource in code, the records that block its delete, in
-   * storage order. A delete-first replace of the resource deletes them
-   * first.
-   */
-  cascades: Map<string, { id: string; retiredOnly: boolean }[]>;
 };
 
 /**
  * The ID of a node, unique within a graph: its kind, its resource, and the
- * other resources that tell apart the nodes of that kind for the resource.
+ * fields that tell apart the nodes of that kind for the resource.
  */
 export function applyNodeId(
   kind: ApplyNodeKind,
   resourceId: string,
-  ...others: string[]
+  {
+    replaced,
+    producer,
+    consumer,
+    full,
+  }: Pick<ApplyGraphNode, "replaced" | "producer" | "consumer" | "full"> = {},
 ): string {
-  return [kind, ...[resourceId, ...others].map(encodeURIComponent)].join(":");
+  const others = [replaced, producer, consumer].filter(
+    (id): id is string => id !== undefined,
+  );
+  return [
+    kind,
+    ...[resourceId, ...others].map(encodeURIComponent),
+    ...(full ? ["full"] : []),
+  ].join(":");
 }
 
 /**
@@ -196,26 +203,7 @@ export function buildApplyGraph(opts: {
     unitOf.get(resource)!.placeholders.includes(resource);
 
   const nodes = new Map<string, ApplyGraphNode>();
-  const add = (
-    kind: ApplyNodeKind,
-    resourceId: string,
-    after: ApplyGraphNode["after"],
-    extra: Partial<ApplyGraphNode> = {},
-  ) => {
-    const others = [extra.replaced, extra.producer, extra.consumer].filter(
-      (id): id is string => id !== undefined,
-    );
-    const node: ApplyGraphNode = {
-      id: applyNodeId(kind, resourceId, ...others),
-      kind,
-      resourceId,
-      ...extra,
-      after,
-    };
-    nodes.set(node.id, node);
-    return node;
-  };
-  const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
+  const add = addTo(nodes);
   // The node after which `dependency` has the output that `reader` takes.
   const outputNode = (dependency: BaseResource, reader: BaseResource) =>
     isPlaceholder(dependency) && unitOf.get(dependency) !== unitOf.get(reader)
@@ -281,7 +269,6 @@ export function buildApplyGraph(opts: {
     }
   }
 
-  const cascades = new Map<string, { id: string; retiredOnly: boolean }[]>();
   const recordById = new Map(records.map((node) => [node.id, node]));
   const blocksDelete = createBlocksDelete(records, registry);
   const stateEdges = new Map(
@@ -304,21 +291,14 @@ export function buildApplyGraph(opts: {
         ? [...edges, ...getDependencyIds(resource)]
         : edges;
     };
+    const edgesById = new Map(records.map(({ id }) => [id, edgesAt(id)]));
     const blocks = (dependent: string, dependency: string) =>
-      edgesAt(dependent).includes(dependency) &&
+      edgesById.get(dependent)!.includes(dependency) &&
       blocksDelete(dependent, dependency);
 
-    const found = new Set<string>();
-    const pending = [replaced.id];
-    while (pending.length > 0) {
-      const dependency = pending.pop()!;
-      for (const { id } of records) {
-        if (id === replaced.id || found.has(id)) continue;
-        if (!blocks(id, dependency)) continue;
-        found.add(id);
-        pending.push(id);
-      }
-    }
+    const found = new Set(
+      collectDependents(replaced.id, edgesById, blocksDelete),
+    );
     const cascade = records
       .filter(({ id }) => found.has(id))
       .map(({ id }) => ({
@@ -326,12 +306,9 @@ export function buildApplyGraph(opts: {
         retiredOnly: applied.has(id) && resourceById.has(id),
       }));
     if (cascade.length === 0) continue;
-    cascades.set(replaced.id, cascade);
 
     const decide = applyNodeId("decide", replaced.id);
-    const replaceDelete = nodes.get(
-      applyNodeId("replace-delete", replaced.id),
-    )!;
+    const replaceDelete = applyNodeId("replace-delete", replaced.id);
     for (const { id, retiredOnly } of cascade) {
       const node = add(
         "del-for",
@@ -341,22 +318,25 @@ export function buildApplyGraph(opts: {
           ...cascade
             .filter((other) => other.id !== id && blocks(other.id, id))
             .map((other) =>
-              after(applyNodeId("del-for", other.id, replaced.id), "sequence"),
+              after(
+                applyNodeId("del-for", other.id, { replaced: replaced.id }),
+                "sequence",
+              ),
             ),
           ...(retiredOnly ? [after(applyNodeId("apply", id), "sequence")] : []),
         ],
         { replaced: replaced.id, ...(retiredOnly ? { retiredOnly } : {}) },
       );
-      replaceDelete.after.push(after(node.id, "sequence"));
+      waitFor(nodes, replaceDelete, after(node.id, "sequence"));
       const resource = resourceById.get(id);
       if (retiredOnly || !resource) continue;
-      nodes
-        .get(applyNodeId("decide", id))!
-        .after.push(after(node.id, "ordering"));
+      waitFor(nodes, applyNodeId("decide", id), after(node.id, "ordering"));
       if (isPlaceholder(resource)) {
-        nodes
-          .get(applyNodeId("full-decide", id))!
-          .after.push(after(node.id, "ordering"));
+        waitFor(
+          nodes,
+          applyNodeId("full-decide", id),
+          after(node.id, "ordering"),
+        );
       }
     }
   }
@@ -377,18 +357,53 @@ export function buildApplyGraph(opts: {
       node.id,
     ]);
   }
-  chain(
-    nodes,
-    [...writersOf.values()].map((ids) => ids.map((id) => [id, id])),
-  );
+  chain(nodes, [...writersOf.values()]);
 
   const order = topologicalOrder(nodes);
-  if (!order) {
+  if (order.length < nodes.size) {
+    const placed = new Set(order);
+    const unplaced = [...nodes.keys()].filter((id) => !placed.has(id));
     throw new Error(
-      `The apply graph has a cycle: ${findCycle(nodes).join(" -> ")}. This is a bug in the reconciler.`,
+      `The apply graph has a cycle among these nodes and the nodes after them: ${unplaced.join(", ")}. This is a bug in the reconciler.`,
     );
   }
-  return { nodes: order.map((id) => nodes.get(id)!), cascades };
+  return { nodes: order.map((id) => nodes.get(id)!) };
+}
+
+const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
+
+/**
+ * Returns a function that adds a node to `nodes`, with the ID that
+ * `applyNodeId` gives its fields.
+ */
+function addTo(nodes: Map<string, ApplyGraphNode>) {
+  return (
+    kind: ApplyNodeKind,
+    resourceId: string,
+    edges: ApplyGraphNode["after"],
+    fields: Omit<Partial<ApplyGraphNode>, "id" | "kind" | "resourceId"> = {},
+  ): ApplyGraphNode => {
+    const node: ApplyGraphNode = {
+      id: applyNodeId(kind, resourceId, fields),
+      kind,
+      resourceId,
+      ...fields,
+      after: [],
+    };
+    nodes.set(node.id, node);
+    for (const edge of edges) waitFor(nodes, node.id, edge);
+    return node;
+  };
+}
+
+/** Makes node `id` wait for `edge`, unless it already waits for its node. */
+function waitFor(
+  nodes: Map<string, ApplyGraphNode>,
+  id: string,
+  edge: ApplyGraphNode["after"][number],
+): void {
+  const node = nodes.get(id)!;
+  if (!node.after.some((other) => other.id === edge.id)) node.after.push(edge);
 }
 
 /**
@@ -410,37 +425,10 @@ function addCredentialNodes(
     sameUnit: (a: BaseResource, b: BaseResource) => boolean;
   },
 ): void {
-  const idOf = (
-    kind: "obtain" | "refresh",
-    resourceId: string,
-    { producer, consumer, full }: Partial<ApplyGraphNode>,
-  ) =>
-    applyNodeId(
-      kind,
-      resourceId,
-      ...(producer === undefined ? [] : [producer]),
-      consumer!,
-      ...(full ? ["full"] : []),
-    );
-  const add = (
-    node: Omit<ApplyGraphNode, "id"> & { kind: "obtain" | "refresh" },
-  ) => {
-    const id = idOf(node.kind, node.resourceId, node);
-    nodes.set(id, { id, ...node });
-    return id;
-  };
-  const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
-  const waitFor = (id: string, edge: ApplyGraphNode["after"][number]) => {
-    const node = nodes.get(id)!;
-    if (!node.after.some((other) => other.id === edge.id)) {
-      node.after.push(edge);
-    }
-  };
+  const add = addTo(nodes);
   // One order for every producer, so that the chains of a consumer of two
   // producers agree.
-  const rank = new Map(
-    (topologicalOrder(nodes) ?? []).map((id, index) => [id, index]),
-  );
+  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
   // The nodes that act on each decide node's decision.
   const actsOn = new Map<string, string[]>();
   for (const node of nodes.values()) {
@@ -498,21 +486,20 @@ function addCredentialNodes(
     turns.forEach((turn, index) => {
       const { consumer, full, start, end } = turn;
       const earlier = turns.slice(0, index);
-      if (index > 0) waitFor(start, after(earlier.at(-1)!.end, "ordering"));
-      const obtain = add({
-        kind: "obtain",
-        resourceId: producer,
-        consumer,
-        ...(full ? { full } : {}),
-        after: [
+      if (index > 0) {
+        waitFor(nodes, start, after(earlier.at(-1)!.end, "ordering"));
+      }
+      const obtain = add(
+        "obtain",
+        producer,
+        [
           after(start, "sequence"),
-          ...unique(earlier.map((other) => other.end)).map((id) =>
-            after(id, "ordering"),
-          ),
+          ...earlier.map((other) => after(other.end, "ordering")),
         ],
-      });
+        { consumer, ...(full ? { full } : {}) },
+      ).id;
       for (const id of actsOn.get(start) ?? []) {
-        waitFor(id, after(obtain, "sequence"));
+        waitFor(nodes, id, after(obtain, "sequence"));
       }
       const last = !turns
         .slice(index + 1)
@@ -523,19 +510,21 @@ function addCredentialNodes(
         const previous = latest.get(id);
         latest.set(
           id,
-          add({
-            kind: "refresh",
-            resourceId: id,
-            producer,
-            consumer,
-            ...(full ? { full } : {}),
-            ...(id === consumer ? { taken: true } : {}),
-            after: [
+          add(
+            "refresh",
+            id,
+            [
               after(lastEnd, "sequence"),
               after(obtain, "sequence"),
               ...(previous ? [after(previous, "ordering")] : []),
             ],
-          }),
+            {
+              producer,
+              consumer,
+              ...(full ? { full } : {}),
+              ...(id === consumer ? { taken: true } : {}),
+            },
+          ).id,
         );
       }
     });
@@ -550,34 +539,25 @@ function addCredentialNodes(
     const resource = resourceById.get(node.resourceId)!;
     for (const dependency of resource.getDependencies()) {
       if (sameUnit(resource, dependency)) continue;
-      const earlier = idOf("refresh", dependency.id, node);
-      if (nodes.has(earlier)) waitFor(node.id, after(earlier, "ordering"));
+      const earlier = applyNodeId("refresh", dependency.id, node);
+      if (nodes.has(earlier)) {
+        waitFor(nodes, node.id, after(earlier, "ordering"));
+      }
     }
   }
 }
 
 /**
- * Chains each list of `[first, last]` node pairs: the first node of each
- * pair waits for the last node of the pair before it, by a topological order
- * of the first nodes in the graph as it is before any chain is added.
+ * Chains the nodes of each list: each node waits for the node before it, by
+ * a topological order of the graph as it is before any chain is added.
  */
-function chain(
-  nodes: Map<string, ApplyGraphNode>,
-  lists: [first: string, last: string][][],
-): void {
+function chain(nodes: Map<string, ApplyGraphNode>, lists: string[][]): void {
   if (lists.every((list) => list.length < 2)) return;
-  const order = topologicalOrder(nodes);
-  if (!order) return;
-  const rank = new Map(order.map((id, index) => [id, index]));
+  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
   for (const list of lists) {
-    const sorted = [...list].sort(([a], [b]) => rank.get(a)! - rank.get(b)!);
+    const sorted = [...list].sort((a, b) => rank.get(a)! - rank.get(b)!);
     for (let index = 1; index < sorted.length; index += 1) {
-      const [, previous] = sorted[index - 1]!;
-      const [next] = sorted[index]!;
-      const node = nodes.get(next)!;
-      if (!node.after.some(({ id }) => id === previous)) {
-        node.after.push({ id: previous, kind: "ordering" });
-      }
+      waitFor(nodes, sorted[index]!, after(sorted[index - 1]!, "ordering"));
     }
   }
 }
@@ -609,11 +589,10 @@ function appliedBefore(
 
 /**
  * The IDs of the nodes, each after the nodes it waits for, and otherwise in
- * the order they were added. Undefined when the nodes form a cycle.
+ * the order they were added. A node in a cycle, and every node after one,
+ * is left out.
  */
-function topologicalOrder(
-  nodes: Map<string, ApplyGraphNode>,
-): string[] | undefined {
+function topologicalOrder(nodes: Map<string, ApplyGraphNode>): string[] {
   const position = new Map([...nodes.keys()].map((id, index) => [id, index]));
   const waiting = new Map<string, number>();
   const dependents = new Map<string, string[]>();
@@ -636,35 +615,7 @@ function topologicalOrder(
       if (left === 0) ready.push(dependent);
     }
   }
-  return order.length === nodes.size ? order : undefined;
-}
-
-/** A cycle of nodes, for the error that reports one. */
-function findCycle(nodes: Map<string, ApplyGraphNode>): string[] {
-  const state = new Map<string, "open" | "done">();
-  const stack: string[] = [];
-  const visit = (id: string): string[] | undefined => {
-    state.set(id, "open");
-    stack.push(id);
-    for (const { id: earlier } of nodes.get(id)?.after ?? []) {
-      if (state.get(earlier) === "open") {
-        return [...stack.slice(stack.indexOf(earlier)), earlier];
-      }
-      if (!state.has(earlier)) {
-        const found = visit(earlier);
-        if (found) return found;
-      }
-    }
-    stack.pop();
-    state.set(id, "done");
-    return undefined;
-  };
-  for (const id of nodes.keys()) {
-    if (state.has(id)) continue;
-    const found = visit(id);
-    if (found) return found;
-  }
-  return [];
+  return order;
 }
 
 function unique<T>(items: T[]): T[] {

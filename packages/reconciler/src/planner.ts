@@ -331,9 +331,11 @@ export async function createPlan({
     // deploy applies before it decides the replace loses only its retired
     // instances, which the plan shows with the other retired instances.
     if (replaceFields && order === "delete-first") {
-      for (const { id, retiredOnly } of graph.cascades.get(resource.id) ?? []) {
+      for (const node of graph.nodes) {
+        if (node.kind !== "del-for" || node.replaced !== resource.id) continue;
+        const id = node.resourceId;
         // The first replace that reaches a record deletes it.
-        if (retiredOnly || cascaded.has(id)) continue;
+        if (node.retiredOnly || cascaded.has(id)) continue;
         cascaded.set(id, resource.id);
         edgesById.delete(id);
         retiredEdgesById.delete(id);

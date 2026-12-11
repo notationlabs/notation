@@ -118,18 +118,25 @@ export async function* apply(
   for (const unit of units) {
     for (const member of unit.members) unitOf.set(member, unit);
   }
+  // The records that a delete-first replace of each resource deletes
+  // first, by the ID of the resource.
+  const cascades = new Map<string, Set<string>>();
+  for (const { kind, resourceId, replaced, retiredOnly } of graph.nodes) {
+    if (kind !== "del-for" || retiredOnly) continue;
+    cascades.set(
+      replaced!,
+      (cascades.get(replaced!) ?? new Set()).add(resourceId),
+    );
+  }
   // Made before the graph runs, as `instantiateRecord` must not run while
   // another node computes params. See `instantiateRecord`.
   const deleted = new Map<string, BaseResource>();
-  for (const cascade of graph.cascades.values()) {
-    for (const { id, retiredOnly } of cascade) {
-      if (retiredOnly || deleted.has(id)) continue;
-      const record = recordById.get(id)!;
-      deleted.set(
-        id,
-        await instantiateRecord(resolveRecordClass(registry, record)!, record),
-      );
-    }
+  for (const id of new Set([...cascades.values()].flatMap((ids) => [...ids]))) {
+    const record = recordById.get(id)!;
+    deleted.set(
+      id,
+      await instantiateRecord(resolveRecordClass(registry, record)!, record),
+    );
   }
 
   const run = (node: ApplyGraphNode, results: ApplyOutcome[]) => {
@@ -154,9 +161,10 @@ export async function* apply(
         return decideNode(own, opts, resource!, earlier, {
           cycle,
           placeholder,
-          cascade: (graph.cascades.get(node.resourceId) ?? [])
-            .filter(({ retiredOnly }) => !retiredOnly)
-            .map(({ id }) => recordById.get(id)!),
+          // In storage order.
+          cascade: records.filter(({ id }) =>
+            cascades.get(node.resourceId)?.has(id),
+          ),
         });
       case "replace-delete":
         return replaceDeleteNode(own, opts, earlier);

@@ -172,7 +172,7 @@ Replacements choose an ordering strategy and, for delete-first replacements, sim
 
 ### Blocking Dependents
 
-For a `"delete-first"` replacement, `createPlan` takes the records to delete from `graph.cascades` of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first:
+For a `"delete-first"` replacement, `createPlan` takes the records to delete from the `del-for` nodes of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first:
 
 1. **Block predicate** – `createBlocksDelete` (`packages/reconciler/src/delete-cascade.ts`) checks `resolveResourceClass(registry, dependent.type)?.blocksDeleteOf.includes(dependency.type)`. Records with `kind === "credential-source"` or without a registered class never block deletes.
 2. **Transitive collection** – `buildApplyGraph` follows the edges of each record, of its retired instances, and, for a record applied before the replace decides, its edges in code, through every record whose class blocks the delete of the next.

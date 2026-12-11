@@ -581,6 +581,15 @@ describe("buildApplyGraph", () => {
     );
   const afterOf = (graph: ReturnType<typeof graphOf>, id: string) =>
     graph.nodes.find((node) => node.id === id)?.after;
+  /** The records that the `del-for` nodes for `replaced` delete, by ID. */
+  const cascadeOf = (graph: ReturnType<typeof graphOf>, replaced: string) =>
+    graph.nodes
+      .filter((node) => node.kind === "del-for" && node.replaced === replaced)
+      .map(({ resourceId, retiredOnly }) => ({
+        id: resourceId,
+        retiredOnly: Boolean(retiredOnly),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
   const position = (graph: ReturnType<typeof graphOf>, id: string) =>
     graph.nodes.findIndex((node) => node.id === id);
   /** Whether node `id` waits for node `earlier`, through any edges. */
@@ -622,10 +631,10 @@ describe("buildApplyGraph", () => {
   it("deletes the records that block a resource's delete in a node for each, before its replace-delete", () => {
     const graph = graphOf(real, bucketCode, stateOf(bucketCode));
 
-    expect(graph.cascades.get("bucket")).toEqual([
+    expect(cascadeOf(graph, "bucket")).toEqual([
       { id: "domain", retiredOnly: false },
-      { id: "rule", retiredOnly: false },
       { id: "public", retiredOnly: false },
+      { id: "rule", retiredOnly: false },
     ]);
     expect(afterOf(graph, "replace-delete:bucket")).toEqual(
       expect.arrayContaining([
@@ -649,13 +658,15 @@ describe("buildApplyGraph", () => {
     const graph = graphOf(real, apiCode, stateOf(apiCode));
 
     // r1 blocks api, int1 and auth, and int1 and auth block api.
-    expect(
-      graph.cascades
-        .get("api")!
-        .map(({ id }) => id)
-        .sort(),
-    ).toEqual(["auth", "int1", "int2", "r1", "r2", "stage"]);
-    expect(graph.cascades.get("int1")).toEqual([
+    expect(cascadeOf(graph, "api").map(({ id }) => id)).toEqual([
+      "auth",
+      "int1",
+      "int2",
+      "r1",
+      "r2",
+      "stage",
+    ]);
+    expect(cascadeOf(graph, "int1")).toEqual([
       { id: "r1", retiredOnly: false },
     ]);
     expect(afterOf(graph, "del-for:int1:api")).toEqual(
@@ -682,14 +693,14 @@ describe("buildApplyGraph", () => {
     });
 
     // In code, r1 uses int2, but its record still uses int1.
-    expect(graph.cascades.get("int1")).toEqual([
+    expect(cascadeOf(graph, "int1")).toEqual([
       { id: "r1", retiredOnly: false },
     ]);
     const retired = graphOf(real, bucketCode, {
       bucket: { type: "Bucket", edges: [] },
       domain: { type: "Domain", edges: [], retired: [["bucket"]] },
     });
-    expect(retired.cascades.get("bucket")).toEqual([
+    expect(cascadeOf(retired, "bucket")).toEqual([
       { id: "domain", retiredOnly: false },
     ]);
   });
@@ -706,7 +717,7 @@ describe("buildApplyGraph", () => {
       { y: { type: "Y", edges: [] }, d: { type: "D", edges: ["y"] } },
     );
 
-    expect(graph.cascades.get("y")).toEqual([{ id: "d", retiredOnly: true }]);
+    expect(cascadeOf(graph, "y")).toEqual([{ id: "d", retiredOnly: true }]);
     expect(afterOf(graph, "del-for:d:y")).toEqual(
       expect.arrayContaining([
         { id: "decide:y", kind: "sequence" },
@@ -730,7 +741,7 @@ describe("buildApplyGraph", () => {
       stateOf(code),
     );
 
-    expect(graph.cascades.get("a")).toEqual([
+    expect(cascadeOf(graph, "a")).toEqual([
       { id: "b", retiredOnly: false },
       { id: "c", retiredOnly: false },
     ]);
@@ -971,7 +982,9 @@ describe("buildApplyGraph", () => {
   });
 
   it("gives each node a unique ID", () => {
-    expect(applyNodeId("del-for", "a:b", "c")).toBe("del-for:a%3Ab:c");
+    expect(applyNodeId("del-for", "a:b", { replaced: "c" })).toBe(
+      "del-for:a%3Ab:c",
+    );
     const graph = graphOf(real, apiCode, stateOf(apiCode));
     const ids = graph.nodes.map((node) => node.id);
     expect(new Set(ids).size).toBe(ids.length);
