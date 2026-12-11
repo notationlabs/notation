@@ -67,12 +67,12 @@ A blocked `del-for` node does not count against its record, so a deploy whose re
 
 **Credentials.** Take an API token `token` whose `Value` credential is taken by two Worker secrets, `a` and `b`, and suppose `b` is replaced. The replacement receives the value of `Value`, which a new process does not hold, so the token must rotate it. Rotation revokes the old value, so `a`, which took the old value, must be updated after the rotation.
 
-The graph gives the token an `obtain` node for each consumer, and each consumer a `refresh` node for each rotation that can come after it:
+The graph gives the token an `obtain` node for each consumer, and each consumer a `refresh` node for each later turn that can rotate:
 
 ```text
 apply:token ─▶ decide:a ─▶ obtain:token:a ─▶ apply:a ─▶ decide:b ─▶ obtain:token:b ─▶ apply:b
                                                  │                          │
-                                                 └──▶ refresh:a:token:b ◀───┘
+                                                 └──▶ refresh:a:b ◀─────────┘
 ```
 
 | Node | Resource it changes | What it does |
@@ -80,22 +80,23 @@ apply:token ─▶ decide:a ─▶ obtain:token:a ─▶ apply:a ─▶ decide:b
 | `decide:b` | `b` | Decides, and lists in `received` the credentials that `b`'s operation receives. It obtains nothing |
 | `obtain:token:b` | `token` | For each credential in `received` whose current version deploy does not hold, rotates it and writes the token's record, loads a source's value, or defers the `not-held` error (see [Secrets Engine](./secrets-engine.md#credential-acquisition)). Returns the token's versions |
 | `apply:b` | `b` | Sets each received credential to the version that `obtain:token:b` returned, and runs the operation. It never rotates |
-| `refresh:a:token:b` | `a` | If `obtain:token:b` rotated, and `a`'s record holds an older version, decides `a` again with the new version and updates it |
+| `refresh:a:b` | `a` | If an `obtain` node of `b`'s turn rotated, and `a`'s record holds an older version, decides `a` again with the new versions and updates it |
 
 These rules shape the edges:
 
 - **The consumers of one producer run one at a time.** `decide:b` waits for `apply:a`, in a topological order of the graph without these edges. `decide:b` reads the token's version from memory, which `obtain:token:a` can change, and two `obtain` nodes would otherwise write the token's record at once. The chain is per producer, not per credential, for the second reason.
+- **Producers that share a consumer have one chain.** Take a second token `token2`, whose value `a` and `b` also take. `b`'s replacement receives both values, so `obtain:token:b` and `obtain:token2:b` both rotate. A refresh of `a` with one new value, and the other value as `a`'s record holds it, would send a value that the other rotation revoked. So the producers that can rotate and share a consumer, directly or through other producers, have one chain of turns, and a turn has an `obtain` node for each producer in the chain whose credential its consumer takes. `refresh:a:b` waits for every `obtain` node of `b`'s turn, and updates `a` once, with the new version of each credential that `a` takes. The `obtain` nodes of a turn also wait for the refresh nodes after the turn before, so that a rotation never revokes a version that one of them is about to send. Sequential deploy updated the consumers after each rotation, before the next one, so it never sent a revoked version either.
 - **A turn goes after every turn whose start its end waits for.** A cascade can make `apply:a` wait for `decide:b`: when `b` moves away from `a` in code and is applied before `a`'s delete, `replace-delete:a` waits for `apply:b`. Ordering the turns by their `decide` nodes alone would then put `decide:b` after `apply:a` and make a loop, and the fallback would delete `b` first where the graph without the chain needs no fallback. So `buildApplyGraph` orders the turns by the waits of the graph as it is before the chain, with the chains of earlier producers in it, and by their `decide` nodes otherwise. The chain then makes no loop, unless two turns each end after the other starts, and the fallback handles that loop as any other. Plan builds the graph with the same chains, so it decides the same fallbacks as deploy.
-- **No rotation after a failure.** `obtain:token:b` waits for the last node of every earlier consumer. If one of them failed or was blocked, the node rotates nothing, and `b` is blocked if it needs a rotation, because a rotation would revoke the value that the failed consumer still uses. A consumer that needs no rotation runs as usual.
-- **Every consumer checks its own record once.** `refresh:a:token:a` follows `a`'s own `obtain` node, and reads `a`'s record even when nothing rotated. After a redelivery, `apply:a` can replay its operation from the journal with an older version than the token now has, and the record holds the version that the operation sent. This refresh then updates `a` in the same deploy.
-- **A consumer's refresh nodes run in the order of the `obtain` nodes**, so that none takes the record back to an older version.
+- **No rotation after a failure.** `obtain:token:b` waits for the last node of every earlier consumer of the token. If one of them failed or was blocked, the node rotates nothing, and `b` is blocked if it needs a rotation, because a rotation would revoke the value that the failed consumer still uses. A consumer that needs no rotation runs as usual.
+- **Every consumer checks its own record once.** `refresh:a:a` follows the `obtain` nodes of `a`'s own turn, and reads `a`'s record even when nothing rotated. After a redelivery, `apply:a` can replay its operation from the journal with an older version than the token now has, and the record holds the version that the operation sent. This refresh then updates `a` in the same deploy.
+- **A consumer's refresh nodes run in the order of the turns**, so that none takes the record back to an older version.
 - **A placeholder has a turn in the chain for each phase.** Its first turn runs from `decide:P` to `apply:P`, and only when its params without contributions take the producer's credential. Its second turn runs from `full-decide:P` through `obtain:token:P:full` to `full:P`. The second phase can receive a credential that the first did not. Examples are a credential that only a contribution from another member sets, or a value that the drift read of the first node found the remote lost. `full:P` takes the version that the `obtain` nodes before its second turn left, so P is refreshed only after its second turn, and after the `obtain` nodes that follow it.
 - **Two placeholders of a cycle that take each other's credentials update one after the other.** An `obtain` node of one writes the record that the full nodes of the other read and write. So `full-decide` of the later placeholder, in the order of the cycle's placeholders, waits for `full` of the earlier one.
 - **The nodes outside a resource's own sequence that write its record are chained**: its `del-for`, `obtain` and `refresh` nodes.
 
 A refresh node's step keys hold a hash of the versions that it updates to, so an `obtain` node that rotates again in a later delivery refreshes the consumers again. A refresh decides with drift detection off and with the consumer's other credentials at the versions in its record. A producer without `rotate`, such as a source, gets `obtain` nodes and no `refresh` nodes.
 
-**Replaces decided inside `apply`.** A takeover, or a refresh, can decide a delete-first replace after the cascade nodes have run. A credential is never in a param that forces a replace, as `assertNoReplaceOnlyCredential` refuses one, so a new version alone never makes a refresh replace. A refresh decides a replace when an output that the consumer reads in such a param changed in an earlier refresh after the same `obtain` node, such as a computed output that the refresh's update of a dependency moved on. The node then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`). The next deploy decides the replace in `decide`, and its cascade deletes the blocking records first.
+**Replaces decided inside `apply`.** A takeover, or a refresh, can decide a delete-first replace after the cascade nodes have run. A credential is never in a param that forces a replace, as `assertNoReplaceOnlyCredential` refuses one, so a new version alone never makes a refresh replace. A refresh decides a replace when an output that the consumer reads in such a param changed in an earlier refresh after the same turn, such as a computed output that the refresh's update of a dependency moved on. The node then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`). The next deploy decides the replace in `decide`, and its cascade deletes the blocking records first.
 
 After the graph, `throwIfFailed` reports the outcomes per resource, as for the cleanup graph below. Records that the cascades delete are instantiated with `instantiateRecord` before `step.dag` starts.
 
@@ -229,7 +230,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:credential:<name>:rotate` | Proactive credential rotation |
 | `notation:deploy:<id>:obtain:<consumer id>[:full]:*` | The `obtain` node of producer `<id>` for a consumer, or with `:full` for the second phase of a placeholder |
 | `*:credential:<id>:<name>:<n>:rotate` | Attempt `<n>` of an `obtain` node to rotate a credential and hold its value |
-| `notation:deploy:<id>:refresh:<producer id>:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` node of `<consumer id>`, with a hash of the versions it updates to |
+| `notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` nodes of `<consumer id>`'s turn, with a hash of the versions it updates to |
 | `*:recorded-versions` | The credential versions in a consumer's record, read by a `refresh` node |
 | `*:credential-passed:<name>:passed` | `--credential` env value validation and version |
 | `*:source-read:read` | Credential source read and warnings |
@@ -253,7 +254,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:<write>:<id>[:<stage>]:full` | Write by a placeholder's `full-decide` or `full` node |
 | `state:<write>:<id>[:<stage>]:after-takeover` | Write following a takeover |
 | `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
-| `state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
+| `state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 
 Failed create restoration (`state:persist:<id>:restored`) writes `null` when no prior record existed, and `:after-takeover` suffixes nest per takeover.

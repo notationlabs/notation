@@ -40,10 +40,10 @@
  *                              operation of <consumer id> receives. With
  *                              :full, the operation of the second phase
  *                              of the placeholder <consumer id>
- *   notation:deploy:<id>:refresh:<producer id>:<consumer id>[:full]:<versions>:*
+ *   notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*
  *                              the node that updates <id> to the versions
- *                              of the credentials of <producer id> that
- *                              the obtain node of <consumer id> left.
+ *                              of the credentials that the obtain nodes
+ *                              of the turn of <consumer id> left.
  *                              <versions> is a hash of those versions
  *   *:recorded-versions        the versions of the credentials in the
  *                              record of a resource that a refresh node
@@ -97,7 +97,7 @@
  *                              the write of a rotated version to the
  *                              record of <id>, by its obtain node for
  *                              <consumer id>
- *   state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>[:full]:<versions>
+ *   state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>
  *                              a write by a refresh node
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each

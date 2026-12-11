@@ -40,10 +40,10 @@ import type { ResourceRegistry } from "./resource-registry";
  *   the `decide` of `consumer`, or its `full-decide` with `full`. It
  *   rotates the credential, which writes the resource's record, or loads
  *   the value of a source.
- * - `refresh`: updates the resource, a consumer of `producer`, when its
- *   record holds an older version of a credential of `producer` than the
- *   one that the `obtain` node of `producer` at `consumer`, and `full`,
- *   left.
+ * - `refresh`: updates the resource when its record holds an older
+ *   version of a credential than the one that the `obtain` nodes of the
+ *   turn of `consumer`, and `full`, left. It updates every such credential
+ *   at once.
  */
 export type ApplyNodeKind =
   | "decide"
@@ -81,22 +81,20 @@ export type ApplyGraphNode = {
   retiredOnly?: boolean;
   /**
    * For `obtain`: the consumer whose operation receives the credentials.
-   * For `refresh`: the consumer whose `obtain` node it follows.
+   * For `refresh`: the consumer whose turn's `obtain` nodes it follows.
    */
   consumer?: string;
-  /** For `refresh`: the resource whose credentials it takes. */
-  producer?: string;
   /**
    * For `obtain`: the node acts on the `full-decide` of `consumer`, a
-   * placeholder. For `refresh`: it follows such an `obtain` node.
+   * placeholder. For `refresh`: it follows the `obtain` nodes of such a
+   * turn.
    */
   full?: boolean;
   /**
-   * For `refresh`: the `obtain` node it follows is the last one of
-   * `producer` for the resource, so the resource took the version that it
-   * left. The node reads the record even when that `obtain` node rotated
-   * nothing, for an operation that a redelivery took from the journal with
-   * an older version.
+   * For `refresh`: the turn it follows is the resource's own last turn, so
+   * the resource took the versions that the turn's `obtain` nodes left. The
+   * node reads the record even when they rotated nothing, for an operation
+   * that a redelivery took from the journal with an older version.
    */
   taken?: boolean;
   after: { id: string; kind: ApplyEdgeKind }[];
@@ -127,12 +125,11 @@ export function applyNodeId(
   resourceId: string,
   {
     replaced,
-    producer,
     consumer,
     full,
-  }: Pick<ApplyGraphNode, "replaced" | "producer" | "consumer" | "full"> = {},
+  }: Pick<ApplyGraphNode, "replaced" | "consumer" | "full"> = {},
 ): string {
-  const others = [replaced, producer, consumer].filter(
+  const others = [replaced, consumer].filter(
     (id): id is string => id !== undefined,
   );
   return [
@@ -180,24 +177,34 @@ export function applyNodeId(
  * the pair falls back to "delete before", one pair at a time, until the
  * graph has no loop.
  *
- * For each producer P of `credentials`, each consumer C has a turn in P's
- * chain: from `C:decide` to `C:apply`, if `C:decide` waits for P, and for a
- * placeholder, from `C:full-decide` to `C:full`. In a topological order of
- * the graph without these edges, in which a turn goes after every turn
- * whose start its end waits for (see `chainOrder`):
+ * The producers of `credentials` that can rotate, and share a consumer,
+ * directly or through other producers, have one chain. Each other producer
+ * has a chain of its own. Each consumer C of a chain's producers has a
+ * turn in it: from `C:decide` to `C:apply`, if `C:decide` waits for one of
+ * them, and for a placeholder, from `C:full-decide` to `C:full`. A turn has
+ * an `obtain` node for each producer P of the chain that C takes, and that
+ * `C:decide` waits for in the first turn. In a topological order of the
+ * graph without these edges, in which a turn goes after every turn whose
+ * start its end waits for (see `chainOrder`):
  *
  *     Ci-1:apply ─▶ Ci:decide ─▶ P:obtain@Ci ─▶ Ci:replace-delete, Ci:apply
  *     Ci-1:apply ─▶ Ci:full-decide ─▶ P:obtain@Ci:full ─▶ Ci:full
  *
  * Each turn starts after the last node of the turn before it, as it reads
- * the version of P's credential that an earlier `obtain` node can change.
- * `P:obtain@Ci` waits for the last node of every earlier turn, so that it
- * knows whether one of them failed. When P can rotate, a refresh node
- * `Ck:refresh@Ci` follows `P:obtain@Ci` and the last node of `Ck`'s last
- * turn so far, for each consumer `Ck` that has no turn left in P's chain:
- * a placeholder's full node takes the version that the `obtain` nodes
- * before its turn left. The refresh after a consumer's own last turn
- * checks its record even when nothing rotated.
+ * the versions of credentials that an earlier `obtain` node can change.
+ * `P:obtain@Ci` waits for the last node of every earlier turn with an
+ * `obtain` node of P, so that it knows whether one of them failed. When the
+ * producers can rotate, a refresh node `Ck:refresh@Ci` follows every
+ * `obtain` node of Ci's turn and the last node of `Ck`'s last turn so far,
+ * for each consumer `Ck` that has no turn left in the chain and takes a
+ * credential that the turn obtains: a placeholder's full node takes the
+ * version that the `obtain` nodes before its turn left. So a refresh
+ * updates `Ck` once per turn, with the versions of every credential that
+ * the turn obtained, and never with a version that another `obtain` node
+ * of the turn revoked. The refresh after a consumer's own last turn checks
+ * its record even when nothing rotated. The `obtain` nodes of each turn
+ * wait for the refresh nodes after the turn before, so that a rotation
+ * never revokes a version that one of them is about to send.
  *
  * When a placeholder takes a credential of another placeholder of its
  * cycle, the full nodes of the two run one after the other, in the order
@@ -618,8 +625,8 @@ function waitFor(
 }
 
 /**
- * Adds the `obtain` and `refresh` nodes of each producer, and chains the
- * turns of its consumers. See `buildApplyGraph`.
+ * Adds the `obtain` and `refresh` nodes of the producers, and chains the
+ * turns of their consumers. See `buildApplyGraph`.
  */
 function addCredentialNodes(
   nodes: Map<string, ApplyGraphNode>,
@@ -651,97 +658,126 @@ function addCredentialNodes(
     if (decide) actsOn.set(decide, [...(actsOn.get(decide) ?? []), node.id]);
   }
 
-  for (const { producer, consumers, rotates } of credentials) {
-    if (!resourceById.has(producer)) continue;
-    // The turns of the consumers: the decide node that starts each, and
-    // the node that ends it.
-    const consumerTurns = [...new Set(consumers)]
-      .filter((id) => id !== producer && resourceById.has(id))
-      .flatMap((consumer) => {
-        const turns: {
-          consumer: string;
-          full: boolean;
-          start: string;
-          end: string;
-        }[] = [];
-        // A placeholder that takes the credential only through the
-        // contributions that its first node leaves out has no first turn.
-        if (decidesAfter.get(consumer)!.has(producer)) {
-          turns.push({
-            consumer,
-            full: false,
-            start: applyNodeId("decide", consumer),
-            end: applyNodeId("apply", consumer),
-          });
-        }
-        if (isPlaceholder(resourceById.get(consumer)!)) {
-          turns.push({
-            consumer,
-            full: true,
-            start: applyNodeId("full-decide", consumer),
-            end: applyNodeId("full", consumer),
-          });
-        }
-        return turns;
-      });
+  for (const group of chainGroups(credentials, resourceById)) {
+    // The producers of the group whose credentials each consumer takes.
+    const producersOf = new Map<string, string[]>();
+    for (const { producer, consumers } of group) {
+      for (const consumer of consumers) {
+        if (consumer === producer || !resourceById.has(consumer)) continue;
+        const producers = producersOf.get(consumer) ?? [];
+        if (!producers.includes(producer)) producers.push(producer);
+        producersOf.set(consumer, producers);
+      }
+    }
+    const takes = (consumer: string, producers: string[]) =>
+      producers.some((id) => producersOf.get(consumer)?.includes(id));
+    // The turns of the consumers: the decide node that starts each, the
+    // node that ends it, and the producers that obtain in it.
+    const consumerTurns = [...producersOf].flatMap(([consumer, producers]) => {
+      const turns: {
+        consumer: string;
+        full: boolean;
+        producers: string[];
+        start: string;
+        end: string;
+      }[] = [];
+      // A placeholder that takes a credential only through the
+      // contributions that its first node leaves out has no first turn
+      // for it.
+      const first = producers.filter((id) =>
+        decidesAfter.get(consumer)!.has(id),
+      );
+      if (first.length > 0) {
+        turns.push({
+          consumer,
+          full: false,
+          producers: first,
+          start: applyNodeId("decide", consumer),
+          end: applyNodeId("apply", consumer),
+        });
+      }
+      if (isPlaceholder(resourceById.get(consumer)!)) {
+        turns.push({
+          consumer,
+          full: true,
+          producers,
+          start: applyNodeId("full-decide", consumer),
+          end: applyNodeId("full", consumer),
+        });
+      }
+      return turns;
+    });
     const turns = chainOrder(nodes, consumerTurns);
+    const rotates = group.some((entry) => entry.rotates);
     // The end of the last turn of each consumer so far. A consumer whose
-    // last turn is behind it is refreshed after each later `obtain` node.
+    // last turn is behind it is refreshed after each later turn.
     const ended = new Map<string, string>();
     // The last refresh node of each consumer so far, after which its next
     // one runs, so that none takes the record back to an older version.
     const latest = new Map<string, string>();
+    // The refresh nodes after the turn before, which the `obtain` nodes of
+    // the next turn wait for, so that no rotation revokes a version that
+    // one of them is about to send.
+    let refreshes: string[] = [];
     turns.forEach((turn, index) => {
-      const { consumer, full, start, end } = turn;
+      const { consumer, full, producers, start, end } = turn;
       const earlier = turns.slice(0, index);
       if (index > 0) {
         waitFor(nodes, start, after(earlier.at(-1)!.end, "ordering"));
       }
-      const obtain = add(
-        "obtain",
-        producer,
-        [
-          after(start, "sequence"),
-          ...earlier.map((other) => after(other.end, "ordering")),
-        ],
-        { consumer, ...(full ? { full } : {}) },
-      ).id;
+      const obtains = producers.map(
+        (producer) =>
+          add(
+            "obtain",
+            producer,
+            [
+              after(start, "sequence"),
+              ...earlier
+                .filter((other) => other.producers.includes(producer))
+                .map((other) => after(other.end, "ordering")),
+              ...refreshes.map((id) => after(id, "ordering")),
+            ],
+            { consumer, ...(full ? { full } : {}) },
+          ).id,
+      );
       for (const id of actsOn.get(start) ?? []) {
-        waitFor(nodes, id, after(obtain, "sequence"));
+        for (const obtain of obtains) {
+          waitFor(nodes, id, after(obtain, "sequence"));
+        }
       }
       const last = !turns
         .slice(index + 1)
         .some((other) => other.consumer === consumer);
       if (last) ended.set(consumer, end);
       if (!rotates) return;
+      refreshes = [];
       for (const [id, lastEnd] of ended) {
+        if (!takes(id, producers)) continue;
         const previous = latest.get(id);
-        latest.set(
+        const refresh = add(
+          "refresh",
           id,
-          add(
-            "refresh",
-            id,
-            [
-              after(lastEnd, "sequence"),
-              after(obtain, "sequence"),
-              ...(previous ? [after(previous, "ordering")] : []),
-            ],
-            {
-              producer,
-              consumer,
-              ...(full ? { full } : {}),
-              ...(id === consumer ? { taken: true } : {}),
-            },
-          ).id,
-        );
+          [
+            after(lastEnd, "sequence"),
+            ...obtains.map((obtain) => after(obtain, "sequence")),
+            ...(previous ? [after(previous, "ordering")] : []),
+          ],
+          {
+            consumer,
+            ...(full ? { full } : {}),
+            ...(id === consumer ? { taken: true } : {}),
+          },
+        ).id;
+        latest.set(id, refresh);
+        refreshes.push(refresh);
       }
     });
   }
 
   // A consumer refreshes after the resources it depends on that are
-  // refreshed after the same `obtain` node, so that it reads their outputs
-  // as they are after their refresh. Members of a cycle depend on each
-  // other, so the members of one are refreshed in any order.
+  // refreshed after the same turn, so that it reads their outputs as they
+  // are after their refresh. Members of a cycle depend on each other, so
+  // the members of one are refreshed in any order.
   for (const node of nodes.values()) {
     if (node.kind !== "refresh") continue;
     const resource = resourceById.get(node.resourceId)!;
@@ -756,7 +792,49 @@ function addCredentialNodes(
 }
 
 /**
- * Orders the turns of a producer's chain by the graph as it is before the
+ * Groups the producers in code whose consumers take turns in one chain.
+ * Producers that can rotate and share a consumer are in one group, through
+ * any number of shared consumers, because the turn of a consumer of two of
+ * them can rotate both, and an earlier consumer of both must then be
+ * refreshed with both new versions at once. Each other producer is a group
+ * of its own.
+ */
+function chainGroups(
+  credentials: CredentialConsumers[],
+  resourceById: Map<string, BaseResource>,
+): CredentialConsumers[][] {
+  const groups: CredentialConsumers[][] = [];
+  // The group of each consumer of a producer that can rotate.
+  const groupOf = new Map<string, CredentialConsumers[]>();
+  for (const entry of credentials) {
+    if (!resourceById.has(entry.producer)) continue;
+    if (!entry.rotates) {
+      groups.push([entry]);
+      continue;
+    }
+    const consumers = entry.consumers.filter(
+      (id) => id !== entry.producer && resourceById.has(id),
+    );
+    const joined = unique(
+      consumers.flatMap((id) => {
+        const group = groupOf.get(id);
+        return group ? [group] : [];
+      }),
+    );
+    const group = [...joined.flat(), entry];
+    for (const old of joined) groups.splice(groups.indexOf(old), 1);
+    groups.push(group);
+    for (const { producer, consumers } of group) {
+      for (const id of consumers) {
+        if (id !== producer && resourceById.has(id)) groupOf.set(id, group);
+      }
+    }
+  }
+  return groups;
+}
+
+/**
+ * Orders the turns of a chain by the graph as it is before the
  * chain is added. Each turn starts after the end of the turn before it, so
  * a turn goes after every turn whose start its end waits for, and the chain
  * makes no loop that the graph does not have. Among the turns that can go

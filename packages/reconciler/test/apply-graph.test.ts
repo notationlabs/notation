@@ -399,6 +399,83 @@ describe("plan and deploy", () => {
   });
 });
 
+describe("credentials of producers that share a consumer", () => {
+  const takes = (id: string) => ({ ...n(id), credential: true });
+  const types = {
+    P: { blocks: [], producer: true },
+    T: { blocks: [] },
+  };
+
+  /**
+   * Deploys `old`, then `next` in a new process, which holds no key, with
+   * `forced` replaced. Returns the error of the second deploy and what the
+   * cloud does not match.
+   */
+  async function deployNext(
+    old: CodeResource[],
+    next: CodeResource[],
+    forced: string[],
+  ) {
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    const paths = Object.fromEntries(forced.map((id) => [id, "/new/"]));
+    try {
+      await runtime.deploy("old", world.declare(old, {}));
+      world.calls.length = 0;
+      const error = await runtime
+        .nextProcess("next", world.declare(next, paths))
+        .then(() => undefined)
+        .catch((error: unknown) => (error as Error).message);
+      return {
+        error,
+        mismatches: world.mismatches(next, paths),
+        calls: world.calls,
+      };
+    } finally {
+      runtime.close();
+    }
+  }
+
+  it("refreshes a consumer of two producers once, with both new keys, after a later consumer rotates both", async () => {
+    // `d` is replaced, so its create receives both keys, and both rotate in
+    // d's turn. A refresh of `c` with one new key and the other key as `c`
+    // has it would send a key that the other rotation revoked.
+    const consumer = { id: "c", type: "T", deps: [takes("p1"), takes("p2")] };
+    const code: CodeResource[] = [
+      { id: "p1", type: "P", deps: [] },
+      { id: "p2", type: "P", deps: [] },
+      consumer,
+      { ...consumer, id: "d" },
+    ];
+    const result = await deployNext(code, code, ["d"]);
+
+    expect(result.error).toBeUndefined();
+    expect(result.mismatches).toEqual([]);
+    expect(result.calls.filter((call) => call === "update c")).toHaveLength(
+      1,
+    );
+  });
+
+  it("refreshes a consumer of two producers before a later turn rotates the other producer's key", async () => {
+    // `d` rotates p1's key and `e` rotates p2's. The refresh of `c` after
+    // d's turn sends p2's key as `c` has it, so e's rotation must wait for
+    // it.
+    const code: CodeResource[] = [
+      { id: "p1", type: "P", deps: [] },
+      { id: "p2", type: "P", deps: [] },
+      { id: "b1", type: "T", deps: [takes("p1")] },
+      { id: "b2", type: "T", deps: [takes("p1"), n("b1")] },
+      { id: "c", type: "T", deps: [takes("p1"), takes("p2"), n("b2")] },
+      { id: "d", type: "T", deps: [takes("p1"), n("c")] },
+      { id: "e", type: "T", deps: [takes("p2"), n("c")] },
+    ];
+    const result = await deployNext(code, code, ["d", "e"]);
+
+    expect(result.error).toBeUndefined();
+    expect(result.mismatches).toEqual([]);
+  });
+});
+
 describe("deletes that deploy cannot order", () => {
   it("refuses, before any change, records that block each other's delete through a retired instance that an earlier deploy left", async () => {
     const types = {
@@ -901,6 +978,10 @@ describe("buildApplyGraph", () => {
       { id: "decide:public", kind: "sequence" },
       { id: "apply:domain", kind: "ordering" },
       { id: "apply:rule", kind: "ordering" },
+      // The refreshes after the turn before, which send the versions that
+      // this node could rotate.
+      { id: "refresh:domain:rule", kind: "ordering" },
+      { id: "refresh:rule:rule", kind: "ordering" },
       // The nodes that write the bucket's record, one at a time.
       { id: "obtain:bucket:rule", kind: "ordering" },
     ]);
@@ -918,18 +999,18 @@ describe("buildApplyGraph", () => {
     const graph = graphOf(real, bucketCode, {}, bucketConsumers());
 
     expect(ids(graph, "refresh").sort()).toEqual([
-      "refresh:domain:bucket:domain",
-      "refresh:domain:bucket:public",
-      "refresh:domain:bucket:rule",
-      "refresh:public:bucket:public",
-      "refresh:rule:bucket:public",
-      "refresh:rule:bucket:rule",
+      "refresh:domain:domain",
+      "refresh:domain:public",
+      "refresh:domain:rule",
+      "refresh:public:public",
+      "refresh:rule:public",
+      "refresh:rule:rule",
     ]);
-    expect(afterOf(graph, "refresh:domain:bucket:rule")).toEqual([
+    expect(afterOf(graph, "refresh:domain:rule")).toEqual([
       { id: "apply:domain", kind: "sequence" },
       { id: "obtain:bucket:rule", kind: "sequence" },
       // The refreshes of the same consumer, one at a time.
-      { id: "refresh:domain:bucket:domain", kind: "ordering" },
+      { id: "refresh:domain:domain", kind: "ordering" },
     ]);
     // Only the refresh after the consumer's own obtain node checks its
     // record when nothing was rotated.
@@ -939,9 +1020,9 @@ describe("buildApplyGraph", () => {
         .map((node) => node.id)
         .sort(),
     ).toEqual([
-      "refresh:domain:bucket:domain",
-      "refresh:public:bucket:public",
-      "refresh:rule:bucket:rule",
+      "refresh:domain:domain",
+      "refresh:public:public",
+      "refresh:rule:rule",
     ]);
   });
 
@@ -950,6 +1031,58 @@ describe("buildApplyGraph", () => {
 
     expect(ids(graph, "obtain")).toHaveLength(3);
     expect(ids(graph, "refresh")).toEqual([]);
+  });
+
+  it("chains the consumers of producers that share a consumer in one chain, and refreshes an earlier consumer once per turn, after every obtain node of the turn", () => {
+    // `c` takes the credentials of `p1` and `p2`, `d` those of `p1` and
+    // `p2`, and `e` only that of `p2`.
+    const types = { P: { blocks: [] }, C: { blocks: [] } };
+    const code: CodeResource[] = [
+      { id: "p1", type: "P", deps: [] },
+      { id: "p2", type: "P", deps: [] },
+      { id: "p3", type: "P", deps: [] },
+      { id: "c", type: "C", deps: [n("p1"), n("p2")] },
+      { id: "d", type: "C", deps: [n("p1"), n("p2"), n("c")] },
+      { id: "e", type: "C", deps: [n("p2"), n("d")] },
+      { id: "f", type: "C", deps: [n("p3")] },
+    ];
+    const graph = graphOf(types, code, {}, [
+      { producer: "p1", consumers: ["c", "d"], rotates: true },
+      { producer: "p2", consumers: ["c", "d", "e"], rotates: true },
+      { producer: "p3", consumers: ["f"], rotates: true },
+    ]);
+
+    expect(ids(graph, "obtain").sort()).toEqual([
+      "obtain:p1:c",
+      "obtain:p1:d",
+      "obtain:p2:c",
+      "obtain:p2:d",
+      "obtain:p2:e",
+      "obtain:p3:f",
+    ]);
+    expect(ids(graph, "refresh").sort()).toEqual([
+      "refresh:c:c",
+      "refresh:c:d",
+      "refresh:c:e",
+      "refresh:d:d",
+      "refresh:d:e",
+      "refresh:e:e",
+      "refresh:f:f",
+    ]);
+    expect(afterOf(graph, "refresh:c:d")).toEqual([
+      { id: "apply:c", kind: "sequence" },
+      { id: "obtain:p1:d", kind: "sequence" },
+      { id: "obtain:p2:d", kind: "sequence" },
+      { id: "refresh:c:c", kind: "ordering" },
+    ]);
+    // The next turn rotates only after the refreshes of the turn before.
+    expect(afterOf(graph, "obtain:p2:e")).toContainEqual({
+      id: "refresh:c:d",
+      kind: "ordering",
+    });
+    // `f` shares no consumer with the others, so its turn is in a chain of
+    // its own.
+    expect(waitsFor(graph, "decide:f", "apply:c")).toBe(false);
   });
 
   it("deletes the records that block a consumer's delete only after its obtain node", () => {
@@ -1021,6 +1154,7 @@ describe("buildApplyGraph", () => {
         { id: "full-decide:p", kind: "sequence" },
         { id: "apply:p", kind: "ordering" },
         { id: "apply:m", kind: "ordering" },
+        { id: "refresh:m:m", kind: "ordering" },
         { id: "obtain:x:m", kind: "ordering" },
       ]);
       expect(afterOf(graph, "full:p")).toEqual([
@@ -1030,11 +1164,11 @@ describe("buildApplyGraph", () => {
       // The full node of `p` takes the version that `obtain:x:m` produced, so
       // `p` is refreshed only after its own last turn, and `m` after it too.
       expect(ids(graph, "refresh").sort()).toEqual([
-        "refresh:m:x:m",
-        "refresh:m:x:p:full",
-        "refresh:p:x:p:full",
+        "refresh:m:m",
+        "refresh:m:p:full",
+        "refresh:p:p:full",
       ]);
-      expect(graph.nodes.find(({ id }) => id === "refresh:p:x:p:full")).toEqual(
+      expect(graph.nodes.find(({ id }) => id === "refresh:p:p:full")).toEqual(
         expect.objectContaining({
           taken: true,
           after: [
@@ -1061,9 +1195,9 @@ describe("buildApplyGraph", () => {
         kind: "ordering",
       });
       expect(ids(graph, "refresh").sort()).toEqual([
-        "refresh:c:m:c",
-        "refresh:p:m:c",
-        "refresh:p:m:p:full",
+        "refresh:c:c",
+        "refresh:p:c",
+        "refresh:p:p:full",
       ]);
     });
 

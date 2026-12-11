@@ -501,11 +501,12 @@ async function* obtainNode(
 
 /**
  * A `refresh` node: updates a consumer whose record has an older version of
- * a credential of the producer than the version that the `obtain` node
- * before it returned. A refresh node comes after the last `obtain` node that
- * the consumer's own nodes waited for, which covers an operation that a
- * redelivery replayed with an older version. A refresh node can also come
- * after a later `obtain` node, and then acts only if that node rotated.
+ * a credential than the version that the `obtain` nodes of the turn before
+ * it returned, with the new versions of all of them at once. A refresh node
+ * comes after the consumer's own last turn, which covers an operation that
+ * a redelivery replayed with an older version. A refresh node can also come
+ * after a later turn, and then acts only if one of its `obtain` nodes
+ * rotated.
  */
 async function* refreshNode(
   step: DurableStep,
@@ -520,16 +521,32 @@ async function* refreshNode(
       (other.kind === "apply" || other.kind === "full") &&
       other.resourceId === node.resourceId,
   )!.outcome;
-  const obtain = earlier.find(
-    ({ node: other }) =>
-      other.kind === "obtain" && other.resourceId === node.producer,
-  )!.outcome;
+  // The resource's own `obtain` nodes, if it is a producer too, can come
+  // before it in the chain of its record, so only those of the turn count.
+  const obtains = earlier
+    .filter(
+      ({ node: other }) =>
+        other.kind === "obtain" &&
+        other.consumer === node.consumer &&
+        Boolean(other.full) === Boolean(node.full),
+    )
+    .map(({ outcome }) => outcome);
   // A consumer that failed, or an `obtain` node that did not finish, is
   // reported by its own node.
-  if (own.status !== "done" || obtain.status !== "done" || opts.dryRun) {
+  if (
+    own.status !== "done" ||
+    obtains.some(({ status }) => status !== "done") ||
+    opts.dryRun
+  ) {
     return done;
   }
-  const { versions, rotated } = obtain.obtained!;
+  const versions: Record<string, string> = {};
+  let rotated = false;
+  for (const outcome of obtains) {
+    const { obtained } = outcome as Extract<ApplyOutcome, { status: "done" }>;
+    Object.assign(versions, obtained?.versions);
+    rotated ||= Boolean(obtained?.rotated);
+  }
   if (!node.taken && !rotated) return done;
   // The versions are in the keys, so that an `obtain` node that rotates
   // again in a later delivery refreshes the consumer again.
@@ -538,7 +555,7 @@ async function* refreshNode(
     .digest("hex")
     .slice(0, 16);
   const ids = [
-    ...[node.producer!, node.consumer!].map(encodeURIComponent),
+    encodeURIComponent(node.consumer!),
     ...(node.full ? ["full"] : []),
   ];
   const scoped = scopeStep(
