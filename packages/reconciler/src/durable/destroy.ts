@@ -26,8 +26,8 @@ import type { DurableStep } from "./sdk";
  *    record that it depends on. A source's record needs no class.
  * 3. Make the base order: the orphans in the order of deploy's sweep, then
  *    the resources in code in the reverse of their deploy order.
- * 4. Visit each record in the base order. Visit each record that has an edge
- *    to it first, then add the record to the delete order.
+ * 4. Order the deletes with `orderDeletes`, each before the records it
+ *    depends on, with the base order to break ties.
  * 5. Run the deletes as a graph, each after the deletes of the records that
  *    depend on it, and the members of a cycle one at a time in the delete
  *    order. Each delete deletes the retired instances of its record, then
@@ -37,12 +37,17 @@ import type { DurableStep } from "./sdk";
  * did not reach, and that still uses a retired instance, is deleted before
  * that instance.
  *
- * An edge between members of one cycle is skipped, so a cycle is deleted in
- * the reverse of its order in deploy. A placeholder still refers to the
- * members deleted before it, so its provider must delete a resource that a
- * dependent in state refers to. See `ResourceDeletion`. Where edges form a
- * loop across deploy units, the record reached first in the base order is
- * deleted last.
+ * Where edges form a loop, as they do for every cycle, a record is deleted
+ * after the records that block its delete by `blocksDeleteOf`, and an edge in
+ * state counts for more than an edge in code. A record that a dependent
+ * still refers to is deleted by its provider regardless. See
+ * `ResourceDeletion`.
+ *
+ * State cannot tell which instance of a record a dependent uses, so a loop
+ * of records can hide an order of instances. Within a loop, a refused delete
+ * does not stop the others, and a refused retired instance does not stop the
+ * delete of its record's current instance. Each destroy then deletes what no
+ * other resource uses, and a later destroy finishes.
  *
  * A delete that fails blocks the deletes of the records it depends on. Every
  * other delete runs, and destroy then throws for every failure and every
