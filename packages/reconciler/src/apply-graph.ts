@@ -384,7 +384,16 @@ function constructApplyGraph(
   // cascade, and each member of a cascade is a record.
   for (const replaced of resources) {
     if (!recordById.has(replaced.id)) continue;
-    const applied = appliedBefore(nodes, applyNodeId("decide", replaced.id));
+    const applied = new Set(
+      [
+        ...reached(applyNodeId("decide", replaced.id), earlierOf(nodes)),
+      ].flatMap((id) => {
+        const node = nodes.get(id);
+        return node && (node.kind === "apply" || node.kind === "full")
+          ? [node.resourceId]
+          : [];
+      }),
+    );
     // The dependents with a stale edge to the replaced resource that are
     // applied before its delete ("apply before"), unless their pair fell back
     // to "delete before".
@@ -486,7 +495,8 @@ function constructApplyGraph(
   for (const node of nodes.values()) {
     if (node.kind !== "del-for" || !node.retiredOnly) continue;
     if (!isPlaceholder(resourceById.get(node.resourceId)!)) continue;
-    if (waitsFor(nodes, node.id, applyNodeId("full", node.resourceId))) {
+    const full = applyNodeId("full", node.resourceId);
+    if (reached(node.id, earlierOf(nodes)).has(full)) {
       continue;
     }
     waitFor(
@@ -870,16 +880,10 @@ function chainOrder<T extends { start: string; end: string }>(
   const waitsForStart = new Map<string, Set<string>>();
   for (const { start } of turns) {
     if (waitsForStart.has(start)) continue;
-    const seen = new Set<string>();
-    const pending = [start];
-    while (pending.length > 0) {
-      for (const id of dependents.get(pending.pop()!) ?? []) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        pending.push(id);
-      }
-    }
-    waitsForStart.set(start, seen);
+    waitsForStart.set(
+      start,
+      reached(start, (id) => dependents.get(id) ?? []),
+    );
   }
   const left = [...turns].sort(
     (a, b) => rank.get(a.start)! - rank.get(b.start)!,
@@ -915,48 +919,27 @@ function chain(nodes: Map<string, ApplyGraphNode>, lists: string[][]): void {
   }
 }
 
-/** Whether node `id` waits for node `earlier`, through any edges. */
-function waitsFor(
-  nodes: Map<string, ApplyGraphNode>,
-  id: string,
-  earlier: string,
-): boolean {
+/** The IDs of the nodes that node `id` waits for directly. */
+const earlierOf =
+  (nodes: Map<string, ApplyGraphNode>) =>
+  (id: string): string[] =>
+    nodes.get(id)?.after.map((edge) => edge.id) ?? [];
+
+/**
+ * The IDs that `next` reaches from `id` in one or more steps. With
+ * `earlierOf`, these are the nodes that `id` waits for through any edges.
+ */
+function reached(id: string, next: (id: string) => string[]): Set<string> {
   const seen = new Set<string>();
   const pending = [id];
   while (pending.length > 0) {
-    for (const { id: other } of nodes.get(pending.pop()!)?.after ?? []) {
-      if (other === earlier) return true;
+    for (const other of next(pending.pop()!)) {
       if (seen.has(other)) continue;
       seen.add(other);
       pending.push(other);
     }
   }
-  return false;
-}
-
-/**
- * The resources whose `apply` or `full` node `id` waits for, directly or
- * through other nodes.
- */
-function appliedBefore(
-  nodes: Map<string, ApplyGraphNode>,
-  id: string,
-): Set<string> {
-  const seen = new Set<string>();
-  const pending = [id];
-  const applied = new Set<string>();
-  while (pending.length > 0) {
-    for (const { id: earlier } of nodes.get(pending.pop()!)?.after ?? []) {
-      if (seen.has(earlier)) continue;
-      seen.add(earlier);
-      pending.push(earlier);
-      const node = nodes.get(earlier);
-      if (node && (node.kind === "apply" || node.kind === "full")) {
-        applied.add(node.resourceId);
-      }
-    }
-  }
-  return applied;
+  return seen;
 }
 
 /**
