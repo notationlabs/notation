@@ -1393,6 +1393,107 @@ describe("an update that moves a credential to another binding", () => {
   });
 });
 
+describe("an update that rotates a credential that the resource takes in two fields", () => {
+  type PairSchema = {
+    Key: { name: string };
+    CreateParams: { name: string; First: string; Second: string };
+    UpdateParams: { First?: string; Second?: string };
+    ReadResult: {};
+  };
+
+  // Stores each field as the secret `<name>.<field>`. Its read reports the
+  // marker of each field that the remote still holds, and an empty value
+  // for a field that it lost.
+  const definePair = (provider: Provider, lost: Set<string>) =>
+    resource<PairSchema>({ type: "test/credentials/Pair", provider: "test" })
+      .defineSchema({
+        name: {
+          propertyType: "param",
+          presence: "required",
+          immutable: true,
+          primaryKey: true,
+          value: v.string(),
+        },
+        First: {
+          propertyType: "param",
+          presence: "required",
+          sensitive: true,
+          value: v.string(),
+        },
+        Second: {
+          propertyType: "param",
+          presence: "required",
+          sensitive: true,
+          value: v.string(),
+        },
+      } as const)
+      .defineOperations({
+        create: async (params) => {
+          provider.calls.push(`create ${params.name}`);
+          provider.secrets.set(`${params.name}.First`, params.First);
+          provider.secrets.set(`${params.name}.Second`, params.Second);
+        },
+        update: async (key, patch) => {
+          provider.calls.push(
+            `update ${key.name} ${Object.keys(patch).sort().join(",")}`,
+          );
+          for (const field of ["First", "Second"] as const) {
+            const value = patch[field];
+            if (value === undefined) continue;
+            provider.secrets.set(`${key.name}.${field}`, value);
+            lost.delete(field);
+          }
+        },
+        read: async (key, _context, params) => ({
+          name: key.name,
+          ...Object.fromEntries(
+            (["First", "Second"] as const).map((field) => [
+              field,
+              lost.has(field) ? "" : params?.[field],
+            ]),
+          ),
+        }),
+        delete: async (key) => {
+          provider.calls.push(`delete ${key.name}`);
+          provider.secrets.delete(`${key.name}.First`);
+          provider.secrets.delete(`${key.name}.Second`);
+        },
+      });
+
+  it("sends every field that takes the credential, after a drift update rotates it", async () => {
+    const provider = createProvider();
+    const lost = new Set<string>();
+    const types = defineResources(provider, { rotate: true });
+    const Pair = definePair(provider, lost);
+    const runtime = createRuntime({ driftDetection: true });
+    const declared = () => {
+      const token = new types.Token("token", { config: { scope: "read" } });
+      return [
+        token,
+        new Pair("pair", {
+          config: {
+            name: "pair",
+            First: token.credentials.Value,
+            Second: token.credentials.Value,
+          },
+        }),
+      ];
+    };
+    await runtime.deploy("first", declared());
+    lost.add("First");
+    provider.calls.length = 0;
+
+    await runtime.nextProcess("second", declared());
+
+    expect(provider.calls).toEqual([
+      "rotate token-0",
+      "update pair First,Second",
+    ]);
+    expect(staleSecrets(provider)).toEqual([]);
+    runtime.close();
+  });
+});
+
 describe("--credential", () => {
   const passed = async (
     types: ReturnType<typeof defineResources>,

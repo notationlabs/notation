@@ -76,6 +76,7 @@ import {
   getChangedCredentials,
   refreshCredentialMarkers,
   setRecordedOutput,
+  withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials, obtainCredentials } from "./credentials";
@@ -295,9 +296,12 @@ export async function* reconcileResource(
     params = refreshCredentialMarkers(params, opts.resources);
     unnamedParams = refreshCredentialMarkers(unnamedParams, opts.resources);
     if ("patch" in action) {
+      const patch = refreshCredentialMarkers(action.patch, opts.resources);
       action = {
         ...action,
-        patch: refreshCredentialMarkers(action.patch, opts.resources),
+        patch: updates
+          ? withRotatedFields(patch, params, comparedParams, resource)
+          : patch,
       };
     }
   }
