@@ -122,7 +122,7 @@ export async function* loadSourceCredential(
   // of its consumers.
   if (version === null) {
     throw new Error(
-      `Cannot load the credential of ${source.id}: deploy has not reconciled the source`,
+      `Cannot load the credential of ${source.id}: deploy has not applied the source`,
     );
   }
   const event = { resource: source, emit: durableEmitter(step, opts.emit) };

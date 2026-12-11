@@ -10292,7 +10292,7 @@ describe("apply graph", () => {
     });
     remote.get("bus")!.path = "/elsewhere/";
     await expect(runtime.run("deploy-2")).rejects.toThrow(
-      "Cannot replace bus in this deploy: it is replaced by deleting it first, and rule block that delete.",
+      "Cannot replace bus in this deploy: it is replaced by deleting it first, and rule blocks that delete.",
     );
     expect(calls).toEqual(["create bus"]);
     expect(await runtime.state.get("bus")).toMatchObject({

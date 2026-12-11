@@ -1072,7 +1072,7 @@ async function* assertNoBlockingDependents(
   );
   if (blocking.length === 0) return;
   throw new Error(
-    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} block that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it.`,
+    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} ${blocking.length === 1 ? "blocks" : "block"} that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it.`,
   );
 }
 
@@ -1149,7 +1149,7 @@ export async function* deleteResource(
   if (!Resource) {
     throw new Error(
       `No class is registered for type ${session.node.type}, the type of ` +
-        `the state record of ${declared.id}. The orphan sweep keeps such a ` +
+        `the state record of ${declared.id}. Cleanup keeps such a ` +
         `record, so destroy should not reach it.`,
     );
   }

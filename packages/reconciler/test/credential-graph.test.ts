@@ -448,7 +448,7 @@ describe("the obtain nodes of a producer", () => {
 });
 
 describe("the refresh nodes of a consumer", () => {
-  it("update, in a redelivery, a consumer whose update came from the journal", async () => {
+  it("updates, in a redelivery, a consumer whose update came from the journal", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime({
@@ -500,7 +500,7 @@ describe("the refresh nodes of a consumer", () => {
     runtime.close();
   });
 
-  it("update, in a redelivery, a replacement whose create came from the journal", async () => {
+  it("updates, in a redelivery, a replacement whose create came from the journal", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime({
@@ -530,7 +530,7 @@ describe("the refresh nodes of a consumer", () => {
   // The operation of `c` is not in the journal, so it sends the version
   // that the redelivery's `obtain` nodes produce. This version differs from
   // the one that `a` sent in the first delivery.
-  it("update, in a redelivery, a replacement whose create came from the journal, before a later consumer's first operation", async () => {
+  it("updates, in a redelivery, a replacement whose create came from the journal, before a later consumer's first operation", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime({
@@ -637,7 +637,7 @@ describe("the refresh nodes of a consumer", () => {
     return [...all, watcher, ...(bound ? [binding] : [])];
   };
 
-  it("replace a consumer when an output it reads in a param that forces a replace moved on in an earlier refresh", async () => {
+  it("replaces a consumer when an output it reads in a param that forces a replace moved on in an earlier refresh", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime();
@@ -661,7 +661,7 @@ describe("the refresh nodes of a consumer", () => {
 
   // The refresh cannot first delete the records that block the delete,
   // because only the consumer's own `decide` node has delete nodes for them.
-  it("fail a replace that records block, and the next deploy replaces the consumer", async () => {
+  it("fails a replace that records block, and the next deploy replaces the consumer", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime();
@@ -670,7 +670,7 @@ describe("the refresh nodes of a consumer", () => {
     await expect(
       runtime.nextProcess("second", watched(types, "b2", { bound: true })),
     ).rejects.toThrow(
-      "Cannot replace w in this deploy: it is replaced by deleting it first, and binding block that delete",
+      "Cannot replace w in this deploy: it is replaced by deleting it first, and binding blocks that delete",
     );
     expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
 
