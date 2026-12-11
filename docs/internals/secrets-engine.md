@@ -16,7 +16,7 @@ Each marker identifies the producing `resource`, the credential property `name`,
 
 When a takeover or read lacks a marker, `addCredentialMarkers` inserts a `null` version. This signals that Notation holds no value and must mint or load one before a consumer can use it.
 
-`omitCredentials` strips a resource's own credential fields, and `getOperationState` replaces taken credential markers with `undefined` before `update`, `delete`, or `rotate`. `assertNoHiddenCredential` rejects any `hidden: true` param referencing a `CredentialRef` because hidden params are omitted from state and would trigger rotation on every deploy.
+`omitCredentials` strips a resource's own credential fields, and `getOperationState` replaces taken credential markers with `undefined` before `update`, `delete`, or `rotate`. `assertNoHiddenCredential` rejects any `hidden: true` param referencing a `CredentialRef` because hidden params are omitted from state and would trigger rotation on every deploy. `assertNoReplaceOnlyCredential` rejects a credential in a param that only a replace changes (`immutable`, `primaryKey`, `secondaryKey`, or any param of a resource without `update`), whether it comes from config or a contribution: each new version, including one minted for another consumer, would replace the resource. It checks the refs in config and in contributions of values, and the markers in the planned params, which catch a function contribution once the producer has a record. `planKnownParams` runs both checks, so plan and deploy's `notation:validate` fail before any change.
 
 ## In-Memory Credential Tracking
 

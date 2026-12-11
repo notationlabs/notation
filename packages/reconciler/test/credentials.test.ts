@@ -1332,43 +1332,179 @@ describe("a takeover of a resource that takes a credential, where deploy sent no
     expect(provider.secrets.get("b")).toBe("source-value");
     runtime.close();
   });
+});
 
-  // A replace with no evidence that the value is wrong would replace a
-  // resource that holds the right one.
-  it("records the desired version for a field that only a replace changes, and does not replace the resource", async () => {
+describe("a credential in a param that only a replace changes", () => {
+  type HolderSchema = {
+    Key: { name: string };
+    CreateParams: { name: string; Values?: string[] };
+    UpdateParams: { Values?: string[] };
+    ReadResult: {};
+  };
+
+  const plan = (resources: BaseResource[], runtime: Runtime) =>
+    createPlan({
+      app: "app",
+      stage: "test",
+      resources,
+      state: runtime.state,
+    });
+
+  const refusal = (field: string, reason: string) =>
+    `secret:b cannot take the credential Value of token in ${field}: ${reason}, and each new value of the credential would replace secret:b. Take the credential in a param that an update can change.`;
+
+  // Any rotation, such as one for a new consumer, would replace `b`, also
+  // when it holds data.
+  it("fails plan and deploy before any call", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
+    const runtime = createRuntime();
+    const declared = () => declareFound(types, FoundSecret, []);
+    const message = refusal(
+      "Value",
+      "Value is a param that only a replace changes",
+    );
+
+    await expect(plan(declared(), runtime)).rejects.toThrow(message);
+    await expect(runtime.deploy("first", declared())).rejects.toThrow(message);
+    expect(provider.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // Before the refusal, deploy took `b` over and recorded the source's
+  // version, whatever value `b` held.
+  it("fails the deploy of a resource that deploy would take over", async () => {
     const provider = createProvider();
     const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
     const runtime = createRuntime();
     provider.secrets.set("b", "source-value");
 
-    await runtime.deploy("first", declareSourced(provider, FoundSecret));
-    await runtime.nextProcess("second", declareSourced(provider, FoundSecret));
-
-    expect(provider.calls).toEqual([]);
-    const source = await runtime.state.get("source");
-    expect(await recordedVersion(runtime, "secret:b")).toBe(
-      (source!.output.value as any).$credential.version,
+    await expect(
+      runtime.deploy("first", declareSourced(provider, FoundSecret)),
+    ).rejects.toThrow(
+      "secret:b cannot take the credential value of source in Value",
     );
+    expect(provider.calls).toEqual([]);
+    expect(await runtime.state.get("secret:b")).toBeUndefined();
     runtime.close();
   });
 
-  // Known issue: the record says `b` holds the current version, so no deploy
-  // replaces it. See the test above for why the takeover does not replace.
-  it("leaves a field that only a replace changes with the old value it holds", async () => {
+  const values = {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.array(v.string()),
+    collect: (items: string[][]) => items.flat(),
+  } as const;
+
+  const defineHolder = (
+    provider: Provider,
+    { immutable, update }: { immutable: boolean; update: boolean },
+  ) =>
+    resource<HolderSchema>({
+      type: "test/credentials/Holder",
+      provider: "test",
+    })
+      .defineSchema({
+        name: {
+          propertyType: "param",
+          presence: "required",
+          immutable: true,
+          primaryKey: true,
+          value: v.string(),
+        },
+        Values: immutable ? { ...values, immutable: true } : values,
+      } as const)
+      .defineOperations({
+        create: async (params) =>
+          void provider.calls.push(`create ${params.name}`),
+        ...(update
+          ? {
+              update: async (key: { name: string }) =>
+                void provider.calls.push(`update ${key.name}`),
+            }
+          : {}),
+        delete: async () => undefined,
+      });
+
+  const declareContributed = (
+    types: ReturnType<typeof defineResources>,
+    Holder: ReturnType<typeof defineHolder>,
+  ): BaseResource[] => {
+    const token = new types.Token("token", { config: { scope: "read" } });
+    const holder = new Holder("secret:b", { config: { name: "b" } });
+    holder.contribute({ Values: [token.credentials.Value] } as any);
+    return [token, holder];
+  };
+
+  it.each([
+    [
+      "is immutable",
+      { immutable: true, update: true },
+      "Values is a param that only a replace changes",
+    ],
+    [
+      "belongs to a resource with no update",
+      { immutable: false, update: false },
+      "test/credentials/Holder has no update, so only a replace changes Values",
+    ],
+  ])(
+    "fails plan and deploy when a contribution gives it, and the param %s",
+    async (_, options, reason) => {
+      const provider = createProvider();
+      const types = defineResources(provider, { rotate: true });
+      const Holder = defineHolder(provider, options);
+      const runtime = createRuntime();
+      const declared = () => declareContributed(types, Holder);
+      const message = refusal("Values", reason);
+
+      await expect(plan(declared(), runtime)).rejects.toThrow(message);
+      await expect(runtime.deploy("first", declared())).rejects.toThrow(
+        message,
+      );
+      expect(provider.calls).toEqual([]);
+      runtime.close();
+    },
+  );
+
+  // Plan sees the marker once the credential's resource has a record.
+  it("fails plan and deploy when a function contribution gives it", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
-    const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
+    const Holder = defineHolder(provider, { immutable: true, update: true });
     const runtime = createRuntime();
-    provider.secrets.set("b", "an-old-value");
-
-    await runtime.deploy("first", declareFound(types, FoundSecret, []));
-    await runtime.nextProcess("second", declareFound(types, FoundSecret, []));
-
-    expect(provider.calls).toEqual(["create token-0"]);
-    expect(staleSecrets(provider)).toEqual(["b"]);
-    expect(await recordedVersion(runtime, "secret:b")).toBe(
-      await recordedVersion(runtime, "token", "output"),
+    await runtime.deploy("first", declare(types, { secrets: [] }));
+    provider.calls.length = 0;
+    const declared = () => {
+      const token = new types.Token("token", { config: { scope: "read" } });
+      const holder = new Holder("secret:b", { config: { name: "b" } });
+      holder.contribute(
+        ({ deps }: any) => ({ Values: [deps.token.credentials.Value] }),
+        { deps: { token } },
+      );
+      return [token, holder];
+    };
+    const message = refusal(
+      "Values",
+      "Values is a param that only a replace changes",
     );
+
+    await expect(plan(declared(), runtime)).rejects.toThrow(message);
+    await expect(runtime.deploy("second", declared())).rejects.toThrow(message);
+    expect(provider.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("allows a contribution to a param that an update changes", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const Holder = defineHolder(provider, { immutable: false, update: true });
+    const runtime = createRuntime();
+
+    await runtime.deploy("first", declareContributed(types, Holder));
+
+    expect(provider.calls).toEqual(["create token-0", "create b"]);
     runtime.close();
   });
 });
