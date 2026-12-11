@@ -3067,7 +3067,15 @@ describe("the cleanup graph", () => {
       failed: [{ resourceId: "broken", message: "broken refused" }],
       blocked: [{ resourceId: "base", after: ["broken"] }],
     });
-    expect(error.message).toContain("destroy failed for 2 resources");
+    expect(error.message).toBe(
+      [
+        "The destroy failed.",
+        "These resources failed:",
+        "  broken: broken refused",
+        "These resources were left as they are, because a resource that depends on them was not deleted:",
+        "  base (after broken)",
+      ].join("\n"),
+    );
     expect([...deleted].sort()).toEqual(["lone", "sibling"]);
     expect((await runtime.state.values()).map((n) => n.id).sort()).toEqual([
       "base",

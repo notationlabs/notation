@@ -68,9 +68,7 @@ export class ResourcesFailedError extends Error {
     /** Says why a blocked resource was left as it is. */
     blockedReason: string;
   }) {
-    const lines = [
-      `${params.workflow} failed for ${params.failed.length + params.blocked.length} resources.`,
-    ];
+    const lines = [`The ${params.workflow} failed.`];
     if (params.failed.length > 0) {
       lines.push(
         "These resources failed:",
