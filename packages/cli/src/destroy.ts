@@ -11,6 +11,8 @@ import { createEventRenderer, type OutputMode } from "./output";
 
 export type DestroyCommandOptions = {
   output?: OutputMode;
+  /** How many resources destroy may delete at once. */
+  concurrency?: number;
   logger?: Logger;
 };
 
@@ -27,6 +29,12 @@ export async function destroy(
   logger.info(`Execution ID ${executionId}`);
 
   await runInterruptibly((signal) =>
-    destroyApp({ deployment, emit, executionId, signal }),
+    destroyApp({
+      deployment,
+      emit,
+      executionId,
+      signal,
+      concurrency: opts.concurrency,
+    }),
   );
 }
