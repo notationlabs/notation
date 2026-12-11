@@ -482,14 +482,18 @@ const pairKey = (dependent: string, replaced: string) =>
  * dependencies in code, by its ID.
  */
 function reachability(resources: BaseResource[]): Map<string, Set<string>> {
+  const declared = new Map(
+    resources.map((resource) => [resource.id, resource]),
+  );
   const reached = new Map<string, Set<string>>();
   for (const resource of resources) {
     const seen = new Set<string>();
     const pending = [resource];
     while (pending.length > 0) {
-      for (const dependency of pending.pop()!.getDependencies()) {
-        if (seen.has(dependency.id)) continue;
-        seen.add(dependency.id);
+      for (const { id } of pending.pop()!.getDependencies()) {
+        const dependency = declared.get(id);
+        if (!dependency || seen.has(id)) continue;
+        seen.add(id);
         pending.push(dependency);
       }
     }
