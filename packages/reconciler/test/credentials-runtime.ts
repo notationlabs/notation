@@ -19,7 +19,7 @@ class CrashAfterWriteHeap implements HeapClient {
 
   constructor(
     private readonly inner: HeapClient,
-    private readonly crashAfterStep: string,
+    private readonly crashAfterStep: string | RegExp,
   ) {}
 
   readStep(params: { executionId: string; stepKey: string }) {
@@ -34,7 +34,9 @@ class CrashAfterWriteHeap implements HeapClient {
     const result = await this.inner.writeStep(params);
     if (
       !this.#crashed &&
-      params.stepKey === this.crashAfterStep &&
+      (typeof this.crashAfterStep === "string"
+        ? params.stepKey === this.crashAfterStep
+        : this.crashAfterStep.test(params.stepKey)) &&
       params.done
     ) {
       this.#crashed = true;
@@ -50,7 +52,8 @@ class CrashAfterWriteHeap implements HeapClient {
  */
 export function createRuntime(
   options: {
-    crashAfterStep?: string;
+    /** The key of the step, or a pattern that matches it. */
+    crashAfterStep?: string | RegExp;
     driftDetection?: boolean;
     registry?: ResourceRegistry;
   } = {},

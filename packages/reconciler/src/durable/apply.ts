@@ -463,9 +463,9 @@ async function* obtainNode(
 /**
  * A `refresh` node: updates a consumer whose record holds an older version
  * of a credential of the producer than the `obtain` node before it left. It
- * acts after its consumer's own `obtain` node, for an operation that a
- * redelivery replayed with an older version, and after a later `obtain`
- * node that rotated.
+ * acts after the last `obtain` node that its consumer's own nodes waited
+ * for, for an operation that a redelivery replayed with an older version,
+ * and after a later `obtain` node that rotated.
  */
 async function* refreshNode(
   step: DurableStep,
@@ -488,7 +488,7 @@ async function* refreshNode(
     return done;
   }
   const { versions, rotated } = obtain.obtained!;
-  if (node.consumer !== node.resourceId && !rotated) return done;
+  if (!node.taken && !rotated) return done;
   // The versions are in the keys, so that an `obtain` node that rotates
   // again in a later delivery refreshes the consumer again.
   const tag = createHash("sha256")

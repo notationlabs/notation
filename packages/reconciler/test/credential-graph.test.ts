@@ -1,0 +1,676 @@
+/**
+ * Credential rotation in the apply graph: the `obtain` node of a producer
+ * for each consumer, and the `refresh` nodes that update the consumers that
+ * took an older value. The first scenarios come from the investigation of
+ * rotation in the graph. A rotate revokes the value before it, and a
+ * scenario fails when a secret holds a value that is not live.
+ */
+import * as v from "valibot";
+import { ResourceNotFoundError, resource } from "@notation/resource";
+import { clearSecretValues } from "@notation/utils";
+import { beforeEach, describe, expect, it } from "vitest";
+import { clearHeldCredentials } from "../src/credentials";
+import { createRuntime } from "./credentials-runtime";
+
+type Credential = "Value" | "Other";
+
+/** What the fake provider holds, across deploys. */
+type Live = {
+  /** The live value of each credential of the token. */
+  values: Map<Credential, string>;
+  secrets: Map<string, string>;
+  /** The revision of each secret, which each create and update moves on. */
+  revisions: Map<string, number>;
+  /** The secret that each binding uses. */
+  bindings: Map<string, string>;
+  /** The revision of the secret that each reader last received. */
+  readers: Map<string, string>;
+  calls: string[];
+  /** The secrets whose create or update fails. */
+  failing: Set<string>;
+  /** The secrets whose value the remote lost. */
+  lost: Set<string>;
+  rotating: number;
+  /** Set when two rotations ran at once. */
+  overlapped: boolean;
+};
+
+function createLive(): Live {
+  return {
+    values: new Map(),
+    secrets: new Map(),
+    revisions: new Map(),
+    bindings: new Map(),
+    readers: new Map(),
+    calls: [],
+    failing: new Set(),
+    lost: new Set(),
+    rotating: 0,
+    overlapped: false,
+  };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+function define(live: Live) {
+  let issued = 0;
+  const issue = (name: Credential) => {
+    issued += 1;
+    const value = `${name}-${issued}`;
+    live.values.set(name, value);
+    return value;
+  };
+  const rotate = (name: Credential) => async () => {
+    live.rotating += 1;
+    if (live.rotating > 1) live.overlapped = true;
+    await tick();
+    live.rotating -= 1;
+    live.calls.push(`rotate ${name}`);
+    return issue(name);
+  };
+  const Token = resource<any>({ type: "test/graph/Token", provider: "test" })
+    .defineSchema({
+      scope: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+      id: {
+        propertyType: "computed",
+        presence: "required",
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: { propertyType: "credential", value: v.string() },
+      Other: { propertyType: "credential", value: v.string() },
+    } as any)
+    .defineOperations({
+      create: async () => {
+        live.calls.push("create token");
+        return { id: "t", Value: issue("Value"), Other: issue("Other") };
+      },
+      rotate: { Value: rotate("Value"), Other: rotate("Other") },
+      delete: async () => {
+        live.calls.push("delete token");
+      },
+    } as any);
+
+  const secretSchema = (immutableValue: boolean) =>
+    ({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: {
+        propertyType: "param",
+        presence: "required",
+        sensitive: true,
+        ...(immutableValue ? { immutable: true } : {}),
+        value: v.string(),
+      },
+      label: { propertyType: "param", presence: "optional", value: v.string() },
+      links: {
+        propertyType: "param",
+        presence: "optional",
+        value: v.array(v.string()),
+        collect: (items: string[][]) => items.flat(),
+      },
+      revision: {
+        propertyType: "computed",
+        presence: "optional",
+        value: v.string(),
+      },
+    }) as any;
+  const secretOperations = {
+    create: async (params: any) => {
+      await tick();
+      live.calls.push(`create ${params.name}`);
+      if (live.failing.has(params.name)) {
+        throw new Error(`refused ${params.name}`);
+      }
+      live.secrets.set(params.name, params.Value);
+      live.revisions.set(params.name, 1);
+    },
+    // Returns the marker in params for a value the remote has, and an empty
+    // string for one it lost.
+    read: async (key: any, _context: unknown, params: any) => {
+      if (!live.secrets.has(key.name)) {
+        throw new ResourceNotFoundError(key.name);
+      }
+      return {
+        name: key.name,
+        ...(params
+          ? { Value: live.lost.has(key.name) ? "" : params.Value }
+          : {}),
+        revision: String(live.revisions.get(key.name)),
+      };
+    },
+    update: async (key: any, patch: any) => {
+      await tick();
+      live.calls.push(`update ${key.name}`);
+      if (live.failing.has(key.name)) throw new Error(`refused ${key.name}`);
+      if (patch.Value !== undefined) {
+        live.secrets.set(key.name, patch.Value);
+        live.lost.delete(key.name);
+      }
+      live.revisions.set(key.name, live.revisions.get(key.name)! + 1);
+    },
+    delete: async (key: any) => {
+      const user = [...live.bindings].find(([, name]) => name === key.name);
+      if (user) throw new Error(`${key.name} is in use by ${user[0]}`);
+      live.calls.push(`delete ${key.name}`);
+      live.secrets.delete(key.name);
+    },
+  };
+  const Secret = resource<any>({ type: "test/graph/Secret", provider: "test" })
+    .defineSchema(secretSchema(false))
+    .defineOperations(secretOperations);
+  // A secret that a new value replaces.
+  const Pinned = resource<any>({ type: "test/graph/Pinned", provider: "test" })
+    .defineSchema(secretSchema(true))
+    .defineOperations(secretOperations);
+
+  // A binding blocks the delete of the secret it uses.
+  const Binding = resource<any>({
+    type: "test/graph/Binding",
+    provider: "test",
+    blocksDeleteOf: ["test/graph/Secret", "test/graph/Pinned"],
+  })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      secret: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+    } as any)
+    .defineOperations({
+      create: async (params: any) => {
+        if (!live.secrets.has(params.secret)) {
+          throw new Error(`${params.secret} does not exist`);
+        }
+        live.calls.push(`create ${params.name}`);
+        live.bindings.set(params.name, params.secret);
+      },
+      delete: async (key: any) => {
+        live.calls.push(`delete ${key.name}`);
+        live.bindings.delete(key.name);
+      },
+    });
+
+  // A reader takes the revision of a secret.
+  const Reader = resource<any>({ type: "test/graph/Reader", provider: "test" })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      seen: { propertyType: "param", presence: "required", value: v.string() },
+    } as any)
+    .defineOperations({
+      create: async (params: any) => {
+        live.calls.push(`create ${params.name}`);
+        live.readers.set(params.name, params.seen);
+      },
+      update: async (key: any, _patch: any, params: any) => {
+        live.calls.push(`update ${key.name}`);
+        live.readers.set(key.name, params.seen);
+      },
+      delete: async (key: any) => {
+        live.readers.delete(key.name);
+      },
+    });
+
+  return { Token, Secret, Pinned, Binding, Reader };
+}
+
+type Types = ReturnType<typeof define>;
+
+type SecretSpec = {
+  id: string;
+  name?: string;
+  credential?: Credential;
+  label?: string;
+  pinned?: boolean;
+};
+
+function declare(types: Types, secrets: SecretSpec[]) {
+  const token = new types.Token("token", { config: { scope: "read" } });
+  const declared = secrets.map(
+    ({ id, name = id, credential = "Value", label, pinned }) =>
+      new (pinned ? types.Pinned : types.Secret)(`secret:${id}`, {
+        config: {
+          name,
+          Value: (token.credentials as any)[credential],
+          ...(label ? { label } : {}),
+        },
+      }),
+  );
+  return { token, secrets: declared, all: [token, ...declared] };
+}
+
+/** The secrets that hold another value than the live one they take. */
+function stale(live: Live, expected: Record<string, Credential>): string[] {
+  return Object.entries(expected)
+    .filter(([name, credential]) => {
+      const held = live.secrets.get(name);
+      return held === undefined || held !== live.values.get(credential);
+    })
+    .map(
+      (name) =>
+        `${name[0]}=${live.secrets.get(name[0])}, live ${live.values.get(name[1])}`,
+    );
+}
+
+const count = (live: Live, call: string) =>
+  live.calls.filter((made) => made === call).length;
+
+beforeEach(() => {
+  clearHeldCredentials();
+  clearSecretValues();
+});
+
+describe("the obtain nodes of a producer", () => {
+  it("rotate two credentials of the same producer one at a time", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b", credential: "Other" }]).all,
+    );
+
+    // Both secrets are renamed, so both are replaced, and each needs a value
+    // that a new process does not hold.
+    await runtime.nextProcess(
+      "second",
+      declare(types, [
+        { id: "a", name: "a2" },
+        { id: "b", name: "b2", credential: "Other" },
+      ]).all,
+    );
+
+    expect(live.overlapped).toBe(false);
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(count(live, "rotate Other")).toBe(1);
+    expect(stale(live, { a2: "Value", b2: "Other" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("rotate once for two consumers that are replaced, and refresh the one that is not", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+
+    await runtime.nextProcess(
+      "second",
+      declare(types, [
+        { id: "a", name: "a2" },
+        { id: "b", name: "b2" },
+        { id: "c" },
+      ]).all,
+    );
+
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(stale(live, { a2: "Value", b2: "Value", c: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("rotate nothing after an earlier consumer failed, and leave a consumer that needs a rotation blocked", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+    live.failing.add("a");
+    live.calls.length = 0;
+    const next = () =>
+      declare(types, [
+        { id: "a", label: "x" },
+        { id: "b", name: "b2" },
+        { id: "c", label: "y" },
+      ]).all;
+
+    const error = await runtime.nextProcess("second", next()).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+
+    expect(error?.message).toContain("secret:a: refused a");
+    expect(error?.message).toContain("secret:b (after secret:a)");
+    // `c` needs no new value, so it is updated as usual.
+    expect(live.calls.sort()).toEqual(["update a", "update c"]);
+    // `a` still holds a live value.
+    expect(stale(live, { a: "Value", b: "Value", c: "Value" })).toEqual([]);
+
+    live.failing.clear();
+    await runtime.nextProcess("third", next());
+    expect(stale(live, { a: "Value", b2: "Value", c: "Value" })).toEqual([]);
+    expect(live.secrets.has("b")).toBe(false);
+    runtime.close();
+  });
+});
+
+describe("the refresh nodes of a consumer", () => {
+  it("update, in a redelivery, a consumer whose update came from the journal", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Aa:update:remote:attempt:0",
+    });
+    await runtime.deploy("first", declare(types, [{ id: "a" }]).all);
+    // `b` and `c` are added, so the token gets a new value, which `a` is
+    // updated with.
+    const declared = () =>
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all;
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(stale(live, { a: "Value", b: "Value", c: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("update the consumers again after a redelivery in the middle of a refresh", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep:
+        /^notation:deploy:secret%3Aa:refresh:.*:update:remote:attempt:0$/,
+    });
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+    const declared = () =>
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]).all;
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(stale(live, { a: "Value", b: "Value", c2: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("update, in a redelivery, a replacement whose create came from the journal", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep:
+        /^notation:deploy:secret%3Ac:replace:create:.*remote:effect:0$/,
+    });
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+    const declared = () =>
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]).all;
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(stale(live, { a: "Value", b: "Value", c2: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("update the consumers before a drift update that receives a value the remote lost", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({ driftDetection: true });
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }]).all,
+    );
+    live.lost.add("b");
+    live.calls.length = 0;
+
+    await runtime.nextProcess(
+      "second",
+      declare(types, [{ id: "a" }, { id: "b" }]).all,
+    );
+
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(stale(live, { a: "Value", b: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("replace a consumer whose new value forces a replace", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a", pinned: true }, { id: "b" }]).all,
+    );
+    live.calls.length = 0;
+
+    await runtime.nextProcess(
+      "second",
+      declare(types, [
+        { id: "a", pinned: true },
+        { id: "b", name: "b2" },
+      ]).all,
+    );
+
+    expect(count(live, "delete a")).toBe(1);
+    expect(count(live, "create a")).toBe(1);
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  // The refresh cannot delete the records that block the delete first, as
+  // only the consumer's own decide has delete nodes for them.
+  it("fail a replace that records block, and the next deploy replaces the consumer", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const declared = (b: string) => {
+      const { token, secrets, all } = declare(types, [
+        { id: "a", pinned: true },
+        { id: "b", name: b },
+      ]);
+      const binding = new types.Binding("binding", {
+        config: { name: "binding", secret: secrets[0]!.outputRef("name") },
+      });
+      return { token, all: [...all, binding] };
+    };
+    await runtime.deploy("first", declared("b").all);
+
+    await expect(
+      runtime.nextProcess("second", declared("b2").all),
+    ).rejects.toThrow(
+      "Cannot replace secret:a in this deploy: it is replaced by deleting it first, and binding block that delete",
+    );
+    expect(stale(live, { b2: "Value" })).toEqual([]);
+
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared("b2").all);
+    expect(live.calls.indexOf("delete binding")).toBeLessThan(
+      live.calls.indexOf("delete a"),
+    );
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    runtime.close();
+  });
+});
+
+describe("a consumer replaced through a cascade", () => {
+  const declared = (types: Types, b: string, labelA?: string) => {
+    const { all, secrets } = declare(types, [
+      { id: "a", ...(labelA ? { label: labelA } : {}) },
+      { id: "b", name: b },
+    ]);
+    const binding = new types.Binding("binding", {
+      config: { name: "binding", secret: secrets[1]!.outputRef("name") },
+    });
+    return [...all, binding];
+  };
+
+  it("deletes the records that block its delete after its value is obtained", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types, "b"));
+    live.calls.length = 0;
+
+    await runtime.nextProcess("second", declared(types, "b2"));
+
+    expect(live.calls[0]).toBe("rotate Value");
+    expect(live.calls.indexOf("delete binding")).toBeLessThan(
+      live.calls.indexOf("delete b"),
+    );
+    expect(live.bindings.get("binding")).toBe("b2");
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("deletes nothing when an earlier consumer failed and it needs a rotation", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types, "b"));
+    live.failing.add("a");
+    live.calls.length = 0;
+
+    await expect(
+      runtime.nextProcess("second", declared(types, "b2", "x")),
+    ).rejects.toThrow("secret:b (after secret:a)");
+
+    expect(live.calls).toEqual(["update a"]);
+    expect(live.bindings.get("binding")).toBe("b");
+
+    live.failing.clear();
+    await runtime.nextProcess("third", declared(types, "b2", "x"));
+    expect(live.bindings.get("binding")).toBe("b2");
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    runtime.close();
+  });
+});
+
+describe("a cycle whose members take a credential", () => {
+  // `p` takes a contribution from `m`, which reads `p`'s name, so `p` is the
+  // placeholder. Both take the token's value.
+  const declared = (types: Types, { m = "m", c = "c" } = {}) => {
+    const { all, secrets } = declare(types, [
+      { id: "p" },
+      { id: "m", name: m },
+      { id: "c", name: c },
+    ]);
+    const [p, member] = secrets;
+    member!.dependOn(p!);
+    p!.contribute({ links: [member!.outputRef("name")] } as any);
+    return all;
+  };
+
+  it("refreshes the placeholder after its full node, when a later consumer rotates", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types));
+
+    await runtime.nextProcess("second", declared(types, { c: "c2" }));
+
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(stale(live, { p: "Value", m: "Value", c2: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared(types, { c: "c2" }));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("rotates for a member after the placeholder, and updates the placeholder", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types));
+
+    await runtime.nextProcess("second", declared(types, { m: "m2" }));
+
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(stale(live, { p: "Value", m2: "Value", c: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared(types, { m: "m2" }));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+});
+
+describe("a resource that reads an output of a consumer that is refreshed", () => {
+  const declared = (types: Types, b: string) => {
+    const { all, secrets } = declare(types, [
+      { id: "a" },
+      { id: "b", name: b },
+    ]);
+    const reader = new types.Reader("reader", {
+      config: { name: "reader", seen: secrets[0]!.outputRef("revision") },
+    });
+    return [...all, reader];
+  };
+
+  it("records the output it sent, also after a redelivery", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep:
+        /^notation:deploy:secret%3Aa:refresh:.*:update:remote:attempt:0$/,
+    });
+    await runtime.deploy("first", declared(types, "b"));
+    await expect(
+      runtime.nextProcess("second", declared(types, "b2")),
+    ).rejects.toThrow("simulated process crash");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared(types, "b2"));
+
+    // The reader read the revision before or after the refresh. Either way,
+    // its record holds what it sent.
+    const record = await runtime.state.get("reader");
+    expect(record!.params.seen).toBe(live.readers.get("reader"));
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+
+    // A reader that read the revision before the refresh is updated.
+    await runtime.nextProcess("third", declared(types, "b2"));
+    expect(live.readers.get("reader")).toBe(String(live.revisions.get("a")));
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", declared(types, "b2"));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+});

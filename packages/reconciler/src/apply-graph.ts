@@ -73,6 +73,14 @@ export type ApplyGraphNode = {
   consumer?: string;
   /** For `refresh`: the resource whose credentials it takes. */
   producer?: string;
+  /**
+   * For `refresh`: `consumer`'s `obtain` node is the last one of `producer`
+   * that the resource's own nodes wait for, so they took the version that
+   * it left. The node reads the record even when that `obtain` node rotated
+   * nothing, for an operation that a redelivery took from the journal with
+   * an older version.
+   */
+  taken?: boolean;
   after: { id: string; kind: ApplyEdgeKind }[];
 };
 
@@ -137,10 +145,13 @@ export function applyNodeId(
  * the version of P's credential that an earlier `obtain` node can change.
  * `P:obtain@Ci` waits for the last node of every earlier consumer, so that
  * it knows whether one of them failed. When P can rotate, `Ck:refresh@Ci`
- * follows `P:obtain@Ci` and the last node of `Ck`, for each k up to i. A
- * consumer that takes P's credential only through a contribution that its
- * first node leaves out, as a placeholder of P's cycle does, has no `obtain`
- * node: its decide comes before P is applied.
+ * follows `P:obtain@Ci` and the last node of `Ck`, for each k up to i whose
+ * last node does not wait for `P:obtain@Ci`, and for the last `obtain` node
+ * that it does wait for: its own, or for a placeholder's full node, that of
+ * a later member of its cycle. A consumer that takes P's credential only
+ * through a contribution that its first node leaves out, as a placeholder
+ * of P's cycle does, has no `obtain` node: its decide comes before P is
+ * applied.
  *
  * The nodes of each resource other than its decide, replace-delete, apply
  * and full nodes write its record, and are chained: its `del-for`, its
@@ -399,6 +410,33 @@ function addCredentialNodes(
     };
     // The consumers that a rotation in a later `obtain` node refreshes.
     const refreshed: string[] = [];
+    // The last refresh node of each consumer so far. A consumer's refresh
+    // nodes run in the order of their `obtain` nodes, so that none takes
+    // the record back to an older version. The `obtain` nodes that its own
+    // nodes wait for come before those that they do not, and only the last
+    // of them keeps a refresh node, which is declared at once, so that it
+    // runs as early as the other nodes that are ready with it.
+    const latest = new Map<string, string>();
+    const addRefresh = (id: string, consumer: string, taken: boolean) => {
+      let previous = latest.get(id);
+      if (taken && previous) {
+        nodes.delete(previous);
+        previous = undefined;
+      }
+      add({
+        kind: "refresh",
+        resourceId: id,
+        producer,
+        consumer,
+        ...(taken ? { taken } : {}),
+        after: [
+          after(last(id), "sequence"),
+          after(applyNodeId("obtain", producer, consumer), "sequence"),
+          ...(previous ? [after(previous, "ordering")] : []),
+        ],
+      });
+      latest.set(id, applyNodeId("refresh", id, producer, consumer));
+    };
     ordered.forEach((consumer, index) => {
       const decide = applyNodeId("decide", consumer);
       const earlier = ordered.slice(0, index);
@@ -426,13 +464,7 @@ function addCredentialNodes(
         if (acts) waitFor(node.id, after(obtain, "sequence"));
       }
       for (const id of refreshed) {
-        add({
-          kind: "refresh",
-          resourceId: id,
-          producer,
-          consumer,
-          after: [after(last(id), "sequence"), after(obtain, "sequence")],
-        });
+        addRefresh(id, consumer, waitsFor(nodes, last(id), obtain));
       }
     });
   }

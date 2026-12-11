@@ -264,7 +264,8 @@ describe("a resource that takes a credential in a later deploy", () => {
       declare(types, { secrets: ["a", "b"] }),
     );
 
-    expect(provider.calls).toEqual(["rotate token-0", "update a", "create b"]);
+    expect(provider.calls[0]).toBe("rotate token-0");
+    expect(provider.calls.slice(1).sort()).toEqual(["create b", "update a"]);
     expect(provider.rotateState).toEqual({ id: "token-0", scope: "read" });
     expect(provider.secrets.get("a")).toBe("token-value-2");
     expect(provider.secrets.get("b")).toBe("token-value-2");
@@ -503,7 +504,8 @@ describe("a deploy that fails before a resource took the new value", () => {
 
     await runtime.nextProcess("third", declare(types, { secrets: ["a", "b"] }));
 
-    expect(provider.calls).toEqual(["rotate token-0", "update a", "create b"]);
+    expect(provider.calls[0]).toBe("rotate token-0");
+    expect(provider.calls.slice(1).sort()).toEqual(["create b", "update a"]);
     expect(provider.secrets.get("a")).toBe("token-value-3");
     expect(provider.secrets.get("b")).toBe("token-value-3");
     runtime.close();
@@ -942,7 +944,8 @@ describe("a redelivery after the operation of a resource that takes a credential
 
     // The update from the journal sent `sent`, and the refresh sends the
     // version that the redelivery rotated to.
-    expect(provider.calls).toEqual(["rotate token-0", "update a", "create b"]);
+    expect(provider.calls[0]).toBe("rotate token-0");
+    expect(provider.calls.slice(1).sort()).toEqual(["create b", "update a"]);
     expect(staleSecrets(provider)).toEqual([]);
     const current = await recordedVersion(runtime, "token", "output");
     expect(current).not.toBe(sent);

@@ -801,6 +801,18 @@ describe("buildApplyGraph", () => {
       // The refreshes of the same consumer, one at a time.
       { id: "refresh:domain:bucket:domain", kind: "ordering" },
     ]);
+    // Only the refresh after the consumer's own obtain node checks its
+    // record when nothing was rotated.
+    expect(
+      graph.nodes
+        .filter((node) => node.kind === "refresh" && node.taken)
+        .map((node) => node.id)
+        .sort(),
+    ).toEqual([
+      "refresh:domain:bucket:domain",
+      "refresh:public:bucket:public",
+      "refresh:rule:bucket:rule",
+    ]);
   });
 
   it("refreshes no consumer of a producer that cannot rotate", () => {
@@ -844,11 +856,20 @@ describe("buildApplyGraph", () => {
         { id: "apply:p", kind: "ordering" },
         { id: "obtain:x:p", kind: "ordering" },
       ]);
-      expect(afterOf(graph, "refresh:p:x:m")).toEqual(
-        expect.arrayContaining([
-          { id: "full:p", kind: "sequence" },
-          { id: "obtain:x:m", kind: "sequence" },
-        ]),
+      // The full node of `p` takes the version that `x:obtain@m` left, so
+      // `p` is refreshed after that node only, and checks its record there.
+      expect(ids(graph, "refresh").sort()).toEqual([
+        "refresh:m:x:m",
+        "refresh:p:x:m",
+      ]);
+      expect(graph.nodes.find(({ id }) => id === "refresh:p:x:m")).toEqual(
+        expect.objectContaining({
+          taken: true,
+          after: expect.arrayContaining([
+            { id: "full:p", kind: "sequence" },
+            { id: "obtain:x:m", kind: "sequence" },
+          ]),
+        }),
       );
     });
 
