@@ -113,8 +113,9 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
   }
 
   // After a change, Cloudflare can read the r2.dev access of a bucket as it
-  // was, flipping between the old and the new value for 12 seconds in one
-  // probe, so the tests poll until it shows what deploy sent.
+  // was, flipping between the old and the new value (blueprint
+  // `cloudflare/r2/bucket` 2.8.0 records up to 14.25 seconds), so the tests
+  // poll until it shows what deploy sent.
   const settled = { timeout: 40_000, interval: 1_000 };
 
   async function managedDomain(name: string) {

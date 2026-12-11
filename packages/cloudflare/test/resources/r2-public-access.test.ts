@@ -88,13 +88,51 @@ describe("R2PublicAccess", () => {
     ]);
   });
 
-  it("doesn't take over public access that is already on", async () => {
-    mockResponses([ok({ enabled: true, domain, bucketId })]);
+  describe("when the access reads as on", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
 
-    await expect(access.create(key)).rejects.toThrow(
-      `The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc already has public access through ${domain}.`,
-    );
-    expect(calls).toHaveLength(1);
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("reads again every 2 seconds, and turns the domain on at the first read that shows it off, as a stale read can show access that was just turned off", async () => {
+      mockResponses([
+        ok({ enabled: true, domain, bucketId }),
+        ok({ enabled: true, domain, bucketId }),
+        ok({ enabled: false, domain, bucketId }),
+        ok({ enabled: true, domain, bucketId }),
+      ]);
+
+      const created = access.create(key);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await created;
+
+      expect(calls.map((call) => call.method)).toEqual([
+        "GET",
+        "GET",
+        "GET",
+        "PUT",
+      ]);
+    });
+
+    it("doesn't take over public access that reads as on for 40 seconds", async () => {
+      mockResponses(
+        Array.from({ length: 21 }, () =>
+          ok({ enabled: true, domain, bucketId }),
+        ),
+      );
+
+      const created = access.create(key).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(await created).toMatchObject({
+        message: `The bucket app--dev--uploads in the eu jurisdiction of the Cloudflare account acc already has public access through ${domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
+      });
+      expect(calls).toHaveLength(21);
+      expect(calls.every((call) => call.method === "GET")).toBe(true);
+    });
   });
 
   describe("while Cloudflare answers that a new bucket doesn't exist", () => {

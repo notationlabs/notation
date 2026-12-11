@@ -70,6 +70,18 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
   },
 } as const);
 
+// After a change of a bucket's r2.dev access, Cloudflare can read `enabled`
+// as it was, flipping between the old and the new value. Blueprint
+// `cloudflare/r2/bucket` 2.8.0, not yet released, records stale reads for up
+// to 14.25 seconds after a PUT and says they can last longer; a probe of
+// notation's saw the same for a custom domain at 26.5 seconds. So a check that
+// reads the access as on can be wrong when the access was just turned off, as
+// deploy does when R2PublicAccess is removed and then added back. The create
+// then reads again every 2 seconds for up to 40 seconds, and goes on at the
+// first read that shows the access off.
+const STALE_READ_LIMIT_MS = 40_000;
+const STALE_READ_RETRY_MS = 2_000;
+
 const outputs = (domain: string) => ({
   Domain: domain,
   Url: `https://${domain}`,
@@ -77,12 +89,13 @@ const outputs = (domain: string) => ({
 
 /**
  * Lets anyone read the bucket's objects through its r2.dev domain. Delete
- * turns the access off. Create fails when the access is already on, so
- * access turned on elsewhere is never turned off by notation. Cloudflare
+ * turns the access off. Create fails when the access reads as on for 40
+ * seconds, so access turned on elsewhere isn't turned off by notation. Cloudflare
  * rate-limits the r2.dev domain and means it for development. Public
  * requests can take up to 60 seconds to start to succeed after the create.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.7.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.7.0, and its
+ * unreleased 2.8.0 for the stale reads of the access.
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
@@ -94,19 +107,26 @@ export const R2PublicAccess = r2PublicAccessSchema
     create: async (params) => {
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
-      let domain: GetManagedDomainOutput;
-      try {
-        domain = await r2.getManagedDomain(bucketRequest(params));
-      } catch (error) {
-        const known = matchError(error, r2.getManagedDomain);
-        if (known?.kind === "not found") {
-          throw bucketLagError(BucketName, error);
+      const until = Date.now() + STALE_READ_LIMIT_MS;
+      for (;;) {
+        let domain: GetManagedDomainOutput;
+        try {
+          domain = await r2.getManagedDomain(bucketRequest(params));
+        } catch (error) {
+          const known = matchError(error, r2.getManagedDomain);
+          if (known?.kind === "not found") {
+            throw bucketLagError(BucketName, error);
+          }
+          throw mapToStandardError(error, { known });
         }
-        throw mapToStandardError(error, { known });
-      }
-      if (domain.enabled) {
-        throw new Error(
-          `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
+        if (!domain.enabled) break;
+        if (Date.now() >= until) {
+          throw new Error(
+            `${bucket} already has public access through ${domain.domain}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.`,
+          );
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, STALE_READ_RETRY_MS),
         );
       }
       try {
