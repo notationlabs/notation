@@ -396,14 +396,29 @@ function addTo(nodes: Map<string, ApplyGraphNode>) {
   };
 }
 
-/** Makes node `id` wait for `edge`, unless it already waits for its node. */
+/**
+ * Makes node `id` wait for `edge`. When the node already waits for the
+ * edge's node, a `dependency` or `sequence` edge replaces an `ordering` one,
+ * so that the edges are the same in whichever order they are added.
+ */
 function waitFor(
   nodes: Map<string, ApplyGraphNode>,
   id: string,
   edge: ApplyGraphNode["after"][number],
 ): void {
   const node = nodes.get(id)!;
-  if (!node.after.some((other) => other.id === edge.id)) node.after.push(edge);
+  const existing = node.after.find((other) => other.id === edge.id);
+  if (!existing) {
+    node.after.push(edge);
+  } else if (existing.kind === "ordering") {
+    existing.kind = edge.kind;
+  } else if (edge.kind !== "ordering" && edge.kind !== existing.kind) {
+    // Nodes read `dependency` and `sequence` edges differently, so neither
+    // is stronger than the other.
+    throw new Error(
+      `${id} would wait for ${edge.id} with both a ${existing.kind} and a ${edge.kind} edge.`,
+    );
+  }
 }
 
 /**
