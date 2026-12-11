@@ -3,11 +3,12 @@
  * cascade model (`gen2.ts` on branch `investigate/dag-cascade`). Each
  * scenario deploys an old version of the code, and then a next version that
  * moves and reverses edges, removes resources and forces replaces. The next
- * deploy must build a graph without a loop and converge, or refuse before
- * any change, as plan does. With a failure injected, the deploy after it
- * must converge. Plan must build the graph that deploy runs, and replace
- * what deploy replaces. The scenarios with credentials add producers of a
- * key that a rotate revokes, and consumers that take it.
+ * deploy must build a graph without a loop and converge. Otherwise it must
+ * refuse before any change, and plan must refuse with the same message.
+ * When a failure is injected, the deploy after it must converge. Plan must
+ * build the graph that deploy runs, and replace what deploy replaces. The
+ * scenarios with credentials add producers of a key that a rotate revokes,
+ * and consumers that take that key.
  *
  * `APPLY_GRAPH_RANDOM`, `APPLY_GRAPH_RANDOM_FAILURES` and
  * `APPLY_GRAPH_RANDOM_GRAPHS` set the number of scenarios of each kind,
@@ -64,14 +65,17 @@ const SEED = Number(process.env.APPLY_GRAPH_RANDOM_SEED ?? 0);
 const MUTATE = Number(process.env.APPLY_GRAPH_RANDOM_MUTATE ?? 0.5);
 
 /**
- * mulberry32. It multiplies with `Math.imul`, in 32-bit integers: a product
- * in floating point passes 2^53 and loses bits, and the sequence then falls
- * into the same short cycle whatever the seed.
+ * Returns a mulberry32 generator of numbers in [0, 1).
+ *
+ * See https://gist.github.com/tommyettinger/46a874533244883189143505d203312c
  */
 function rng(seed: number) {
   let x = seed >>> 0;
   return () => {
     x = (x + 0x6d2b79f5) >>> 0;
+    // `Math.imul` multiplies in 32-bit integers. A product in floating point
+    // passes 2^53 and loses bits, and the sequence then falls into the same
+    // short cycle for every seed.
     let t = Math.imul(x ^ (x >>> 15), x | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
@@ -94,7 +98,7 @@ function reaches(code: CodeResource[], from: string, to: string): boolean {
   return false;
 }
 
-/** The resources in a cycle with `placeholder`, with it. */
+/** Returns `placeholder` and the resources in a cycle with it. */
 function cycleOf(code: CodeResource[], placeholder: string): Set<string> {
   return new Set([
     placeholder,
@@ -108,10 +112,10 @@ function cycleOf(code: CodeResource[], placeholder: string): Set<string> {
 }
 
 /**
- * Orders `code` so that each resource comes after its dependencies, but
- * for the dependencies of `placeholder` on the members of its cycle, which
- * the world then declares as contributions. Picks at random among the
- * resources that are ready.
+ * Orders `code` so that each resource comes after its dependencies. The
+ * exception is the dependencies of `placeholder` on the members of its
+ * cycle, which the world then declares as contributions. When several
+ * resources are ready, it picks one at random.
  */
 function order(
   code: CodeResource[],
@@ -136,7 +140,7 @@ function order(
   return ordered;
 }
 
-/** Fisher-Yates, with `r`. */
+/** Shuffles `items` in place with Fisher-Yates, drawing from `r`. */
 function shuffle<T>(items: T[], r: () => number): T[] {
   for (let index = items.length - 1; index > 0; index--) {
     const other = Math.floor(r() * (index + 1));
@@ -146,9 +150,9 @@ function shuffle<T>(items: T[], r: () => number): T[] {
 }
 
 /**
- * Old code, and a next version of it, as `gen2.ts` makes them. With
+ * Makes old code and a next version of it, as `gen2.ts` does. With
  * `credentials`, some types issue a key, and some of the resources that
- * depend on one of them take its key.
+ * depend on a resource of such a type take its key.
  */
 function randomScenario(
   r: () => number,
@@ -169,8 +173,8 @@ function randomScenario(
       ...(credentials && r() < 0.5 ? { producer: true } : {}),
     };
   }
-  // Without `credentials`, no draw, so that the other scenarios stay as
-  // they were.
+  // Without `credentials`, `dep` does not draw from `r`, so that the
+  // scenarios without credentials stay the same as before they were added.
   const dep = (id: string, type: string, key: boolean): Dep =>
     credentials && types[type]!.producer && r() < 0.6
       ? { id, key, credential: true }
@@ -266,10 +270,11 @@ type Outcome =
   | { kind: "refused"; message: string; after?: string };
 
 /**
- * The resources that a plan replaces, by ID: `certain` those that it
- * replaces whatever the values that are unknown until deploy, and `possible`
- * also those that such a value can replace, and those that deploy deletes
- * first for one of them.
+ * Returns the IDs of the resources that a plan replaces. `certain` has the
+ * resources that a known value replaces, and the resources that deploy
+ * deletes and creates again because they block the delete of a resource in
+ * `certain`. `possible` also has the resources that a value unknown until
+ * deploy can replace, and those that deploy deletes for one of them.
  */
 function plannedReplaces(plan: Plan) {
   const replaces = plan.nodes.filter(({ decision }) =>
@@ -309,9 +314,9 @@ const deployedReplaces = (calls: string[]) =>
  * after a failure, `scenario.next` again. Checks that plan refuses when the
  * deploy refuses, that a refusal changes nothing, and that a deploy without
  * a failure replaces the resources that plan says it replaces, and only
- * those that plan says it can replace. Each deploy
- * of the next code runs in a new process, which holds no key, so that a
- * resource that takes a key needs a rotate.
+ * those that plan says it can replace. Each deploy of the next code runs
+ * in a new process, which has no key in memory, so that a resource that
+ * takes a key needs a rotate.
  */
 async function run(
   scenario: Scenario,
@@ -328,7 +333,8 @@ async function run(
       .then(() => undefined)
       .catch((error: unknown) => error);
     if (old !== undefined) {
-      // Deploy refuses the cycles of decision 5 before any change.
+      // Deploy refuses some shapes of cycle before any change, for example
+      // a cycle whose members block each other's delete.
       expect(ResourceCycleError.is(old)).toBe(true);
       return { kind: "skipped", reason: (old as Error).message };
     }
@@ -372,7 +378,8 @@ async function run(
       expect(planGraphs).toHaveLength(1);
       expect(deployGraphs.length).toBeGreaterThan(0);
       for (const graph of deployGraphs) expect(graph).toEqual(planGraphs[0]);
-      // A failure can stop a replace halfway.
+      // Only a deploy without an error is compared with the plan, because a
+      // failure can stop a replace halfway.
       if (error === undefined) {
         const deployed = deployedReplaces(world.calls);
         const { certain, possible } = plannedReplaces(plan!);
@@ -481,15 +488,16 @@ function tally() {
 /**
  * The records that a deploy of `code` writes. With `retired`, some records
  * of a type that is replaced create-first keep a retired instance with the
- * edges of an older version of the code, as a deploy whose cleanup did not
- * run leaves them.
+ * edges of an older version of the code. A deploy whose cleanup did not run
+ * leaves records like these.
  */
 function recordsOf(
   scenario: Scenario,
   r: () => number,
   retired: boolean,
 ): StateNode[] {
-  // An order of the older version, whose edges each point back in it.
+  // A random order of the older version. Each retired instance depends only
+  // on resources earlier in this order, so the older edges have no loop.
   const older = shuffle(
     scenario.old.map(({ id }) => id),
     r,
@@ -522,8 +530,9 @@ function recordsOf(
 }
 
 /**
- * The `del-for` nodes of a graph, with whether each deletes only retired
- * instances: the choice between "apply before" and "delete before".
+ * Lists the `del-for` nodes of a graph, each with whether it deletes only
+ * retired instances. This flag shows the choice between "apply before" and
+ * "delete before".
  */
 const cascadesOf = (graph: ApplyGraph) =>
   graph.nodes
@@ -532,8 +541,8 @@ const cascadesOf = (graph: ApplyGraph) =>
     .sort();
 
 /**
- * Builds the apply graph of random states, and checks that each is in a
- * topological order. With `credentials`, it builds the graph with the
+ * Builds the apply graphs of random states, and checks that each graph is in
+ * a topological order. With `credentials`, it builds the graph with the
  * chains of the producers as deploy and plan do, and checks that the
  * chains change no choice between "apply before" and "delete before".
  * Returns how many it built and how many it refused.
@@ -558,7 +567,7 @@ function buildRandomGraphs(opts: {
     const resources = world.declare(scenario.next, {});
     try {
       units = orderDeployUnits(resources);
-      // As deploy and plan refuse the cycles of decision 5 first.
+      // Deploy and plan refuse these cycles before they build the graph.
       for (const code of [scenario.old, scenario.next]) {
         for (const unit of orderDeployUnits(world.declare(code, {}))) {
           assertCycleDeletesOrdered(unit);
@@ -625,8 +634,8 @@ describe("apply graph, random scenarios", () => {
     expect(distinct.size).toBeGreaterThan(0.99 * 60_000);
   });
 
-  // Without a deploy, so that it covers many more states: the records are
-  // those that a deploy of the old code writes.
+  // These tests build graphs without a deploy, so that they cover many more
+  // states. The records are those that a deploy of the old code writes.
   it.each([
     { name: "without cycles", cycle: false, seed: 5, mutate: 0.25 },
     { name: "without cycles", cycle: false, seed: 5, mutate: 0.9 },
@@ -651,10 +660,9 @@ describe("apply graph, random scenarios", () => {
     600_000,
   );
 
-  // The chain of a producer's consumers makes no loop that the graph
-  // without it does not have, so it changes no choice between "apply
-  // before" and "delete before", and plan, which builds the same graph,
-  // decides as deploy does.
+  // The chain of a producer's consumers adds no loop to the graph. So it
+  // does not change any choice between "apply before" and "delete before",
+  // and plan, which builds the same graph, makes the same choices as deploy.
   it.each([
     { name: "without cycles", cycle: false, seed: 19, mutate: 0.5 },
     { name: "with a cycle", cycle: true, seed: 19, mutate: 0.5 },
@@ -680,8 +688,9 @@ describe("apply graph, random scenarios", () => {
     600_000,
   );
 
-  // A retired instance can block the delete of a record that blocks its
-  // own, which no order of the records' deletes allows.
+  // A retired instance can block the delete of a record that also blocks
+  // the retired instance's delete. No order of the deletes allows this, so
+  // the graph refuses it.
   it.each([
     { name: "without cycles", cycle: false, seed: 9, mutate: 0.5 },
     { name: "with a cycle", cycle: true, seed: 9, mutate: 0.5 },

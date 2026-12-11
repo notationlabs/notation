@@ -844,7 +844,7 @@ describe("a re-run after a crash in the create of a resource that takes a creden
   });
 });
 
-/** The credential version in a resource's record, at `field`. */
+/** Returns the credential version in a resource's record, at `field`. */
 async function recordedVersion(
   runtime: Runtime,
   id: string,
@@ -854,7 +854,7 @@ async function recordedVersion(
   return (record![field].Value as any).$credential.version;
 }
 
-/** The secrets that do not hold the token's live value. */
+/** Lists the secrets whose stored value is not the token's live value. */
 function staleSecrets(provider: Provider): string[] {
   const live = provider.tokens.get("token-0");
   return [...provider.secrets]
@@ -930,9 +930,10 @@ function defineFoundSecret(
 }
 
 // The step of the operation is in the journal and the state write is not.
-// The redelivery holds no value, so it rotates again. The record must hold
-// the version that the operation sent, so that the resource's refresh node
-// finds it behind and updates it in the same deploy.
+// The redelivery runs in a new process that does not have the value in
+// memory, so it rotates again. The record must have the version that the
+// operation sent, so that the resource's refresh node finds it behind and
+// updates it in the same deploy.
 describe("a redelivery after the operation of a resource that takes a credential, before its state write", () => {
   it("records the version that an update sent", async () => {
     const provider = createProvider();
@@ -1119,8 +1120,9 @@ function definePendingSecret(provider: Provider) {
 }
 
 // The first attempt sent the value and reported that it is pending, and the
-// process stopped. The redelivery holds no value, so it rotates again, and
-// the next attempt only checks on the call that sent the older value.
+// process stopped. The redelivery runs in a new process that does not have
+// the value in memory, so it rotates again, and the next attempt only checks
+// on the call that sent the older value.
 describe("a redelivery after a pending attempt of a resource that takes a credential", () => {
   const declared = (
     types: ReturnType<typeof defineResources>,
@@ -1231,8 +1233,9 @@ describe("a redelivery after a crash inside the create of a resource that takes 
     expect(provider.secrets.get("b")).toBe("token-value-2");
     expect(isCreatingRecord((await runtime.state.get("secret:b"))!)).toBe(true);
 
-    // The redelivery holds no value, so it rotates again. The effect's input
-    // holds the new version, and the pending effect holds the old one.
+    // The redelivery does not have the value in memory, so it rotates again.
+    // The effect's input now has the new version, and the pending effect was
+    // started with the old one.
     await runtime.abandon("second");
     await expect(
       runtime.nextProcess("second", declared()),
@@ -1241,8 +1244,9 @@ describe("a redelivery after a crash inside the create of a resource that takes 
     // record it started from, which was none.
     expect(await runtime.state.get("secret:b")).toBeUndefined();
 
-    // `b` is new again. `find` finds it, and the read reports only the
-    // marker it received, so the update after the takeover sends the value.
+    // `b` has no record again. `find` finds it, and the read reports only
+    // the marker it received, so the update after the takeover sends the
+    // value.
     provider.calls.length = 0;
     await runtime.nextProcess("third", declared());
     expect(provider.calls).toEqual(["rotate token-0", "update a", "update b"]);
@@ -1294,7 +1298,7 @@ function declareSourced(
 
 describe("a takeover of a resource that takes a credential, where deploy sent no create", () => {
   // `read` reports the marker of the params it received, which does not show
-  // the value that `b` holds. The same applies to the read of an unfinished
+  // the value that `b` stores. The same applies to the read of an unfinished
   // create and to "already exists".
   it("updates the resource with the value after the takeover", async () => {
     const provider = createProvider();
@@ -1317,8 +1321,8 @@ describe("a takeover of a resource that takes a credential, where deploy sent no
     runtime.close();
   });
 
-  // The cost of not trusting the read: deploy cannot tell a current value
-  // from an old one.
+  // Deploy does not trust the read, so it cannot tell a current value from
+  // an old one, and it updates `b` anyway.
   it("updates a resource that already holds the value", async () => {
     const provider = createProvider();
     const FoundSecret = defineFoundSecret(provider);
@@ -1353,8 +1357,8 @@ describe("a credential in a param that only a replace changes", () => {
   const refusal = (field: string, reason: string) =>
     `secret:b cannot take the credential Value of token in ${field}: ${reason}, and each new value of the credential would replace secret:b. Take the credential in a param that an update can change.`;
 
-  // Any rotation, such as one for a new consumer, would replace `b`, also
-  // when it holds data.
+  // Any rotation, such as one for a new consumer, would replace `b`, even
+  // when `b` stores data.
   it("fails plan and deploy before any call", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
@@ -1372,8 +1376,8 @@ describe("a credential in a param that only a replace changes", () => {
     runtime.close();
   });
 
-  // Before the refusal, deploy took `b` over and recorded the source's
-  // version, whatever value `b` held.
+  // Without the refusal, deploy would take `b` over and record the source's
+  // version, whatever value `b` stored.
   it("fails the deploy of a resource that deploy would take over", async () => {
     const provider = createProvider();
     const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
@@ -1714,7 +1718,7 @@ describe("an update that rotates a credential that the resource takes in two fie
   };
 
   // Stores each field as the secret `<name>.<field>`. Its read reports the
-  // marker of each field that the remote still holds, and an empty value
+  // marker of each field that the remote still stores, and an empty value
   // for a field that it lost.
   const definePair = (provider: Provider, lost: Set<string>) =>
     resource<PairSchema>({ type: "test/credentials/Pair", provider: "test" })
@@ -1936,7 +1940,8 @@ describe("--credential", () => {
 
   // The token takes a contribution that reads the name of `secret:m`, which
   // reads the token's ID, so the token is the placeholder of their cycle.
-  // Its first node keeps it, and decides nothing that would apply the flag.
+  // Its first node keeps the token as it is, and makes no change that would
+  // apply the `--credential` flag.
   it("gives the value to a placeholder's consumers, when its first node keeps it", async () => {
     const provider = createProvider();
     const Token = resource<any>({
@@ -1992,8 +1997,8 @@ describe("--credential", () => {
       return [token, member, secret];
     };
     const runtime = createRuntime();
-    // The value is held only in the process that created the token, so the
-    // cycle is formed in a later deploy.
+    // Only the process that created the token has the value in memory, so
+    // the cycle is formed in a later deploy.
     await runtime.deploy("first", declared({ cycle: false }));
     await runtime.nextProcess("second", declared());
     expect(provider.secrets.get("a")).toBe("token-value-1");

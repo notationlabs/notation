@@ -26,8 +26,8 @@ import {
 } from "./apply-graph-world";
 import { createRuntime } from "./credentials-runtime";
 
-// The types that ship today: which types block the delete of which, and
-// which are replaced create-first.
+// The types that ship today, with the types whose delete each one blocks,
+// and whether each one is replaced create-first.
 const real: Record<string, TypeInfo> = {
   Fn: { blocks: [], createFirst: true },
   Api: { blocks: [], createFirst: true },
@@ -235,8 +235,9 @@ describe("apply graph", () => {
     });
   });
 
-  // A failure of each operation of each resource, then a deploy without
-  // failures, which must leave the cloud as the code says.
+  // Each case injects a failure into an operation of a resource, and then
+  // runs a deploy without failures, which must leave the cloud as the code
+  // says.
   describe("converges on the next deploy after a failure", () => {
     const cases = Object.entries(scenarios).flatMap(([name, scenario]) =>
       [
@@ -542,7 +543,10 @@ describe("buildApplyGraph", () => {
     } as StateNode;
   }
 
-  /** The graph of `code`, with records whose edges are those of `state`. */
+  /**
+   * Builds the graph of `code`, with records whose edges are those of
+   * `state`.
+   */
   function graphOf(
     types: Record<string, TypeInfo>,
     code: CodeResource[],
@@ -735,8 +739,8 @@ describe("buildApplyGraph", () => {
   });
 
   it("applies a dependent with a stale edge before the delete, where deleting it first would make a loop", () => {
-    // The state that a review found: r uses y2 and y2 uses y1 in state, and
-    // in code y1 uses r. Deleting r first for y2 puts r's decide after
+    // A review found this state. In state, r uses y2 and y2 uses y1. In
+    // code, y1 uses r. Deleting r first for y2 puts r's decide after
     // y2's, and y2's after y1's, which comes after r's apply.
     const graph = graphOf(
       { A: { blocks: ["A"] } },
@@ -961,8 +965,8 @@ describe("buildApplyGraph", () => {
 
   it("orders a producer's consumers so that the chain makes no loop that the graph without it does not have", () => {
     // In state, c2 uses c1. In code, c2 moves away from c1, so it is applied
-    // before c1's delete. c1's turn first would put c2's decide after c1's
-    // apply, which waits for c2's apply.
+    // before c1's delete. If c1 went first, c2's decide would come after
+    // c1's apply, which waits for c2's apply.
     const types = { P: { blocks: [] }, C: { blocks: ["C"] } };
     const code: CodeResource[] = [
       { id: "p", type: "P", deps: [] },
@@ -1023,7 +1027,7 @@ describe("buildApplyGraph", () => {
         { id: "full-decide:p", kind: "sequence" },
         { id: "obtain:x:p:full", kind: "sequence" },
       ]);
-      // The full node of `p` takes the version that `x:obtain@m` left, so
+      // The full node of `p` takes the version that `obtain:x:m` produced, so
       // `p` is refreshed only after its own last turn, and `m` after it too.
       expect(ids(graph, "refresh").sort()).toEqual([
         "refresh:m:x:m",

@@ -2108,8 +2108,9 @@ describe("durable values", () => {
     runtime.close();
   });
 
-  // A failed node with a dependent would report the error as the
-  // resource's failure, in a ResourcesFailedError, if its node caught it.
+  // `after` depends on `bytes`. If the node of `bytes` caught the error,
+  // deploy would report it in a ResourcesFailedError, as a failure of
+  // `bytes` that blocks `after`.
   it("stops the deploy for a value that is not durable, rather than failing its resource", async () => {
     const BytesResource = resource<{
       Key: {};
@@ -6744,8 +6745,8 @@ describe("dependency cycles", () => {
     runtime.close();
   });
 
-  // Before `a` exists, reading its name stops the contribution, so validate
-  // does not see the read of its version.
+  // Before `a` exists, the contribution stops when it reads `a`'s name, so
+  // the validate step does not see that it also reads `a`'s version.
   it("fails in the member's params step when it reads an output of the placeholder that an update changes only once the placeholder exists", async () => {
     const { worker, bind, calls, remote } = defineWorkers({ versioned: true });
     const a = worker("a");
@@ -7265,8 +7266,9 @@ describe("dependency cycles", () => {
     calls.length = 0;
 
     // The loop and c, which depends on it, cannot be ordered, so the sweep
-    // deletes them one at a time in storage order: a, b, c. a depends on b,
-    // so b is kept. c depends on neither, so it is deleted.
+    // deletes them one at a time in storage order: a, b, c. The delete of a
+    // fails, and a depends on b, so b is kept. c depends on neither, so it
+    // is deleted.
     resources.splice(0, 3);
     failDelete.add("a");
     await expect(runtime.run("cycle-orphans-2")).rejects.toMatchObject({
@@ -9590,7 +9592,8 @@ describe("requested replace", () => {
       await blocked;
     });
     // Deployed before orders, which depends on it, so that the first deploy
-    // holds the deployment while orders still has its first instance.
+    // still has the deployment hold while orders still has its first
+    // instance.
     const early = new Queue("early", { config: {} as any });
     orders.dependOn(early);
     const deploymentId = "requested-concurrent";
@@ -9854,7 +9857,7 @@ describe("apply graph", () => {
     return {
       calls,
       declare,
-      /** Holds each create until `release` is called. */
+      /** Makes each create wait until the returned function is called. */
       hold() {
         let release!: () => void;
         gate = new Promise<void>((resolve) => {
@@ -10017,9 +10020,10 @@ describe("apply graph", () => {
     expect(
       world.calls.filter((call) => call.startsWith("start")).sort(),
     ).toEqual(["start a", "start b", "start c"]);
-    // The creates that were in flight finish, and their records hold what
-    // they made, as the one operation in flight does in a deploy that runs
-    // one at a time. The node that found the hold lost wrote nothing.
+    // The creates that were in flight finish, and their records have what
+    // they made. A deploy that runs one operation at a time does the same
+    // for its operation in flight. The node that found the hold lost wrote
+    // no record.
     for (const name of ["a", "b", "c"]) {
       expect(await runtime.state.get(name)).toMatchObject({
         lastOperation: "create",
@@ -10280,7 +10284,8 @@ describe("apply graph", () => {
     calls.length = 0;
 
     // The bus has no record and another path, so its create takes it over
-    // and then replaces it, after the rule could have been deleted first.
+    // and then must replace it. The graph was built before the takeover, so
+    // it has no node that deletes the rule first, and the replace fails.
     await runtime.storeClient.deleteStore({
       definition: durable.resourceStateStore,
       id: runtime.state.storeId("bus"),

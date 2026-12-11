@@ -163,8 +163,9 @@ function declare(types: Types): BaseResource[] {
 }
 
 /**
- * `declare`, with each secret that takes a source's value depending on the
- * one before it, so that deploy reaches them one at a time, in order.
+ * Returns the resources of `declare`, with each secret that takes a
+ * source's value depending on the one before it, so that deploy reaches
+ * them one at a time, in order.
  */
 function declareInOrder(types: Types): BaseResource[] {
   const resources = declare(types);
@@ -621,8 +622,8 @@ describe("prefetch", () => {
           config: { name: "a1", Value: alpha.credentials.value },
         }),
       ];
-      // Each after the one before it, so that the crash comes before any
-      // read of p1.
+      // Each resource depends on the one before it, so that the crash comes
+      // before any read of p1.
       for (const [index, resource] of resources.entries()) {
         if (index > 0) resource.dependOn(resources[index - 1]!);
       }

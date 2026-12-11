@@ -1,7 +1,8 @@
 /**
  * The retired instances of the members of a cycle depend on each other. The
- * cleanup deletes first the one that another blocks the delete of, so that
- * no deploy is refused for an instance that a retired instance still uses.
+ * cleanup first deletes the instance that blocks the delete of the other, so
+ * that the cloud never refuses a delete because a retired instance still
+ * uses the resource.
  */
 import * as v from "valibot";
 import {

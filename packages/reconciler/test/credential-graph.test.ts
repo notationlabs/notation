@@ -3,7 +3,7 @@
  * for each consumer, and the `refresh` nodes that update the consumers that
  * took an older value. The first scenarios come from the investigation of
  * rotation in the graph. A rotate revokes the value before it, and a
- * scenario fails when a secret holds a value that is not live.
+ * scenario fails when a secret stores a value that is not live.
  */
 import * as v from "valibot";
 import { ResourceNotFoundError, resource } from "@notation/resource";
@@ -14,12 +14,12 @@ import { createRuntime } from "./credentials-runtime";
 
 type Credential = "Value" | "Other" | "Key";
 
-/** What the fake provider holds, across deploys. */
+/** The state of the fake provider, which lasts across deploys. */
 type Live = {
   /** The live value of each credential of the token. */
   values: Map<Credential, string>;
   secrets: Map<string, string>;
-  /** The values that each secret holds in `keys`. */
+  /** The values in the `keys` param of each secret. */
   keys: Map<string, string[]>;
   /** The revision of each secret, which each create and update moves on. */
   revisions: Map<string, number>;
@@ -278,7 +278,7 @@ function define(live: Live) {
       },
     });
 
-  // A secret that is itself a producer: it issues a key of its own.
+  // A secret that is also a producer, and issues a key of its own.
   const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
     .defineSchema({
       ...secretSchema(false),
@@ -336,7 +336,10 @@ function declare(types: Types, secrets: SecretSpec[]) {
   return { token, secrets: declared, all: [token, ...declared] };
 }
 
-/** The secrets that hold another value than the live one they take. */
+/**
+ * Lists the secrets that store a value other than the live value of the
+ * credential they take.
+ */
 function stale(live: Live, expected: Record<string, Credential>): string[] {
   return Object.entries(expected)
     .filter(([name, credential]) => {
@@ -368,7 +371,7 @@ describe("the obtain nodes of a producer", () => {
     );
 
     // Both secrets are renamed, so both are replaced, and each needs a value
-    // that a new process does not hold.
+    // that a new process does not have in memory.
     await runtime.nextProcess(
       "second",
       declare(types, [
@@ -433,7 +436,7 @@ describe("the obtain nodes of a producer", () => {
     expect(error?.message).toContain("secret:b (after secret:a)");
     // `c` needs no new value, so it is updated as usual.
     expect(live.calls.sort()).toEqual(["update a", "update c"]);
-    // `a` still holds a live value.
+    // `a` still stores a live value.
     expect(stale(live, { a: "Value", b: "Value", c: "Value" })).toEqual([]);
 
     live.failing.clear();
@@ -525,8 +528,8 @@ describe("the refresh nodes of a consumer", () => {
   });
 
   // The operation of `c` is not in the journal, so it sends the version
-  // that the redelivery's `obtain` nodes leave, which differs from the one
-  // that `a` sent in the first delivery.
+  // that the redelivery's `obtain` nodes produce. This version differs from
+  // the one that `a` sent in the first delivery.
   it("update, in a redelivery, a replacement whose create came from the journal, before a later consumer's first operation", async () => {
     const live = createLive();
     const types = define(live);
@@ -612,8 +615,8 @@ describe("the refresh nodes of a consumer", () => {
   });
 
   // A credential cannot be in a param that forces a replace, so a refresh
-  // replaces only for another param: here `w` reads the revision of `a`,
-  // which the refresh of `a` moves on. `w` comes before `b`, so it is
+  // replaces only because of another param. Here `w` reads the revision of
+  // `a`, which the refresh of `a` moves on. `w` comes before `b`, so it is
   // refreshed after the `obtain` node of `b2`.
   const watched = (types: Types, b: string, { bound = false } = {}) => {
     const { token, all, secrets } = declare(types, [
@@ -656,8 +659,8 @@ describe("the refresh nodes of a consumer", () => {
     runtime.close();
   });
 
-  // The refresh cannot delete the records that block the delete first, as
-  // only the consumer's own decide has delete nodes for them.
+  // The refresh cannot first delete the records that block the delete,
+  // because only the consumer's own `decide` node has delete nodes for them.
   it("fail a replace that records block, and the next deploy replaces the consumer", async () => {
     const live = createLive();
     const types = define(live);
@@ -930,7 +933,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     await runtime.nextProcess("second", declared(types, "b2"));
 
     // The reader read the revision before or after the refresh. Either way,
-    // its record holds what it sent.
+    // its record has what it sent.
     const record = await runtime.state.get("reader");
     expect(record!.params.seen).toBe(live.readers.get("reader"));
     expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
@@ -946,7 +949,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
 });
 
 // The read of a secret reports the marker of the params it received, so a
-// takeover cannot tell which value the secret holds.
+// takeover cannot tell which value the secret stores.
 describe.each([false, true])(
   "a consumer that create takes over, with drift detection %s",
   (driftDetection) => {

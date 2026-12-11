@@ -48,9 +48,9 @@ class CrashAfterWriteHeap implements HeapClient {
 }
 
 /**
- * Fails the settle of one effect once, as a process does that stops after
- * the provider call of the effect and before its result is recorded. The
- * effect stays pending.
+ * Fails the settle of one effect once. This is what happens when a process
+ * stops after the provider call of the effect and before its result is
+ * recorded. The effect stays pending.
  */
 class CrashBeforeSettleEffects implements EffectClient {
   #crashed = false;
@@ -87,7 +87,10 @@ class CrashBeforeSettleEffects implements EffectClient {
  */
 export function createRuntime(
   options: {
-    /** The key of the step, or a pattern that matches it. */
+    /**
+     * Crashes the process after the step with this key, or after the first
+     * step whose key matches this pattern.
+     */
     crashAfterStep?: string | RegExp;
     /** The ID of an effect whose settle fails once. */
     crashBeforeSettle?: string;

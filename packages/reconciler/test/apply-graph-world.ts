@@ -1,7 +1,8 @@
 /**
- * A fake cloud for the tests of the apply graph, which refuses a delete
- * while a resource that blocks it still uses it, and a create or update that
- * uses a resource that does not exist or a key that a rotate revoked.
+ * A fake cloud for the tests of the apply graph. It refuses to delete a
+ * resource while another resource that blocks the delete still uses it. It
+ * refuses a create or update that uses a resource that does not exist, or a
+ * key that a rotate revoked.
  */
 import * as v from "valibot";
 import {
@@ -17,11 +18,14 @@ import { createRuntime } from "./credentials-runtime";
 export type TypeInfo = {
   /** The types whose delete this type blocks. */
   blocks: string[];
-  /** A generated name, which makes a replace create-first. */
+  /**
+   * Whether the type has a generated name, which makes a replace
+   * create-first.
+   */
   createFirst?: boolean;
   /**
    * Whether the type issues a credential, `Key`, which create returns and
-   * a rotate replaces. A rotate revokes the key before it.
+   * a rotate replaces. A rotate revokes the previous key.
    */
   producer?: boolean;
 };
@@ -48,7 +52,7 @@ type Live = {
   path: string;
   keys: string[];
   links: string[];
-  /** The keys of producers that the resource holds. */
+  /** The keys of producers that the resource has in its params. */
   secrets: string[];
 };
 
@@ -58,7 +62,10 @@ export type Op = "create" | "update" | "delete";
 export function defineWorld(types: Record<string, TypeInfo>) {
   const live = new Map<string, Live>();
   const calls: string[] = [];
-  /** Each fails once, the first time its resource reaches it. */
+  /**
+   * Operations, as `"<op> <rid>"`, that fail once, the first time the cloud
+   * receives them.
+   */
   const failing = new Set<string>();
   /** The live key of each producer, by its name. */
   const issued = new Map<string, string>();
@@ -193,8 +200,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             const found = live.get(key.name);
             if (!found) throw new Error(`${key.name} does not exist`);
             assertExist(key.name, params.links);
-            // The patch holds the value of each credential that it changes,
-            // and no value where the resource holds the key already.
+            // The patch has the value of each credential that it changes,
+            // and `undefined` where the resource already has the key.
             if (patch.secrets !== undefined) {
               const secrets = (patch.secrets as (string | undefined)[]).map(
                 (secret, index) => secret ?? found.secrets[index]!,
@@ -266,10 +273,11 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   }
 
   /**
-   * The ways in which the cloud does not match `code`: a resource that is
-   * missing, uses other resources than its dependencies, holds other keys
-   * than the live keys of the producers it takes them from, or has the
-   * wrong path, and a resource that no code declares.
+   * Lists the ways in which the cloud does not match `code`. These are a
+   * resource that is missing, has the wrong path, uses other resources than
+   * its dependencies, or has other keys than the live keys of its producers,
+   * and a resource that the code does not declare or that has more than one
+   * instance.
    */
   function mismatches(code: CodeResource[], paths: Record<string, string>) {
     const problems: string[] = [];
@@ -313,7 +321,10 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   return { live, calls, failing, registry, declare, mismatches };
 }
 
-/** Runs the old code, then the next code, and returns the world. */
+/**
+ * Deploys the old code, then the next code with `failure` injected. Returns
+ * the world, the runtime and the error of the second deploy.
+ */
 export async function deployScenario(
   scenario: Scenario,
   failure?: { op: Op; rid: string },
