@@ -1,4 +1,4 @@
-import { setConfigFile } from "@notation/core";
+import { ResourcesFailedError, setConfigFile } from "@notation/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithErrorHandling } from "../src/run-with-error-handling";
 
@@ -127,5 +127,121 @@ describe("CLI error handling", () => {
     );
 
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(error);
+  });
+
+  describe("a deploy in which several resources failed", () => {
+    const failures = (
+      failed: ResourcesFailedError["failed"],
+      blocked: ResourcesFailedError["blocked"] = [],
+    ) =>
+      new ResourcesFailedError({
+        workflow: "deploy",
+        failed,
+        blocked,
+        blockedReason: "a resource that they need failed",
+      });
+
+    it("names the operation of each reported failure, gives the message of any other, and lists the blocked resources", async () => {
+      const error = failures(
+        [
+          {
+            resourceId: "api",
+            name: "Error",
+            message: "The API was refused",
+            reportedOperation: { operation: "create", resourceId: "api" },
+          },
+          {
+            resourceId: "app",
+            name: "Error",
+            message: "Could not rotate",
+            reportedOperation: {
+              operation: "rotate",
+              resourceId: "app",
+              credential: "privateKey",
+            },
+          },
+          {
+            resourceId: "table",
+            name: "ValueValidationError",
+            message: "Invalid params:\nname is required",
+          },
+        ],
+        [{ resourceId: "fn", after: ["api", "table"] }],
+      );
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+      const exitCode = await runWithErrorHandling(
+        async () => {
+          throw error;
+        },
+        { logger, command: "deploy" },
+      );
+
+      expect(exitCode).toBe(1);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        [
+          "\nnotation deploy stopped because these resources failed:",
+          "  api: create api failed",
+          "  app: rotate privateKey of app failed",
+          "  table: Invalid params:",
+          "    name is required",
+          "These resources were left as they are, because a resource that they need failed:",
+          "  fn (after api, table)",
+        ].join("\n"),
+      );
+    });
+
+    it("adds the message of an error that wraps them", async () => {
+      const cause = failures([
+        { resourceId: "a", name: "Error", message: "a failed" },
+        { resourceId: "b", name: "Error", message: "b failed" },
+      ]);
+      const error = new Error("Run notation deploy --stage prod", { cause });
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+      await runWithErrorHandling(
+        async () => {
+          throw error;
+        },
+        { logger, command: "deploy" },
+      );
+
+      expect(logger.error.mock.calls).toEqual([
+        [
+          "\nnotation deploy stopped because these resources failed:\n  a: a failed\n  b: b failed",
+        ],
+        ["Run notation deploy --stage prod"],
+      ]);
+    });
+
+    it("adds the guidance for missing AWS credentials", async () => {
+      const error = failures([
+        {
+          resourceId: "a",
+          name: "CredentialsProviderError",
+          message: "Could not load credentials",
+        },
+        {
+          resourceId: "b",
+          name: "CredentialsProviderError",
+          message: "Could not load credentials",
+        },
+      ]);
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+      await runWithErrorHandling(
+        async () => {
+          throw error;
+        },
+        { logger, command: "deploy" },
+      );
+
+      expect(logger.error).toHaveBeenCalledTimes(2);
+      expect(logger.error).toHaveBeenLastCalledWith(
+        "\nAWS credentials not found.",
+        "\n\nEnsure you have a default profile set up in ~/.aws/credentials.",
+        "\n\nIf using another profile run AWS_PROFILE=otherProfile notation deploy.\n",
+      );
+    });
   });
 });

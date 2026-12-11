@@ -1,4 +1,10 @@
-import { findReportedError, projectRoot, scrubError } from "@notation/core";
+import {
+  findReportedError,
+  projectRoot,
+  ResourcesFailedError,
+  scrubError,
+  type ReportedOperation,
+} from "@notation/core";
 import { formatError } from "./format-error";
 import type { Logger } from "./logger";
 
@@ -16,14 +22,29 @@ export async function runWithErrorHandling(
     return 0;
   } catch (error: unknown) {
     if (error instanceof Error && error.name === "CredentialsProviderError") {
-      opts.logger.error(
-        "\nAWS credentials not found.",
-        "\n\nEnsure you have a default profile set up in ~/.aws/credentials.",
-        `\n\nIf using another profile run AWS_PROFILE=otherProfile notation ${opts.command}.\n`,
-      );
+      logCredentialsHint(opts);
       return 1;
     }
     const scrubbed = scrubError(error);
+    // `withDeployCommands` wraps a ResourcesFailedError to add the commands
+    // to run.
+    const failures = opts.debug
+      ? undefined
+      : [scrubbed, (scrubbed as Error | undefined)?.cause].find(
+          ResourcesFailedError.is,
+        );
+    if (failures) {
+      opts.logger.error(formatFailures(failures, opts.command));
+      if (failures !== scrubbed) opts.logger.error((scrubbed as Error).message);
+      if (
+        failures.failed.some(
+          (failure) => failure.name === "CredentialsProviderError",
+        )
+      ) {
+        logCredentialsHint(opts);
+      }
+      return 1;
+    }
     const reported = opts.debug ? undefined : findReportedError(scrubbed);
     if (!reported) {
       opts.logger.error(
@@ -33,12 +54,51 @@ export async function runWithErrorHandling(
     }
     // The error event has printed the error. An error that wraps it adds
     // its own message, such as the commands to run.
-    const { operation, credential, resourceId } = reported.reportedOperation;
-    const target = credential ? `${credential} of ${resourceId}` : resourceId;
     opts.logger.error(
-      `\nnotation ${opts.command} stopped because ${operation} ${target} failed.`,
+      `\nnotation ${opts.command} stopped because ${describe(reported.reportedOperation)} failed.`,
     );
     if (reported !== scrubbed) opts.logger.error((scrubbed as Error).message);
     return 1;
   }
+}
+
+function logCredentialsHint(opts: { logger: Logger; command: string }) {
+  opts.logger.error(
+    "\nAWS credentials not found.",
+    "\n\nEnsure you have a default profile set up in ~/.aws/credentials.",
+    `\n\nIf using another profile run AWS_PROFILE=otherProfile notation ${opts.command}.\n`,
+  );
+}
+
+/** Names an operation and its target, such as `rotate privateKey of app`. */
+function describe({ operation, credential, resourceId }: ReportedOperation) {
+  return `${operation} ${credential ? `${credential} of ${resourceId}` : resourceId}`;
+}
+
+/**
+ * Lists every failed and blocked resource. A failure that an error event has
+ * printed is named by its operation, and any other by its message.
+ */
+function formatFailures(error: ResourcesFailedError, command: string): string {
+  const lines = [
+    error.failed.length > 0
+      ? `\nnotation ${command} stopped because these resources failed:`
+      : `\nnotation ${command} stopped.`,
+    ...error.failed.map(({ resourceId, message, reportedOperation }) => {
+      const reason = reportedOperation
+        ? `${describe(reportedOperation)} failed`
+        : message.replaceAll("\n", "\n    ");
+      return `  ${resourceId}: ${reason}`;
+    }),
+  ];
+  if (error.blocked.length > 0) {
+    lines.push(
+      `These resources were left as they are, because ${error.blockedReason}:`,
+      ...error.blocked.map(
+        ({ resourceId, after }) =>
+          `  ${resourceId} (after ${after.join(", ")})`,
+      ),
+    );
+  }
+  return lines.join("\n");
 }

@@ -3,6 +3,7 @@ import {
   planApp,
   findCredentialOverride,
   resolveDeploymentId,
+  ResourcesFailedError,
   shellQuote,
   UnobtainableCredentialError,
   type Deployment,
@@ -83,7 +84,9 @@ export async function plan(
 
 /**
  * Runs `run`, and throws an UnobtainableCredentialError from it again as a
- * new error whose deploy commands have `--config` and `--stage`.
+ * new error whose deploy commands have `--config` and `--stage`. So does a
+ * ResourcesFailedError in which resources failed with such errors: the new
+ * error lists each of their credentials once.
  */
 export async function withDeployCommands<T>(
   deployment: Deployment,
@@ -93,10 +96,14 @@ export async function withDeployCommands<T>(
   try {
     return await run();
   } catch (error) {
-    if (!UnobtainableCredentialError.is(error)) throw error;
+    const unobtainable =
+      UnobtainableCredentialError.is(error) || ResourcesFailedError.is(error)
+        ? error
+        : undefined;
+    if (!unobtainable?.credentials?.length) throw error;
     throw new UnobtainableCredentialError(
-      error.credentials,
-      error.overrides,
+      unobtainable.credentials,
+      unobtainable.overrides,
       `notation deploy ${targetFlags(deployment, config)}`,
       { cause: error },
     );
