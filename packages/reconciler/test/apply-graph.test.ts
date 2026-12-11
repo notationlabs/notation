@@ -672,7 +672,10 @@ describe("buildApplyGraph", () => {
       { id: "y", type: "Y", deps: [] },
       { id: "d", type: "D", deps: [] },
     ];
-    const state = {
+    const state: Record<
+      string,
+      { type: string; edges: string[]; retired?: string[][] }
+    > = {
       y: { type: "Y", edges: [] },
       d: { type: "D", edges: [], retired: [["e", "y"]] },
       e: { type: "E", edges: ["d"] },
