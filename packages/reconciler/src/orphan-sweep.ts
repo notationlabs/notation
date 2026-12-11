@@ -1,5 +1,6 @@
 import type { ResourceClass } from "@notation/resource";
 import type { StateNode } from "@notation/state";
+import { createBlocksDelete } from "./delete-cascade";
 import { buildDepthLevels } from "./dependency-graph";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
 
@@ -36,7 +37,15 @@ export function sweepSteps(
   kept: Set<string>,
 ): SweepStep[] {
   const steps: SweepStep[] = [];
-  for (const { unordered, ...record } of orderSweep(swept, edgesById)) {
+  const blocksDelete = createBlocksDelete(
+    swept.map(({ node }) => node),
+    registry,
+  );
+  for (const { unordered, ...record } of orderSweep(
+    swept,
+    edgesById,
+    blocksDelete,
+  )) {
     const { node } = record;
     const Resource = resolveRecordClass(registry, node);
     // An unregistered orphan is listed even when another orphan already
@@ -114,6 +123,7 @@ export function keep(
 function orderSweep(
   swept: SweptRecord[],
   edgesById: Map<string, string[]>,
+  blocksDelete: (dependentId: string, dependencyId: string) => boolean,
 ): (SweptRecord & { unordered: boolean })[] {
   const { levels, unordered } = buildDepthLevels(
     swept,
@@ -121,12 +131,50 @@ function orderSweep(
     ({ node }) => edgesById.get(node.id) ?? [],
   );
   return [
-    ...unordered.map((record) => ({ ...record, unordered: true })),
+    ...orderLoop(unordered, edgesById, blocksDelete).map((record) => ({
+      ...record,
+      unordered: true,
+    })),
     ...levels
       .reverse()
       .flat()
       .map((record) => ({ ...record, unordered: false })),
   ];
+}
+
+/**
+ * Orders records whose edges form a loop. Each record comes after the
+ * records that depend on it, as far as the edges allow. Where they form a
+ * loop, the record taken next is one that no remaining record blocks the
+ * delete of. Its remaining dependents still refer to it, and its provider
+ * deletes it regardless. Storage order breaks ties, and decides alone where
+ * the blocking edges themselves form a loop.
+ */
+function orderLoop<T extends SweptRecord>(
+  records: T[],
+  edgesById: Map<string, string[]>,
+  blocksDelete: (dependentId: string, dependencyId: string) => boolean,
+): T[] {
+  const remaining = [...records];
+  const dependentsOf = (id: string) =>
+    remaining.filter(
+      ({ node }) =>
+        node.id !== id && (edgesById.get(node.id) ?? []).includes(id),
+    );
+  const ordered: T[] = [];
+  while (remaining.length > 0) {
+    const next =
+      remaining.find(({ node }) => dependentsOf(node.id).length === 0) ??
+      remaining.find(({ node }) =>
+        dependentsOf(node.id).every(
+          (dependent) => !blocksDelete(dependent.node.id, node.id),
+        ),
+      ) ??
+      remaining[0]!;
+    ordered.push(next);
+    remaining.splice(remaining.indexOf(next), 1);
+  }
+  return ordered;
 }
 
 function collectDependencies(
