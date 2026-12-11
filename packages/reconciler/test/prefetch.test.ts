@@ -376,9 +376,9 @@ describe("prefetch", () => {
     const runtime = createRuntime({
       crashAfterStep: "notation:deploy:secret%3Aa1:create:remote:effect:0",
     });
-    await expect(runtime.deploy("first", declareInOrder(types))).rejects.toThrow(
-      "simulated process crash",
-    );
+    await expect(
+      runtime.deploy("first", declareInOrder(types)),
+    ).rejects.toThrow("simulated process crash");
     outside.calls.length = 0;
     // The fake `loadCredential` does not check the revision, so the value
     // that the redelivery creates shows which fetch it came from.

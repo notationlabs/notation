@@ -5962,9 +5962,7 @@ describe("value validation at deploy", () => {
     // The role fails, and the function, which needs it, is left as it is.
     expect(error).toMatchObject({
       name: "ResourcesFailedError",
-      failed: [
-        { resourceId: "role", message: expect.stringContaining("arn") },
-      ],
+      failed: [{ resourceId: "role", message: expect.stringContaining("arn") }],
       blocked: [{ resourceId: "fn", after: ["role"] }],
     });
     expect(await runtime.state.get("role")).toMatchObject({ id: "role" });
@@ -7188,9 +7186,9 @@ describe("dependency cycles", () => {
     bind(c, b);
     const runtime = createRuntime([a, b, c], "cycle-replace-outside-blocks");
 
-    await expect(
-      runtime.run("cycle-replace-outside-blocks-1"),
-    ).rejects.toThrow(ResourceCycleError);
+    await expect(runtime.run("cycle-replace-outside-blocks-1")).rejects.toThrow(
+      ResourceCycleError,
+    );
     expect(calls).toEqual([]);
     runtime.close();
   });
@@ -9857,9 +9855,13 @@ describe("apply graph", () => {
     const c = world.declare("c", b);
     const other = world.declare("other");
     const late = world.declare("late", other);
-    const runtime = createRuntime([a, b, c, other, late], "graph-replay-middle", {
-      crashAfterStep: "notation:deploy:b:create:remote:effect:0",
-    });
+    const runtime = createRuntime(
+      [a, b, c, other, late],
+      "graph-replay-middle",
+      {
+        crashAfterStep: "notation:deploy:b:create:remote:effect:0",
+      },
+    );
 
     await expect(runtime.run("deploy-1")).rejects.toThrow(
       "simulated process crash",
@@ -9905,9 +9907,9 @@ describe("apply graph", () => {
     await expect(run).rejects.toMatchObject({
       name: "DeploymentHoldLostError",
     });
-    expect(world.calls.filter((call) => call.startsWith("start")).sort()).toEqual(
-      ["start a", "start b", "start c"],
-    );
+    expect(
+      world.calls.filter((call) => call.startsWith("start")).sort(),
+    ).toEqual(["start a", "start b", "start c"]);
     // The creates that were in flight finish, and their records hold what
     // they made, as the one operation in flight does in a deploy that runs
     // one at a time. The node that found the hold lost wrote nothing.
@@ -9938,7 +9940,11 @@ describe("apply graph", () => {
         immutable: true,
         value: v.string(),
       },
-      parent: { presence: "optional", propertyType: "param", value: v.string() },
+      parent: {
+        presence: "optional",
+        propertyType: "param",
+        value: v.string(),
+      },
     } as any;
     let failDelete = false;
     const ops = {
@@ -9969,7 +9975,11 @@ describe("apply graph", () => {
         config: { name: "bus", path } as any,
       });
       const rule: BaseResource = new Rule("rule", {
-        config: { name: "rule", path: "/", parent: bus.outputRef("name") } as any,
+        config: {
+          name: "rule",
+          path: "/",
+          parent: bus.outputRef("name"),
+        } as any,
       });
       rule.dependOn(bus);
       return [bus, rule];
@@ -10010,7 +10020,11 @@ describe("apply graph", () => {
         immutable: true,
         value: v.string(),
       },
-      parent: { presence: "optional", propertyType: "param", value: v.string() },
+      parent: {
+        presence: "optional",
+        propertyType: "param",
+        value: v.string(),
+      },
     } as any;
     const ops = {
       create: async (params: any) => {
@@ -10142,7 +10156,11 @@ describe("investigation: cascade through a retired instance whose edge code reve
     const Y = resource({ type: yType, provider: "test" })
       .defineSchema(schema(false))
       .defineOperations(ops(false) as any);
-    const D = resource({ type: dType, provider: "test", blocksDeleteOf: [yType] })
+    const D = resource({
+      type: dType,
+      provider: "test",
+      blocksDeleteOf: [yType],
+    })
       .defineSchema(schema(true))
       .defineOperations(ops(true) as any);
     const withParent = (C: any) =>

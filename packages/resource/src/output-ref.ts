@@ -318,9 +318,9 @@ export function onlyReplaceChanges(item: SchemaItem): boolean {
     (item.propertyType === "param" &&
       Boolean(
         item.immutable ||
-          item.primaryKey ||
-          item.secondaryKey ||
-          item.physicalName,
+        item.primaryKey ||
+        item.secondaryKey ||
+        item.physicalName,
       )) ||
     isImmutableOutput(item)
   );

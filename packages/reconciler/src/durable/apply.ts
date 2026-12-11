@@ -135,7 +135,13 @@ export async function* apply(
       case "apply":
         return applyNode(own, opts, earlier);
       case "full":
-        return fullNode(scope(":full", "full"), opts, resource!, cycle!, earlier);
+        return fullNode(
+          scope(":full", "full"),
+          opts,
+          resource!,
+          cycle!,
+          earlier,
+        );
       case "del-for":
         return deleteForNode(
           scopeStep(
@@ -209,7 +215,8 @@ function resourceOutcomes(
     if (outcome.status === "blocked" && node.kind !== "del-for") {
       const after = outcome.after.filter((id) => id !== node.resourceId);
       if (after.length === 0) continue;
-      if (!blocked.has(node.resourceId)) blocked.set(node.resourceId, new Set());
+      if (!blocked.has(node.resourceId))
+        blocked.set(node.resourceId, new Set());
       for (const id of after) blocked.get(node.resourceId)!.add(id);
     }
   }
@@ -259,7 +266,10 @@ function unfinished(earlier: Earlier): string[] {
  * the same resources, or by none when that node failed.
  */
 function blockedLike(outcome: ApplyOutcome): ApplyOutcome {
-  return { status: "blocked", after: outcome.status === "blocked" ? outcome.after : [] };
+  return {
+    status: "blocked",
+    after: outcome.status === "blocked" ? outcome.after : [],
+  };
 }
 
 async function* decideNode(
@@ -376,7 +386,10 @@ async function* fullNode(
         { ...opts, driftDetection: false },
         { cycle, driftRead: kept?.driftRead },
       );
-      if (decided.kind === "action" && !keepsResource(decided.action.decision)) {
+      if (
+        decided.kind === "action" &&
+        !keepsResource(decided.action.decision)
+      ) {
         throw recreateError(cycle, resource, decided);
       }
       yield* applyDecided(step, opts, decided);
@@ -444,13 +457,10 @@ async function* deleteForNode(
         );
         return done;
       }
-      const deleted = yield* deleteResource(
-        step,
-        instance!,
-        opts,
-        "deploy",
-        { reason: "dependency-replaced", replacedDependency: node.replaced },
-      );
+      const deleted = yield* deleteResource(step, instance!, opts, "deploy", {
+        reason: "dependency-replaced",
+        replacedDependency: node.replaced,
+      });
       return { status: "done", deleted };
     })(),
   );

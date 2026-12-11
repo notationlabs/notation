@@ -27,11 +27,7 @@ import type { ResourceRegistry } from "./resource-registry";
  *   `retiredOnly`, deletes only the record's retired instances.
  */
 export type ApplyNodeKind =
-  | "decide"
-  | "replace-delete"
-  | "apply"
-  | "full"
-  | "del-for";
+  "decide" | "replace-delete" | "apply" | "full" | "del-for";
 
 /**
  * How the failure of an earlier node reaches a later one:
@@ -155,7 +151,9 @@ export function buildApplyGraph(opts: {
         isPlaceholder(resource)
           ? remainingDependencies(resource, members)
           : resource.getDependencies()
-      ).filter((dependency) => dependency !== resource && inCode.has(dependency));
+      ).filter(
+        (dependency) => dependency !== resource && inCode.has(dependency),
+      );
       const decide = add(
         "decide",
         resource.id,
@@ -177,7 +175,9 @@ export function buildApplyGraph(opts: {
         after(applyNodeId("apply", placeholder.id), "sequence"),
         ...unit.members
           .filter((member) => member !== placeholder)
-          .map((member) => after(applyNodeId("apply", member.id), "dependency")),
+          .map((member) =>
+            after(applyNodeId("apply", member.id), "dependency"),
+          ),
       ]);
     }
   }
@@ -255,7 +255,9 @@ export function buildApplyGraph(opts: {
         .get(applyNodeId("decide", id))!
         .after.push(after(node.id, "ordering"));
       if (isPlaceholder(resource)) {
-        nodes.get(applyNodeId("full", id))!.after.push(after(node.id, "ordering"));
+        nodes
+          .get(applyNodeId("full", id))!
+          .after.push(after(node.id, "ordering"));
       }
     }
   }
@@ -269,7 +271,10 @@ export function buildApplyGraph(opts: {
       node.id,
     ]);
   }
-  chain(nodes, [...deletesOf.values()].map((ids) => ids.map((id) => [id, id])));
+  chain(
+    nodes,
+    [...deletesOf.values()].map((ids) => ids.map((id) => [id, id])),
+  );
   // The resources of each chain, one at a time, from the last node of one
   // to the decide node of the next.
   chain(
@@ -306,9 +311,7 @@ function chain(
   if (!order) return;
   const rank = new Map(order.map((id, index) => [id, index]));
   for (const list of lists) {
-    const sorted = [...list].sort(
-      ([a], [b]) => rank.get(a)! - rank.get(b)!,
-    );
+    const sorted = [...list].sort(([a], [b]) => rank.get(a)! - rank.get(b)!);
     for (let index = 1; index < sorted.length; index += 1) {
       const [, previous] = sorted[index - 1]!;
       const [next] = sorted[index]!;

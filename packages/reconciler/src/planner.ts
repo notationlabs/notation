@@ -196,7 +196,11 @@ export async function createPlan({
   // Deploy's apply graph, for the records that each delete-first replace
   // deletes first, and for an order in which each resource is planned after
   // every node that deploy runs before its decision.
-  const graph = buildApplyGraph({ units, records: stateNodes, registry: classes });
+  const graph = buildApplyGraph({
+    units,
+    records: stateNodes,
+    registry: classes,
+  });
   // The resources that deploy deletes before a replaced resource, by ID, with
   // the ID of the replaced resource.
   const cascaded = new Map<string, string>();
@@ -327,8 +331,7 @@ export async function createPlan({
     // deploy applies before it decides the replace loses only its retired
     // instances, which the plan shows with the other retired instances.
     if (replaceFields && order === "delete-first") {
-      for (const { id, retiredOnly } of graph.cascades.get(resource.id) ??
-        []) {
+      for (const { id, retiredOnly } of graph.cascades.get(resource.id) ?? []) {
         // The first replace that reaches a record deletes it.
         if (retiredOnly || cascaded.has(id)) continue;
         cascaded.set(id, resource.id);
@@ -542,7 +545,10 @@ export async function createPlan({
     for (const placeholder of unit.placeholders) {
       const node = nodeById.get(placeholder.id)!;
       if (node.decision !== "noop" && node.decision !== "update") continue;
-      nodeById.set(placeholder.id, await planResource(placeholder, unit, false));
+      nodeById.set(
+        placeholder.id,
+        await planResource(placeholder, unit, false),
+      );
     }
   }
 

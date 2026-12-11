@@ -73,7 +73,8 @@ function defineWorld(types: Record<string, TypeInfo>) {
   };
   const assertExist = (name: string, names: string[]) => {
     const missing = names.find((used) => !live.has(used));
-    if (missing) throw new Error(`${name} uses ${missing}, which does not exist`);
+    if (missing)
+      throw new Error(`${name} uses ${missing}, which does not exist`);
   };
 
   const classes = Object.fromEntries(
@@ -91,7 +92,11 @@ function defineWorld(types: Record<string, TypeInfo>) {
             value: v.string(),
             ...(info.createFirst ? { physicalName: { maxLength: 64 } } : {}),
           },
-          rid: { presence: "required", propertyType: "param", value: v.string() },
+          rid: {
+            presence: "required",
+            propertyType: "param",
+            value: v.string(),
+          },
           path: {
             presence: "required",
             propertyType: "param",
@@ -129,7 +134,8 @@ function defineWorld(types: Record<string, TypeInfo>) {
           },
           read: async (key: any) => {
             const found = live.get(key.name);
-            if (!found) throw new ResourceNotFoundError(`${key.name} not found`);
+            if (!found)
+              throw new ResourceNotFoundError(`${key.name} not found`);
             return {
               name: key.name,
               rid: found.rid,
@@ -148,7 +154,8 @@ function defineWorld(types: Record<string, TypeInfo>) {
           },
           delete: async (key: any) => {
             const found = live.get(key.name);
-            if (!found) throw new ResourceNotFoundError(`${key.name} not found`);
+            if (!found)
+              throw new ResourceNotFoundError(`${key.name} not found`);
             fail("delete", found.rid);
             const user = [...live.entries()].find(
               ([other, item]) => other !== key.name && blocks(item, key.name),
@@ -215,7 +222,8 @@ function defineWorld(types: Record<string, TypeInfo>) {
         problems.push(`${id} is missing`);
         continue;
       }
-      if (found.path !== (paths[id] ?? "/")) problems.push(`${id} has an old path`);
+      if (found.path !== (paths[id] ?? "/"))
+        problems.push(`${id} has an old path`);
       const uses = [...found.keys, ...found.links].sort();
       const expected = deps.map((dep) => nameOf(dep.id)).sort();
       if (JSON.stringify(uses) !== JSON.stringify(expected)) {
@@ -244,9 +252,7 @@ async function deployScenario(
 ) {
   const world = defineWorld(scenario.types);
   const runtime = createRuntime({ registry: world.registry });
-  const paths = Object.fromEntries(
-    scenario.forced.map((id) => [id, "/new/"]),
-  );
+  const paths = Object.fromEntries(scenario.forced.map((id) => [id, "/new/"]));
   await runtime.deploy("old", world.declare(scenario.old, {}));
   expect(world.mismatches(scenario.old, {})).toEqual([]);
   world.calls.length = 0;
@@ -392,7 +398,10 @@ const scenarios: Record<string, Scenario> = {
       { id: "m", type: "M", deps: [n("p")] },
     ],
     ["p", "m"],
-    { P: { blocks: [], createFirst: true }, M: { blocks: [], createFirst: true } },
+    {
+      P: { blocks: [], createFirst: true },
+      M: { blocks: [], createFirst: true },
+    },
   ),
   "a chain of three, each blocking the one before, with the first two replaced":
     same(
@@ -421,14 +430,15 @@ describe("apply graph", () => {
   // failures, which must leave the cloud as the code says.
   describe("converges on the next deploy after a failure", () => {
     const cases = Object.entries(scenarios).flatMap(([name, scenario]) =>
-      [...new Set([...scenario.old, ...scenario.next].map(({ id }) => id))]
-        .flatMap((rid) =>
-          (["create", "update", "delete"] as Op[]).map((op) => ({
-            name,
-            scenario,
-            failure: { op, rid },
-          })),
-        ),
+      [
+        ...new Set([...scenario.old, ...scenario.next].map(({ id }) => id)),
+      ].flatMap((rid) =>
+        (["create", "update", "delete"] as Op[]).map((op) => ({
+          name,
+          scenario,
+          failure: { op, rid },
+        })),
+      ),
     );
     it.each(cases)(
       "$name, when $failure.op $failure.rid fails",
@@ -541,7 +551,10 @@ describe("buildApplyGraph", () => {
   function graphOf(
     types: Record<string, TypeInfo>,
     code: CodeResource[],
-    state: Record<string, { type: string; edges: string[]; retired?: string[][] }>,
+    state: Record<
+      string,
+      { type: string; edges: string[]; retired?: string[][] }
+    >,
     chains?: string[][],
   ) {
     const world = defineWorld(types);
@@ -623,14 +636,12 @@ describe("buildApplyGraph", () => {
     const graph = graphOf(real, apiCode, stateOf(apiCode));
 
     // r1 blocks api, int1 and auth, and int1 and auth block api.
-    expect(graph.cascades.get("api")!.map(({ id }) => id).sort()).toEqual([
-      "auth",
-      "int1",
-      "int2",
-      "r1",
-      "r2",
-      "stage",
-    ]);
+    expect(
+      graph.cascades
+        .get("api")!
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(["auth", "int1", "int2", "r1", "r2", "stage"]);
     expect(graph.cascades.get("int1")).toEqual([
       { id: "r1", retiredOnly: false },
     ]);
