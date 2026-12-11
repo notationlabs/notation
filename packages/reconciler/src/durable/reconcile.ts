@@ -30,7 +30,6 @@ import { remainingDependencies } from "../cycles";
 import { collectDependents } from "../dependency-graph";
 import { createBlocksDelete } from "../delete-cascade";
 import type { EmitStep, OperationLifecycleEvent } from "../events";
-import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import {
   resolveRecordClass,
   resolveResourceClass,
@@ -80,6 +79,7 @@ import {
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials, obtainCredentials } from "./credentials";
+import { DeploymentHoldLostError } from "./deployment-hold";
 import { reconcileSource } from "./source";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import {
@@ -1052,11 +1052,13 @@ async function* deleteRetiredInstances(
       });
     } catch (error) {
       // Only the provider's refusal is explained. A failed state write, such
-      // as a `VersionConflict`, an infrastructure error and a cancellation
-      // keep their class, which the runtime and the deployment hold act on.
+      // as a `VersionConflict`, an infrastructure error, a lost hold and a
+      // cancellation keep their class, which the runtime, the deployment hold
+      // and the graphs of deploy and destroy act on.
       if (
         writing ||
         InfrastructureError.is(error) ||
+        DeploymentHoldLostError.is(error) ||
         error instanceof WorkflowCancelledError
       ) {
         throw error;
@@ -1098,74 +1100,10 @@ function retiredDeleteError(
 }
 
 /**
- * Deletes the orphans and the retired instances, in reverse order of the
- * edges their records hold. For each record it reaches, the sweep:
- *
- * 1. Deletes the retired instances that the record lists.
- * 2. Deletes the record and its resource, if the record is an orphan.
- *
- * The edges of a record in code are not used, as the resource in code uses
- * the replacement of each retired instance.
- *
- * A state node whose type has no registry entry is left in place and surfaced
- * as a warning, because deleting it would need a resource class we cannot
- * resolve. Every orphan or retired instance it depends on is left in place
- * too, and the warning names them. A source's record needs no class, and is
- * always deleted.
- */
-export async function* sweepOrphans(
-  step: DurableStep,
-  opts: DurableWorkflowOptions,
-): AsyncGenerator<any, void, any> {
-  const scope = scopeStep(step, "notation:orphans");
-  const resourceById = new Map(
-    opts.resources.map((resource) => [resource.id, resource]),
-  );
-  const persisted = yield* scope.run("list", () => opts.state.values());
-  const registry = workflowRegistry(opts);
-  const { swept, edgesById } = sweptRecords(
-    persisted,
-    new Set(resourceById.keys()),
-  );
-
-  for (const sweep of sweepSteps(swept, registry, edgesById, new Set())) {
-    const { node } = sweep;
-    if (!sweep.Resource) {
-      yield* warnUnregistered(
-        scope,
-        opts,
-        node,
-        sweep.keptDependencies,
-        "deploy",
-      );
-      continue;
-    }
-    if (!sweep.orphan) {
-      yield* deleteRetiredOf(
-        step,
-        opts,
-        resourceById.get(node.id)!,
-        sweep.Resource,
-      );
-      continue;
-    }
-    // Repeats the check of notation:validate, because the record may have
-    // changed since validate ran before the hold.
-    assertOrphanDeleteAllowed(registry, node);
-    yield* deleteResource(
-      scope.scope(encodeURIComponent(node.id)),
-      await instantiateRecord(sweep.Resource, node),
-      opts,
-      "deploy",
-    );
-  }
-}
-
-/**
  * Deletes the retired instances that the record of `resource` lists, with
  * `Resource`, and leaves the record in place.
  */
-async function* deleteRetiredOf(
+export async function* deleteRetiredOf(
   step: DurableStep,
   opts: DurableWorkflowOptions,
   resource: BaseResource,
@@ -1206,7 +1144,20 @@ export async function* warnUnregistered(
  * Makes a resource from its state record, so that it can be deleted with no
  * declaration in code.
  */
-export async function instantiateRecord(
+export function instantiateRecord(
+  Resource: NonNullable<ReturnType<typeof resolveResourceClass>>,
+  node: StateNode,
+): Promise<BaseResource> {
+  // `collectResourceGraph` allows only one collection at a time, and the
+  // nodes of a graph run at the same time.
+  const instance = instantiating.then(() => instantiate(Resource, node));
+  instantiating = instance.catch(() => {});
+  return instance;
+}
+
+let instantiating: Promise<unknown> = Promise.resolve();
+
+async function instantiate(
   Resource: NonNullable<ReturnType<typeof resolveResourceClass>>,
   node: StateNode,
 ): Promise<BaseResource> {

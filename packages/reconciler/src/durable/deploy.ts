@@ -27,7 +27,8 @@ import {
 } from "../unobtainable-credential";
 import { reconcileCycle } from "./cycle";
 import { withDeploymentHold } from "./deployment-hold";
-import { reconcileResource, sweepOrphans } from "./reconcile";
+import { cleanup } from "./cleanup";
+import { reconcileResource } from "./reconcile";
 import { scopeStep } from "./step";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -92,23 +93,35 @@ export async function* deploy(
       getPrefetched,
       reconciled: new Set(),
     };
-    // Reconcile in dependency order, so a resource only runs once its
-    // dependencies have converged.
-    for (const unit of orderDeployUnits(opts.resources)) {
-      if (isCycle(unit)) {
-        yield* reconcileCycle(step, unit, deployOpts);
-        continue;
-      }
-      const [resource] = unit.members;
-      yield* reconcileResource(
-        scopeStep(step, `notation:deploy:${encodeURIComponent(resource!.id)}`),
-        resource!,
-        deployOpts,
-      );
-    }
-
-    yield* sweepOrphans(step, deployOpts);
+    yield* apply(step, deployOpts);
+    // Runs only after every resource in code has been applied, so that a
+    // dependent that a failed apply did not move keeps the retired instance
+    // that it still uses.
+    yield* cleanup(step, deployOpts);
   });
+}
+
+/**
+ * Creates, updates and replaces the resources in code, in dependency order,
+ * so a resource only runs once its dependencies have converged. Throws at
+ * the first failure.
+ */
+async function* apply(
+  step: DurableStep,
+  opts: DeployContext,
+): AsyncGenerator<any, void, any> {
+  for (const unit of orderDeployUnits(opts.resources)) {
+    if (isCycle(unit)) {
+      yield* reconcileCycle(step, unit, opts);
+      continue;
+    }
+    const [resource] = unit.members;
+    yield* reconcileResource(
+      scopeStep(step, `notation:deploy:${encodeURIComponent(resource!.id)}`),
+      resource!,
+      opts,
+    );
+  }
 }
 
 async function checkOverrides(opts: DurableDeployOptions): Promise<void> {

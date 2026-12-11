@@ -10,8 +10,13 @@ import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
  */
 export type SweptRecord = { node: StateNode; orphan: boolean };
 
-export type SweepStep = SweptRecord &
-  (
+export type SweepStep = SweptRecord & {
+  /**
+   * True for a record in a cycle of edges, or that depends on one. The sweep
+   * deletes these first, one at a time, in storage order.
+   */
+  unordered: boolean;
+} & (
     | { Resource: ResourceClass<any, any, any> }
     | { Resource?: undefined; keptDependencies: string[] }
   );
@@ -31,7 +36,7 @@ export function sweepSteps(
   kept: Set<string>,
 ): SweepStep[] {
   const steps: SweepStep[] = [];
-  for (const record of orderSweep(swept, edgesById)) {
+  for (const { unordered, ...record } of orderSweep(swept, edgesById)) {
     const { node } = record;
     const Resource = resolveRecordClass(registry, node);
     // An unregistered orphan is listed even when another orphan already
@@ -41,11 +46,12 @@ export function sweepSteps(
       if (!record.orphan) continue;
       steps.push({
         ...record,
+        unordered,
         keptDependencies: keep(node, edgesById, kept),
       });
       continue;
     }
-    if (!kept.has(node.id)) steps.push({ ...record, Resource });
+    if (!kept.has(node.id)) steps.push({ ...record, unordered, Resource });
   }
   return steps;
 }
@@ -108,13 +114,19 @@ export function keep(
 function orderSweep(
   swept: SweptRecord[],
   edgesById: Map<string, string[]>,
-): SweptRecord[] {
+): (SweptRecord & { unordered: boolean })[] {
   const { levels, unordered } = buildDepthLevels(
     swept,
     ({ node }) => node.id,
     ({ node }) => edgesById.get(node.id) ?? [],
   );
-  return [...unordered, ...levels.reverse().flat()];
+  return [
+    ...unordered.map((record) => ({ ...record, unordered: true })),
+    ...levels
+      .reverse()
+      .flat()
+      .map((record) => ({ ...record, unordered: false })),
+  ];
 }
 
 function collectDependencies(

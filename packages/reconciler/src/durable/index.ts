@@ -23,12 +23,14 @@
  *   notation:deploy:<id>:settle:<n>:*    pass <n> after the first over a
  *                              cycle
  *   notation:destroy:<id>:*    per-resource deletion steps
- *   notation:orphans:list      the one read of persisted state by the
- *                              orphan sweep, or by destroy
- *   notation:orphans:<id>:*    the delete of an orphan, by the sweep or by
- *                              destroy
+ *   notation:cleanup           the `step.dag` of the deletes of deploy's
+ *                              cleanup, or of destroy
+ *   notation:orphans:list      the one read of persisted state by
+ *                              deploy's cleanup, or by destroy
+ *   notation:orphans:<id>:*    the delete of an orphan, by deploy's
+ *                              cleanup or by destroy
  *   notation:retired:<id>:*    the delete of the retired instances of a
- *                              record in code, by deploy's sweep
+ *                              record in code, by deploy's cleanup
  *   *:retired:<n>:*            the delete of a record's retired instance
  *                              <n>, oldest first
  *   *:physical-names           the names that deploy generates for a
@@ -109,6 +111,8 @@
 import "./errors";
 export { deploy } from "./deploy";
 export { destroy } from "./destroy";
+export { DEFAULT_CONCURRENCY } from "./cleanup";
+export { ResourcesFailedError } from "./graph";
 export {
   DEPLOYMENT_HOLD_LEASE_DURATION,
   DEPLOYMENT_HOLD_RENEW_INTERVAL,

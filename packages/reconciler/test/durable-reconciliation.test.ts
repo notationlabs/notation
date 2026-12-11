@@ -2794,8 +2794,11 @@ describe("deployment hold lease", () => {
     })
       .defineSchema({})
       .defineOperations({ create: async () => undefined, delete: remove });
+    // Destroy deletes the dependent first, and deletes the resource it
+    // depends on only after that.
+    const first = new Resource("first");
     const runtime = createRuntime(
-      [new Resource("first"), new Resource("second")],
+      [first, new Resource("second", { dependencies: { first } })],
       "lease-destroy",
       { leaseDuration: LEASE },
     );
@@ -2805,7 +2808,65 @@ describe("deployment hold lease", () => {
       name: "DeploymentHoldLostError",
     });
     expect(remove).toHaveBeenCalledOnce();
+    expect(await runtime.state.get("first")).toBeDefined();
     expect(await readHolder(runtime, "lease-destroy")).toBe("other");
+    runtime.close();
+  });
+
+  it("stops a destroy whose hold is lost while several deletes run, and starts no other delete", async () => {
+    const deleted: string[] = [];
+    const define = (id: string, remove: () => Promise<void>) =>
+      resource({
+        type: `test/durable/lease-destroy-${id}` as ResourceType,
+        provider: "test",
+      })
+        .defineSchema({})
+        .defineOperations({
+          create: async () => undefined,
+          delete: async () => {
+            deleted.push(id);
+            await remove();
+          },
+        });
+    const Parent = define("parent", async () => {});
+    const Taker = define("taker", async () => {
+      runtime.advance(LEASE * 2);
+      await holdOf(runtime, "lease-destroy-graph").update(() => ({
+        holder: { executionId: "other", expiresAt: Date.now() + 60_000 },
+      }));
+    });
+    const Waiter = define("waiter", async () => {
+      throw new ResourceOperationPendingError("not ready", {
+        retryAfterMs: RETRY_AFTER_MS,
+      });
+    });
+    const parent = new Parent("parent");
+    const runtime = createRuntime(
+      [
+        parent,
+        new Taker("taker", { dependencies: { parent } }),
+        new Waiter("waiter", { dependencies: { parent } }),
+      ],
+      "lease-destroy-graph",
+      { leaseDuration: LEASE },
+    );
+    await runtime.run("deploy");
+
+    await expect(runtime.destroy("destroy")).resolves.toMatchObject({
+      status: "suspended",
+    });
+    await sleep(PAST_RETRY_MS);
+    await expect(runtime.destroy("destroy")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    // The delete of the taker was in flight when the hold was lost, and
+    // finished. The retry of the waiter found the hold lost, and the parent's
+    // delete never started.
+    expect([...deleted].sort()).toEqual(["taker", "waiter"]);
+    expect(await runtime.state.get("taker")).toBeUndefined();
+    expect(await runtime.state.get("waiter")).toBeDefined();
+    expect(await runtime.state.get("parent")).toBeDefined();
+    expect(await readHolder(runtime, "lease-destroy-graph")).toBe("other");
     runtime.close();
   });
 
@@ -2951,6 +3012,172 @@ describe("orphan deletion", () => {
     expect((await runtime.state.values()).map((node) => node.id)).toEqual([
       "kept",
     ]);
+    runtime.close();
+  });
+});
+
+describe("the cleanup graph", () => {
+  /**
+   * Resources whose delete fails while their name is in `failing`. `deleted`
+   * lists the names that were deleted, in order.
+   */
+  function defineNodes(type = "test/durable/cleanup-node") {
+    const deleted: string[] = [];
+    const failing = new Set<string>();
+    const Node = resource({ type: type as ResourceType, provider: "test" })
+      .defineSchema({
+        name: {
+          propertyType: "param",
+          presence: "required",
+          primaryKey: true,
+          value: v.string(),
+        },
+      } as any)
+      .defineOperations({
+        create: async () => undefined,
+        delete: async (key: any) => {
+          if (failing.has(key.name)) throw new Error(`${key.name} refused`);
+          deleted.push(key.name);
+        },
+      });
+    const node = (
+      id: string,
+      dependencies: Record<string, BaseResource> = {},
+    ) => new Node(id, { config: { name: id } as any, dependencies });
+    return { Node, node, deleted, failing };
+  }
+
+  it("goes on after a failed delete in destroy, and keeps only what the failed resource depends on", async () => {
+    const { node, deleted, failing } = defineNodes();
+    const base = node("base");
+    const resources = [
+      base,
+      node("broken", { base }),
+      node("sibling", { base }),
+      node("lone"),
+    ];
+    const runtime = createRuntime(resources, "cleanup-destroy-failure");
+    await runtime.run("deploy");
+
+    failing.add("broken");
+    const error = await runtime.destroy("destroy-1").catch((error) => error);
+
+    expect(error).toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [{ resourceId: "broken", message: "broken refused" }],
+      blocked: [{ resourceId: "base", after: ["broken"] }],
+    });
+    expect(error.message).toContain("destroy failed for 2 resources");
+    expect([...deleted].sort()).toEqual(["lone", "sibling"]);
+    expect((await runtime.state.values()).map((n) => n.id).sort()).toEqual([
+      "base",
+      "broken",
+    ]);
+
+    failing.clear();
+    await runtime.destroy("destroy-2");
+    expect(deleted.slice(2)).toEqual(["broken", "base"]);
+    expect(await runtime.state.values()).toHaveLength(0);
+    runtime.close();
+  });
+
+  it("throws the error of the only failed delete as it is", async () => {
+    const { node, failing } = defineNodes();
+    const runtime = createRuntime(
+      [node("broken"), node("lone")],
+      "cleanup-destroy-single",
+    );
+    await runtime.run("deploy");
+
+    failing.add("broken");
+    await expect(runtime.destroy("destroy")).rejects.toThrow(
+      /^broken refused$/,
+    );
+    runtime.close();
+  });
+
+  it("goes on after a failed orphan delete in deploy, and keeps only what the failed orphan depends on", async () => {
+    const { Node, node, deleted, failing } = defineNodes();
+    const base = node("base");
+    const resources: BaseResource[] = [
+      base,
+      node("broken", { base }),
+      node("lone"),
+    ];
+    const runtime = createRuntime(resources, "cleanup-deploy-failure", {
+      registry: createResourceRegistry([Node]),
+    });
+    await runtime.run("deploy-1");
+
+    resources.length = 0;
+    failing.add("broken");
+    const error = await runtime.run("deploy-2").catch((error) => error);
+
+    expect(error).toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [{ resourceId: "broken" }],
+      blocked: [{ resourceId: "base", after: ["broken"] }],
+    });
+    expect(deleted).toEqual(["lone"]);
+
+    failing.clear();
+    await runtime.run("deploy-3");
+    expect(deleted).toEqual(["lone", "broken", "base"]);
+    expect(await runtime.state.values()).toHaveLength(0);
+    runtime.close();
+  });
+
+  it("does not run the cleanup after a failed apply", async () => {
+    const { Node, node, deleted } = defineNodes();
+    const Failing = resource({
+      type: "test/durable/cleanup-failing-create",
+      provider: "test",
+    })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          throw new Error("create refused");
+        },
+        delete: async () => undefined,
+      });
+    const resources: BaseResource[] = [node("orphan")];
+    const runtime = createRuntime(resources, "cleanup-after-failed-apply", {
+      registry: createResourceRegistry([Node]),
+    });
+    await runtime.run("deploy-1");
+
+    resources.splice(0, 1, new Failing("new"));
+    await expect(runtime.run("deploy-2")).rejects.toThrow("create refused");
+
+    expect(deleted).toEqual([]);
+    expect(await runtime.state.get("orphan")).toBeDefined();
+    runtime.close();
+  });
+
+  it("replays the deletes that finished when a delivery crashes in the middle of the graph", async () => {
+    const { node, deleted } = defineNodes();
+    const base = node("base");
+    const runtime = createRuntime(
+      [base, node("first", { base }), node("second", { base })],
+      "cleanup-crash",
+      {
+        crashAfterStep: "notation:destroy:second:delete:remote:attempt:0",
+      },
+    );
+    await runtime.run("deploy");
+
+    await expect(runtime.destroy("destroy")).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(deleted).toContain("second");
+    expect(deleted).not.toContain("base");
+
+    // Both dependents finish in this delivery, one of them from its record,
+    // and only then does the delete of base start.
+    await runtime.destroy("destroy");
+    expect([...deleted].sort()).toEqual(["base", "first", "second"]);
+    expect(deleted.at(-1)).toBe("base");
+    expect(await runtime.state.values()).toHaveLength(0);
     runtime.close();
   });
 });
@@ -3473,12 +3700,13 @@ describe("dependency edges in state", () => {
     resources.length = 0;
     await runtime.run("deploy-2");
 
-    expect(deleted).toEqual([
-      "test/durable/log-group",
-      "test/durable/fn",
-      "test/durable/attachment",
-      "test/durable/role",
-    ]);
+    // The attachment does not depend on the function or the log group, so
+    // its delete runs alongside theirs.
+    const position = (type: string) => deleted.indexOf(`test/durable/${type}`);
+    expect(deleted).toHaveLength(4);
+    expect(position("log-group")).toBeLessThan(position("fn"));
+    expect(position("fn")).toBeLessThan(position("role"));
+    expect(position("attachment")).toBeLessThan(position("role"));
     expect(await runtime.state.values()).toHaveLength(0);
     runtime.close();
   });
@@ -6125,6 +6353,7 @@ describe("dependency cycles", () => {
     const remote = new Map<string, string[]>();
     const calls: string[] = [];
     const failCreate = new Set<string>();
+    const failDelete = new Set<string>();
     let version = 0;
     const put = (verb: string, params: any) => {
       const bindings: string[] = params.bindings ?? [];
@@ -6193,6 +6422,9 @@ describe("dependency cycles", () => {
           _context: any,
           deletion?: ResourceDeletion,
         ) => {
+          if (failDelete.has(key.name)) {
+            throw new Error(`delete ${key.name} failed`);
+          }
           const dependents = new Set(
             deletion?.dependents.map(({ params }) => params.name),
           );
@@ -6210,7 +6442,7 @@ describe("dependency cycles", () => {
       new Worker(id, { config: { name } as any });
     const bind = (from: BaseResource, to: BaseResource, output = "name") =>
       from.contribute({ bindings: [to.outputRef(output)] } as any);
-    return { Worker, worker, bind, remote, calls, failCreate };
+    return { Worker, worker, bind, remote, calls, failCreate, failDelete };
   }
 
   it("creates one member as a placeholder, and updates it once the other exists", async () => {
@@ -6874,6 +7106,40 @@ describe("dependency cycles", () => {
     expect([...calls].sort()).toEqual(["delete a", "delete b"]);
     expect(remote.size).toBe(0);
     expect(await runtime.state.values()).toHaveLength(0);
+    runtime.close();
+  });
+
+  it("goes on with the sweep after a failed delete of an orphan in a loop, and keeps only what the failed orphan depends on", async () => {
+    const { Worker, worker, bind, calls, remote, failDelete } = defineWorkers();
+    const a = worker("a");
+    const b = worker("b");
+    const c = worker("c");
+    bind(a, b);
+    bind(b, a);
+    bind(c, a);
+    const resources = [a, b, c];
+    const runtime = createRuntime(resources, "cycle-orphans-failure", {
+      registry: createResourceRegistry([Worker as any]),
+    });
+    await runtime.run("cycle-orphans-1");
+    calls.length = 0;
+
+    // The loop and c, which depends on it, cannot be ordered, so the sweep
+    // deletes them one at a time in storage order: a, b, c. a depends on b,
+    // so b is kept. c depends on neither, so it is deleted.
+    resources.splice(0, 3);
+    failDelete.add("a");
+    await expect(runtime.run("cycle-orphans-2")).rejects.toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [{ resourceId: "a" }],
+      blocked: [{ resourceId: "b", after: ["a"] }],
+    });
+    expect(calls).toEqual(["delete c"]);
+
+    failDelete.clear();
+    await runtime.run("cycle-orphans-3");
+    expect(calls).toEqual(["delete c", "delete a", "delete b"]);
+    expect(remote.size).toBe(0);
     runtime.close();
   });
 

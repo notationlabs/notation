@@ -1,5 +1,6 @@
 import { orderDeployUnits } from "../cycles";
 import { keep, sweepSteps, sweptRecords } from "../orphan-sweep";
+import { buildDeleteGraph } from "../delete-graph";
 import { getDependencyIds } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
@@ -8,6 +9,8 @@ import {
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
+import { runDeleteGraph } from "./cleanup";
+import { throwIfFailed } from "./graph";
 import { scopeStep } from "./step";
 import type { DurableWorkflowOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -23,7 +26,11 @@ import type { DurableStep } from "./sdk";
  * 3. Make the base order: the orphans in the order of deploy's sweep, then
  *    the resources in code in the reverse of their deploy order.
  * 4. Visit each record in the base order. Visit each record that has an edge
- *    to it first, then delete its retired instances, then delete the record.
+ *    to it first, then add the record to the delete order.
+ * 5. Run the deletes as a graph, each after the deletes of the records that
+ *    depend on it, and the members of a cycle one at a time in the delete
+ *    order. Each delete deletes the retired instances of its record, then
+ *    the record.
  *
  * The edges of retired instances mean that a dependent that a stopped deploy
  * did not reach, and that still uses a retired instance, is deleted before
@@ -35,6 +42,10 @@ import type { DurableStep } from "./sdk";
  * dependent in state refers to. See `ResourceDeletion`. Where edges form a
  * loop across deploy units, the record reached first in the base order is
  * deleted last.
+ *
+ * A delete that fails blocks the deletes of the records it depends on. Every
+ * other delete runs, and destroy then throws for every failure and every
+ * blocked record.
  */
 export async function* destroy(
   step: DurableStep,
@@ -87,9 +98,10 @@ export async function* destroy(
     }
 
     const units = orderDeployUnits(opts.resources).reverse();
-    const unitOf = new Map<string, unknown>();
+    const unitOf = new Map<string, string>();
     for (const unit of units) {
-      for (const member of unit.members) unitOf.set(member.id, unit);
+      const [first] = unit.members;
+      for (const member of unit.members) unitOf.set(member.id, first!.id);
     }
     const order = [
       ...orphanSteps.flatMap((sweep) =>
@@ -109,31 +121,44 @@ export async function* destroy(
       }
     }
 
+    const deleted: string[] = [];
     const done = new Set<string>();
-    async function* visit(id: string): AsyncGenerator<any, void, any> {
+    const visit = (id: string) => {
       if (done.has(id) || kept.has(id)) return;
       done.add(id);
-      for (const dependent of dependentsById.get(id) ?? []) {
-        yield* visit(dependent);
-      }
-      const resource = resourceById.get(id);
-      if (resource) {
+      for (const dependent of dependentsById.get(id) ?? []) visit(dependent);
+      deleted.push(id);
+    };
+    for (const id of order) visit(id);
+
+    const outcomes = yield* runDeleteGraph(
+      step,
+      opts,
+      buildDeleteGraph(deleted, edgesById, (id) => unitOf.get(id)),
+      async function* (id) {
+        const resource = resourceById.get(id);
+        if (resource) {
+          yield* deleteResource(
+            scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
+            resource,
+            opts,
+            "destroy",
+          );
+          return;
+        }
+        const node = recordById.get(id)!;
         yield* deleteResource(
-          scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
-          resource,
+          scope.scope(encodeURIComponent(id)),
+          await instantiateRecord(resolveRecordClass(registry, node)!, node),
           opts,
           "destroy",
         );
-        return;
-      }
-      const node = recordById.get(id)!;
-      yield* deleteResource(
-        scope.scope(encodeURIComponent(id)),
-        await instantiateRecord(resolveRecordClass(registry, node)!, node),
-        opts,
-        "destroy",
-      );
-    }
-    for (const id of order) yield* visit(id);
+      },
+    );
+    throwIfFailed(
+      outcomes,
+      "destroy",
+      "a resource that depends on them was not deleted",
+    );
   });
 }
