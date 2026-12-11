@@ -173,6 +173,25 @@ function define(live: Live) {
   const Pinned = resource<any>({ type: "test/graph/Pinned", provider: "test" })
     .defineSchema(secretSchema(true))
     .defineOperations(secretOperations);
+  // Secrets that create takes over when they exist.
+  const foundOperations = {
+    ...secretOperations,
+    find: async (params: any): Promise<any> => {
+      if (!live.secrets.has(params.name)) {
+        throw new ResourceNotFoundError(params.name);
+      }
+      return { name: params.name };
+    },
+  };
+  const Found = resource<any>({ type: "test/graph/Found", provider: "test" })
+    .defineSchema(secretSchema(false))
+    .defineOperations(foundOperations);
+  const PinnedFound = resource<any>({
+    type: "test/graph/PinnedFound",
+    provider: "test",
+  })
+    .defineSchema(secretSchema(true))
+    .defineOperations(foundOperations);
 
   // A binding blocks the delete of the secret it uses.
   const Binding = resource<any>({
@@ -235,7 +254,7 @@ function define(live: Live) {
       },
     });
 
-  return { Token, Secret, Pinned, Binding, Reader };
+  return { Token, Secret, Pinned, Found, PinnedFound, Binding, Reader };
 }
 
 type Types = ReturnType<typeof define>;
@@ -246,13 +265,21 @@ type SecretSpec = {
   credential?: Credential;
   label?: string;
   pinned?: boolean;
+  /** Whether create takes the secret over when it exists. */
+  found?: boolean;
 };
 
 function declare(types: Types, secrets: SecretSpec[]) {
   const token = new types.Token("token", { config: { scope: "read" } });
   const declared = secrets.map(
-    ({ id, name = id, credential = "Value", label, pinned }) =>
-      new (pinned ? types.Pinned : types.Secret)(`secret:${id}`, {
+    ({ id, name = id, credential = "Value", label, pinned, found }) =>
+      new (found
+        ? pinned
+          ? types.PinnedFound
+          : types.Found
+        : pinned
+          ? types.Pinned
+          : types.Secret)(`secret:${id}`, {
         config: {
           name,
           Value: (token.credentials as any)[credential],
@@ -674,3 +701,91 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     runtime.close();
   });
 });
+
+// The read of a secret reports the marker of the params it received, so a
+// takeover cannot tell which value the secret holds.
+describe.each([false, true])(
+  "a consumer that create takes over, with drift detection %s",
+  (driftDetection) => {
+    /** Puts a secret at the provider that notation has no record of. */
+    const exists = (live: Live, name: string) => {
+      live.secrets.set(name, "an-old-value");
+      live.revisions.set(name, 1);
+    };
+
+    it("is updated with the value of its obtain node, as is the consumer before it", async () => {
+      const live = createLive();
+      const types = define(live);
+      const runtime = createRuntime({ driftDetection });
+      await runtime.deploy("first", declare(types, [{ id: "a" }]).all);
+      exists(live, "b");
+      exists(live, "c");
+      const declared = () =>
+        declare(types, [
+          { id: "a" },
+          { id: "b", found: true },
+          { id: "c", found: true },
+        ]).all;
+      live.calls.length = 0;
+
+      await runtime.nextProcess("second", declared());
+
+      expect(count(live, "rotate Value")).toBe(1);
+      expect(live.calls.filter((call) => call.startsWith("create"))).toEqual(
+        [],
+      );
+      expect(stale(live, { a: "Value", b: "Value", c: "Value" })).toEqual([]);
+      live.calls.length = 0;
+      await runtime.nextProcess("third", declared());
+      expect(live.calls).toEqual([]);
+      runtime.close();
+    });
+
+    it("is updated in a redelivery after its update came from the journal", async () => {
+      const live = createLive();
+      const types = define(live);
+      const runtime = createRuntime({
+        driftDetection,
+        crashAfterStep:
+          /^notation:deploy:secret%3Ab:.*taken-over:update:remote:attempt:0$/,
+      });
+      await runtime.deploy("first", declare(types, [{ id: "a" }]).all);
+      exists(live, "b");
+      const declared = () =>
+        declare(types, [{ id: "a" }, { id: "b", found: true }, { id: "c" }])
+          .all;
+      await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+        "simulated process crash",
+      );
+
+      await runtime.abandon("second");
+      await runtime.nextProcess("second", declared());
+
+      expect(stale(live, { a: "Value", b: "Value", c: "Value" })).toEqual([]);
+      live.calls.length = 0;
+      await runtime.nextProcess("third", declared());
+      expect(live.calls).toEqual([]);
+      runtime.close();
+    });
+
+    // Known issue: see the takeover tests in credentials.test.ts.
+    it("is not replaced when only a replace changes its value, and keeps the value it holds", async () => {
+      const live = createLive();
+      const types = define(live);
+      const runtime = createRuntime({ driftDetection });
+      await runtime.deploy("first", declare(types, [{ id: "a" }]).all);
+      exists(live, "b");
+      const declared = () =>
+        declare(types, [{ id: "a" }, { id: "b", found: true, pinned: true }])
+          .all;
+      live.calls.length = 0;
+
+      await runtime.nextProcess("second", declared());
+      await runtime.nextProcess("third", declared());
+
+      expect(live.calls).toEqual(["rotate Value", "update a"]);
+      expect(live.secrets.get("b")).toBe("an-old-value");
+      runtime.close();
+    });
+  },
+);
