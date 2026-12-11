@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@notation/blueprints-schema": "^1.3.0"
+    "@notation/blueprints-schema": "^1.7.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5"

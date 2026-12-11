@@ -26,13 +26,13 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayClient`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient` returns the `CloudWatchLogs` client of `@notation/blueprints-aws-cloudwatch-logs`. The other factories return AWS SDK clients.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
-### CloudWatch Logs client
+### Blueprints clients
 
-`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
+`LambdaLogGroup` calls the methods of the `CloudWatchLogs` client with plain objects, such as `cloudWatchLogsClient().createLogGroup({ logGroupName })`. `LambdaFunction`, `LambdaFunctionConcurrency`, `LambdaPermission` and `LambdaEventSourceMapping` call the methods of the `Lambda` client in the same way, such as `lambdaClient().addPermission(params)`, and the API Gateway resources call the `APIGatewayV2` client. The client sends each call with the AWS SDK. When a call fails, the client throws an `AwsError`, or its subclass for the kind of the blueprint error that AWS's answer matched, such as `AwsNotFoundError`. It throws an `AwsNetworkError` when no answer arrived, and an `AwsCancelledError` when the caller's signal stopped the call. The error that the SDK threw is the `cause`.
 
 The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
@@ -42,7 +42,7 @@ The message of each error is AWS's message. The error's `metadata` holds the det
     AWS cloudwatch-logs DeleteLogGroupCommand
 ```
 
-`LambdaLogGroup` handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
+Each of these resources handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
 
 - `mapToStandardError` returns `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. It returns every other error unchanged.
 - `mapToStandardCreateError`, for `CreateLogGroup`, returns `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it returns what `mapToStandardError` returns.
@@ -187,12 +187,16 @@ When multiple routes on one `ApiGroup` target the same `LambdaGroup`, `RouteGrou
 
 IAM rejects an inline role policy with an empty `Statement` array as malformed. The policy of a `LambdaGroup` always holds the statement for its logs, so it is never empty. `LambdaRolePolicy` (`packages/aws/src/resources/lambda/lambda-role-policy.ts`) rejects empty `Statement` arrays before calling `PutRolePolicyCommand`, for a policy declared on its own.
 
-On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalizes single-object `Statement` values into arrays. `LambdaIamRole` re-serializes `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`.
+On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalizes single-object `Statement` values into arrays. `LambdaIamRole` re-serializes `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`. It also reads a missing `PermissionsBoundary` as `null` and a missing `Description` as `""`, the defaults of those params, so drift finds a boundary or description that was added outside notation and removes it.
+
+IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttachment.read` (`packages/aws/src/resources/lambda/lambda-role-policy-attachment.ts`) pages through `ListAttachedRolePolicies` by `Marker` and looks for the attachment's `PolicyArn`. It throws `ResourceNotFoundError` when no page lists the policy or the role is gone, so deploy attaches the policy again. A deploy needs `iam:ListAttachedRolePolicies` on the role.
 
 ### Function deployment
 
-- **IAM propagation** – `runLambdaMutation` (`packages/aws/src/resources/utils/lambda-mutation.ts`) catches `InvalidParameterValueException` errors indicating an un-assumable or un-propagated execution role and throws `ResourceOperationPendingError` (`retryAfterMs: 1_000`).
-- **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State === "Active"` and `Configuration.RevisionId` is present.
+- **IAM propagation** – `iamPropagationError` (`packages/aws/src/resources/utils/lambda-mutation.ts`) returns `ResourceOperationPendingError` (`retryAfterMs: 1_000`) for an `InvalidParameterValueException` that says the execution role can't be assumed or lacks a permission, which IAM may not have propagated yet. `LambdaFunction` create and update and `LambdaEventSourceMapping` create and update throw it before their mapper.
+- **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State` is `Active` or `Inactive` and `LastUpdateStatus` isn't `InProgress`. An idle function becomes `Inactive`, and only `Pending` blocks an update. It fails when `State` or `LastUpdateStatus` is `Failed`, with Lambda's reason.
+- **Update order** – Lambda refuses `UpdateFunctionCode` while the `UpdateFunctionConfiguration` before it is in progress. `LambdaFunction.update` then throws `ResourceOperationPendingError` with `{ ConfigurationSent: true }` as its callback context, and the next attempt sends only the code. An `Architectures` change is sent with the code, as Lambda takes it only there. Tags change with `TagResource` and `UntagResource`, and `CodeSigningConfigArn` with `PutFunctionCodeSigningConfig` and `DeleteFunctionCodeSigningConfig`.
+- **VPC** – Removing `VpcConfig` from config sends `VpcConfig: { SubnetIds: [], SecurityGroupIds: [] }`, which removes the function from its VPC. A function whose VPC was removed reads `VpcConfig` with empty lists, which `read` returns as no VPC. A VPC function reads `Ipv6AllowedForDualStack` `false` when no request set it, and `read` leaves that `false` out unless config sets `Ipv6AllowedForDualStack`.
 - **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so a deploy detects build artifacts that changed since the plan.
 - **Environment variables** – `encodeEnvironment` enforces `LAMBDA_ENVIRONMENT_MAX_BYTES = 4096`. On update, removed variables are cleared by sending `Environment: { Variables: {} }`.
 - **Reserved concurrency** – `LambdaFunctionConcurrency` sets `blocksDeleteOf: [LambdaFunction.type]` so replacements delete the reservation before replacing the function.
@@ -201,11 +205,26 @@ On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/l
 
 ### Name lookup
 
-AWS assigns `ApiId`, `AuthorizerId`, and `RouteId` and permits duplicate API names. `Api.find`, `RouteAuth.find`, and `Route.find` (`packages/aws/src/resources/api-gateway/`) paginate `GetApisCommand`, `GetAuthorizersCommand`, and `GetRoutesCommand` via `findOnlyInPages` (`packages/aws/src/resources/utils/paginate.ts`). They match on `Name` or `RouteKey` and fail if multiple matches exist. `RouteAuth.find` and `Route.find` map `NotFoundException` from listing a missing parent API to `ResourceNotFoundError`.
+AWS assigns `ApiId`, `AuthorizerId`, and `RouteId` and permits duplicate API names. `Api.find`, `RouteAuth.find`, and `Route.find` (`packages/aws/src/resources/api-gateway/`) page through `getApis`, `getAuthorizers`, and `getRoutes` via `findOnlyInPages` (`packages/aws/src/resources/utils/paginate.ts`). They match on `Name` or `RouteKey` and fail if multiple matches exist. `Route.find` maps the `not found` error of listing a missing parent API to `ResourceNotFoundError`. `getAuthorizers` answers no authorizers for a missing API, so `RouteAuth.find` reports `ResourceNotFoundError` without a mapping.
 
 ### Conflict handling
 
-`Route.create` and `Stage.create` pass `alreadyExists: (error) => error instanceof sdk.ConflictException` to `awsCreate` so unknown create outcomes recover via `find` or `read`.
+The blueprints match `ConflictException` from `CreateRoute` and `CreateStage` as an `already exists` error, so `mapToStandardCreateError` returns `ResourceAlreadyExistsError` and deploy takes over the route or stage with the same route key or name.
+
+### Removals in updates
+
+The update calls of API Gateway change only the members and entries they are given, so each update removes what config no longer sets with a call or a value of its own:
+
+| Resource | Removal |
+| :--- | :--- |
+| `Api` | `""` for `Description` and `Version`. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out |
+| `Stage` | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, `""` for each removed stage variable, and `untagResource` of the stage's ARN for each removed tag key, before `tagResource` sets the rest |
+| `Route` | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter |
+| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, and `""` for each removed entry of `RequestParameters` and `RequestTemplates` |
+
+An update reads the resource first when it needs the current members or entries. No call removes a stage's `Description`, or a member of its `DefaultRouteSettings`, so those stay in AWS when config removes them.
+
+Deleting an API deletes its stages, routes, integrations and authorizers, so each of those sets `blocksDeleteOf: [Api.type]`. AWS refuses to delete an integration or an authorizer that a route uses, so `Route` also lists `LambdaIntegration.type` and `RouteAuth.type`.
 
 ### Legacy create token tag
 
@@ -240,7 +259,7 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 
 `LambdaEventSourceMapping` (`packages/aws/src/resources/lambda/lambda-event-source-mapping.ts`) coordinates transitional states and update resets:
 
-- **Mutations** – `runMappingMutation` converts `ResourceInUseException` to `ResourceOperationPendingError` (`retryAfterMs: 1_000`).
+- **Mutations** – The blueprint gives `ResourceInUseException` and `ResourceConflictException` of an update or delete the kind `retry`, so `mapToStandardError` turns them into `ResourceOperationPendingError`.
 - **Polling** – `read` polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) while `State` is in `TRANSITIONAL_STATES` (`Creating`, `Enabling`, `Disabling`, `Updating`, `Deleting`). `find` filters out mappings in `"Deleting"` state.
 - **Update resets** – Omitted fields reset to defaults: `BatchSize` (`10` for SQS/MQ or `100` for streams), `MaximumBatchingWindowInSeconds: 0`, `Enabled: true`, `FunctionResponseTypes: []`, and `ScalingConfig: {}`.
 
@@ -252,16 +271,16 @@ When `retry` is configured on a rule, `RuleGroup` (`packages/aws/src/event-bridg
 
 ### Target failure rollback
 
-`PutTargetsCommand` and `RemoveTargetsCommand` report target-level errors inside `FailedEntryCount` and `FailedEntries` rather than throwing. `EventBridgeRule` (`packages/aws/src/resources/event-bridge/rule.ts`) inspects every response with `assertNoFailedTargets`.
+`PutTargets` and `RemoveTargets` can answer 200 and report target-level errors inside `FailedEntryCount` and `FailedEntries` rather than throwing. `EventBridgeRule` (`packages/aws/src/resources/event-bridge/rule.ts`) inspects every response with `assertNoFailedTargets`, and treats a failed entry as a failed call. When every failed entry is a `ConcurrentModificationException`, it throws `ResourceOperationPendingError`, so deploy tries the operation again.
 
-Before creating, `EventBridgeRule` checks `describeRule` because `PutRule` overwrites existing rules. If `PutTargets` throws or reports failed entries, `deleteCreatedRule` deletes the rule before rethrowing. If rollback deletion fails, it throws `ResourceCreationUnknownError` so no targetless rule remains.
+Before creating, `EventBridgeRule` checks `describeRule` because `PutRule` changes an existing rule instead of failing. If `PutTargets` throws or reports failed entries, `deleteCreatedRule` deletes the rule before rethrowing. If rollback deletion fails, it throws `ResourceCreationUnknownError` so no targetless rule remains.
 
-On `update`, `EventBridgeRule` lists live targets via `ListTargetsByRuleCommand`. It removes stale target IDs first so target swaps do not breach per-rule target limits, then calls `PutTargetsCommand`. On `delete`, it removes all existing targets before calling `DeleteRuleCommand`. `EventBridgeRule` also declares `blocksDeleteOf: [EventBus.type]`.
+On `update`, `EventBridgeRule` lists live targets via `ListTargetsByRule`, page by page. It removes stale target IDs first so target swaps do not breach per-rule target limits, then calls `PutTargets`. On `delete`, it removes all existing targets before calling `DeleteRule`, which refuses a rule that has targets. Delete succeeds when the rule is already gone. `EventBridgeRule` also declares `blocksDeleteOf: [EventBus.type]`.
 
 ### Default event bus
 
-`DefaultEventBus` (`packages/aws/src/resources/event-bridge/event-bus.ts`) calls `DescribeEventBusCommand({ Name: "default" })` in both `create` and `read`. Its `delete` handler is a no-op so rules can reference its ARN without modifying or deleting the account's default bus.
+`DefaultEventBus` (`packages/aws/src/resources/event-bridge/event-bus.ts`) calls `describeEventBus({ Name: "default" })` in both `create` and `read`. Its `delete` handler is a no-op so rules can reference its ARN without modifying or deleting the account's default bus.
 
 ### Compacted pattern diffing
 
-`EventBridgeRule.deriveParams` compacts `config.EventPattern` using `compactJson` (`JSON.stringify(JSON.parse(json))`). `EventBridgeRule.read` applies `compactJson` to the `EventPattern` from `DescribeRuleCommand` so formatting differences never trigger spurious updates.
+`EventBridgeRule.deriveParams` compacts `config.EventPattern` using `compactJson` (`JSON.stringify(JSON.parse(json))`). `EventBridgeRule.read` applies `compactJson` to the `EventPattern` from `DescribeRule` so formatting differences never trigger spurious updates.

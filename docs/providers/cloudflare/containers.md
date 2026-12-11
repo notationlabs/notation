@@ -206,12 +206,12 @@ The `Image` output resolves to `registry.cloudflare.com/<namespace>/<Repository>
 | :--- | :--- |
 | `Name` | Required immutable application name |
 | `HostedNamespaceId` | Required Durable Object namespace ID on `dependencies.script` |
-| `MaxInstances` | Required integer `>= 1` capping concurrent instances |
+| `MaxInstances` | Required integer `>= 0` capping concurrent instances |
 | `Configuration` | Required container image, sizing, disk, environment, and network settings |
 
-`Name` is 1 to 253 bytes and cannot be empty, start with a digit or `-`, end with `-`, or contain `--`. `Configuration` must set either `instance_type` or both `vcpu` and `memory_mib` (never both); `disk: { size_mb }` (`>= 512`) requires `vcpu` and `memory_mib`.
+`Name` is 1 to 253 bytes and cannot be empty, start with a digit or `-`, end with `-`, or contain `--`. `Name` is unique in the account: creation fails if another application has it, and notation doesn't take that application over. `Configuration` must set either `instance_type` or both `vcpu` (`>= 1`) and `memory_mib` (never both); `disk: { size_mb }` (`>= 512`) requires `vcpu` and `memory_mib`.
 
-Outputs expose `ApplicationId` and `DurableObjectNamespaceId`. `MaxInstances` updates in place, while `Configuration` changes trigger a rolling rollout replacing 25% of instances at a time (pin images by digest so image changes trigger rollouts). Removing a `Configuration` key resets it to Cloudflare defaults on rollout, external edits to `Configuration` are not detected as drift, changing `network.mode` requires changing `Name` to replace the application, replacing `WorkerScript` deletes `ContainerApplication` first and recreates it, and deploying while a previous rollout is active can fail.
+Outputs expose `ApplicationId` and `DurableObjectNamespaceId`. `MaxInstances` updates in place, while `Configuration` changes trigger a rolling rollout replacing 25% of instances at a time (pin images by digest so image changes trigger rollouts). Removing a `Configuration` key resets it to Cloudflare defaults on rollout, external edits to `Configuration` are not detected as drift, changing `network.mode` requires changing `Name` to replace the application, replacing `WorkerScript` deletes `ContainerApplication` first and recreates it. The update waits until the rollout finishes (about 20 seconds with no instances, up to a few minutes with instances) and fails if it hasn't finished after 10 minutes, for example when new instances never become healthy, giving the reason Cloudflare reports for the rollout's unfinished step; Cloudflare keeps that rollout running, and the next deploy's rollout replaces it.
 
 ### `ContainerRegistry`
 
@@ -223,4 +223,4 @@ Outputs expose `ApplicationId` and `DurableObjectNamespaceId`. `MaxInstances` up
 | `Kind` | Required immutable registry kind: `"DockerHub"`, `"ECR"`, or `"GAR"` |
 | `Auth` | Required immutable `{ public_credential, private_credential }` credentials |
 
-`Domain` is capped at 253 characters with no scheme or path, and `Auth.private_credential` takes `{ store_id, secret_name }`. Changing any field replaces the registry, creation fails if the account already has credentials for `Domain`, and external edits to `Kind` or `Auth` are not detected as drift.
+`Domain` is capped at 253 characters with no scheme or path, and `Auth.private_credential` takes `{ store_id, secret_name }`. Changing any field replaces the registry, creation fails if the account already has credentials for `Domain`, and external edits to `Auth` are not detected as drift. Deleting the registry leaves the Secrets Store secret.

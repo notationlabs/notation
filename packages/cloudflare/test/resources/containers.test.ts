@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import { CloudflareApiError } from "src/api/client";
+import { CloudflareError } from "@notation/blueprints-cloudflare";
 import { ContainerApplication } from "src/resources/containers/container-application";
 import { ContainerRegistry } from "src/resources/containers/container-registry";
 import { WorkerScript } from "src/resources/workers/worker-script";
@@ -61,7 +62,7 @@ describe("ContainerApplication", () => {
     MaxInstances: 5,
     Configuration: {
       image: "registry.cloudflare.com/acc/sandbox:1",
-      instance_type: "lite",
+      instance_type: "lite" as const,
     },
   };
 
@@ -110,7 +111,6 @@ describe("ContainerApplication", () => {
           constraints: { tiers: [1, 2] },
         },
       },
-      { method: "GET", url: `${API}/applications/app1`, body: undefined },
     ]);
   });
 
@@ -130,85 +130,22 @@ describe("ContainerApplication", () => {
     });
   });
 
-  describe("read after the create", () => {
-    const isRead = ({ method, url }: Call) =>
-      method === "GET" && url === `${API}/applications/app1`;
-
-    beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    // Moves the fake clock on until `promise` settles, and returns the fake
-    // time that passed.
-    async function elapsedUntilSettled(promise: Promise<unknown>) {
-      const start = Date.now();
-      let settled = false;
-      promise.finally(() => (settled = true)).catch(() => {});
-      for (let step = 0; !settled && step < 1_000; step++) {
-        await new Promise((resolve) => setImmediate(resolve));
-        await vi.advanceTimersByTimeAsync(50);
-      }
-      return Date.now() - start;
-    }
-
-    it("waits until Cloudflare stops reporting the new application as not found", async () => {
-      let reads = 0;
-      mockApi((call) => {
-        if (!isRead(call)) return ok({ id: "app1" });
-        reads += 1;
-        return reads <= 3
-          ? fail(404, 1609, "APPLICATION_NOT_FOUND")
-          : ok({ id: "app1" });
-      });
-
-      const created = application.create(params);
-
-      expect(await elapsedUntilSettled(created)).toBeLessThan(1_000);
-      await expect(created).resolves.toEqual({ ApplicationId: "app1" });
-      expect(calls.filter(isRead)).toHaveLength(4);
-    });
-
-    it("returns the key when Cloudflare still reports the application as not found 15 seconds after the create", async () => {
-      mockApi((call) =>
-        isRead(call)
-          ? fail(404, 1609, "APPLICATION_NOT_FOUND")
-          : ok({ id: "app1" }),
-      );
-
-      const created = application.create(params);
-
-      expect(await elapsedUntilSettled(created)).toBeGreaterThanOrEqual(15_000);
-      await expect(created).resolves.toEqual({ ApplicationId: "app1" });
-    });
-
-    // A throttled error would tell the reconciler that the create made
-    // nothing, and it would drop the record of the application.
-    it("returns the key, and doesn't throw, when the read is rate limited", async () => {
-      mockApi((call) =>
-        isRead(call) ? new Response("", { status: 429 }) : ok({ id: "app1" }),
-      );
-
-      await expect(application.create(params)).resolves.toEqual({
-        ApplicationId: "app1",
-      });
-      expect(calls.filter(isRead)).toHaveLength(1);
-    });
+  // The reconciler reads the application again while Cloudflare reports a
+  // new application as not found.
+  it("declares that a read can lag the create", () => {
+    expect(application.readLagsCreate).toBe(true);
   });
 
-  it("tries again, and makes nothing, while Cloudflare doesn't list a namespace for the class", async () => {
+  it("fails, naming the class and the Worker, and makes nothing, when Cloudflare lists no namespace for the class", async () => {
     mockApi(
       () => ok({ id: "app1" }),
       [{ id: "ns2", class: "Counter", script: "app--dev--api" }],
     );
 
     const error = await application.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
     expect(error.message).toContain(
-      "Cloudflare doesn't list a Durable Object namespace for the class Sandbox of the Worker app--dev--api yet",
+      "Cloudflare lists no Durable Object namespace for the class Sandbox of the Worker app--dev--api",
     );
     expect(calls.map((call) => call.url)).toEqual([
       `${NAMESPACES}?page=1&per_page=1000`,
@@ -241,7 +178,6 @@ describe("ContainerApplication", () => {
       `${NAMESPACES}?page=1&per_page=1000`,
       `${NAMESPACES}?page=2&per_page=1000`,
       `${API}/applications`,
-      `${API}/applications/app1`,
     ]);
     expect(calls[2]!.body).toMatchObject({
       durable_objects: { namespace_id: "ns1" },
@@ -259,7 +195,7 @@ describe("ContainerApplication", () => {
     expect(calls).toHaveLength(100);
   });
 
-  it("skips the namespaces of previews and of dispatch namespaces with the same script and class", async () => {
+  it("skips the namespaces of previews with the same script and class", async () => {
     mockApi(
       () => ok({ id: "app1" }),
       [
@@ -268,12 +204,6 @@ describe("ContainerApplication", () => {
           class: "Sandbox",
           script: "app--dev--api",
           preview: {},
-        },
-        {
-          id: "dispatched",
-          class: "Sandbox",
-          script: "app--dev--api",
-          dispatch_namespace: "tenants",
         },
         { id: "ns1", class: "Sandbox", script: "app--dev--api" },
         {
@@ -300,10 +230,18 @@ describe("ContainerApplication", () => {
     );
   });
 
+  const page = (result: unknown[]) =>
+    Response.json({
+      success: true,
+      errors: [],
+      result,
+      result_info: { per_page: 20 },
+    });
+
   it("finds the application with the name and the namespace after an unknown create", async () => {
     mockApi(() =>
-      ok([
-        { id: "other", name: params.Name, durable_objects: null },
+      page([
+        { id: "other", name: params.Name, durable_objects: {} },
         {
           id: "app1",
           name: params.Name,
@@ -317,13 +255,19 @@ describe("ContainerApplication", () => {
     });
     expect(calls[1]).toMatchObject({
       method: "GET",
-      url: `${API}/applications`,
+      url: `${API}/applications?name=app-dev-sandbox`,
     });
   });
 
   it("finds nothing when no application has the name and the namespace", async () => {
     mockApi(() =>
-      ok([{ id: "x", name: "x", durable_objects: { namespace_id: "ns1" } }]),
+      page([
+        {
+          id: "x",
+          name: params.Name,
+          durable_objects: { namespace_id: "ns9" },
+        },
+      ]),
     );
 
     await expect(application.find!(params)).rejects.toBeInstanceOf(
@@ -340,28 +284,26 @@ describe("ContainerApplication", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("tries again while Cloudflare can't see a new namespace", async () => {
-    mockApi(() =>
-      fail(400, 1000, "The provided Durable Object namespace was not found"),
-    );
-
-    const error = await application.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
-    expect(error.message).toContain(
-      "Cloudflare can't find the Durable Object namespace ns1 yet",
-    );
-  });
-
-  it("tries again while Cloudflare doesn't treat the namespace as a container namespace", async () => {
-    mockApi(() => fail(400, 1607, "DURABLE_OBJECT_NOT_CONTAINER_ENABLED"));
+  it("tries again while Cloudflare refuses the new namespace as not found", async () => {
+    mockApi(() => fail(400, 1606, '{"error":"DURABLE_OBJECT_NOT_FOUND"}'));
 
     const error = await application.create(params).catch((e) => e);
     expect(error).toBeInstanceOf(ResourceOperationPendingError);
     expect(error.retryAfterMs).toBe(5_000);
-    expect(error.cause).toBeInstanceOf(CloudflareApiError);
     expect(error.message).toContain(
-      "The upload of the Worker app--dev--api declared the class Sandbox as a container class, but Cloudflare doesn't treat the Durable Object namespace ns1 as a container namespace yet",
+      "Cloudflare doesn't accept the Durable Object namespace ns1 yet",
     );
+  });
+
+  it("fails, without trying again, when Cloudflare refuses the namespace as not container-enabled", async () => {
+    mockApi(() =>
+      fail(400, 1607, '{"error":"DURABLE_OBJECT_NOT_CONTAINER_ENABLED"}'),
+    );
+
+    const error = await application.create(params).catch((e) => e);
+    expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(error.message).toContain("DURABLE_OBJECT_NOT_CONTAINER_ENABLED");
   });
 
   it("reports a 500 that says Cloudflare can't create the application at this time as unknown", async () => {
@@ -373,13 +315,47 @@ describe("ContainerApplication", () => {
   });
 
   it("fails with a message that says what to do when the namespace already has an application", async () => {
-    mockApi(() => fail(400, 1608, "DURABLE_OBJECT_ALREADY_HAS_APPLICATION"));
+    mockApi(() =>
+      fail(
+        400,
+        1608,
+        '{"error":"DURABLE_OBJECT_ALREADY_HAS_APPLICATION","details":{"name":"other","id":"app9"}}',
+      ),
+    );
 
     const error = await application.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(ResourceAlreadyExistsError.is(error)).toBe(false);
     expect(error.message).toContain(
       "already has a container application, and a namespace can have only one",
     );
+  });
+
+  it("fails, and doesn't take the application over, when the account has an application with the name", async () => {
+    mockApi(() =>
+      fail(
+        400,
+        1602,
+        "Invalid input: An application with the name app-dev-sandbox already exists in this account (ID: app9).",
+      ),
+    );
+
+    const error = await application.create(params).catch((e) => e);
+    expect(ResourceAlreadyExistsError.is(error)).toBe(false);
+    expect(ResourceCreationUnknownError.is(error)).toBe(false);
+    expect(error.message).toContain(
+      "The Cloudflare account acc already has a container application named app-dev-sandbox",
+    );
+  });
+
+  it("throws an invalid input as Cloudflare reports it", async () => {
+    const message =
+      '{"error":"VALIDATE_INPUT","details":{"configuration.instance_type":"nope"}}';
+    mockApi(() => fail(400, 1602, message));
+
+    const error = await application.create(params).catch((e) => e);
+    expect(error).toBeInstanceOf(CloudflareError);
+    expect(error.message).toContain("VALIDATE_INPUT");
   });
 
   it("reads the settings", async () => {
@@ -459,12 +435,14 @@ describe("ContainerApplication", () => {
     mockFetch(() => ok({ id: "app1" }));
     const configuration = { ...params.Configuration, image: "img:2" };
 
-    await application.update!(
-      key,
-      { MaxInstances: 10, Configuration: configuration } as any,
-      { ...params, MaxInstances: 10, Configuration: configuration },
-      {} as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { MaxInstances: 10, Configuration: configuration } as any,
+        { ...params, MaxInstances: 10, Configuration: configuration },
+        {} as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
 
     expect(calls).toEqual([
       {
@@ -490,12 +468,14 @@ describe("ContainerApplication", () => {
     mockFetch(() => ok({}));
     const configuration = { image: "img:3" };
 
-    await application.update!(
-      key,
-      { Configuration: configuration } as any,
-      params,
-      {} as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { Configuration: configuration } as any,
+        params,
+        {} as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
@@ -560,14 +540,197 @@ describe("ContainerApplication", () => {
   // Rolls out `desired` over `previous`, and returns the target it sent.
   async function rollOut(previous: object, desired: object) {
     mockFetch(() => ok({}));
-    await application.update!(
-      key,
-      { Configuration: desired } as any,
-      { ...params, Configuration: desired as any },
-      { ...params, Configuration: previous } as any,
-    );
+    await expect(
+      application.update!(
+        key,
+        { Configuration: desired } as any,
+        { ...params, Configuration: desired as any },
+        { ...params, Configuration: previous } as any,
+      ),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
     return (calls[0]!.body as any).target_configuration;
   }
+
+  describe("waiting for a rollout", () => {
+    const configuration = { image: "img:2" };
+    const update = (context?: object) =>
+      application.update!(
+        key,
+        { Configuration: configuration } as any,
+        { ...params, Configuration: configuration },
+        params as any,
+        context as any,
+      );
+
+    /**
+     * Answers the rollout POST, and each read of the application with the
+     * next ID in `rollouts` as its `active_rollout_id`. A read of the rollout
+     * gets `rolloutRead`.
+     */
+    function mockRollout(
+      rollouts: (string | undefined)[],
+      rolloutRead: () => Response = () => fail(404, 1000, "Not found"),
+    ) {
+      mockFetch((call) => {
+        if (call.method === "POST") return ok({ id: "r1" });
+        if (call.url.includes("/rollouts/")) return rolloutRead();
+        const active_rollout_id = rollouts.shift();
+        return ok({ id: "app1", name: params.Name, active_rollout_id });
+      });
+    }
+
+    /**
+     * Runs `update` as the reconciler does, calling it again with the
+     * callback context of each pending error. Returns the pending errors.
+     */
+    async function runUpdate() {
+      const pending: ResourceOperationPendingError[] = [];
+      let context: object | undefined;
+      for (;;) {
+        try {
+          await update(context);
+          return pending;
+        } catch (error) {
+          if (!ResourceOperationPendingError.is(error)) throw error;
+          pending.push(error);
+          context = error.callbackContext;
+          vi.advanceTimersByTime(error.retryAfterMs);
+        }
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("waits while the read has an active rollout, and finishes when it clears", async () => {
+      mockRollout(["r1", "r1", undefined]);
+
+      const pending = await runUpdate();
+
+      expect(calls.map((call) => call.method)).toEqual([
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+      ]);
+      expect(pending).toHaveLength(3);
+      expect(pending[0]!.callbackContext).toEqual({ RolloutSentAt: 0 });
+      expect(pending[2]!.callbackContext).toEqual({ RolloutSentAt: 0 });
+    });
+
+    it("waits within the reconciler's default of 30 attempts", async () => {
+      mockRollout(Array(100).fill("r1"));
+
+      await expect(runUpdate()).rejects.toThrow();
+
+      expect(calls.filter((call) => call.method === "GET").length).toBeLessThan(
+        30,
+      );
+    });
+
+    it("gives up 10 minutes after it sent the rollout, naming the application and the rollout", async () => {
+      mockRollout(Array(100).fill("r1"));
+
+      await expect(runUpdate()).rejects.toThrow(
+        "The rollout r1 of the container application app-dev-sandbox (app1) didn't finish within 10 minutes.",
+      );
+      expect(Date.now()).toBeGreaterThanOrEqual(10 * 60 * 1000);
+    });
+
+    const step = (id: number, status: string, reason?: string) => ({
+      id,
+      status,
+      ...(reason !== undefined && { reason }),
+      description: `step ${id}`,
+      step_size: { percentage: 25 },
+    });
+
+    it("gives the reason of the rollout's unfinished step when it gives up", async () => {
+      const reason =
+        "current step(id=2) requires 1 instances (target: 1, ratio: 0.75) with version 2. Count of target instances queried = 1. Count of healthy target instances observed = 0.";
+      mockRollout(Array(100).fill("r1"), () =>
+        ok({
+          id: "r1",
+          status: "progressing",
+          steps: [
+            step(1, "completed", "done"),
+            step(2, "progressing", reason),
+            step(3, "pending"),
+          ],
+        }),
+      );
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(error.message).toContain(
+        `didn't finish within 10 minutes. Cloudflare gives the reason: ${reason} Cloudflare keeps running it`,
+      );
+      const rolloutReads = calls.filter((call) =>
+        call.url.includes("/rollouts/"),
+      );
+      expect(rolloutReads).toEqual([
+        {
+          method: "GET",
+          url: `${API}/applications/app1/rollouts/r1`,
+          body: undefined,
+        },
+      ]);
+    });
+
+    it("gives up without a reason when the unfinished step gives none", async () => {
+      mockRollout(Array(100).fill("r1"), () =>
+        ok({ id: "r1", status: "progressing", steps: [step(1, "pending")] }),
+      );
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(error.message).toContain(
+        "didn't finish within 10 minutes. Cloudflare keeps running it",
+      );
+    });
+
+    it("gives up without a reason when the read of the rollout fails", async () => {
+      mockRollout(Array(100).fill("r1"), () => fail(500, 10000, "Internal"));
+
+      const error = await runUpdate().catch((e) => e);
+
+      expect(ResourceOperationPendingError.is(error)).toBe(false);
+      expect(error.message).toContain(
+        "didn't finish within 10 minutes. Cloudflare keeps running it",
+      );
+      expect(
+        calls.filter((call) => call.url.includes("/rollouts/")),
+      ).toHaveLength(1);
+    });
+
+    it("keeps the time it sent the rollout when a read is rate limited", async () => {
+      mockFetch(() => fail(400, 971, "Please wait"));
+
+      const error = await update({ RolloutSentAt: 0 }).catch((e) => e);
+
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error.callbackContext).toEqual({ RolloutSentAt: 0 });
+      expect(calls.map((call) => call.method)).toEqual(["GET"]);
+    });
+
+    it("doesn't wait when the update starts no rollout", async () => {
+      mockFetch(() => ok({}));
+
+      await application.update!(
+        key,
+        { MaxInstances: 10 } as any,
+        { ...params, MaxInstances: 10 },
+        params as any,
+      );
+
+      expect(calls.map((call) => call.method)).toEqual(["PATCH"]);
+    });
+  });
 
   it("clears the environment variables and the network that the new configuration leaves out", async () => {
     const target = await rollOut(
@@ -819,17 +982,54 @@ describe("ContainerRegistry", () => {
     );
   });
 
-  it("reads the registry from the list, and reads one that is not listed as not found", async () => {
-    mockFetch(() => ok([{ domain: "docker.io", kind: "DockerHub" }]));
+  it("fails, and doesn't take the registry over, when the create finds the domain configured", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? ok([])
+        : fail(409, 1000, '{"error":"IMAGE_REGISTRY_ALREADY_EXISTS"}'),
+    );
 
-    await expect(registry.read!(key)).resolves.toEqual(key);
+    const error = await registry.create(params).catch((e) => e);
+
+    expect(error.message).toContain(
+      "already has credentials for the registry docker.io",
+    );
+    expect(ResourceCreationUnknownError.is(error)).toBe(false);
+  });
+
+  it("reads the registry and its kind from the list, and reads one that is not listed as not found", async () => {
+    mockFetch(() =>
+      ok([
+        {
+          domain: "registry.cloudflare.com",
+          kind: "default",
+          public_key: "key",
+          private_credential: null,
+          created_at: "2026-12-01T00:00:00Z",
+        },
+        {
+          domain: "docker.io",
+          kind: "DockerHub",
+          public_key: "me",
+          private_credential: params.Auth.private_credential,
+          created_at: "2026-12-01T00:00:00Z",
+        },
+      ]),
+    );
+
+    await expect(registry.read!(key)).resolves.toEqual({
+      ...key,
+      Kind: "DockerHub",
+    });
     await expect(
       registry.read!({ AccountId: "acc", Domain: "ghcr.io" }),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
   });
 
   it("deletes the registry by its domain", async () => {
-    mockFetch(() => ok({ domain: "docker.io" }));
+    mockFetch(() =>
+      ok({ domain: "docker.io", secrets_store_ref: "store:DOCKER_TOKEN" }),
+    );
 
     await registry.delete(key, {} as any);
 
@@ -838,37 +1038,30 @@ describe("ContainerRegistry", () => {
     ]);
   });
 
-  it("treats a failed delete of a registry that is not listed as done", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE" ? fail(404, 1000, "not found") : ok([]),
-    );
+  it("treats the delete of a registry that isn't configured as done", async () => {
+    mockFetch(() => fail(404, 1701, '{"error":"IMAGE_REGISTRY_NOT_FOUND"}'));
 
     await expect(registry.delete(key, {} as any)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
   });
 
-  it("throws a failed delete of a registry that is still listed", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE"
-        ? fail(404, 1000, "not found")
-        : ok([{ domain: "docker.io" }]),
-    );
+  it("throws another failed delete", async () => {
+    mockFetch(() => fail(403, 10000, "Authentication error"));
 
     await expect(registry.delete(key, {} as any)).rejects.toThrow(
-      "failed with status 404",
+      "Authentication error",
     );
   });
 
-  it("throws a failed delete with the error of the list as its cause when the list also fails", async () => {
-    mockFetch((call) =>
-      call.method === "DELETE"
-        ? fail(404, 1000, "not found")
-        : fail(500, undefined, "list failed"),
-    );
-
-    const error = await registry.delete(key, {} as any).catch((e) => e);
-    expect(error.message).toContain("DELETE");
-    expect(error.message).toContain("failed with status 404");
-    expect(error.cause.message).toContain("list failed");
+  // Cloudflare lists `default` for the account's Cloudflare registry, and the
+  // create refuses it.
+  it("rejects the kind default, and accepts the kinds that a create takes", async () => {
+    const validate = (kind: string) =>
+      registry.schema.Kind.value["~standard"].validate(kind);
+    expect((await validate("default")).issues).toBeDefined();
+    for (const kind of ["DockerHub", "ECR", "GAR"]) {
+      expect((await validate(kind)).issues).toBeUndefined();
+    }
   });
 
   it.each(["docker.io", "123456789012.dkr.ecr.us-east-1.amazonaws.com"])(
@@ -1001,11 +1194,20 @@ describe("ContainerApplication configuration", () => {
     expect(result.issues).toBeUndefined();
   });
 
-  it("rejects a max instances below 1", async () => {
-    const result =
-      await application.schema.MaxInstances.value["~standard"].validate(0);
-    expect(result.issues).toBeDefined();
+  it("rejects a max instances below 0, and accepts 0", async () => {
+    const validateMax = (value: number) =>
+      application.schema.MaxInstances.value["~standard"].validate(value);
+    expect((await validateMax(-1)).issues).toBeDefined();
+    expect((await validateMax(0)).issues).toBeUndefined();
   });
+
+  it.each([{ vcpu: 0.5, memory_mib: 3072 }, { instance_type: "huge" }])(
+    "rejects %j, which Cloudflare refuses",
+    async (size) => {
+      const result = await validate({ image: "img:1", ...size });
+      expect(result.issues).toBeDefined();
+    },
+  );
 
   it("accepts a configuration with every supported key", async () => {
     const result = await validate({
@@ -1080,6 +1282,9 @@ describe("ContainerApplication constraints", () => {
   it.each([
     { regions: ["WEUR"] },
     { regions: ["WEUR", "ME"] },
+    // Cloudflare accepts them on their own from an account with the
+    // capability for them.
+    { regions: ["ME", "OC", "AFR"] },
     { jurisdiction: "fedramp" },
     { regions: ["EEUR", "WEUR"], jurisdiction: "eu" },
     { regions: ["WNAM"], jurisdiction: "us" },
@@ -1090,7 +1295,6 @@ describe("ContainerApplication constraints", () => {
   it.each([
     { regions: [] },
     { regions: ["weur"] },
-    { regions: ["ME", "OC", "AFR"] },
     { regions: ["ENAM"], jurisdiction: "eu" },
     { regions: ["WEUR"], jurisdiction: "us" },
     { jurisdiction: "EU" },

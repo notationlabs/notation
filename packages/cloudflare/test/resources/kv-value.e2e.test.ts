@@ -1,18 +1,32 @@
 import { expect, it } from "vitest";
-import {
-  deleteKVValues,
-  getKVValue,
-  putKVValue,
-  putKVValues,
-} from "src/api/kv";
+import { matchError } from "@notation/blueprints-core";
+import { kv } from "src/api/kv";
 import {
   accountId,
   describeE2e,
   kvNamespacesWithPrefix,
   runPrefix,
   useProject,
-  api,
 } from "../e2e";
+
+/**
+ * Returns the text of the key, or `undefined` if the namespace has no such
+ * key.
+ */
+async function getText(namespaceId: string, key: string) {
+  try {
+    const { body } = await kv.getValue({
+      account_id: accountId,
+      namespace_id: namespaceId,
+      key_name: key,
+    });
+    return new TextDecoder().decode(body);
+  } catch (error) {
+    const known = matchError(error, kv.getValue);
+    if (known?.kind === "not found" && known.code === "10009") return undefined;
+    throw error;
+  }
+}
 
 const infraModule = (title: string, key: string, value: string) => `
   import { kv } from "@notation/cloudflare/resources";
@@ -44,7 +58,7 @@ describeE2e("KVValue", () => {
     const namespaces = await kvNamespacesWithPrefix(runPrefix);
     expect(namespaces.map((namespace) => namespace.title)).toEqual([title]);
     namespaceId = namespaces[0]!.id;
-    expect(await getKVValue(accountId, namespaceId, "routes", "json")).toEqual({
+    expect(JSON.parse((await getText(namespaceId, "routes"))!)).toEqual({
       a: 1,
     });
   });
@@ -53,62 +67,38 @@ describeE2e("KVValue", () => {
     project.write("infra/main.ts", infraModule(title, "routes", '{"a":2}'));
     await project.notation("deploy");
 
-    expect(await getKVValue(accountId, namespaceId, "routes")).toBe('{"a":2}');
+    expect(await getText(namespaceId, "routes")).toBe('{"a":2}');
   });
 
   it("writes the new key and deletes the old one when the key changes", async () => {
     project.write("infra/main.ts", infraModule(title, "routes-v2", '{"a":2}'));
     await project.notation("deploy");
 
-    expect(await getKVValue(accountId, namespaceId, "routes-v2")).toBe(
-      '{"a":2}',
-    );
+    expect(await getText(namespaceId, "routes-v2")).toBe('{"a":2}');
     await expect
-      .poll(() => getKVValue(accountId, namespaceId, "routes"), consistency)
+      .poll(() => getText(namespaceId, "routes"), consistency)
       .toBeUndefined();
   });
 
   it("refuses to change to a key that already exists, and leaves its value", async () => {
-    await putKVValue(accountId, namespaceId, "taken", "theirs");
+    await kv.putValue({
+      account_id: accountId,
+      namespace_id: namespaceId,
+      key_name: "taken",
+      value: new TextEncoder().encode("theirs"),
+    });
     project.write("infra/main.ts", infraModule(title, "taken", '{"a":2}'));
 
+    // Off a terminal the CLI writes NDJSON, which escapes the quotes.
     await expect(project.notation("deploy")).rejects.toThrow(
-      `already has the key "taken"`,
+      /already has the key \\?"taken\\?"/,
     );
-    expect(await getKVValue(accountId, namespaceId, "taken")).toBe("theirs");
+    expect(await getText(namespaceId, "taken")).toBe("theirs");
   });
 
   it("deletes the key and the namespace on destroy", async () => {
     await project.notation("destroy");
 
     expect(await kvNamespacesWithPrefix(runPrefix)).toEqual([]);
-  });
-
-  it("puts, gets and deletes values through the KV value calls", async () => {
-    const created = await api<{ id: string }>(
-      "POST",
-      "/storage/kv/namespaces",
-      {
-        title: `${runPrefix}-calls`,
-      },
-    );
-    expect(created.success).toBe(true);
-    const id = created.result.id;
-
-    await putKVValue(accountId, id, "one", { n: 1 }, { metadata: { v: 1 } });
-    await putKVValue(accountId, id, "lines", "a\nb\r\nc");
-    expect(await getKVValue(accountId, id, "lines")).toBe("a\nb\r\nc");
-    await putKVValues(accountId, id, [
-      { key: "two", value: "2\n" },
-      { key: "three", value: [3] },
-    ]);
-    expect(await getKVValue(accountId, id, "one", "json")).toEqual({ n: 1 });
-    expect(await getKVValue(accountId, id, "two")).toBe("2\n");
-    expect(await getKVValue(accountId, id, "three", "json")).toEqual([3]);
-
-    await deleteKVValues(accountId, id, ["one", "lines", "two", "three"]);
-    await expect
-      .poll(() => getKVValue(accountId, id, "one"), consistency)
-      .toBeUndefined();
   });
 });

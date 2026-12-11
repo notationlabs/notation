@@ -46,6 +46,26 @@ describeWithZone("R2CustomDomain", () => {
     );
   }
 
+  // After an update, Cloudflare can read a domain's `enabled` as it was, even
+  // after a read that showed the new value, next to its other settings as
+  // they are now. Blueprint `cloudflare/r2/custom-domain` 3.1.0 records this
+  // for up to 5.75 seconds, and it was seen once at 26.5 seconds, so the
+  // tests poll until the domain shows what deploy sent.
+  const settled = { timeout: 40_000, interval: 1_000 };
+
+  const NOERROR = 0;
+  const NXDOMAIN = 3;
+
+  /** The DNS status of the domain's A lookup, from Cloudflare's public resolver. */
+  async function dnsStatus(): Promise<number> {
+    const response = await fetch(
+      `https://cloudflare-dns.com/dns-query?name=${domain}&type=A`,
+      { headers: { accept: "application/dns-json" } },
+    );
+    const answer = (await response.json()) as { Status: number };
+    return answer.Status;
+  }
+
   async function customDomain(): Promise<CustomDomain | undefined> {
     const response = await api<CustomDomain>(
       "GET",
@@ -64,7 +84,7 @@ describeWithZone("R2CustomDomain", () => {
     writeProject({ Enabled: true, MinTLS: "1.2", Ciphers: [cipher] });
     await project.notation("deploy");
 
-    expect(await customDomain()).toMatchObject({
+    await expect.poll(customDomain, settled).toMatchObject({
       domain,
       enabled: true,
       zoneId,
@@ -72,6 +92,11 @@ describeWithZone("R2CustomDomain", () => {
       ciphers: [cipher],
       status: { ssl: "active", ownership: "active" },
     });
+    // The domain has a public DNS record while it is attached, which the
+    // destroy test checks is gone.
+    await expect
+      .poll(dnsStatus, { timeout: 120_000, interval: 5_000 })
+      .toBe(NOERROR);
   }, 600_000);
 
   it("plans no change after the deploy, so the read matches the config", async () => {
@@ -92,9 +117,10 @@ describeWithZone("R2CustomDomain", () => {
     writeProject({ Enabled: false, MinTLS: "1.3" });
     await project.notation("deploy");
 
-    const updated = await customDomain();
-    expect(updated).toMatchObject({ enabled: false, minTLS: "1.3" });
-    expect(updated?.ciphers ?? []).toEqual([]);
+    await expect
+      .poll(customDomain, settled)
+      .toMatchObject({ enabled: false, minTLS: "1.3" });
+    expect((await customDomain())?.ciphers ?? []).toEqual([]);
   });
 
   it("fails to deploy a config without MinTLS, which Cloudflare can't remove", async () => {
@@ -116,16 +142,23 @@ describeWithZone("R2CustomDomain", () => {
 
     await project.notation("deploy");
 
-    expect(await customDomain()).toMatchObject({
+    await expect.poll(customDomain, settled).toMatchObject({
       domain,
       enabled: false,
       minTLS: "1.3",
     });
   }, 600_000);
 
-  it("removes the domain and deletes the bucket on destroy", async () => {
+  it("removes the domain and its DNS record, and deletes the bucket on destroy", async () => {
     await project.notation("destroy");
 
     expect(await bucketsWithPrefix(project.scope)).toEqual([]);
-  });
+    // The e2e token can't read the zone's DNS records, so the test asks
+    // public DNS. The zone has no wildcard record, so once Cloudflare removes
+    // the domain's record the name doesn't exist. A resolver can keep an
+    // answer for up to its TTL, so the poll allows 6 minutes.
+    await expect
+      .poll(dnsStatus, { timeout: 360_000, interval: 5_000 })
+      .toBe(NXDOMAIN);
+  }, 600_000);
 });

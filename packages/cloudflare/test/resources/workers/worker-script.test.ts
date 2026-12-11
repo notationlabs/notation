@@ -49,6 +49,8 @@ const params = {
   DurableObjectNamespaces: [{ id: "counters", className: "Counter" }],
 };
 
+const key = { AccountId: "acc", ScriptName: "app--dev--api" };
+
 const script = new WorkerScript("worker:api", {
   config: {
     CompatibilityDate: params.CompatibilityDate,
@@ -56,34 +58,97 @@ const script = new WorkerScript("worker:api", {
   dependencies: {} as any,
 });
 
-const isDeploymentsRead = (call: Call) =>
-  call.method === "GET" && call.url.endsWith("/deployments");
+const ACCOUNT_URL = "https://api.cloudflare.com/client/v4/accounts/acc";
 
-// Leaves out the read of the deployments before an upload, which the tests
-// under "gradual rollout" check.
-const requests = () => calls.filter((call) => !isDeploymentsRead(call));
+/**
+ * Returns the call's method and path after the account's workers path,
+ * without the query, such as `POST /workers/app--dev--api/versions`.
+ */
+const route = (call: Call) => {
+  const url = new URL(call.url);
+  return `${call.method} ${url.pathname.replace("/client/v4/accounts/acc/workers", "")}`;
+};
 
-async function uploadedMetadata(call: Call) {
-  const form = call.body as FormData;
-  const module = form.get("index.mjs") as File;
-  return {
-    metadata: JSON.parse(form.get("metadata") as string),
-    module: { type: module.type, text: await module.text() },
+const worker = (settings: object = {}) => ({
+  id: "w1",
+  name: "app--dev--api",
+  subdomain: { enabled: false, previews_enabled: false },
+  logpush: false,
+  observability: { enabled: false, head_sampling_rate: 1 },
+  tail_consumers: [],
+  ...settings,
+});
+
+const deployed = (versions = [{ version_id: "v1", percentage: 100 }]) => ({
+  deployments: [{ id: "d1", strategy: "percentage", versions }],
+});
+
+const version = (fields: object = {}) => ({
+  id: "v1",
+  number: 1,
+  compatibility_date: "2026-10-12",
+  compatibility_flags: ["nodejs_compat"],
+  bindings: [],
+  ...fields,
+});
+
+type Routes = Record<string, (call: Call) => Response>;
+
+/** The route of the deployments of the Worker once a version was deployed. */
+const DEPLOYMENTS_AFTER =
+  "GET /scripts/app--dev--api/deployments after the version";
+
+/**
+ * Answers each call like Cloudflare does for a Worker that is deployed with
+ * one version, and the calls of `routes` with their own answers. A route is
+ * the call's method and path, as `route` gives it. An unexpected call fails.
+ * Once a version is deployed, the list of deployments has the version as the
+ * newest, or the answer of the route `DEPLOYMENTS_AFTER`.
+ */
+function mockWorkers(routes: Routes = {}) {
+  let posted: string | undefined;
+  const answers: Routes = {
+    "POST /workers": () => ok(worker()),
+    "GET /workers/app--dev--api": () => ok(worker()),
+    "PATCH /workers/app--dev--api": () => ok(worker()),
+    "DELETE /workers/app--dev--api": () => ok(),
+    "POST /workers/app--dev--api/versions": () => ok(version({ id: "v2" })),
+    "GET /workers/app--dev--api/versions/v1": () => ok(version()),
+    "GET /scripts/app--dev--api/deployments": () => ok(deployed()),
+    "GET /durable_objects/namespaces": () => ok([]),
+    ...routes,
   };
-}
-
-// Answers a read of the Worker's settings as not found until the first
-// upload, and every other call with `respond`.
-function untilUploaded(respond: (call: Call) => Response = () => ok({})) {
-  let uploaded = false;
-  return (call: Call) => {
-    if (call.method === "PUT") uploaded = true;
-    if (call.method === "GET" && call.url.endsWith("/settings")) {
-      return uploaded ? ok({}) : fail(404, 10007, "not found");
+  mockFetch(async (call) => {
+    if (posted && route(call) === "GET /scripts/app--dev--api/deployments") {
+      return (
+        answers[DEPLOYMENTS_AFTER]?.(call) ??
+        ok(deployed([{ version_id: posted, percentage: 100 }]))
+      );
     }
-    return respond(call);
-  };
+    const answer = answers[route(call)];
+    if (!answer) return fail(500, 0, `unexpected ${route(call)}`);
+    const response = answer(call);
+    if (isVersion(call) && response.ok) {
+      const { result } = (await response.clone().json()) as {
+        result: { id: string };
+      };
+      posted = result.id;
+    }
+    return response;
+  });
 }
+
+/** Returns the calls that change something, as routes. */
+const changes = () => calls.filter((call) => call.method !== "GET").map(route);
+
+const isVersion = (call: Call) =>
+  route(call) === "POST /workers/app--dev--api/versions";
+
+/** Returns the body of each version that the calls created. */
+const versions = () =>
+  calls.filter(isVersion).map((call) => JSON.parse(call.body as string));
+
+const lastVersion = () => versions().at(-1);
 
 beforeEach(() => {
   calls.length = 0;
@@ -104,34 +169,45 @@ afterEach(() => {
 });
 
 describe("WorkerScript", () => {
-  it("uploads the bundle as an ES module, with its bindings and namespaces", async () => {
-    mockFetch(untilUploaded());
+  it("creates the Worker with its settings, then deploys a version with the bundle as an ES module, its bindings and its namespaces", async () => {
+    mockWorkers();
 
     await script.create(params);
 
-    const put = requests()[1]!;
-    expect(put.method).toBe("PUT");
-    expect(put.url).toBe(
-      "https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts/app--dev--api",
-    );
-    expect(await uploadedMetadata(put)).toEqual({
-      metadata: {
-        main_module: "index.mjs",
-        compatibility_date: "2026-10-12",
-        compatibility_flags: ["nodejs_compat"],
-        bindings: params.Bindings,
-        keep_bindings: ["secret_text"],
-        exports: { Counter: { type: "durable-object", storage: "sqlite" } },
-        observability: { enabled: false },
-        logpush: false,
-        tail_consumers: [],
-      },
-      module: { type: "application/javascript+module", text: code },
+    expect(changes()).toEqual([
+      "POST /workers",
+      "POST /workers/app--dev--api/versions",
+    ]);
+    expect(
+      JSON.parse(
+        calls.find((c) => route(c) === "POST /workers")!.body as string,
+      ),
+    ).toEqual({
+      name: "app--dev--api",
+      logpush: false,
+      observability: { enabled: false },
+      tail_consumers: [],
+    });
+    const create = calls.find(isVersion)!;
+    expect(new URL(create.url).search).toBe("?deploy=true");
+    expect(lastVersion()).toEqual({
+      main_module: "index.mjs",
+      modules: [
+        {
+          name: "index.mjs",
+          content_type: "application/javascript+module",
+          content_base64: Buffer.from(code).toString("base64"),
+        },
+      ],
+      compatibility_date: "2026-10-12",
+      compatibility_flags: ["nodejs_compat"],
+      bindings: params.Bindings,
+      exports: { Counter: { type: "durable-object", storage: "sqlite" } },
     });
   });
 
-  it("uploads a KV namespace binding", async () => {
-    mockFetch(untilUploaded());
+  it("sends a KV namespace binding", async () => {
+    mockWorkers();
     const binding = {
       type: "kv_namespace" as const,
       name: "CACHE",
@@ -140,12 +216,11 @@ describe("WorkerScript", () => {
 
     await script.create({ ...params, Bindings: [binding] });
 
-    const { metadata } = await uploadedMetadata(requests()[1]!);
-    expect(metadata.bindings).toEqual([binding]);
+    expect(lastVersion().bindings).toEqual([binding]);
   });
 
-  it("uploads R2 bucket and JSON bindings", async () => {
-    mockFetch(untilUploaded());
+  it("sends R2 bucket and JSON bindings", async () => {
+    mockWorkers();
     const bindings = [
       {
         type: "r2_bucket" as const,
@@ -162,22 +237,20 @@ describe("WorkerScript", () => {
 
     await script.create({ ...params, Bindings: bindings });
 
-    const { metadata } = await uploadedMetadata(requests()[1]!);
-    expect(metadata.bindings).toEqual(bindings);
+    expect(lastVersion().bindings).toEqual(bindings);
   });
 
   it("leaves exports out for a Worker that hosts no namespace", async () => {
-    mockFetch(untilUploaded());
+    mockWorkers();
 
     await script.create({ ...params, DurableObjectNamespaces: [] });
 
-    const { metadata } = await uploadedMetadata(requests()[1]!);
-    expect(metadata).not.toHaveProperty("exports");
-    expect(metadata).not.toHaveProperty("containers");
+    expect(lastVersion()).not.toHaveProperty("exports");
+    expect(lastVersion()).not.toHaveProperty("containers");
   });
 
-  it("declares the container classes in the upload", async () => {
-    mockFetch(untilUploaded());
+  it("declares the container classes in the version", async () => {
+    mockWorkers();
 
     await script.create({
       ...params,
@@ -187,120 +260,73 @@ describe("WorkerScript", () => {
       ],
     });
 
-    const { metadata } = await uploadedMetadata(requests()[1]!);
-    expect(metadata.containers).toEqual([{ class_name: "Sandbox" }]);
-    expect(metadata.exports).toEqual({
+    expect(lastVersion().containers).toEqual([{ class_name: "Sandbox" }]);
+    expect(lastVersion().exports).toEqual({
       Counter: { type: "durable-object", storage: "sqlite" },
       Sandbox: { type: "durable-object", storage: "sqlite" },
     });
   });
 
-  it("reports a Worker that exists already as ResourceAlreadyExistsError", async () => {
-    mockFetch(() => ok({ compatibility_date: "2026-01-01" }));
+  it("doesn't take over a Worker that exists already, and says how to resolve the clash", async () => {
+    mockWorkers({
+      "POST /workers": () =>
+        fail(
+          409,
+          10040,
+          "A Worker with the name 'app--dev--api' already exists. Choose a different name.",
+        ),
+    });
 
-    const created = script.create(params);
-    await expect(created).rejects.toThrow(
-      "A Worker named app--dev--api already exists in the Cloudflare account acc",
+    const error = await script.create(params).catch((e) => e);
+    expect(error.message).toBe(
+      "A Worker named app--dev--api already exists in the Cloudflare account acc, and this deployment did not create it. Deploy doesn't take over a Worker that it didn't create, as that would replace its code and settings. Give the Worker another id, or delete the existing Worker and deploy again.",
     );
-    await expect(created).rejects.toSatisfy(ResourceAlreadyExistsError.is);
-    expect(requests()).toHaveLength(1);
+    expect(ResourceAlreadyExistsError.is(error)).toBe(false);
+    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
+    expect(changes()).toEqual(["POST /workers"]);
   });
 
-  it("fails when the bundle changed after the params were computed", async () => {
-    mockFetch(() => fail(404, 10007));
+  it("fails before creating the Worker when the bundle changed after the params were computed", async () => {
+    mockWorkers();
 
     await expect(
       script.create({ ...params, CodeSha256: "other" }),
     ).rejects.toThrow("The file changed after the deploy computed its params");
+    expect(changes()).toEqual([]);
   });
 
-  it("reports a create whose response was a server error as unknown", async () => {
-    mockFetch((call) =>
-      call.method === "GET" ? fail(404, 10007) : fail(502, 0, "bad gateway"),
+  it("reports a create of the Worker whose answer was a server error as unknown", async () => {
+    mockWorkers({ "POST /workers": () => fail(502, 0, "bad gateway") });
+
+    await expect(script.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
     );
+    expect(changes()).toEqual(["POST /workers"]);
+  });
+
+  it("reports a create of the Worker that failed on the network as unknown", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      throw new TypeError("fetch failed");
+    });
 
     await expect(script.create(params)).rejects.toBeInstanceOf(
       ResourceCreationUnknownError,
     );
   });
 
-  it("fails, and doesn't report the create as unknown, when the check for an existing Worker fails", async () => {
-    mockFetch(() => fail(502, 0, "bad gateway"));
-
-    const error = await script.create(params).catch((e) => e);
-    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("failed with status 502");
-    expect(requests()).toHaveLength(1);
-  });
-
-  it("reports a create whose upload timed out as unknown", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
-      if ((init?.method ?? "GET") === "GET") return fail(404, 10007);
-      throw new DOMException("The operation timed out.", "TimeoutError");
+  it("reports a refused version as a create that made the Worker, so that deploy reads it and updates it", async () => {
+    mockWorkers({
+      "POST /workers/app--dev--api/versions": () =>
+        fail(
+          400,
+          10068,
+          "The uploaded script has no registered event handlers.",
+        ),
     });
 
     const error = await script.create(params).catch((e) => e);
     expect(error).toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("got no response within 120 seconds");
-  });
-
-  it("reports a create whose response body timed out as unknown", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
-      if ((init?.method ?? "GET") === "GET") return fail(404, 10007);
-      const response = new Response("{}");
-      vi.spyOn(response, "arrayBuffer").mockRejectedValue(
-        new DOMException("The operation timed out.", "TimeoutError"),
-      );
-      return response;
-    });
-
-    const error = await script.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("got no response within 120 seconds");
-  });
-
-  it("reports a create whose upload failed on the network as unknown", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
-      if ((init?.method ?? "GET") === "GET") return fail(404, 10007);
-      throw new TypeError("fetch failed");
-    });
-
-    const error = await script.create(params).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("failed on the network: fetch failed");
-  });
-
-  it("throws a TypeError from outside the request as it is", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
-      if ((init?.method ?? "GET") === "GET") return fail(404, 10007);
-      return ok({});
-    });
-    vi.spyOn(FormData.prototype, "set").mockImplementationOnce(() => {
-      throw new TypeError("x is not a function");
-    });
-
-    const error = await script.create(params).catch((e) => e);
-    expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error).toBeInstanceOf(TypeError);
-  });
-
-  it("waits and tries again when the API is rate limited", async () => {
-    mockFetch(
-      () => new Response("", { status: 429, headers: { "Retry-After": "2" } }),
-    );
-
-    const error = await script.read!(
-      {
-        AccountId: "acc",
-        ScriptName: "app--dev--api",
-      },
-      undefined,
-      {} as any,
-    ).catch((e) => e);
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
-    expect(error.retryAfterMs).toBe(2_000);
-    // A create lookup must not read a throttled read as a found resource.
-    expect(error.throttled).toBe(true);
+    expect(error.cause.message).toContain("no registered event handlers");
   });
 
   it("waits and tries again when Cloudflare reports a rate limit with status 200", async () => {
@@ -316,37 +342,18 @@ describe("WorkerScript", () => {
       }),
     );
 
-    await expect(
-      script.read!(
-        { AccountId: "acc", ScriptName: "app--dev--api" },
-        undefined,
-        {} as any,
-      ),
-    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
+    const error = await script.read!(key, undefined, {} as any).catch((e) => e);
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    // A create lookup must not read a throttled read as a found resource.
+    expect(error.throttled).toBe(true);
   });
 
-  it.each([0, 10007])(
-    "doesn't take over a Worker that has no versions (code %i)",
-    async (code) => {
-      mockFetch(() => fail(404, code, "Worker app--dev--api has no versions"));
+  it("reads a Worker that has no deployment as existing, without compatibility settings", async () => {
+    mockWorkers({
+      "GET /scripts/app--dev--api/deployments": () => ok({ deployments: [] }),
+    });
 
-      await expect(script.create(params)).rejects.toThrow(
-        "A Worker named app--dev--api already exists",
-      );
-      expect(requests()).toHaveLength(1);
-    },
-  );
-
-  it("reads a Worker that has no versions as existing, without settings", async () => {
-    mockFetch(() => fail(404, 0, "Worker app--dev--api has no versions"));
-
-    await expect(
-      script.read!(
-        { AccountId: "acc", ScriptName: "app--dev--api" },
-        undefined,
-        {} as any,
-      ),
-    ).resolves.toEqual({
+    await expect(script.read!(key, undefined, {} as any)).resolves.toEqual({
       AccountId: "acc",
       ScriptName: "app--dev--api",
       CompatibilityDate: undefined,
@@ -354,11 +361,92 @@ describe("WorkerScript", () => {
     });
   });
 
+  it("reads the compatibility settings of the deployed version, with the flags sorted", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(
+          version({
+            compatibility_flags: [
+              "nodejs_compat",
+              "global_fetch_strictly_public",
+            ],
+          }),
+        ),
+    });
+
+    await expect(script.read!(key, undefined, {} as any)).resolves.toEqual({
+      AccountId: "acc",
+      ScriptName: "app--dev--api",
+      CompatibilityDate: "2026-10-12",
+      CompatibilityFlags: ["global_fetch_strictly_public", "nodejs_compat"],
+    });
+  });
+
+  it("reads the version that serves the most traffic in a gradual rollout", async () => {
+    mockWorkers({
+      "GET /scripts/app--dev--api/deployments": () =>
+        ok(
+          deployed([
+            { version_id: "v0", percentage: 10 },
+            { version_id: "v1", percentage: 90 },
+          ]),
+        ),
+    });
+
+    await script.read!(key, undefined, {} as any);
+
+    expect(calls.map(route)).toContain(
+      "GET /workers/app--dev--api/versions/v1",
+    );
+  });
+
+  it("changes the settings, then deploys a version", async () => {
+    mockWorkers();
+
+    await script.update!(key, {} as any, params, params);
+
+    expect(changes()).toEqual([
+      "PATCH /workers/app--dev--api",
+      "POST /workers/app--dev--api/versions",
+    ]);
+    expect(
+      JSON.parse(
+        calls.find((c) => route(c) === "PATCH /workers/app--dev--api")!
+          .body as string,
+      ),
+    ).toEqual({
+      logpush: false,
+      observability: { enabled: false },
+      tail_consumers: [],
+    });
+  });
+
+  it("leaves the code as it was when Cloudflare refuses a setting", async () => {
+    mockWorkers({
+      "PATCH /workers/app--dev--api": () =>
+        fail(
+          404,
+          10203,
+          "Tail Worker does not exist on this account. Check the Worker name and try again.",
+        ),
+    });
+
+    await expect(
+      script.update!(
+        key,
+        {} as any,
+        { ...params, TailConsumers: [{ service: "app--dev--gone" }] },
+        params,
+      ),
+    ).rejects.toThrow("Tail Worker does not exist");
+    expect(changes()).toEqual(["PATCH /workers/app--dev--api"]);
+  });
+
   it("renames a namespace whose class changed, and deletes one whose declaration is gone", async () => {
-    mockFetch(() => ok({}));
+    mockWorkers();
 
     await script.update!(
-      { AccountId: "acc", ScriptName: "app--dev--api" },
+      key,
       {} as any,
       {
         ...params,
@@ -373,9 +461,8 @@ describe("WorkerScript", () => {
       },
     );
 
-    expect(requests()).toHaveLength(1);
-    const { metadata } = await uploadedMetadata(requests()[0]!);
-    expect(metadata.exports).toEqual({
+    expect(versions()).toHaveLength(1);
+    expect(lastVersion().exports).toEqual({
       Tally: { type: "durable-object", storage: "sqlite" },
       Counter: {
         type: "durable-object",
@@ -387,7 +474,6 @@ describe("WorkerScript", () => {
   });
 
   describe("move of a namespace to another Worker", () => {
-    const key = { AccountId: "acc", ScriptName: "app--dev--api" };
     const rooms = { id: "rooms", className: "Room" };
     const roomsBinding = {
       type: "durable_object_namespace" as const,
@@ -406,37 +492,47 @@ describe("WorkerScript", () => {
       DurableObjectNamespaces: [...params.DurableObjectNamespaces, rooms],
       DurableObjectTransferSources: [web],
     };
-    const namespacesPage = (page: number) =>
-      `https://api.cloudflare.com/client/v4/accounts/acc/workers/durable_objects/namespaces?page=${page}&per_page=1000`;
-    const namespacesUrl = namespacesPage(1);
-    const isListing = ({ method, url }: Call) =>
-      method === "GET" && url.includes("/durable_objects/namespaces?");
+    const isListing = (call: Call) =>
+      route(call) === "GET /durable_objects/namespaces";
+    const page = (call: Call) => new URL(call.url).searchParams.get("page");
+    const listings = () => calls.filter(isListing);
+    const namespace = (script: string, className: string, sqlite = true) => ({
+      id: `${script}-${className}`,
+      name: `${script}_${className}`,
+      script,
+      class: className,
+      use_sqlite: sqlite,
+    });
     // Lists the namespaces on the first page, and none on later pages.
-    const respondWith = (namespaces: unknown[]) => (call: Call) =>
-      isListing(call)
-        ? ok(call.url === namespacesUrl ? namespaces : [])
-        : ok({});
+    const listing = (namespaces: unknown[]) => ({
+      "GET /durable_objects/namespaces": (call: Call) =>
+        ok(page(call) === "1" ? namespaces : []),
+      "PATCH /scripts/app--dev--web/settings": () => ok({ bindings: [] }),
+    });
 
     it("transfers a new namespace that a Worker which binds it hosts", async () => {
-      mockFetch(
-        respondWith([
-          { script: "app--dev--web", class: "Room", use_sqlite: true },
-          { script: "app--dev--web", class: "Lobby", use_sqlite: true },
-          { script: "app--dev--other", class: "Room", use_sqlite: true },
-          { script: "app--dev--api", class: "Counter", use_sqlite: true },
+      mockWorkers(
+        listing([
+          namespace("app--dev--web", "Room"),
+          namespace("app--dev--web", "Lobby"),
+          namespace("app--dev--other", "Room"),
+          namespace("app--dev--api", "Counter"),
         ]),
       );
 
       await script.update!(key, {} as any, arriving, params);
 
-      expect(requests().map(({ method, url }) => `${method} ${url}`)).toEqual([
-        `GET ${namespacesUrl}`,
-        `GET ${namespacesPage(2)}`,
-        "PUT https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts/app--dev--api",
-        "PATCH https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts/app--dev--web/settings",
-        "PUT https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts/app--dev--api",
+      expect(listings().map(page)).toEqual(["1", "2"]);
+      expect(listings()[0]!.url).toBe(
+        `${ACCOUNT_URL}/workers/durable_objects/namespaces?page=1&per_page=1000`,
+      );
+      expect(changes()).toEqual([
+        "PATCH /workers/app--dev--api",
+        "POST /workers/app--dev--api/versions",
+        "PATCH /scripts/app--dev--web/settings",
+        "POST /workers/app--dev--api/versions",
       ]);
-      const expecting = (await uploadedMetadata(requests()[2]!)).metadata;
+      const [expecting, settled] = versions();
       expect(expecting.bindings).toEqual(params.Bindings);
       expect(expecting.exports).toEqual({
         Counter: { type: "durable-object", storage: "sqlite" },
@@ -447,9 +543,10 @@ describe("WorkerScript", () => {
           transfer_from: "app--dev--web",
         },
       });
-      const settings = (requests()[3]!.body as FormData).get(
-        "settings",
-      ) as string;
+      const patch = calls.find(
+        (call) => route(call) === "PATCH /scripts/app--dev--web/settings",
+      )!;
+      const settings = (patch.body as FormData).get("settings") as string;
       expect(JSON.parse(settings)).toEqual({
         exports: {
           Room: {
@@ -460,7 +557,6 @@ describe("WorkerScript", () => {
           Lobby: { type: "durable-object", storage: "sqlite" },
         },
       });
-      const settled = (await uploadedMetadata(requests()[4]!)).metadata;
       expect(settled.bindings).toEqual(arriving.Bindings);
       expect(settled.exports).toEqual({
         Counter: { type: "durable-object", storage: "sqlite" },
@@ -468,98 +564,91 @@ describe("WorkerScript", () => {
       });
     });
 
-    it("fails before any upload when the Worker that a namespace moves to is created in this deploy", async () => {
-      mockFetch((call) =>
-        isListing(call)
-          ? respondWith([
-              { script: "app--dev--web", class: "Room", use_sqlite: true },
-            ])(call)
-          : fail(404, 10007, "not found"),
-      );
+    it("fails before it creates anything when the Worker that a namespace moves to is created in this deploy", async () => {
+      mockWorkers(listing([namespace("app--dev--web", "Room")]));
 
       await expect(script.create(arriving)).rejects.toThrow(
         'Deploy would move the Durable Object namespaces "rooms" from the Worker app--dev--web to the Worker app--dev--api, which this deploy creates. Deploy can move a namespace only to a Worker that exists. Deploy app--dev--api first without the namespaces, and move them in a later deploy.',
       );
-      expect(requests().some(({ method }) => method === "PUT")).toBe(false);
+      expect(changes()).toEqual([]);
     });
 
-    it("lists the account's namespaces once in a create, and uploads once", async () => {
-      mockFetch(untilUploaded((call) => (isListing(call) ? ok([]) : ok({}))));
+    it("lists the account's namespaces once in a create, and deploys one version", async () => {
+      mockWorkers();
 
       await script.create(arriving);
 
-      expect(requests().filter(isListing)).toHaveLength(1);
-      expect(requests().filter(({ method }) => method !== "GET")).toHaveLength(
-        1,
-      );
+      expect(listings()).toHaveLength(1);
+      expect(versions()).toHaveLength(1);
     });
 
     it("fails when the list of the account's namespaces doesn't end", async () => {
-      mockFetch((call) =>
-        isListing(call)
-          ? ok([
-              { script: "app--dev--other", class: "Lobby", use_sqlite: true },
-            ])
-          : ok({}),
-      );
+      mockWorkers({
+        "GET /durable_objects/namespaces": () =>
+          ok([namespace("app--dev--other", "Lobby")]),
+      });
 
       await expect(
         script.update!(key, {} as any, arriving, params),
       ).rejects.toThrow(
         "Cloudflare listed more than 100 pages of Durable Object namespaces in the account acc, so deploy stopped listing them.",
       );
-      expect(requests().filter(isListing)).toHaveLength(100);
+      expect(listings()).toHaveLength(100);
+      expect(changes()).toEqual([]);
     });
 
     it("creates the namespace when no Worker that binds it hosts its class", async () => {
-      mockFetch(
-        respondWith([
-          { script: "app--dev--other", class: "Room", use_sqlite: true },
+      mockWorkers(listing([namespace("app--dev--other", "Room")]));
+
+      await script.update!(key, {} as any, arriving, params);
+
+      expect(versions()).toHaveLength(1);
+      expect(lastVersion().exports.Room).toEqual({
+        type: "durable-object",
+        storage: "sqlite",
+      });
+    });
+
+    it("doesn't count the namespaces of a Worker preview", async () => {
+      mockWorkers(
+        listing([
+          {
+            ...namespace("app--dev--web", "Room"),
+            preview: { id: "p1", slug: "feature", name: "feature" },
+          },
         ]),
       );
 
       await script.update!(key, {} as any, arriving, params);
 
-      expect(requests().map(({ method }) => method)).toEqual([
-        "GET",
-        "GET",
-        "PUT",
-      ]);
-      const { metadata } = await uploadedMetadata(requests()[2]!);
-      expect(metadata.exports.Room).toEqual({
+      expect(versions()).toHaveLength(1);
+      expect(lastVersion().exports.Room).toEqual({
         type: "durable-object",
         storage: "sqlite",
       });
     });
 
     it("lists the account's namespaces until a page is empty, as a page can have fewer than asked for", async () => {
-      mockFetch((call) => {
-        if (!isListing(call)) return ok({});
-        if (call.url === namespacesPage(1)) {
-          return ok([
-            { script: "app--dev--other", class: "Lobby", use_sqlite: true },
-          ]);
-        }
-        if (call.url === namespacesPage(2)) {
-          return ok([
-            { script: "app--dev--web", class: "Room", use_sqlite: true },
-          ]);
-        }
-        return ok([]);
+      mockWorkers({
+        ...listing([]),
+        "GET /durable_objects/namespaces": (call) =>
+          ok(
+            page(call) === "1"
+              ? [namespace("app--dev--other", "Lobby")]
+              : page(call) === "2"
+                ? [namespace("app--dev--web", "Room")]
+                : [],
+          ),
       });
 
       await script.update!(key, {} as any, arriving, params);
 
-      expect(requests().filter(isListing)).toHaveLength(3);
-      expect(
-        requests()
-          .map(({ method }) => method)
-          .slice(3),
-      ).toEqual(["PUT", "PATCH", "PUT"]);
+      expect(listings()).toHaveLength(3);
+      expect(versions()).toHaveLength(2);
     });
 
     it("doesn't list the account's namespaces when no new namespace has a Worker that binds it", async () => {
-      mockFetch(() => ok({}));
+      mockWorkers();
 
       await script.update!(key, {} as any, arriving, {
         ...params,
@@ -572,7 +661,8 @@ describe("WorkerScript", () => {
         params,
       );
 
-      expect(requests().map(({ method }) => method)).toEqual(["PUT", "PUT"]);
+      expect(listings()).toEqual([]);
+      expect(versions()).toHaveLength(2);
     });
 
     describe("from a Worker with no state record", () => {
@@ -586,37 +676,25 @@ describe("WorkerScript", () => {
         DurableObjectTransferSources: [lostWeb],
       };
 
-      it("fails before any upload when a Worker with a generated name hosts the class, and names it", async () => {
+      it("fails before any change when a Worker with a generated name hosts the class, and names it", async () => {
         const found = "app--dev--web-1a2b3c4d";
-        mockFetch(
-          respondWith([{ script: found, class: "Room", use_sqlite: true }]),
-        );
+        mockWorkers(listing([namespace(found, "Room")]));
 
         await expect(
           script.update!(key, {} as any, lost, params),
         ).rejects.toThrow(
           `The Durable Object namespace "rooms" is new to the Worker app--dev--api. The Worker "web" binds it and has no state record, and the Worker ${found} in the Cloudflare account hosts a namespace with its class Room.`,
         );
-        expect(requests().some(({ method }) => method === "PUT")).toBe(false);
+        expect(changes()).toEqual([]);
       });
 
       it("fails a create too", async () => {
-        mockFetch((call) =>
-          isListing(call)
-            ? respondWith([
-                {
-                  script: "app--dev--web-1a2b3c4d",
-                  class: "Room",
-                  use_sqlite: true,
-                },
-              ])(call)
-            : fail(404, 10007, "not found"),
-        );
+        mockWorkers(listing([namespace("app--dev--web-1a2b3c4d", "Room")]));
 
         await expect(script.create(lost)).rejects.toThrow(
           "the Worker app--dev--web-1a2b3c4d in the Cloudflare account hosts",
         );
-        expect(requests().some(({ method }) => method === "PUT")).toBe(false);
+        expect(changes()).toEqual([]);
       });
 
       it.each([
@@ -625,30 +703,23 @@ describe("WorkerScript", () => {
       ])(
         "creates the namespace when the Worker that hosts the class has %s",
         async (_, found) => {
-          mockFetch(
-            respondWith([{ script: found, class: "Room", use_sqlite: true }]),
-          );
+          mockWorkers(listing([namespace(found, "Room")]));
 
           await script.update!(key, {} as any, lost, params);
 
-          expect(requests().map(({ method }) => method)).toEqual([
-            "GET",
-            "GET",
-            "PUT",
+          expect(changes()).toEqual([
+            "PATCH /workers/app--dev--api",
+            "POST /workers/app--dev--api/versions",
           ]);
         },
       );
 
       it("moves the namespace from a Worker in state whose name the Worker with no record could have", async () => {
-        mockFetch(
-          respondWith([
-            {
-              script: "app--dev--web-5e6f7a8b",
-              class: "Room",
-              use_sqlite: true,
-            },
-          ]),
-        );
+        mockWorkers({
+          ...listing([namespace("app--dev--web-5e6f7a8b", "Room")]),
+          "PATCH /scripts/app--dev--web-5e6f7a8b/settings": () =>
+            ok({ bindings: [] }),
+        });
 
         await script.update!(
           key,
@@ -668,20 +739,17 @@ describe("WorkerScript", () => {
           params,
         );
 
-        expect(
-          requests()
-            .map(({ method }) => method)
-            .slice(2),
-        ).toEqual(["PUT", "PATCH", "PUT"]);
+        expect(changes()).toEqual([
+          "PATCH /workers/app--dev--api",
+          "POST /workers/app--dev--api/versions",
+          "PATCH /scripts/app--dev--web-5e6f7a8b/settings",
+          "POST /workers/app--dev--api/versions",
+        ]);
       });
 
       it("matches a name that was cut to fit the limit by its cut body", async () => {
         const body = "app--dev--a-very-long-worker-id-that-is-cut-he";
-        mockFetch(
-          respondWith([
-            { script: `${body}-0badf00d`, class: "Room", use_sqlite: true },
-          ]),
-        );
+        mockWorkers(listing([namespace(`${body}-0badf00d`, "Room")]));
 
         await expect(
           script.update!(
@@ -697,33 +765,37 @@ describe("WorkerScript", () => {
       });
     });
 
-    it.each([
-      ["false", { use_sqlite: false }],
-      ["missing", {}],
-    ])(
-      "fails before any upload when the Worker it moves from has a namespace whose use_sqlite is %s",
-      async (_, storage) => {
-        mockFetch(
-          respondWith([
-            { script: "app--dev--web", class: "Room", use_sqlite: true },
-            { script: "app--dev--web", class: "Legacy", ...storage },
-          ]),
-        );
+    it("fails before any change when the Worker it moves from has a namespace that doesn't use SQLite", async () => {
+      mockWorkers(
+        listing([
+          namespace("app--dev--web", "Room"),
+          namespace("app--dev--web", "Legacy", false),
+        ]),
+      );
 
-        await expect(
-          script.update!(key, {} as any, arriving, params),
-        ).rejects.toThrow(
-          /^Cannot move the Durable Object namespace "rooms" from the Worker app--dev--web: app--dev--web also hosts the namespace of the class Legacy, which Cloudflare's namespace list doesn't show as using SQLite storage\. Notation can move a namespace only from a Worker whose namespaces all use SQLite\.$/,
-        );
-        expect(requests().map(({ method }) => method)).toEqual(["GET", "GET"]);
-      },
-    );
+      await expect(
+        script.update!(key, {} as any, arriving, params),
+      ).rejects.toThrow(
+        /^Cannot move the Durable Object namespace "rooms" from the Worker app--dev--web: app--dev--web also hosts the namespace of the class Legacy, which Cloudflare's namespace list doesn't show as using SQLite storage\. Notation can move a namespace only from a Worker whose namespaces all use SQLite\.$/,
+      );
+      expect(changes()).toEqual([]);
+    });
 
     it("leaves a namespace that moved out of the exports of the Worker it moved from", async () => {
-      mockFetch(() => ok({}));
+      const webKey = { AccountId: "acc", ScriptName: "app--dev--web" };
+      // The Worker has no deployment until the update deploys v1.
+      mockFetch((call) =>
+        route(call) === "GET /scripts/app--dev--web/deployments"
+          ? ok(
+              calls.some((other) => other.method === "POST")
+                ? deployed()
+                : { deployments: [] },
+            )
+          : ok(version()),
+      );
 
       await script.update!(
-        { AccountId: "acc", ScriptName: "app--dev--web" },
+        webKey,
         {} as any,
         {
           ...params,
@@ -742,35 +814,13 @@ describe("WorkerScript", () => {
         },
       );
 
-      const { metadata } = await uploadedMetadata(requests()[0]!);
-      expect(metadata.exports).toEqual({
+      const created = calls.find(
+        (call) => route(call) === "POST /workers/app--dev--web/versions",
+      )!;
+      expect(JSON.parse(created.body as string).exports).toEqual({
         Counter: { type: "durable-object", state: "deleted" },
       });
     });
-  });
-
-  it("reads the compatibility settings, with the flags sorted", async () => {
-    mockFetch(() =>
-      ok({
-        compatibility_date: "2026-10-12",
-        compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"],
-        bindings: [],
-      }),
-    );
-
-    await expect(
-      script.read!(
-        { AccountId: "acc", ScriptName: "app--dev--api" },
-        undefined,
-        {} as any,
-      ),
-    ).resolves.toEqual({
-      AccountId: "acc",
-      ScriptName: "app--dev--api",
-      CompatibilityDate: "2026-10-12",
-      CompatibilityFlags: ["global_fetch_strictly_public", "nodejs_compat"],
-    });
-    expect(requests()[0]!.url).toMatch(/\/scripts\/app--dev--api\/settings$/);
   });
 
   // Under load, Cloudflare can report a new Worker as not found after a read
@@ -780,8 +830,9 @@ describe("WorkerScript", () => {
   });
 
   it("reads a missing Worker as not found, and deletes it without an error", async () => {
-    mockFetch(() => fail(404, 10007, "This Worker does not exist"));
-    const key = { AccountId: "acc", ScriptName: "app--dev--api" };
+    mockFetch(() =>
+      fail(404, 10007, "This Worker does not exist on your account."),
+    );
 
     await expect(
       script.read!(key, undefined, {} as any),
@@ -789,17 +840,293 @@ describe("WorkerScript", () => {
     await expect(script.delete(key, {} as any)).resolves.toBeUndefined();
   });
 
+  describe("lag after a deploy", () => {
+    const workerMissing = () =>
+      fail(404, 10007, "This Worker does not exist on your account.");
+    const versionMissing = () =>
+      fail(
+        404,
+        10071,
+        "The requested Worker version could not be found, please check the ID being passed and try again.",
+      );
+
+    const deployedV2 = () =>
+      ok(deployed([{ version_id: "v2", percentage: 100 }]));
+
+    // The time that the wait or the read starts at, and the clock.
+    const start = 1_000_000;
+    let now: number;
+    beforeEach(() => {
+      now = start;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+    });
+
+    /** Returns the error that `promise` rejects with. */
+    const rejection = (promise: Promise<unknown>) =>
+      promise.then(
+        () => {
+          throw new Error("expected a rejection");
+        },
+        (error: any) => error,
+      );
+
+    describe("read", () => {
+      it("fails with Cloudflare's error, without reading again, when the list of deployments says that the Worker doesn't exist", async () => {
+        mockWorkers({
+          "GET /scripts/app--dev--api/deployments": workerMissing,
+        });
+
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        // Only the read of the Worker reads it as missing.
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("does not exist");
+      });
+
+      it("has deploy read again when Cloudflare refuses the deployed version with 10071", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
+
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.retryAfterMs).toBe(1_000);
+        expect(error.throttled).toBe(false);
+        expect(error.message).toContain("version v1");
+      });
+
+      it("fails with Cloudflare's error, without reading again, when the read of the version says that the Worker doesn't exist", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": workerMissing,
+        });
+
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("does not exist");
+      });
+
+      it("waits longer before each read, and ends the last wait 20 seconds after the first lagging read", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
+
+        const waits: number[] = [];
+        let context: any;
+        for (;;) {
+          const error = await rejection(script.read!(key, context, {} as any));
+          if (!ResourceOperationPendingError.is(error)) break;
+          waits.push(error.retryAfterMs);
+          context = error.callbackContext;
+          now += error.retryAfterMs;
+        }
+        expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 5_000]);
+      });
+
+      it("fails with Cloudflare's error when the deployed version is still refused 20 seconds after the first lagging read", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
+        const first = await rejection(script.read!(key, undefined, {} as any));
+
+        now = start + 20_000;
+        const error = await rejection(
+          script.read!(key, first.callbackContext, {} as any),
+        );
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("could not be found");
+      });
+
+      it("fails on another error of the version read", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": () =>
+            fail(400, 10004, "The parameter 'version_id' is malformed."),
+        });
+
+        const error = await rejection(script.read!(key, undefined, {} as any));
+        expect(error).not.toBeInstanceOf(ResourceOperationPendingError);
+        expect(error).not.toBeInstanceOf(ResourceNotFoundError);
+        expect(error.message).toContain("malformed");
+      });
+
+      // A drift check long after the deploy that made the Worker.
+      it("reads a Worker that is gone as not found at once", async () => {
+        mockWorkers({ "GET /workers/app--dev--api": workerMissing });
+
+        await expect(
+          script.read!(key, undefined, {} as any),
+        ).rejects.toBeInstanceOf(ResourceNotFoundError);
+      });
+    });
+
+    describe("create", () => {
+      it("returns once the Worker is found and lists the version as deployed", async () => {
+        mockWorkers();
+
+        await script.create(params);
+
+        expect(calls.map(route).slice(-3)).toEqual([
+          "GET /workers/app--dev--api",
+          "GET /scripts/app--dev--api/deployments",
+          expect.stringMatching(/^GET \/workers\/app--dev--api\/versions\//),
+        ]);
+      });
+
+      it.each([
+        [
+          "the Worker isn't found",
+          { "GET /workers/app--dev--api": workerMissing },
+        ],
+        [
+          "the list of deployments isn't found",
+          { [DEPLOYMENTS_AFTER]: workerMissing },
+        ],
+        [
+          "the list of deployments is empty",
+          { [DEPLOYMENTS_AFTER]: () => ok({ deployments: [] }) },
+        ],
+      ])(
+        "has deploy check again, without creating anything again, while %s",
+        async (_, routes) => {
+          mockWorkers(routes);
+
+          const error = await rejection(script.create(params));
+          expect(error).toBeInstanceOf(ResourceOperationPendingError);
+          expect(error.retryAfterMs).toBe(1_000);
+          expect(error.callbackContext).toEqual({
+            DeployedVersionId: "v2",
+            LagSince: start,
+            LagTries: 1,
+          });
+          expect(changes()).toEqual([
+            "POST /workers",
+            "POST /workers/app--dev--api/versions",
+          ]);
+
+          calls.length = 0;
+          now += 1_000;
+          mockWorkers({ "GET /scripts/app--dev--api/deployments": deployedV2 });
+          await script.create(params, error.callbackContext);
+          expect(changes()).toEqual([]);
+        },
+      );
+
+      it("doesn't wait when the read of the new Worker answers 10071", async () => {
+        mockWorkers({ "GET /workers/app--dev--api": versionMissing });
+
+        await expect(script.create(params)).resolves.toBeUndefined();
+      });
+
+      // An error here would fail a create after the Worker exists, and deploy
+      // would not record it.
+      it.each([
+        ["20 seconds after the version was deployed", workerMissing, 20_000],
+        ["on another error", () => fail(500, 10013, "unknown error"), 0],
+      ])(
+        "returns, and leaves the deployments to the read, %s",
+        async (_, answer, elapsed) => {
+          mockWorkers({ "GET /scripts/app--dev--api/deployments": answer });
+          const context = {
+            DeployedVersionId: "v2",
+            LagSince: start,
+            LagTries: 4,
+          };
+
+          now = start + elapsed;
+          await expect(script.create(params, context)).resolves.toBeUndefined();
+          expect(changes()).toEqual([]);
+        },
+      );
+    });
+
+    describe("update", () => {
+      it("has deploy check again, without deploying again, while the list of deployments shows the previous version", async () => {
+        mockWorkers({ [DEPLOYMENTS_AFTER]: () => ok(deployed()) });
+
+        const error = await rejection(
+          script.update!(key, {} as any, params, params),
+        );
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.retryAfterMs).toBe(1_000);
+        expect(error.message).toContain("version v2");
+        // An update doesn't wait for the Worker, which existed before.
+        expect(calls.map(route)).not.toContain("GET /workers/app--dev--api");
+
+        calls.length = 0;
+        now += 1_000;
+        mockWorkers({ "GET /scripts/app--dev--api/deployments": deployedV2 });
+        await script.update!(
+          key,
+          {} as any,
+          params,
+          params,
+          error.callbackContext,
+        );
+        expect(changes()).toEqual([]);
+      });
+
+      // Only a Worker that this deploy created waits on 10007.
+      it("returns, and leaves the deployments to the read, when their list says that the Worker doesn't exist", async () => {
+        mockWorkers({ [DEPLOYMENTS_AFTER]: workerMissing });
+
+        await expect(
+          script.update!(key, {} as any, params, params),
+        ).resolves.toBeUndefined();
+        expect(changes()).toEqual([
+          "PATCH /workers/app--dev--api",
+          "POST /workers/app--dev--api/versions",
+        ]);
+      });
+
+      it("returns 20 seconds after the version was deployed though the list still shows the previous version", async () => {
+        mockWorkers();
+        const context = {
+          DeployedVersionId: "v2",
+          LagSince: start,
+          LagTries: 4,
+        };
+
+        now = start + 20_000;
+        await script.update!(key, {} as any, params, params, context);
+        expect(changes()).toEqual([]);
+      });
+
+      it("has deploy try an update again that reads the deployed version for its secrets, before it changes anything", async () => {
+        mockWorkers({
+          "GET /workers/app--dev--api/versions/v1": versionMissing,
+        });
+
+        const error = await rejection(
+          script.update!(
+            key,
+            {} as any,
+            { ...params, Secrets: { API_KEY: undefined } } as any,
+            { ...params, Secrets: { API_KEY: "sk_live" } },
+          ),
+        );
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.retryAfterMs).toBe(1_000);
+        expect(error.callbackContext).not.toHaveProperty("DeployedVersionId");
+        expect(changes()).toEqual([]);
+      });
+    });
+  });
+
   describe("delete of a Worker that other Workers refer to", () => {
-    const key = { AccountId: "acc", ScriptName: "app--dev--api" };
-    const scriptUrl =
-      "https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts/app--dev--api";
+    const workerUrl = `${ACCOUNT_URL}/workers/workers/app--dev--api`;
     const dependent = (ScriptName: string) => ({
       id: `worker:${ScriptName}`,
       type: WorkerScript.type,
       params: { AccountId: "acc", ScriptName },
     });
-    type Refused = { status: number; code: number };
-    const byService = { status: 400, code: 10142 };
+    type Refused = { status: number; code: number; message: string };
+    const byService = {
+      status: 400,
+      code: 10142,
+      message:
+        "Cannot delete service 'app--dev--api' because it is still referenced by service bindings in Workers 'app--dev--reports'. Please remove bindings pointing to it and try again.",
+    };
 
     // Refuses the delete without `force`, and answers the two reads of the
     // references.
@@ -808,19 +1135,17 @@ describe("WorkerScript", () => {
       references: object,
       tails: object[] = [],
     ) {
-      mockFetch(({ method, url }) => {
-        if (url.endsWith("/references")) return ok(references);
-        if (url.includes("/tails/by-consumer/")) return ok(tails);
-        if (method === "DELETE" && !url.endsWith("?force=true")) {
-          return fail(refused.status, refused.code, "still referenced");
-        }
-        return ok();
+      mockWorkers({
+        "GET /scripts/app--dev--api/references": () => ok(references),
+        "GET /tails/by-consumer/app--dev--api": () => ok(tails),
+        "DELETE /workers/app--dev--api": (call) =>
+          call.url.endsWith("?force=true")
+            ? ok()
+            : fail(refused.status, refused.code, refused.message),
       });
     }
     const deletes = () =>
-      requests()
-        .filter(({ method }) => method === "DELETE")
-        .map(({ url }) => url);
+      calls.filter(({ method }) => method === "DELETE").map(({ url }) => url);
 
     it("forces the delete when every Worker that binds it as a service is a dependent", async () => {
       mockReferenced(byService, {
@@ -834,12 +1159,16 @@ describe("WorkerScript", () => {
         dependents: [dependent("app--dev--reports")],
       });
 
-      expect(deletes()).toEqual([scriptUrl, `${scriptUrl}?force=true`]);
+      expect(deletes()).toEqual([workerUrl, `${workerUrl}?force=true`]);
     });
 
     it("forces the delete when every Worker that binds a namespace it hosts is a dependent", async () => {
       mockReferenced(
-        { status: 403, code: 10064 },
+        {
+          status: 403,
+          code: 10064,
+          message: "script still in use by a shared durable object namespace",
+        },
         {
           services: { incoming: [], outgoing: [] },
           durable_objects: [
@@ -853,7 +1182,26 @@ describe("WorkerScript", () => {
         dependents: [dependent("app--dev--reports")],
       });
 
-      expect(deletes()).toEqual([scriptUrl, `${scriptUrl}?force=true`]);
+      expect(deletes()).toEqual([workerUrl, `${workerUrl}?force=true`]);
+    });
+
+    it("forces the delete when every Worker that sends it tail events is a dependent", async () => {
+      mockReferenced(
+        {
+          status: 422,
+          code: 100109,
+          message:
+            "Cannot delete this Worker as it is a Tail Worker consumer for other Workers.",
+        },
+        { services: { incoming: [], outgoing: [] } },
+        [{ producer: { script: "app--dev--reports" } }],
+      );
+
+      await script.delete(key, {} as any, undefined, {
+        dependents: [dependent("app--dev--reports")],
+      });
+
+      expect(deletes()).toEqual([workerUrl, `${workerUrl}?force=true`]);
     });
 
     it("does not force the delete when a Worker that is not a dependent refers to it, and names that Worker", async () => {
@@ -874,7 +1222,7 @@ describe("WorkerScript", () => {
       ).rejects.toThrow(
         'Cannot delete the Worker "app--dev--api": the Worker "other--prod--site" refers to it, and this deployment does not manage that reference.',
       );
-      expect(deletes()).toEqual([scriptUrl]);
+      expect(deletes()).toEqual([workerUrl]);
     });
 
     it("does not force the delete when it is told of no dependents", async () => {
@@ -888,7 +1236,7 @@ describe("WorkerScript", () => {
       await expect(script.delete(key, {} as any)).rejects.toThrow(
         'the Worker "app--dev--reports" refers to it',
       );
-      expect(deletes()).toEqual([scriptUrl]);
+      expect(deletes()).toEqual([workerUrl]);
     });
 
     it("does not force the delete when a Pages project or a tail producer refers to it", async () => {
@@ -911,30 +1259,29 @@ describe("WorkerScript", () => {
       ).rejects.toThrow(
         'the Worker "logs--prod--source" and a Pages project refer to it',
       );
-      expect(deletes()).toEqual([scriptUrl]);
+      expect(deletes()).toEqual([workerUrl]);
     });
 
-    it("throws a refusal for another reason as it is, without reading the references", async () => {
-      mockReferenced({ status: 422, code: 100109 }, {});
+    it("throws the refusal when the references show no other Worker", async () => {
+      mockReferenced(byService, { services: { incoming: [], outgoing: [] } });
 
       await expect(
         script.delete(key, {} as any, undefined, {
           dependents: [dependent("app--dev--reports")],
         }),
-      ).rejects.toThrow("still referenced (100109)");
-      expect(requests()).toHaveLength(1);
+      ).rejects.toThrow("still referenced");
+      expect(deletes()).toEqual([workerUrl]);
     });
   });
 
   it("fails, and doesn't read the Worker as missing, on a 404 without Cloudflare's not-found code", async () => {
     mockFetch(() => fail(404, 7003, "Could not route"));
-    const key = { AccountId: "acc", ScriptName: "app--dev--api" };
 
     const read = await script.read!(key, undefined, {} as any).catch((e) => e);
     expect(read).not.toBeInstanceOf(ResourceNotFoundError);
-    expect(read.message).toContain("failed with status 404");
+    expect(read.message).toContain("Could not route");
     await expect(script.delete(key, {} as any)).rejects.toThrow(
-      "failed with status 404",
+      "Could not route",
     );
   });
 
@@ -952,28 +1299,6 @@ describe("WorkerScript", () => {
         } as any,
       }),
     ).rejects.toThrow("Set CLOUDFLARE_ACCOUNT_ID");
-  });
-
-  it("shows an API error that has no code without one", async () => {
-    mockFetch(() =>
-      Response.json(
-        {
-          success: false,
-          errors: [{ message: "No access to the specified resource." }],
-        },
-        { status: 403 },
-      ),
-    );
-
-    await expect(
-      script.read!(
-        { AccountId: "acc", ScriptName: "app--dev--api" },
-        undefined,
-        {} as any,
-      ),
-    ).rejects.toThrow(
-      /failed with status 403: No access to the specified resource\.$/,
-    );
   });
 
   it("rejects a replacement when the account changes", () => {
@@ -1266,43 +1591,66 @@ describe("rejectChange", () => {
 });
 
 describe("WorkerScript log settings", () => {
-  const key = { AccountId: "acc", ScriptName: "app--dev--api" };
   const logs = {
     ...params,
-    Observability: { enabled: true, head_sampling_rate: 0.1 },
+    Observability: { enabled: true as const, head_sampling_rate: 0.1 },
     Logpush: true,
     TailConsumers: [{ service: "app--dev--tail" }],
   };
+  const settingsOf = (path: string) =>
+    JSON.parse(calls.find((call) => route(call) === path)!.body as string);
 
-  it("sends the observability, Logpush and tail consumer settings in the upload", async () => {
-    mockFetch(untilUploaded());
+  it("creates the Worker with the observability, Logpush and tail consumer settings", async () => {
+    mockWorkers();
 
     await script.create(logs);
 
-    const { metadata } = await uploadedMetadata(requests()[1]!);
-    expect(metadata).toMatchObject({
+    expect(settingsOf("POST /workers")).toEqual({
+      name: "app--dev--api",
       observability: { enabled: true, head_sampling_rate: 0.1 },
       logpush: true,
-      tail_consumers: [{ service: "app--dev--tail" }],
+      tail_consumers: [{ name: "app--dev--tail" }],
     });
+    expect(lastVersion()).not.toHaveProperty("observability");
+  });
+
+  it("sends every setting in an update, so a setting changed in the dashboard is reset", async () => {
+    mockWorkers();
+
+    await script.update!(key, {} as any, logs, params);
+    await script.update!(key, {} as any, params, logs);
+
+    const patches = calls
+      .filter((call) => route(call) === "PATCH /workers/app--dev--api")
+      .map((call) => JSON.parse(call.body as string));
+    expect(patches).toEqual([
+      {
+        observability: { enabled: true, head_sampling_rate: 0.1 },
+        logpush: true,
+        tail_consumers: [{ name: "app--dev--tail" }],
+      },
+      { observability: { enabled: false }, logpush: false, tail_consumers: [] },
+    ]);
   });
 
   it("reads the settings that the params set", async () => {
-    mockFetch(() =>
-      ok({
-        compatibility_date: "2026-10-12",
-        logpush: false,
-        observability: {
-          enabled: true,
-          head_sampling_rate: 0.5,
-          logs: { enabled: true, invocation_logs: true },
-        },
-        tail_consumers: [
-          { service: "app--dev--audit" },
-          { service: "app--dev--tail" },
-        ],
-      }),
-    );
+    mockWorkers({
+      "GET /workers/app--dev--api": () =>
+        ok(
+          worker({
+            logpush: false,
+            observability: {
+              enabled: true,
+              head_sampling_rate: 0.5,
+              logs: { enabled: true, invocation_logs: true },
+            },
+            tail_consumers: [
+              { name: "app--dev--audit", service: "app--dev--audit" },
+              { name: "app--dev--tail", service: "app--dev--tail" },
+            ],
+          }),
+        ),
+    });
 
     const read = await script.read!(key, undefined, logs);
 
@@ -1317,14 +1665,17 @@ describe("WorkerScript log settings", () => {
   });
 
   it("reads the tail consumers in the order of the params when Cloudflare has the same services", async () => {
-    mockFetch(() =>
-      ok({
-        tail_consumers: [
-          { service: "app--dev--tail" },
-          { service: "app--dev--audit" },
-        ],
-      }),
-    );
+    mockWorkers({
+      "GET /workers/app--dev--api": () =>
+        ok(
+          worker({
+            tail_consumers: [
+              { name: "app--dev--tail", service: "app--dev--tail" },
+              { name: "app--dev--audit", service: "app--dev--audit" },
+            ],
+          }),
+        ),
+    });
     const consumers = [
       { service: "app--dev--audit" },
       { service: "app--dev--tail" },
@@ -1338,8 +1689,8 @@ describe("WorkerScript log settings", () => {
     expect(read).toMatchObject({ TailConsumers: consumers });
   });
 
-  it("reads Workers Logs as off when the settings leave it out", async () => {
-    mockFetch(() => ok({ compatibility_date: "2026-10-12" }));
+  it("reads Workers Logs as off without a sampling rate", async () => {
+    mockWorkers();
 
     const read = await script.read!(key, undefined, logs);
 
@@ -1350,24 +1701,16 @@ describe("WorkerScript log settings", () => {
     });
   });
 
-  it("reads the sampling rate as Cloudflare's default when Workers Logs is on and the settings leave it out", async () => {
-    mockFetch(() => ok({ observability: { enabled: true } }));
-
-    const read = await script.read!(key, undefined, logs);
-
-    expect(read).toMatchObject({
-      Observability: { enabled: true, head_sampling_rate: 1 },
-    });
-  });
-
   it("reads no log settings when the params set none", async () => {
-    mockFetch(() =>
-      ok({
-        logpush: true,
-        observability: { enabled: true },
-        tail_consumers: [],
-      }),
-    );
+    mockWorkers({
+      "GET /workers/app--dev--api": () =>
+        ok(
+          worker({
+            logpush: true,
+            observability: { enabled: true, head_sampling_rate: 1 },
+          }),
+        ),
+    });
 
     const read = await script.read!(key, undefined, params);
 
@@ -1393,299 +1736,190 @@ describe("WorkerScript log settings", () => {
 describe("WorkerScript secrets", () => {
   const secrets = { API_KEY: "sk_live", ADMIN: "hunter2" };
   const withSecrets = { ...params, Secrets: secrets };
-  const isSecretsList = (call: Call) =>
-    call.method === "GET" && call.url.endsWith("/app--dev--api/secrets");
-  const withSecretList =
-    (names: string[], respond: (call: Call) => Response = () => ok({})) =>
-    (call: Call) =>
-      isSecretsList(call)
-        ? ok(names.map((name) => ({ name, type: "secret_text" })))
-        : respond(call);
-
-  const secretBindings = async (call: Call) =>
-    (await uploadedMetadata(call)).metadata.bindings.filter(
-      (binding: { type: string }) => binding.type === "secret_text",
+  const secretText = (name: string) => ({ type: "secret_text", name });
+  const isVersionRead = (call: Call) =>
+    route(call) === "GET /workers/app--dev--api/versions/v1";
+  const secretBindings = () =>
+    lastVersion().bindings.filter(
+      (binding: { type: string }) =>
+        binding.type === "secret_text" || binding.type === "inherit",
     );
 
-  const upload = () => requests().find((call) => call.method === "PUT")!;
-
-  it("sends each secret in the upload that creates the Worker, without listing the secrets before it", async () => {
-    mockFetch(untilUploaded(withSecretList(["API_KEY", "ADMIN"])));
+  it("sends each secret in the version that creates the Worker", async () => {
+    mockWorkers();
 
     await script.create(withSecrets);
 
-    const putIndex = calls.findIndex((call) => call.method === "PUT");
-    expect(calls.findIndex(isSecretsList)).toBeGreaterThan(putIndex);
-    expect(await secretBindings(upload())).toEqual([
+    expect(secretBindings()).toEqual([
       { type: "secret_text", name: "API_KEY", text: "sk_live" },
       { type: "secret_text", name: "ADMIN", text: "hunter2" },
     ]);
-    expect((await uploadedMetadata(upload())).metadata.keep_bindings).toEqual([
-      "secret_text",
-    ]);
+    expect(lastVersion()).not.toHaveProperty("keep_bindings");
+    expect(calls.some(isVersionRead)).toBe(false);
   });
 
-  it("sends only the secrets that an update receives a value for, and keeps the others", async () => {
-    mockFetch(withSecretList(["ADMIN", "API_KEY"]));
-    const changed = { ...params, Secrets: { API_KEY: "sk_rotated" } };
+  it("sends the secrets that an update has a value for, and has the version inherit the others from the deployed version", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(version({ bindings: [secretText("ADMIN"), secretText("API_KEY")] })),
+    });
 
     await script.update!(
-      params as any,
+      key,
       {} as any,
       {
         ...params,
         Secrets: { API_KEY: "sk_rotated", ADMIN: undefined },
       } as any,
-      changed,
+      withSecrets,
     );
 
-    expect(await secretBindings(upload())).toEqual([
+    expect(secretBindings()).toEqual([
       { type: "secret_text", name: "API_KEY", text: "sk_rotated" },
+      { type: "inherit", name: "ADMIN", version_id: "v1" },
     ]);
-    expect((await uploadedMetadata(upload())).metadata.keep_bindings).toEqual([
-      "secret_text",
+    expect(changes()).toEqual([
+      "PATCH /workers/app--dev--api",
+      "POST /workers/app--dev--api/versions",
     ]);
-    const putIndex = calls.findIndex((call) => call.method === "PUT");
-    expect(calls.slice(0, putIndex).some(isSecretsList)).toBe(false);
-    expect(requests().filter((call) => call.method === "DELETE")).toHaveLength(
-      0,
-    );
   });
 
-  it("doesn't list the secrets after an upload that sends none", async () => {
-    mockFetch(withSecretList(["ADMIN"]));
+  it("leaves out a secret without a value that the deployed version lacks", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(version({ bindings: [secretText("API_KEY")] })),
+    });
 
     await script.update!(
-      params as any,
+      key,
       {} as any,
-      { ...params, Secrets: { ADMIN: undefined } } as any,
-      { ...params, Secrets: { ADMIN: "hunter2" } },
+      { ...params, Secrets: { API_KEY: undefined, ADMIN: undefined } } as any,
+      withSecrets,
     );
 
-    expect(await secretBindings(upload())).toEqual([]);
-    expect(calls.filter(isSecretsList)).toHaveLength(0);
+    expect(secretBindings()).toEqual([
+      { type: "inherit", name: "API_KEY", version_id: "v1" },
+    ]);
   });
 
-  describe("list of the secrets after the upload", () => {
-    beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  it("leaves out every secret without a value when the Worker has no deployment", async () => {
+    mockWorkers({
+      "GET /scripts/app--dev--api/deployments": () => ok({ deployments: [] }),
     });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    async function settle(promise: Promise<unknown>) {
-      let settled = false;
-      promise.finally(() => (settled = true)).catch(() => {});
-      for (let step = 0; !settled && step < 1_000; step++) {
-        await new Promise((resolve) => setImmediate(resolve));
-        await vi.advanceTimersByTimeAsync(50);
-      }
-    }
-
-    it("waits until the list has every secret that the upload sent", async () => {
-      let lists = 0;
-      mockFetch((call) => {
-        if (!isSecretsList(call)) return ok({});
-        lists += 1;
-        const names = lists <= 1 ? ["API_KEY"] : ["API_KEY", "ADMIN"];
-        return ok(names.map((name) => ({ name, type: "secret_text" })));
-      });
-
-      const updated = script.update!(
-        params as any,
-        {} as any,
-        withSecrets,
-        params,
-      );
-      await settle(updated);
-
-      await expect(updated).resolves.toBeUndefined();
-      expect(calls.filter(isSecretsList)).toHaveLength(2);
-    });
-
-    it("waits through a list that fails with not found after the upload that creates the Worker", async () => {
-      let lists = 0;
-      mockFetch(
-        untilUploaded((call) => {
-          if (!isSecretsList(call)) return ok({});
-          lists += 1;
-          if (lists <= 2) return fail(404, 10007, "not found");
-          return ok(
-            ["API_KEY", "ADMIN"].map((name) => ({ name, type: "secret_text" })),
-          );
-        }),
-      );
-
-      const created = script.create(withSecrets);
-      await settle(created);
-
-      await expect(created).resolves.toBeUndefined();
-      expect(calls.filter(isSecretsList)).toHaveLength(3);
-    });
-
-    it("fails when the list still lacks a sent secret 15 seconds after the upload", async () => {
-      mockFetch(withSecretList(["API_KEY"]));
-
-      const updated = script.update!(
-        params as any,
-        {} as any,
-        withSecrets,
-        params,
-      );
-      await settle(updated);
-
-      await expect(updated).rejects.toThrow(
-        "still left the secrets ADMIN out of its list 15 seconds later",
-      );
-    });
-  });
-
-  it("deletes each secret that state has and the params don't, after the upload", async () => {
-    mockFetch(withSecretList(["API_KEY"]));
 
     await script.update!(
-      params as any,
+      key,
+      {} as any,
+      { ...params, Secrets: { API_KEY: "sk_live", ADMIN: undefined } } as any,
+      withSecrets,
+    );
+
+    expect(secretBindings()).toEqual([
+      { type: "secret_text", name: "API_KEY", text: "sk_live" },
+    ]);
+    expect(calls.some(isVersionRead)).toBe(false);
+  });
+
+  it("doesn't read the deployed version when every secret has a value", async () => {
+    mockWorkers();
+
+    await script.update!(key, {} as any, withSecrets, params);
+
+    expect(calls.some(isVersionRead)).toBe(false);
+  });
+
+  it("leaves a secret that the params no longer list out of the version", async () => {
+    mockWorkers();
+
+    await script.update!(
+      key,
       {} as any,
       { ...params, Secrets: { API_KEY: "sk_live" } },
       withSecrets,
     );
 
-    expect(
-      requests()
-        .filter((call) => call.method !== "GET")
-        .map((call) => [call.method, call.url.replace(/.*\/scripts\//, "")]),
-    ).toEqual([
-      ["PUT", "app--dev--api"],
-      ["DELETE", "app--dev--api/secrets/ADMIN"],
+    expect(secretBindings()).toEqual([
+      { type: "secret_text", name: "API_KEY", text: "sk_live" },
+    ]);
+    expect(changes()).toEqual([
+      "PATCH /workers/app--dev--api",
+      "POST /workers/app--dev--api/versions",
     ]);
   });
 
-  it("doesn't delete a secret whose name the upload binds as a plain binding", async () => {
-    mockFetch(withSecretList(["API_KEY"]));
-    const plain = {
-      ...params,
-      Bindings: [
-        ...params.Bindings,
-        { type: "plain_text" as const, name: "ADMIN", text: "visible" },
-      ],
-      Secrets: { API_KEY: "sk_live" },
-    };
+  it("reads the entries of Secrets whose secret the deployed version has", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(
+          version({
+            bindings: [
+              secretText("API_KEY"),
+              { type: "secret_key", name: "ADMIN" },
+            ],
+          }),
+        ),
+    });
 
-    await script.update!(params as any, {} as any, plain, withSecrets);
-
-    expect(
-      requests()
-        .filter((call) => call.method !== "GET")
-        .map((call) => call.method),
-    ).toEqual(["PUT"]);
-  });
-
-  it("reads the entries of Secrets whose secret the Worker still has", async () => {
-    mockFetch((call) =>
-      isSecretsList(call)
-        ? ok([
-            { name: "API_KEY", type: "secret_text" },
-            { name: "ADMIN", type: "secret_key" },
-          ])
-        : ok({ compatibility_date: "2026-01-01" }),
-    );
-
-    const read = await script.read!(
-      { AccountId: "acc", ScriptName: "app--dev--api" },
-      undefined,
-      withSecrets,
-    );
+    const read = await script.read!(key, undefined, withSecrets);
 
     expect((read as { Secrets?: unknown }).Secrets).toEqual({
       API_KEY: "sk_live",
     });
   });
 
-  it("doesn't list the secrets in a read without Secrets", async () => {
-    mockFetch(() => ok({ compatibility_date: "2026-01-01" }));
+  it("reads no Secrets without Secrets in the params", async () => {
+    mockWorkers();
 
-    const read = await script.read!(
-      { AccountId: "acc", ScriptName: "app--dev--api" },
-      undefined,
-      params,
-    );
+    const read = await script.read!(key, undefined, params);
 
     expect((read as { Secrets?: unknown }).Secrets).toBeUndefined();
-    expect(calls.some(isSecretsList)).toBe(false);
   });
 });
 
 describe("WorkerScript during a gradual rollout", () => {
-  const split = {
-    deployments: [
-      {
-        id: "d2",
-        created_on: "2026-11-15T10:00:00Z",
-        strategy: "percentage",
-        versions: [
-          { version_id: "3c9e", percentage: 50 },
-          { version_id: "81fa", percentage: 50 },
-        ],
-      },
-      {
-        id: "d1",
-        created_on: "2026-11-14T10:00:00Z",
-        strategy: "percentage",
-        versions: [{ version_id: "3c9e", percentage: 100 }],
-      },
-    ],
-  };
-  const puts = () => calls.filter((call) => call.method === "PUT");
+  const split = [
+    { version_id: "3c9e", percentage: 50 },
+    { version_id: "81fa", percentage: 50 },
+  ];
 
-  it("fails an update, and uploads nothing", async () => {
-    mockFetch((call) => (isDeploymentsRead(call) ? ok(split) : ok({})));
+  it("fails an update, and changes nothing", async () => {
+    mockWorkers({
+      "GET /scripts/app--dev--api/deployments": () => ok(deployed(split)),
+    });
 
     await expect(
-      script.update!(params as any, {} as any, params, params),
+      script.update!(key, {} as any, params, params),
     ).rejects.toThrow(
-      "The Worker app--dev--api is in a gradual rollout: 50% on version 3c9e, 50% on version 81fa. An upload would end the rollout. Finish or cancel it in Cloudflare, then deploy again.",
+      "The Worker app--dev--api is in a gradual rollout: 50% on version 3c9e, 50% on version 81fa. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.",
     );
-    expect(calls.filter(isDeploymentsRead)).toHaveLength(1);
-    expect(puts()).toEqual([]);
+    expect(changes()).toEqual([]);
   });
 
-  it("doesn't read the deployments in a create", async () => {
-    mockFetch(untilUploaded());
+  it("doesn't check for a rollout in a create: it reads the deployments only after it deploys the version", async () => {
+    mockWorkers();
 
     await script.create(params);
 
-    expect(calls.filter(isDeploymentsRead)).toEqual([]);
+    const reads = calls.map(route);
+    expect(
+      reads.indexOf("GET /scripts/app--dev--api/deployments"),
+    ).toBeGreaterThan(reads.indexOf("POST /workers/app--dev--api/versions"));
   });
 
-  it("uploads when the latest deployment has one version", async () => {
-    mockFetch((call) =>
-      isDeploymentsRead(call)
-        ? ok({ deployments: [split.deployments[1], split.deployments[0]] })
-        : ok({}),
-    );
+  it("deploys when the latest deployment lists a second version at 0%", async () => {
+    mockWorkers({
+      "GET /scripts/app--dev--api/deployments": () =>
+        ok(
+          deployed([
+            { version_id: "81fa", percentage: 100 },
+            { version_id: "3c9e", percentage: 0 },
+          ]),
+        ),
+    });
 
-    await script.update!(params as any, {} as any, params, params);
+    await script.update!(key, {} as any, params, params);
 
-    expect(puts()).toHaveLength(1);
-  });
-
-  it("uploads when the latest deployment lists a second version at 0%", async () => {
-    const finished = {
-      ...split.deployments[0],
-      versions: [
-        { version_id: "81fa", percentage: 100 },
-        { version_id: "3c9e", percentage: 0 },
-      ],
-    };
-    mockFetch((call) =>
-      isDeploymentsRead(call) ? ok({ deployments: [finished] }) : ok({}),
-    );
-
-    await script.update!(params as any, {} as any, params, params);
-
-    expect(puts()).toHaveLength(1);
+    expect(versions()).toHaveLength(1);
   });
 });
 

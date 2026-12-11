@@ -1,4 +1,4 @@
-import { cloudflare } from "./client";
+import { containers } from "./containers";
 
 /** The hostname of the account's Cloudflare registry. */
 export const CLOUDFLARE_REGISTRY = "registry.cloudflare.com";
@@ -21,10 +21,7 @@ export type RegistryCredentials = { username: string; password: string };
  * to `registry.cloudflare.com/<external_account_id>/<repository>`.
  */
 export async function registryNamespace(account: string): Promise<string> {
-  const me = await cloudflare<{ external_account_id: string }>(
-    "GET",
-    `/accounts/${encodeURIComponent(account)}/containers/me`,
-  );
+  const me = await containers.getContainerAccount({ account_id: account });
   return me.external_account_id;
 }
 
@@ -36,11 +33,14 @@ export async function registryCredentials(
   account: string,
   permissions: ("push" | "pull")[],
 ): Promise<RegistryCredentials> {
-  return await cloudflare<RegistryCredentials>(
-    "POST",
-    `/accounts/${encodeURIComponent(account)}/containers/registries/${CLOUDFLARE_REGISTRY}/credentials`,
-    { expiration_minutes: 15, permissions },
-  );
+  const { username, password } =
+    await containers.generateImageRegistryCredentials({
+      account_id: account,
+      domain: CLOUDFLARE_REGISTRY,
+      expiration_minutes: 15,
+      permissions,
+    });
+  return { username, password };
 }
 
 /**

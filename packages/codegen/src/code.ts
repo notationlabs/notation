@@ -28,6 +28,14 @@ export function lowerFirst(name: string): string {
   return name.charAt(0).toLowerCase() + name.slice(1);
 }
 
+/**
+ * Returns a class name in camelCase, with a leading acronym in lower case,
+ * so `IAM` becomes `iam`, and `APIGatewayV2` becomes `apiGatewayV2`.
+ */
+export function camel(name: string): string {
+  return name.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (head) => head.toLowerCase());
+}
+
 /** Splits text into lines of at most `width` characters, at spaces. */
 export function wrap(text: string, width: number): string[] {
   const out: string[] = [];

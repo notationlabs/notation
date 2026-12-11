@@ -1,7 +1,4 @@
-import {
-  ResourceCreationUnknownError,
-  ResourceOperationPendingError,
-} from "@notation/resource";
+import { ResourceOperationPendingError } from "@notation/resource";
 
 const API_URL = "https://api.cloudflare.com/client/v4";
 
@@ -227,33 +224,4 @@ function checkResponse(
   if (failed) {
     throw new CloudflareApiError(request, response.status, errors);
   }
-}
-
-/**
- * True for a network failure, a timeout or a server error. In each case the
- * request may have reached Cloudflare.
- */
-function callMayHaveTakenEffect(error: unknown): boolean {
-  if (error instanceof CloudflareApiError) return error.status >= 500;
-  return error instanceof CloudflareApiNetworkError;
-}
-
-/**
- * Wraps a `create` so that it throws `ResourceCreationUnknownError` when the
- * call may have taken effect.
- */
-export function cloudflareCreate<Args extends unknown[], Result>(
-  create: (...args: Args) => Promise<Result>,
-): (...args: Args) => Promise<Result> {
-  return async (...args) => {
-    try {
-      return await create(...args);
-    } catch (error) {
-      if (!callMayHaveTakenEffect(error)) throw error;
-      throw new ResourceCreationUnknownError(
-        `Cloudflare did not report whether the resource was created: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-  };
 }

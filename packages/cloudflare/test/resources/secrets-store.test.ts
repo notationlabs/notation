@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   generatedPhysicalName,
+  ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { SecretsStore, SecretsStoreSecret } from "src/resources/secrets-store";
 
@@ -75,7 +77,7 @@ describe("SecretsStore", () => {
     let lists = 0;
     mockFetch((call) => {
       if (call.method === "POST")
-        return fail(400, 1001, "maximum_stores_exceeded");
+        return fail(400, 1003, "maximum_stores_exceeded");
       lists += 1;
       return lists === 1 ? ok([]) : ok([{ id: "theirs", name: "x" }]);
     });
@@ -83,6 +85,19 @@ describe("SecretsStore", () => {
     await expect(store.create({ AccountId: "acc" })).resolves.toEqual({
       StoreId: "theirs",
     });
+  });
+
+  it("fails with the quota error when the account's store is still missing after it", async () => {
+    mockFetch((call) =>
+      call.method === "POST"
+        ? fail(400, 1003, "maximum_stores_exceeded")
+        : ok([]),
+    );
+
+    await expect(store.create({ AccountId: "acc" })).rejects.toThrow(
+      "maximum_stores_exceeded",
+    );
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "GET"]);
   });
 
   it("fails with Cloudflare's error when the create fails and there is still no store", async () => {
@@ -208,7 +223,9 @@ describe("SecretsStoreSecret", () => {
   });
 
   it("writes the value on an update that receives it", async () => {
-    mockFetch((call) => (call.method === "GET" ? ok([listed()]) : ok()));
+    mockFetch((call) =>
+      call.method === "GET" ? ok([listed()]) : ok(listed()),
+    );
     const next = { ...params, Value: "sk_rotated" };
 
     await resource.update!(
@@ -225,6 +242,103 @@ describe("SecretsStoreSecret", () => {
         body: { value: "sk_rotated" },
       },
     ]);
+  });
+
+  it("waits for a pending secret, and then only reads it by the ID in the pending error", async () => {
+    mockFetch((call) =>
+      call.method === "GET" ? ok([]) : ok([listed({ status: "pending" })]),
+    );
+
+    const error = await resource.create(params).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect((error as ResourceOperationPendingError).callbackContext).toEqual({
+      SecretId: "s1",
+    });
+    expect(writes()).toHaveLength(1);
+
+    vi.restoreAllMocks();
+    calls = [];
+    mockFetch(() => ok(listed()));
+    await resource.create(params, { SecretId: "s1" });
+
+    expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      `GET ${STORES}/store/secrets/s1`,
+    ]);
+  });
+
+  it("waits for a pending update too", async () => {
+    mockFetch((call) =>
+      call.method === "GET"
+        ? ok([listed()])
+        : ok(listed({ status: "pending" })),
+    );
+
+    await expect(
+      resource.update!(key, { Value: "sk_rotated" } as any, params, {} as any),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
+  });
+
+  it("writes the value again when the pending secret is deleted before the next attempt", async () => {
+    mockFetch((call) => {
+      if (call.method === "GET") {
+        return call.url.pathname.endsWith("/secrets")
+          ? ok([])
+          : fail(404, 1001, "secret_not_found");
+      }
+      return ok([listed({ id: "s2" })]);
+    });
+
+    await resource.create(params, { SecretId: "s1" });
+
+    expect(writes()).toEqual([expect.objectContaining({ method: "POST" })]);
+  });
+
+  it("sets the value of a secret that another write created after the list", async () => {
+    let lists = 0;
+    mockFetch((call) => {
+      if (call.method === "GET") {
+        lists += 1;
+        return lists === 1 ? ok([]) : ok([listed()]);
+      }
+      if (call.method === "POST") {
+        return fail(400, 1003, `secret_name_already_exists: ${params.Name}`);
+      }
+      return ok(listed());
+    });
+
+    await resource.create(params);
+
+    expect(writes().map((w) => `${w.method} ${w.path}`)).toEqual([
+      `POST ${STORES}/store/secrets`,
+      `PATCH ${STORES}/store/secrets/s1`,
+    ]);
+  });
+
+  it("reports a name clash as already exists when the secret can't be found after it", async () => {
+    mockFetch((call) =>
+      call.method === "POST"
+        ? fail(400, 1003, `secret_name_already_exists: ${params.Name}`)
+        : ok([]),
+    );
+
+    await expect(resource.create(params)).rejects.toBeInstanceOf(
+      ResourceAlreadyExistsError,
+    );
+  });
+
+  it("checks the name and the value against Cloudflare's rules", async () => {
+    const valid = async (field: "Name" | "Value", value: string) =>
+      !(await resource.schema[field].value["~standard"].validate(value)).issues;
+
+    expect(await valid("Name", "a-Z_0[\\]^`")).toBe(true);
+    expect(await valid("Name", "n".repeat(255))).toBe(true);
+    expect(await valid("Name", "n".repeat(256))).toBe(false);
+    expect(await valid("Name", "")).toBe(false);
+    expect(await valid("Name", "has.dot")).toBe(false);
+    expect(await valid("Value", "")).toBe(false);
+    expect(await valid("Value", "x".repeat(65_536))).toBe(true);
+    expect(await valid("Value", "é".repeat(32_769))).toBe(false);
   });
 
   it("writes nothing on an update without the value, as the credential's version is unchanged", async () => {

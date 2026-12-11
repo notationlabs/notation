@@ -36,7 +36,7 @@ Each create attempt inside `retryPending` runs through `@notation/durable`'s `st
 
 - **`CREATE_LOOKUP_RETRY_MS = 1_000`** – Durable delay (`retryIn`) between unknown-outcome lookups.
 - **`MAX_CREATE_LOOKUP_ATTEMPTS = 10`** – Upper cap on lookup retries (`Math.min(params.maxOperationAttempts ?? DEFAULT_MAX_OPERATION_ATTEMPTS, MAX_CREATE_LOOKUP_ATTEMPTS)`).
-- **`failsOn` predicate** – Treats errors as terminal for the effect when `lookup === undefined || !ResourceCreationUnknownError.is(error)`. `ResourceAlreadyExistsError` routes to takeover, while `ResourceOperationPendingError` advances `retryPending` with a new `effectId` and `callbackContext`.
+- **`failsOn` predicate** – Treats errors as terminal for the effect when `lookup === undefined || !ResourceCreationUnknownError.is(error)`. `ResourceAlreadyExistsError` routes to takeover, while `ResourceOperationPendingError` advances `retryPending` with a new `effectId` and `callbackContext`. A pending error with no `callbackContext` means the attempt made nothing; one with a context means the provider's call applied and the next attempt only waits or checks.
 - **Credential stripping** – `perform` calls `holdCreated(resource, ...)` to extract and hold credentials in memory. Only `key`, credential versions, and `invalid` names are journaled in the effect result.
 
 ### Effect Lookup Functions
@@ -124,10 +124,12 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 | Outcome | State |
 | :--- | :--- |
 | Unknown outcome or failed read | Keeps the `"creating"` record intact for recovery |
+| Pending after the last attempt, which carried a `callbackContext` | Unknown outcome: keeps the `"creating"` record |
+| Pending after the last attempt, which carried no `callbackContext` | Restores `params.prior` or clears the `"creating"` record to `null` |
 | Replacement takeover guard failure | Restores `params.replaces ?? params.prior` so the next deploy replaces |
 | Other create failure | Restores `params.prior` or clears the `"creating"` record to `null` |
 
-`restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`), and replacement takeover guard failures occur in `existingKey`, `refuseReplaced`, or `refuseUnreadable`.
+`restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`). A provider sets `callbackContext` on a create's pending error only once its call has applied, as `R2CustomDomain` does after the attach and `WorkerScript` after the deploy, so `appliedPendingError` turns the `PendingAttemptsExhaustedError` of such a create into `ResourceCreationUnknownError`. Its message says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy then reads the key (`create:creating-read`) or runs `find`, and takes the resource over. Replacement takeover guard failures occur in `existingKey`, `refuseReplaced`, or `refuseUnreadable`.
 
 ### Deferred Validation Checks
 

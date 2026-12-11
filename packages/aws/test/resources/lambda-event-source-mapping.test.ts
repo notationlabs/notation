@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-lambda";
+import {
+  AwsAlreadyExistsError,
+  AwsInvalidInputError,
+  AwsUnavailableError,
+} from "@notation/blueprints-aws-lambda";
 import {
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   ValueValidationError,
 } from "@notation/resource";
-import { lambdaClient } from "src/resources/utils/aws-clients";
 import { LambdaEventSourceMapping } from "src/resources/lambda/lambda-event-source-mapping";
+import { lambdaError, mockLambda } from "./utils/lambda-client";
 
 const queueArn = "arn:aws:sqs:eu-west-2:123456789012:orders";
 
@@ -17,24 +21,25 @@ function createMapping() {
   });
 }
 
-function mockSend(respond: (command: unknown) => unknown) {
-  return vi
-    .spyOn(lambdaClient(), "send")
-    .mockImplementation(async (command) => respond(command));
-}
-
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("LambdaEventSourceMapping", () => {
   it("retries a create that fails while the role's permissions propagate", async () => {
-    mockSend(() => {
-      throw new sdk.InvalidParameterValueException({
-        message:
-          "The function execution role does not have permissions to call ReceiveMessage on SQS",
-        $metadata: {},
-      });
+    mockLambda({
+      createEventSourceMapping: () => {
+        throw lambdaError(
+          AwsInvalidInputError,
+          "CreateEventSourceMapping",
+          {
+            code: "InvalidParameterValueException",
+            message:
+              "The function execution role does not have permissions to call ReceiveMessage on SQS",
+          },
+          { kind: "invalid input", code: "InvalidParameterValueException" },
+        );
+      },
     });
 
     await expect(
@@ -43,15 +48,23 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("reports a second mapping of a queue to the function as already existing", async () => {
-    mockSend(() => {
-      throw new sdk.ResourceConflictException({
-        message:
-          'An event source mapping with SQS arn (" ' +
-          queueArn +
-          ' ") and function (" app ") already exists. Please update or ' +
-          "delete the existing mapping with UUID uuid-1",
-        $metadata: {},
-      });
+    mockLambda({
+      createEventSourceMapping: () => {
+        throw lambdaError(
+          AwsAlreadyExistsError,
+          "CreateEventSourceMapping",
+          {
+            code: "ResourceConflictException",
+            message:
+              'An event source mapping with SQS arn (" ' +
+              queueArn +
+              ' ") and function (" app ") already exists. Please update or ' +
+              "delete the existing mapping with UUID uuid-1",
+            status: 409,
+          },
+          { kind: "already exists", code: "ResourceConflictException" },
+        );
+      },
     });
 
     await expect(
@@ -60,32 +73,34 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("creates the mapping with the params and nothing else", async () => {
-    const send = mockSend(() => ({ UUID: "uuid-1" }));
-
-    await createMapping().create({
-      EventSourceArn: queueArn,
-      FunctionName: "app",
+    const calls = mockLambda({
+      createEventSourceMapping: () => ({ UUID: "uuid-1" }),
     });
 
-    expect(
-      (send.mock.calls[0]![0] as sdk.CreateEventSourceMappingCommand).input,
-    ).toEqual({ EventSourceArn: queueArn, FunctionName: "app" });
+    await expect(
+      createMapping().create({ EventSourceArn: queueArn, FunctionName: "app" }),
+    ).resolves.toEqual({ UUID: "uuid-1" });
+
+    expect(calls).toEqual([
+      {
+        method: "createEventSourceMapping",
+        input: { EventSourceArn: queueArn, FunctionName: "app" },
+      },
+    ]);
   });
 
   it("finds the mapping from the event source to the function", async () => {
-    const send = mockSend((command) => {
-      const { Marker } = (command as sdk.ListEventSourceMappingsCommand).input;
-      return Marker
-        ? { EventSourceMappings: [{ UUID: "uuid-1" }] }
-        : { EventSourceMappings: [], NextMarker: "page-2" };
+    const calls = mockLambda({
+      listEventSourceMappings: ({ Marker }) =>
+        Marker
+          ? { EventSourceMappings: [{ UUID: "uuid-1" }] }
+          : { EventSourceMappings: [], NextMarker: "page-2" },
     });
 
     await expect(
       createMapping().find!({ EventSourceArn: queueArn, FunctionName: "app" }),
     ).resolves.toEqual({ UUID: "uuid-1" });
-    expect(
-      (send.mock.calls[0]![0] as sdk.ListEventSourceMappingsCommand).input,
-    ).toEqual({
+    expect(calls[0]!.input).toEqual({
       EventSourceArn: queueArn,
       FunctionName: "app",
       Marker: undefined,
@@ -93,7 +108,9 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("reports no mapping when the function has none from the event source", async () => {
-    mockSend(() => ({ EventSourceMappings: [] }));
+    mockLambda({
+      listEventSourceMappings: () => ({ EventSourceMappings: [] }),
+    });
 
     await expect(
       createMapping().find!({ EventSourceArn: queueArn, FunctionName: "app" }),
@@ -101,9 +118,11 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("fails to find the mapping when the function has several from the event source, and names them", async () => {
-    mockSend(() => ({
-      EventSourceMappings: [{ UUID: "uuid-1" }, { UUID: "uuid-2" }],
-    }));
+    mockLambda({
+      listEventSourceMappings: () => ({
+        EventSourceMappings: [{ UUID: "uuid-1" }, { UUID: "uuid-2" }],
+      }),
+    });
 
     const found = createMapping().find!({
       EventSourceArn: queueArn,
@@ -115,9 +134,11 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("does not find a mapping that is being deleted", async () => {
-    mockSend(() => ({
-      EventSourceMappings: [{ UUID: "uuid-1", State: "Deleting" }],
-    }));
+    mockLambda({
+      listEventSourceMappings: () => ({
+        EventSourceMappings: [{ UUID: "uuid-1", State: "Deleting" }],
+      }),
+    });
 
     await expect(
       createMapping().find!({ EventSourceArn: queueArn, FunctionName: "app" }),
@@ -125,12 +146,14 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("finds the mapping beside one that is being deleted", async () => {
-    mockSend(() => ({
-      EventSourceMappings: [
-        { UUID: "uuid-1", State: "Deleting" },
-        { UUID: "uuid-2", State: "Creating" },
-      ],
-    }));
+    mockLambda({
+      listEventSourceMappings: () => ({
+        EventSourceMappings: [
+          { UUID: "uuid-1", State: "Deleting" },
+          { UUID: "uuid-2", State: "Creating" },
+        ],
+      }),
+    });
 
     await expect(
       createMapping().find!({ EventSourceArn: queueArn, FunctionName: "app" }),
@@ -138,7 +161,9 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("waits while the mapping is being created", async () => {
-    mockSend(() => ({ UUID: "uuid", State: "Creating" }));
+    mockLambda({
+      getEventSourceMapping: () => ({ UUID: "uuid", State: "Creating" }),
+    });
 
     await expect(
       createMapping().read!({ UUID: "uuid" }),
@@ -146,14 +171,16 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("reads whether the mapping is enabled from its state", async () => {
-    mockSend(() => ({
-      UUID: "uuid",
-      EventSourceArn: queueArn,
-      FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
-      BatchSize: 10,
-      MaximumBatchingWindowInSeconds: 0,
-      State: "Disabled",
-    }));
+    mockLambda({
+      getEventSourceMapping: () => ({
+        UUID: "uuid",
+        EventSourceArn: queueArn,
+        FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
+        BatchSize: 10,
+        MaximumBatchingWindowInSeconds: 0,
+        State: "Disabled",
+      }),
+    });
 
     const result = await createMapping().read!({ UUID: "uuid" });
 
@@ -161,7 +188,7 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("resets a removed field to the API's default", async () => {
-    const send = mockSend(() => ({}));
+    const calls = mockLambda();
 
     await createMapping().update!(
       { UUID: "uuid" },
@@ -173,9 +200,8 @@ describe("LambdaEventSourceMapping", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateEventSourceMappingCommand;
-    expect(command.input).toEqual({
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
       UUID: "uuid",
       BatchSize: 10,
       MaximumBatchingWindowInSeconds: 0,
@@ -183,7 +209,7 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("removes a removed response type and scaling config", async () => {
-    const send = mockSend(() => ({}));
+    const calls = mockLambda();
 
     await createMapping().update!(
       { UUID: "uuid" },
@@ -192,9 +218,8 @@ describe("LambdaEventSourceMapping", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateEventSourceMappingCommand;
-    expect(command.input).toEqual({
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
       UUID: "uuid",
       FunctionResponseTypes: [],
       ScalingConfig: {},
@@ -202,14 +227,16 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("reads a mapping with no response types or scaling config as empty", async () => {
-    mockSend(() => ({
-      UUID: "uuid",
-      EventSourceArn: queueArn,
-      FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
-      BatchSize: 10,
-      MaximumBatchingWindowInSeconds: 0,
-      State: "Enabled",
-    }));
+    mockLambda({
+      getEventSourceMapping: () => ({
+        UUID: "uuid",
+        EventSourceArn: queueArn,
+        FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
+        BatchSize: 10,
+        MaximumBatchingWindowInSeconds: 0,
+        State: "Enabled",
+      }),
+    });
 
     const result = await createMapping().read!({ UUID: "uuid" });
 
@@ -246,7 +273,7 @@ describe("LambdaEventSourceMapping", () => {
   });
 
   it("sends only the fields that changed", async () => {
-    const send = mockSend(() => ({}));
+    const calls = mockLambda();
 
     await createMapping().update!(
       { UUID: "uuid" },
@@ -255,8 +282,54 @@ describe("LambdaEventSourceMapping", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateEventSourceMappingCommand;
-    expect(command.input).toEqual({ UUID: "uuid", BatchSize: 5 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({ UUID: "uuid", BatchSize: 5 });
+  });
+
+  it("retries an update while the mapping is in use", async () => {
+    mockLambda({
+      updateEventSourceMapping: () => {
+        throw lambdaError(
+          AwsUnavailableError,
+          "UpdateEventSourceMapping",
+          {
+            code: "ResourceInUseException",
+            message:
+              "Cannot update the event source mapping because it is in use.",
+          },
+          { kind: "retry", code: "ResourceInUseException" },
+        );
+      },
+    });
+
+    await expect(
+      createMapping().update!(
+        { UUID: "uuid" },
+        { BatchSize: 5 } as any,
+        { EventSourceArn: queueArn, FunctionName: "app", BatchSize: 5 },
+        {} as any,
+      ),
+    ).rejects.toSatisfy(ResourceOperationPendingError.is);
+  });
+
+  it("deletes a mapping that is already gone without an error", async () => {
+    mockLambda({
+      deleteEventSourceMapping: () => {
+        throw lambdaError(
+          AwsInvalidInputError,
+          "DeleteEventSourceMapping",
+          {
+            code: "ResourceNotFoundException",
+            message: "The resource you requested does not exist.",
+            status: 404,
+          },
+          { kind: "not found", code: "ResourceNotFoundException" },
+        );
+      },
+    });
+
+    await expect(
+      createMapping().delete({ UUID: "uuid" }, {} as any),
+    ).resolves.toBeUndefined();
   });
 });

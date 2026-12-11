@@ -3,7 +3,6 @@ import {
   accountId,
   api,
   describeE2e,
-  secretsWithPrefix,
   tokensWithPrefix,
   useProject,
   type AccountTokenSummary,
@@ -11,13 +10,13 @@ import {
 
 describeE2e("cloudflare/tokens/AccountToken", () => {
   const project = useProject({ stage: "token", accountTokens: true });
-  // Deploy names the token and the secret from their ids, with an instance.
+  // Deploy names the token from its id, with an instance.
   const name = `${project.scope}token-raw-`;
-  const secretName = `${project.scope}secret-raw-`;
 
   // A deployment declares resources only through a group, so the token sits
-  // in one, with the account's Secrets Store and a secret that takes the
-  // token's value.
+  // in one. The group has no Secrets Store secret that takes the token's
+  // value: the account has one Secrets Store, which other apps share, and a
+  // test touches only what it creates.
   function writeInfra(config: string) {
     project.write(
       "infra/main.ts",
@@ -28,10 +27,7 @@ describeE2e("cloudflare/tokens/AccountToken", () => {
       class TokenGroup extends ResourceGroup {
         constructor() {
           super("e2e/token", "raw");
-          const store = this.add(
-            new cloudflare.secretsStore.SecretsStore("secrets-store"),
-          );
-          const token = this.add(
+          this.add(
             new cloudflare.tokens.AccountToken("token:raw", {
               config: {
                 Policies: [
@@ -43,12 +39,6 @@ describeE2e("cloudflare/tokens/AccountToken", () => {
                 ],
                 ${config}
               },
-            }),
-          );
-          this.add(
-            new cloudflare.secretsStore.SecretsStoreSecret("secret:raw", {
-              config: { Value: token.credentials.Value },
-              dependencies: { store },
             }),
           );
         }
@@ -103,9 +93,6 @@ describeE2e("cloudflare/tokens/AccountToken", () => {
     expect(token.condition?.request_ip?.not_in).toEqual(["192.0.2.1/32"]);
     expect(seconds(token.expires_on)).toBe("2030-01-01T00:00:00Z");
     expect(seconds(token.not_before)).toBe("2026-01-01T00:00:00Z");
-    expect(await secretsWithPrefix(secretName)).toMatchObject([
-      { name: expect.stringMatching(/-[0-9a-f]{8}$/) },
-    ]);
   });
 
   it("leaves the token alone on a deploy with the same config", async () => {
@@ -144,10 +131,9 @@ describeE2e("cloudflare/tokens/AccountToken", () => {
     expect(token.not_before ?? undefined).toBeUndefined();
   });
 
-  it("deletes the token and its secret on destroy", async () => {
+  it("deletes the token on destroy", async () => {
     await project.notation("destroy");
 
     expect(await tokensWithPrefix(name)).toEqual([]);
-    expect(await secretsWithPrefix(secretName)).toEqual([]);
   });
 });

@@ -1,7 +1,11 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-lambda";
+import { matchError } from "@notation/blueprints-core";
 import { lambdaClient } from "src/resources/utils/aws-clients";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { LambdaFunction, type LambdaFunctionInstance } from "./lambda";
 
@@ -46,6 +50,9 @@ const lambdaFunctionConcurrencySchema = lambdaFunctionConcurrency.defineSchema({
  * The reserved concurrency of a Lambda function: the most instances of the
  * function that run at once, set aside from the account's limit. Deleting it
  * returns the function to the account's unreserved concurrency.
+ *
+ * Follows the blueprint `aws/lambda/function` at version 2.1.0, whose
+ * `Concurrency` field it sets.
  */
 export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema
   .defineOperations({
@@ -53,41 +60,56 @@ export const LambdaFunctionConcurrency = lambdaFunctionConcurrencySchema
     // reservation up with read. A reservation of another value counts as
     // found, and drift detection corrects it on a later deploy.
     create: async (params) => {
-      await lambdaClient().send(new sdk.PutFunctionConcurrencyCommand(params));
+      try {
+        await lambdaClient().putFunctionConcurrency(params);
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
     read: async (key) => {
+      const lambda = lambdaClient();
+      let reserved: number | undefined;
       try {
-        const { ReservedConcurrentExecutions } = await lambdaClient().send(
-          new sdk.GetFunctionConcurrencyCommand(key),
-        );
-        // Lambda returns no value for a function with no reservation.
-        if (ReservedConcurrentExecutions === undefined) {
-          throw new ResourceNotFoundError(
-            `Lambda function ${key.FunctionName} has no reserved concurrency`,
-          );
-        }
-        return { FunctionName: key.FunctionName, ReservedConcurrentExecutions };
+        ({ ReservedConcurrentExecutions: reserved } =
+          await lambda.getFunctionConcurrency(key));
       } catch (error) {
-        if (error instanceof sdk.ResourceNotFoundException) {
+        const known = matchError(error, lambda.getFunctionConcurrency);
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Lambda function was not found", {
             cause: error,
           });
         }
-        throw error;
+        throw mapToStandardError(error, { known });
       }
+      // GetFunctionConcurrency answers without the value for a function with
+      // no reservation.
+      if (reserved === undefined) {
+        throw new ResourceNotFoundError(
+          `Lambda function ${key.FunctionName} has no reserved concurrency`,
+        );
+      }
+      return {
+        FunctionName: key.FunctionName,
+        ReservedConcurrentExecutions: reserved,
+      };
     },
     update: async (key, _patch, params) => {
-      await lambdaClient().send(
-        new sdk.PutFunctionConcurrencyCommand({ ...params, ...key }),
-      );
-    },
-    delete: async (key) => {
       try {
-        await lambdaClient().send(
-          new sdk.DeleteFunctionConcurrencyCommand(key),
-        );
+        await lambdaClient().putFunctionConcurrency({ ...params, ...key });
       } catch (error) {
-        if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+        throw mapToStandardError(error);
+      }
+    },
+    // Deleting the reservation of a function that has none succeeds, and a
+    // function that is gone has none.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteFunctionConcurrency(key);
+      } catch (error) {
+        const known = matchError(error, lambda.deleteFunctionConcurrency);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })

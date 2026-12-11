@@ -2,6 +2,7 @@ import { builtinModules } from "node:module";
 import type { InputOptions, Plugin } from "rolldown";
 import type { ModuleTable } from "./marks";
 import { location, unwrap, type Node } from "./ast";
+import { entrypointExportPlugin } from "./entrypoint-export";
 
 /** Where a deployed function runs: Node for a Lambda, workerd for a Worker. */
 export type Platform = {
@@ -153,7 +154,7 @@ const workerd: Platform = {
           "globalThis.process.env.NODE_ENV": nodeEnv,
         },
       },
-      plugins: [nodeBuiltinsPlugin],
+      plugins: [nodeBuiltinsPlugin, entrypointExportPlugin],
     };
   },
   reexportsModule: true,

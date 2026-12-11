@@ -49,23 +49,43 @@ export function scrubSecretValues(text: string): string {
 }
 
 /**
- * Removes recorded secret values from an error's message and stack, and from
- * the errors it holds in `cause` and `errors`. It changes the error in place
- * and returns it, so that the error keeps its class.
+ * Removes recorded secret values from every string in an error. These are
+ * the strings in its message and stack, in its other fields, such as the raw
+ * body of a provider's answer, and in the objects, arrays and errors nested
+ * in them, such as `cause` and `errors`. It changes the error in place and
+ * returns it, so that the error keeps its class. A thrown string is returned
+ * scrubbed.
  */
 export function scrubError<T>(error: T): T {
   if (registry().values.size === 0) return error;
-  scrubErrorIn(error, new Set());
+  if (typeof error === "string") return scrubSecretValues(error) as T;
+  scrubObject(error, new Set());
   return error;
 }
 
-function scrubErrorIn(error: unknown, seen: Set<unknown>): void {
-  if (typeof error !== "object" || error === null || seen.has(error)) return;
-  seen.add(error);
-  const fields = error as Record<string, unknown>;
-  for (const key of ["message", "stack"]) {
+function scrubObject(target: unknown, seen: Set<object>): void {
+  if (typeof target !== "object" || target === null || seen.has(target)) {
+    return;
+  }
+  seen.add(target);
+  // Binary data contains no text to scrub, and it has a field for each byte.
+  if (ArrayBuffer.isView(target)) return;
+  const fields = target as Record<string, unknown>;
+  // V8 can give an error's stack as a getter, so the stack and message are
+  // read whatever their kind. Any other getter is skipped, as reading it can
+  // run code.
+  const keys = new Set(["message", "stack"]);
+  for (const [key, descriptor] of Object.entries(
+    Object.getOwnPropertyDescriptors(target),
+  )) {
+    if ("value" in descriptor) keys.add(key);
+  }
+  for (const key of keys) {
     const value = fields[key];
-    if (typeof value !== "string") continue;
+    if (typeof value !== "string") {
+      scrubObject(value, seen);
+      continue;
+    }
     const scrubbed = scrubSecretValues(value);
     if (scrubbed === value) continue;
     try {
@@ -73,10 +93,6 @@ function scrubErrorIn(error: unknown, seen: Set<unknown>): void {
     } catch {
       // A read-only field is left as it is.
     }
-  }
-  scrubErrorIn(fields.cause, seen);
-  if (Array.isArray(fields.errors)) {
-    for (const inner of fields.errors) scrubErrorIn(inner, seen);
   }
 }
 

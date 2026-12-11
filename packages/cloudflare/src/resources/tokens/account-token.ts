@@ -1,21 +1,31 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
-import { sortedJson } from "@notation/utils";
-import { accountId, cloudflareCreate } from "src/api/client";
+import { matchError, type ErrorEntry } from "@notation/blueprints-core";
+import type {
+  CreateAccountTokenInput,
+  GetAccountTokenOutput,
+} from "@notation/blueprints-cloudflare/tokens";
 import {
-  createToken,
-  deleteToken,
-  findPermissionGroups,
-  findTokensByName,
-  getToken,
-  rollToken,
-  updateToken,
-  type Token,
-  type TokenCondition,
-  type TokenResources,
-} from "src/api/tokens";
+  resource,
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+} from "@notation/resource";
+import { sortedJson } from "@notation/utils";
+import { accountId } from "src/api/client";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { tokens } from "src/api/tokens";
 
 const TOKEN_NAME_MAX_LENGTH = 120;
+
+/**
+ * The resources that a policy applies to: each key maps to `*`, or to a map
+ * of resource names below the key, each mapped to `*`.
+ */
+const resourcesSchema = v.record(
+  v.string(),
+  v.union([v.string(), v.record(v.string(), v.string())]),
+);
+
+type TokenResources = v.InferOutput<typeof resourcesSchema>;
 
 const policySchema = v.strictObject({
   effect: v.picklist(["allow", "deny"]),
@@ -31,10 +41,7 @@ const policySchema = v.strictObject({
    * The resources that the policy applies to, such as
    * `{ "com.cloudflare.api.account.<account id>": "*" }`.
    */
-  resources: v.record(
-    v.string(),
-    v.union([v.string(), v.record(v.string(), v.string())]),
-  ),
+  resources: resourcesSchema,
 });
 
 export type AccountTokenPolicy = v.InferOutput<typeof policySchema>;
@@ -51,8 +58,10 @@ const conditionSchema = v.strictObject({
 
 export type AccountTokenCondition = v.InferOutput<typeof conditionSchema>;
 
-// An ISO 8601 time in UTC, with or without milliseconds. `deriveParams`
-// and the read both drop the milliseconds, so that the two compare equal.
+// An ISO 8601 time in UTC, with or without milliseconds. Cloudflare refuses
+// milliseconds, and returns a time as it was sent (blueprint
+// `cloudflare/tokens/account-token` 2.3.0, `expires_on` and `not_before`), so
+// `deriveParams` drops them.
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 const timestampSchema = v.pipe(
@@ -87,7 +96,7 @@ export type AccountTokenSchema = {
   CreateParams: AccountTokenParams;
   UpdateParams: Pick<
     AccountTokenParams,
-    "Policies" | "Condition" | "ExpiresOn" | "NotBefore"
+    "Name" | "Policies" | "Condition" | "ExpiresOn" | "NotBefore"
   >;
   ReadResult: {};
 };
@@ -108,11 +117,17 @@ const accountTokenSchema = accountToken.defineSchema({
   Name: {
     propertyType: "param",
     presence: "required",
-    immutable: true,
+    // Cloudflare accepts a name of only whitespace but doesn't keep it: the
+    // token reads `null` as its name after a create, and an update keeps the
+    // old name (blueprint 2.4.0), so every deploy would plan a rename.
     value: v.pipe(
       v.string(),
       v.minLength(1),
       v.maxLength(TOKEN_NAME_MAX_LENGTH),
+      v.check(
+        (name) => name.trim() !== "",
+        "Give the token a name that isn't only whitespace",
+      ),
     ),
     physicalName: { maxLength: TOKEN_NAME_MAX_LENGTH },
   },
@@ -161,62 +176,95 @@ const accountTokenSchema = accountToken.defineSchema({
  * another resource takes with `token.credentials.Value`. State never holds
  * the value.
  *
- * A create with an unknown outcome deletes the tokens with the name, and
- * runs again, as the value of a token made then is lost. A change to the
- * policies, the condition or the times updates the token in place, and the
- * token keeps its value. When a resource that takes the value needs it and
- * deploy no longer holds it, deploy rolls the token.
+ * A create with an unknown outcome fails the deploy, and the next deploy
+ * creates the token again. A token that the failed create made has a value
+ * that is lost, and deploy leaves it in the account, because Cloudflare
+ * doesn't keep token names unique, so deploy can't tell that token from
+ * another with the same name. The error names the token, so that you can
+ * delete a token that the deployment doesn't track. A change to the name,
+ * the policies, the condition or the times updates the token in place, and
+ * the token keeps its value. When a resource that takes the value needs it
+ * and deploy no longer holds it, deploy rolls the token.
  *
- * A change made in the dashboard to the policies or the IP ranges is seen
- * as drift, and the deploy updates the token back to the config. A removed
- * expiry or not-before time is not seen as drift. The read doesn't check the
- * token's status, so a token that is disabled in the dashboard stays
- * disabled.
+ * A create with an `ExpiresOn` in the past fails before it calls Cloudflare,
+ * as Cloudflare would make a token that is already expired and that can't
+ * be read.
+ *
+ * A change made in the dashboard to the name, the policies or the IP ranges
+ * is seen as drift, and the deploy updates the token back to the config. A
+ * removed expiry or not-before time is not seen as drift. The read doesn't
+ * check the token's status, so a token that is disabled in the dashboard
+ * stays disabled.
+ *
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.4.0.
  */
 export const AccountToken = accountTokenSchema.defineOperations({
+  // There is no `find`. A token found by its name could be a token that
+  // another deployment or a person made, as Cloudflare doesn't keep names
+  // unique (blueprint 2.3.0, `identity`), and a token that the create made
+  // can't be taken over, as its value is lost. So an unknown outcome stays
+  // unknown.
   create: async (params) => {
-    const token = await cloudflareCreate(createToken)(params.AccountId, {
-      name: params.Name,
-      policies: policyRequests(params.Policies),
-      condition: conditionRequest(params.Condition),
-      expires_on: params.ExpiresOn,
-      not_before: params.NotBefore,
-    });
+    checkExpiresOn(params.ExpiresOn);
+    checkResources(params.Policies);
+    let token: { id: string; value: string };
+    try {
+      token = await tokens.createAccountToken({
+        account_id: params.AccountId,
+        ...tokenRequest(params),
+      });
+    } catch (error) {
+      const known = matchError(error, tokens.createAccountToken);
+      const mapped =
+        permissionError(error, known) ??
+        mapToStandardCreateError(error, { known });
+      if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
+      throw new ResourceCreationUnknownError(
+        `${mapped.message.replace(/\.$/, "")}. If Cloudflare created the API token "${params.Name}", its value is lost, and deploy doesn't delete it, because another token can have the same name. The next deploy creates the token again. Delete a token with this name that the deployment doesn't track.`,
+        { cause: mapped },
+      );
+    }
     return { TokenId: token.id, Value: token.value };
   },
 
   rotate: {
-    Value: (key) => rollToken(key.AccountId, key.TokenId),
-  },
-
-  // Runs when a create may have made a token and its outcome is unknown.
-  // A token made then can't be used, as its value is lost, so every token
-  // with the name is deleted and the create runs again. A replacement has a
-  // different name, because `physicalName` generates a new one on replace,
-  // so the name is not the name of a tracked token in its account.
-  find: async (params) => {
-    const ids = await findTokensByName(params.AccountId, params.Name);
-    await Promise.all(ids.map((id) => deleteToken(params.AccountId, id)));
-    throw new ResourceNotFoundError(
-      "A token made by an earlier create has no value",
-    );
+    Value: async (key) => {
+      try {
+        return await tokens.rollAccountToken(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, tokens.rollAccountToken);
+        throw (
+          permissionError(error, known) ?? mapToStandardError(error, { known })
+        );
+      }
+    },
   },
 
   read: async (key) => {
-    const token = await getToken(key.AccountId, key.TokenId);
-    if (!token) {
-      throw new ResourceNotFoundError("API token was not found");
+    let token: GetAccountTokenOutput;
+    try {
+      token = await tokens.getAccountToken(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, tokens.getAccountToken);
+      if (known?.kind === "not found") {
+        throw new ResourceNotFoundError("API token was not found");
+      }
+      throw (
+        permissionError(error, known) ?? mapToStandardError(error, { known })
+      );
     }
     return {
       ...key,
+      Name: token.name,
       Policies: sortedPolicies(
         token.policies.map((policy) => ({
           effect: policy.effect,
           permissionGroups: policy.permission_groups.map(({ id }) => id),
-          resources: policy.resources,
+          resources: v.parse(resourcesSchema, policy.resources),
         })),
       ),
-      ...readTimes(token),
+      ...(token.expires_on && { ExpiresOn: token.expires_on }),
+      ...(token.not_before && { NotBefore: token.not_before }),
       // `{}` and not undefined, so that drift is seen when the IP ranges
       // are removed in the dashboard. A config without a condition is not
       // compared.
@@ -224,20 +272,37 @@ export const AccountToken = accountTokenSchema.defineOperations({
     };
   },
 
-  // The update sends the whole config. It sends an empty condition and null
-  // times when the config doesn't set them, to remove them from the token.
+  // A PUT replaces the whole token, so the update sends the whole config.
+  // When the config doesn't set them, it sends an empty condition and null
+  // times, which remove them from the token (blueprint 2.3.0, `unsetRequest`
+  // of `condition`, `expires_on` and `not_before`).
   update: async (key, _patch, params) => {
-    await updateToken(key.AccountId, key.TokenId, {
-      name: params.Name,
-      policies: policyRequests(params.Policies),
-      condition: conditionRequest(params.Condition) ?? {},
-      expires_on: params.ExpiresOn ?? null,
-      not_before: params.NotBefore ?? null,
-    });
+    try {
+      await tokens.updateAccountToken({
+        ...keyRequest(key),
+        ...tokenRequest(params),
+        condition: conditionRequest(params.Condition) ?? {},
+        expires_on: params.ExpiresOn ?? null,
+        not_before: params.NotBefore ?? null,
+      });
+    } catch (error) {
+      const known = matchError(error, tokens.updateAccountToken);
+      throw (
+        permissionError(error, known) ?? mapToStandardError(error, { known })
+      );
+    }
   },
 
   delete: async (key) => {
-    await deleteToken(key.AccountId, key.TokenId);
+    try {
+      await tokens.deleteAccountToken(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, tokens.deleteAccountToken);
+      if (known?.kind === "not found") return;
+      throw (
+        permissionError(error, known) ?? mapToStandardError(error, { known })
+      );
+    }
   },
 
   deriveParams: async ({ config }) => {
@@ -259,16 +324,31 @@ export const AccountToken = accountTokenSchema.defineOperations({
 
 export type AccountTokenInstance = InstanceType<typeof AccountToken>;
 
-const policyRequests = (policies: AccountTokenPolicy[]) =>
-  policies.map((policy) => ({
+const keyRequest = (key: AccountTokenSchema["Key"]) => ({
+  account_id: key.AccountId,
+  token_id: key.TokenId,
+});
+
+/** The members of a create's request, which a PUT also sends. */
+const tokenRequest = (
+  params: Omit<AccountTokenParams, "AccountId">,
+): Omit<CreateAccountTokenInput, "account_id"> => ({
+  name: params.Name,
+  policies: params.Policies.map((policy) => ({
     effect: policy.effect,
     permission_groups: policy.permissionGroups.map((id) => ({ id })),
     resources: policy.resources,
-  }));
+  })),
+  condition: conditionRequest(params.Condition),
+  expires_on: params.ExpiresOn,
+  not_before: params.NotBefore,
+});
+
+type ConditionRequest = NonNullable<CreateAccountTokenInput["condition"]>;
 
 const conditionRequest = (
   condition: AccountTokenCondition | undefined,
-): TokenCondition | undefined =>
+): ConditionRequest | undefined =>
   condition?.requestIp && {
     request_ip: {
       in: condition.requestIp.in,
@@ -276,20 +356,64 @@ const conditionRequest = (
     },
   };
 
-const readCondition = (token: Token): AccountTokenCondition => ({
+const readCondition = (
+  token: GetAccountTokenOutput,
+): AccountTokenCondition => ({
   requestIp: {
-    in: token.condition?.request_ip?.in ?? undefined,
-    notIn: token.condition?.request_ip?.not_in ?? undefined,
+    in: token.condition?.request_ip?.in,
+    notIn: token.condition?.request_ip?.not_in,
   },
 });
 
-function readTimes(
-  token: Token,
-): Pick<AccountTokenParams, "ExpiresOn" | "NotBefore"> {
-  const times: Pick<AccountTokenParams, "ExpiresOn" | "NotBefore"> = {};
-  if (token.expires_on) times.ExpiresOn = toSeconds(token.expires_on);
-  if (token.not_before) times.NotBefore = toSeconds(token.not_before);
-  return times;
+/**
+ * Throws for an `ExpiresOn` that has passed. Cloudflare creates such a token
+ * expired, with a value, and then answers 404 to a read of it (blueprint
+ * 2.3.0, `expires_on`), so deploy would record a token that it can't read.
+ * A PUT refuses such a time with a message that says what to do.
+ */
+function checkExpiresOn(expiresOn: string | undefined) {
+  if (expiresOn && Date.parse(expiresOn) <= Date.now()) {
+    throw new Error(
+      `ExpiresOn is ${expiresOn}, which has passed. Cloudflare would create the API token already expired. Set ExpiresOn to a time in the future, or remove it.`,
+    );
+  }
+}
+
+/**
+ * Throws for a policy that maps a resource to an empty map. Cloudflare
+ * answers such a create with 500 and `unhandled server error`, and creates
+ * no token (blueprint 2.3.0, `policies[].resources`), which doesn't say what
+ * to change.
+ */
+function checkResources(policies: AccountTokenPolicy[]) {
+  for (const policy of policies) {
+    for (const [key, value] of Object.entries(policy.resources)) {
+      if (typeof value === "object" && Object.keys(value).length === 0) {
+        throw new Error(
+          `A policy maps the resource "${key}" to an empty map. Map it to "*", or to a map of at least one resource below it, such as { "com.cloudflare.api.account.zone.*": "*" }.`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Returns an error that names the permission that deploy's API token needs,
+ * for a call that Cloudflare refused with 403 and code 9109. Cloudflare's
+ * message, such as `Unauthorized to access requested resource`, doesn't name
+ * it. Every call of a token needs Account API Tokens Write, or Read for a
+ * read (blueprint 2.3.0, `permission` of each call).
+ */
+function permissionError(
+  error: unknown,
+  known: ErrorEntry | undefined,
+): Error | undefined {
+  if (known?.kind !== "permission" || known.code !== "9109") return undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(
+    `${message.replace(/\.$/, "")}. The API token in CLOUDFLARE_API_TOKEN needs the Account API Tokens: Edit permission on the account in CLOUDFLARE_ACCOUNT_ID.`,
+    { cause: error },
+  );
 }
 
 /** The policies, with each permission group's name replaced by its ID. */
@@ -309,38 +433,57 @@ async function resolvePolicies(
 }
 
 /**
- * A name can belong to one group for each scope. A resource's scope is its
- * key without the last part, or for an account that holds zones, the scope
- * of the zones.
+ * Returns the ID of the permission group with the name. Two groups can share
+ * a name with different scopes (blueprint 2.3.0, `GET
+ * .../tokens/permission_groups`), so a shared name is picked by the scope of
+ * the policy's resources. A resource's scope is its key without the last
+ * part, or for an account that holds zones, the scope of the zones.
  */
 async function groupId(
   account: string,
   name: string,
   resources: TokenResources,
 ): Promise<string> {
-  const groups = await findPermissionGroups(account, name);
+  // The `name` filter matches a group's name exactly and with case.
+  let groups;
+  try {
+    groups = await tokens.listPermissionGroups({ account_id: account, name });
+  } catch (error) {
+    const known = matchError(error, tokens.listPermissionGroups);
+    throw permissionError(error, known) ?? mapToStandardError(error, { known });
+  }
   const scopes = Object.entries(resources)
     .flatMap(([key, value]) =>
       typeof value === "object" ? Object.keys(value) : [key],
     )
     .map((key) => key.slice(0, key.lastIndexOf(".")));
   const fits = groups.filter((group) =>
-    scopes.every((scope) => group.scopes?.includes(scope)),
+    scopes.every((scope) => group.scopes.includes(scope)),
   );
   if (groups.length === 1 || fits.length === 1) {
-    return (fits[0] ?? groups[0])!.id;
+    const group = (fits[0] ?? groups[0])!;
+    // Cloudflare refuses a group that isn't selectable with 1001, "sub-token
+    // is not allowed to have permissions to manage other tokens", which
+    // doesn't name the group (blueprint 2.3.0).
+    if (!group.is_selectable) {
+      throw new Error(
+        `Cloudflare doesn't let a token that the API creates be granted the API token permission group "${name}". Remove it from the token's policies.`,
+      );
+    }
+    return group.id;
   }
   throw new Error(
     groups.length === 0
       ? `Cloudflare has no API token permission group named "${name}". Use the name that the dashboard shows when you create a token, such as "Workers Scripts Write".`
-      : `More than one API token permission group is named "${name}", and the scope of the policy's resources doesn't pick one: ${groups.map((group) => `${group.id} (${group.scopes?.join(", ")})`).join(", ")}. Give each scope its own policy.`,
+      : `More than one API token permission group is named "${name}", and the scope of the policy's resources doesn't pick one: ${groups.map((group) => `${group.id} (${group.scopes.join(", ")})`).join(", ")}. Give each scope its own policy.`,
   );
 }
 
 /**
- * Sorts the policies, and the permission groups in each one, so that the
- * order that Cloudflare returns them in is not seen as a change. The order
- * has no effect on what the token can do.
+ * Sorts the policies, and the permission groups in each one, and keeps each
+ * group once, so that the order that Cloudflare returns them in is not seen
+ * as a change. GET returns the policies in the reverse of the order sent,
+ * and keeps a group listed twice once (blueprint 2.3.0, `policies`).
  */
 export function sortedPolicies(
   policies: AccountTokenPolicy[],
@@ -355,7 +498,9 @@ export function sortedPolicies(
 
 /**
  * Sorts the IP ranges, and leaves out empty lists. Returns `undefined` for a
- * condition with no ranges, which Cloudflare reads the same as no condition.
+ * condition with no ranges. An empty `in` or `not_in` doesn't restrict the
+ * token, as no condition doesn't (blueprint 2.3.0,
+ * `condition.request_ip`).
  */
 export function sortedCondition(
   condition: AccountTokenCondition | undefined,

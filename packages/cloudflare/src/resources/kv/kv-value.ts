@@ -42,6 +42,8 @@ const kvValueSchema = resource<KVValueSchema>(
  * Read gets the value from Cloudflare. A read within about 60 seconds of a
  * write made elsewhere can return the older value. Deploy then plans an
  * update, which writes the value in code again.
+ *
+ * Follows the blueprint `cloudflare/kv/value` at version 1.2.0.
  */
 export const KVValue = kvValueSchema
   .defineOperations(kvOperations("KVValue", textEncoding))

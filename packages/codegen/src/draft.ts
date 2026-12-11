@@ -2,10 +2,13 @@ import {
   BlueprintEmitter,
   FieldIndex,
   callList,
+  callRefList,
+  callRefName,
   describeCondition,
   errorId,
   isMapped,
   jsDocOf,
+  namesCall,
   parseType,
   propertyAccess,
   requestType,
@@ -14,8 +17,11 @@ import {
   type Call,
   type ErrorRef,
   type Field,
+  type Mapping,
+  type Timestamp,
 } from "./blueprint.ts";
 import {
+  camel,
   importLines,
   kebab,
   literal,
@@ -96,6 +102,9 @@ type Layout = {
 
   /** The provider package's module of the error mappers. */
   errorsModule: string;
+
+  /** The value of a `timestamp` field, as the service's client types it. */
+  timestamp: Timestamp;
 };
 
 // Cloudflare has one Blueprints package with a module for each service. Each
@@ -105,8 +114,12 @@ const LAYOUTS: Record<string, Layout> = {
   cloudflare: {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
     clientModule: (service) => `src/api/${service}`,
-    client: (service) => ({ name: service }),
+    // The client of the service `secrets-store` is `secretsStore`.
+    client: (service) => ({ name: lowerFirst(pascal(service)) }),
     errorsModule: "src/api/errors",
+    // The client returns the JSON of Cloudflare's API, which gives a
+    // timestamp as an ISO 8601 string.
+    timestamp: { validator: "v.string()", type: "string" },
   },
   aws: {
     serviceModule: (service) => `@notation/blueprints-aws-${service}`,
@@ -114,10 +127,12 @@ const LAYOUTS: Record<string, Layout> = {
     // Constructing an AWS client reads the AWS config, so the package
     // exports a function that constructs the client on its first call.
     client: (_, className) => ({
-      name: `${lowerFirst(className)}Client`,
-      local: lowerFirst(className),
+      name: `${camel(className)}Client`,
+      local: camel(className),
     }),
     errorsModule: "src/resources/utils/errors",
+    // The AWS SDK parses a timestamp into a Date.
+    timestamp: { validator: "v.date()", type: "Date" },
   },
 };
 
@@ -139,6 +154,20 @@ type Lifecycle = "create" | "read" | "update" | "delete";
 type BlueprintOperation = Blueprint["operations"][number] & {
   name: Lifecycle;
 };
+
+type Step = BlueprintOperation["steps"][number];
+
+/**
+ * Returns the call that the draft makes for a step. A step can name
+ * alternative calls, and the draft makes the call that the step names first.
+ */
+function stepCall(step: Step): string {
+  return callList(step.call)[0]!;
+}
+
+function stepCalls(step: Step): string {
+  return callList(step.call).join(" or ");
+}
 
 /** What every part of the draft reads, worked out once. */
 type Context = {
@@ -211,7 +240,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const create = draftRequiredOperation(context, "create");
   const read = draftRequiredOperation(context, "read");
   const remove = draftRequiredOperation(context, "delete");
-  const createSends = new Set(sentFields(create.call));
+  const createSends = new Set(sentFields(index, create.call));
   const update = draftUpdate(context, configurableFields(context, createSends));
 
   const fieldParams = configAndComputedParams(
@@ -370,12 +399,16 @@ function clientWriter(
  * Returns a function that turns a call's response path into a path in what
  * the call's method returns. A Cloudflare method returns the `result` of the
  * answer, unless the answer has `result_info`, the cursor of a list's pages.
- * Then it returns `{ result, result_info }`.
+ * Then it returns `{ result, result_info }`. A method whose answer is bytes,
+ * at the path `$`, returns them as `body`.
  */
 function outputPath(blueprint: Blueprint, call: Call) {
   const paged = call.returns.some((entry) => /^result_info\b/.test(entry.path));
-  if (blueprint.provider === "AWS" || paged) return (path: string) => path;
-  return (path: string) => path.replace(/^result\./, "");
+  if (blueprint.provider === "AWS") return (path: string) => path;
+  return (path: string) => {
+    if (path === "$") return "body";
+    return paged ? path : path.replace(/^result(\.|(?=\[\]))/, "");
+  };
 }
 
 function draftOperation(
@@ -385,18 +418,25 @@ function draftOperation(
 ): DraftOperation {
   const { blueprint, index } = context;
   const step = operation.steps[main]!;
+  const call = stepCall(step);
   const todos: string[] = [];
 
-  if (step.when) todos.push(`make ${step.call} only when ${step.when}`);
+  const alternatives = callList(step.call).slice(1);
+  if (alternatives.length > 0) {
+    todos.push(
+      `${alternatives.join(" or ")} can make the step instead of ${call}`,
+    );
+  }
+  if (step.when) todos.push(`make ${call} only when ${step.when}`);
   operation.steps.forEach((other, i) => {
     if (i === main) return;
     todos.push(
-      `${i < main ? "before" : "after"} ${step.call}, make ${other.call}${other.when ? ` when ${other.when}` : ""}`,
+      `${i < main ? "before" : "after"} ${call}, make ${stepCalls(other)}${other.when ? ` when ${other.when}` : ""}`,
     );
   });
   if (operation.name === "create" && main < operation.steps.length - 1) {
     todos.push(
-      `make the calls after ${step.call} in a try whose catch ends with throw mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
+      `make the calls after ${call} in a try whose catch ends with throw mapToCreatedError(error). The resource exists by then, so deploy reads it and updates it to match the config`,
     );
   }
 
@@ -417,7 +457,7 @@ function draftOperation(
 
   return {
     lifecycle: operation.name,
-    call: index.call(step.call),
+    call: index.call(call),
     todos,
   };
 }
@@ -438,8 +478,21 @@ function draftRequiredOperation(
   return draftOperation(context, operation, stepToMake(operation));
 }
 
-function sentFields(call: Call): string[] {
-  return call.sends.filter(isMapped).map((entry) => entry.field);
+/**
+ * Returns the top-level fields that a call sends. A call sends a top-level
+ * field when it sends the field or a field inside it, as a POST sends
+ * `durable_objects` by sending `durable_objects.namespace_id`.
+ */
+function sentFields(index: FieldIndex, call: Call): string[] {
+  return [
+    ...new Set(
+      call.sends.filter(isMapped).map((entry) => topField(index, entry.field)),
+    ),
+  ];
+}
+
+function topField(index: FieldIndex, path: string): string {
+  return index.ancestors(path).at(-1) ?? path;
 }
 
 function configurableFields(
@@ -466,7 +519,10 @@ function updateStepToMake(
   if (unconditional !== -1) return unconditional;
 
   const buildable = operation.steps.findIndex((step) => {
-    const fields = sentFields(context.index.call(step.call));
+    const fields = sentFields(
+      context.index,
+      context.index.call(stepCall(step)),
+    );
     return (
       fields.every((field) => configurable.has(field)) &&
       fields.some((field) => !context.identity.includes(field))
@@ -487,7 +543,7 @@ function draftUpdate(
     return {
       value: undefined,
       todos: [
-        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${operation.steps.map((step) => step.call).join(", ")}`,
+        `write the update. The draft has none, since no step of the blueprint's update operation changes a param and sends only the key and params: ${operation.steps.map(stepCalls).join(", ")}`,
       ],
     };
   }
@@ -537,7 +593,7 @@ function configAndComputedParams(
     } else {
       const calls = [
         ...callList(field.createCall),
-        ...callList(field.changeCall),
+        ...callRefList(field.changeCall).map(callRefName),
       ];
       todos.push(
         `${path} is not a param, since ${create.call.name} doesn't send it${calls.length > 0 ? `. It is set by ${calls.join(", ")}` : ""}`,
@@ -567,14 +623,43 @@ function configParam(
     );
   }
 
-  const change = callList(field.changeCall);
+  const change = callRefList(field.changeCall);
   let immutable = true;
-  if (update && change.includes(update.call.name)) {
+  if (update && namesCall(field.changeCall, update.call.name)) {
     immutable = false;
   } else if (change.length > 0) {
     todos.push(
-      `immutable, since it is changed by ${change.join(", ")}, which the update doesn't make`,
+      `immutable, since it is changed by ${change.map(callRefName).join(", ")}, which the update doesn't make`,
     );
+  }
+
+  const sent = new Set(
+    create.call.sends.filter(isMapped).map((entry) => entry.field),
+  );
+  const unsent = outermostInside(context.index, path, (inside) => {
+    if (sent.has(inside)) return "skip";
+    const sendsInside = [...sent].some(
+      (other) =>
+        other.startsWith(`${inside}.`) || other.startsWith(`${inside}[].`),
+    );
+    return sendsInside ? "descend" : "take";
+  });
+  if (!sent.has(path) && unsent.length > 0) {
+    todos.push(
+      `${create.call.name} doesn't send ${unsent.join(", ")}, which the value accepts`,
+    );
+  }
+  if (update && immutable) {
+    const changed = outermostInside(context.index, path, (inside) =>
+      namesCall(context.index.get(inside).changeCall, update.call.name)
+        ? "take"
+        : "descend",
+    );
+    if (changed.length > 0) {
+      todos.push(
+        `${update.call.name} changes ${changed.join(", ")}, which the update doesn't send, since the param is immutable`,
+      );
+    }
   }
 
   return {
@@ -586,6 +671,30 @@ function configParam(
     immutable,
     todos,
   };
+}
+
+/**
+ * Returns the input fields inside the field at `path` that the test takes,
+ * without looking inside the fields that it takes or skips.
+ */
+function outermostInside(
+  index: FieldIndex,
+  path: string,
+  test: (inside: string) => "take" | "skip" | "descend",
+): string[] {
+  const out: string[] = [];
+  const visit = (container: string) => {
+    for (const inside of index.children(container)) {
+      if (index.get(inside).role === "output") continue;
+      const result = test(inside);
+      if (result === "take") out.push(inside);
+      else if (result === "descend" && index.get(inside).fields) {
+        visit(index.container(inside));
+      }
+    }
+  };
+  if (index.get(path).fields) visit(index.container(path));
+  return out;
 }
 
 /**
@@ -684,7 +793,7 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
 
     for (const refusal of field.refuses ?? []) {
       out.push(
-        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
+        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.map(callRefName).join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
       );
     }
 
@@ -747,7 +856,8 @@ function refId(index: FieldIndex, ref: ErrorRef): string {
 type ReadShape = {
   /**
    * The list in the read's response that holds the resource as an entry, such
-   * as `logGroups`, or `undefined` when the response holds the resource.
+   * as `logGroups`, `""` when the response is the list, or `undefined` when
+   * the response is the resource.
    */
   list?: string;
 
@@ -767,7 +877,7 @@ function readShape(
     field: entry.field,
   }));
   const lists = new Set(
-    members.map((entry) => /^([^[]+?)\[\]\./.exec(entry.path)?.[1]),
+    members.map((entry) => /^([^[]*?)\[\]\./.exec(entry.path)?.[1]),
   );
   const [list] = lists;
   if (members.length === 0 || lists.size !== 1 || list === undefined) {
@@ -876,7 +986,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
   const { blueprint, name } = context;
   const { params, operations, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
-  const itemsName = `${lowerFirst(name)}Items`;
+  const itemsName = `${camel(name)}Items`;
 
   const uses = { values: false };
   const schema = schemaItems(context, params, operations.create);
@@ -919,11 +1029,11 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
     dependencies.length > 0
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
       : "",
-    `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${lowerFirst(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
+    `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
     ...requests.code,
     read.code,
-    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${lowerFirst(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
+    `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
 
@@ -988,8 +1098,11 @@ function schemaItems(
       .ancestors(path)
       .some((ancestor) => index.get(ancestor).role !== "output");
   };
-  const emitter = new BlueprintEmitter(index, excluded, (path) =>
-    requiredBy(index.get(path), create.call.name),
+  const emitter = new BlueprintEmitter(
+    index,
+    excluded,
+    (path) => requiredBy(index.get(path), create.call.name),
+    context.layout.timestamp,
   );
 
   const items = params.map((param) => {
@@ -1021,7 +1134,13 @@ function paramTypes(
   const typeOf = (param: Param) =>
     parseType(param.field.type).item === "object"
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
-      : requestType(index, param.path, () => true, uses);
+      : requestType(
+          index,
+          param.path,
+          () => true,
+          uses,
+          context.layout.timestamp,
+        );
   const members = (list: Param[], allRequired = false) =>
     list
       .map(
@@ -1045,33 +1164,95 @@ function paramTypes(
 }
 
 // A request built from the key leaves out a field that the call accepts
-// without, such as a filter of a read that lists the resources.
+// without, such as a filter of a read that lists the resources. An update
+// leaves out an immutable param when it sends only fields inside the param.
 function requestEntries(
+  index: FieldIndex,
   operation: DraftOperation,
   params: Param[],
   source: (param: Param) => string | undefined,
   fromKey = false,
 ): [string, string][] {
+  const { call } = operation;
+  const sent = new Map<string, Mapping[]>();
+  for (const entry of call.sends.filter(isMapped)) {
+    const top = topField(index, entry.field);
+    sent.set(top, [...(sent.get(top) ?? []), entry]);
+  }
+
   const entries: [string, string][] = [];
-  for (const entry of operation.call.sends.filter(isMapped)) {
-    const param = params.find((param) => param.path === entry.field);
+  for (const [top, mappings] of sent) {
+    const param = params.find((param) => param.path === top);
     const expression = param && source(param);
-    if (
-      !expression &&
-      fromKey &&
-      param &&
-      !requiredBy(param.field, operation.call.name)
-    ) {
-      continue;
+    const inside = mappings.filter((entry) => entry.field !== top);
+    if (!expression && param) {
+      if (fromKey && !requiredBy(param.field, call.name)) continue;
+      if (!fromKey && param.immutable && inside.length === mappings.length) {
+        continue;
+      }
     }
     if (!expression) {
       throw new Error(
-        `${operation.call.name} sends ${entry.field}, which the request can't set`,
+        `${call.name} sends ${mappings[0]!.field}, which the request can't set`,
       );
     }
-    entries.push([expression, entry.path]);
+    for (const entry of mappings) {
+      if (entry.field === top) entries.push([expression, entry.path]);
+    }
+    if (inside.length > 0) {
+      entries.push(...insideEntries(call, top, expression, inside));
+    }
   }
   return entries;
+}
+
+// The fields that a call sends inside a param's object go in one object, such
+// as `durable_objects: params.DurableObjects && { namespace_id: ... }`, so
+// that the request leaves the object out when the param is unset. When they
+// aren't in one object of the request, each is sent on its own.
+function insideEntries(
+  call: Call,
+  top: string,
+  expression: string,
+  inside: Mapping[],
+): [string, string][] {
+  for (const entry of inside) {
+    if (entry.field.includes("[]")) {
+      throw new Error(
+        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
+      );
+    }
+  }
+  const value = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+  const access = (entry: Mapping, optional: boolean) =>
+    `${value}${entry.field
+      .slice(top.length + 1)
+      .split(".")
+      .map(
+        (name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`,
+      )
+      .join("")}`;
+
+  const segments = inside.map((entry) => entry.path.split("."));
+  const shared: string[] = [];
+  for (const [i, name] of segments[0]!.entries()) {
+    if (segments.some((path) => path.length <= i + 1 || path[i] !== name)) {
+      break;
+    }
+    shared.push(name);
+  }
+  if (shared.length === 0) {
+    return inside.map((entry) => [access(entry, true), entry.path]);
+  }
+
+  const object = literal(
+    inside.map((entry, i) => [
+      access(entry, false),
+      segments[i]!.slice(shared.length).join("."),
+    ]),
+    call.name,
+  );
+  return [[`${value} && ${object}`, shared.join(".")]];
 }
 
 // A param left out of the config is unset with the value that the blueprint
@@ -1103,12 +1284,20 @@ function requestBuilders(
     param.role ? `key.${param.name}` : undefined;
 
   const createEntries = requestEntries(
+    context.index,
     create,
     params,
     (param) => `params.${param.name}`,
   );
-  const readEntries = requestEntries(read, params, fromKey, true);
+  const readEntries = requestEntries(
+    context.index,
+    read,
+    params,
+    fromKey,
+    true,
+  );
   const deleteEntries = requestEntries(
+    context.index,
     operations.delete,
     params,
     fromKey,
@@ -1123,7 +1312,12 @@ function requestBuilders(
     `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
   ];
   if (update) {
-    const updateEntries = requestEntries(update, params, updateSource(update));
+    const updateEntries = requestEntries(
+      context.index,
+      update,
+      params,
+      updateSource(update),
+    );
     types.push(client.inputType(update.call));
     code.push(
       `const updateRequest = (\n  key: ${name}Key,\n  params: ${name}UpdateParams,\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
@@ -1154,16 +1348,18 @@ function readParams(
     );
 
   return {
-    code: `const readParams = (output: ${shape.list ? listEntryType(type, shape.list) : type}) => ({\n${entries.join("\n")}\n});`,
+    code: `const readParams = (output: ${shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
     type,
   };
 }
 
 /**
  * Returns the type of an entry of the list at `list` in the type `output`,
- * such as `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`.
+ * such as `NonNullable<NonNullable<Output["result"]>["domains"]>[number]`, or
+ * `Output[number]` when `list` is `""`.
  */
 function listEntryType(output: string, list: string): string {
+  if (list === "") return `${output}[number]`;
   const member = list
     .split(".")
     .reduce(
@@ -1208,7 +1404,7 @@ function readLookup(
   keys: Param[],
   shape: ReadShape,
 ): { code: string; todos: string[] } {
-  if (!shape.list) {
+  if (shape.list === undefined) {
     return {
       code: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(output) };`,
       todos: [],
@@ -1228,12 +1424,12 @@ function readLookup(
       ? `find((entry) => ${conditions.join(" && ")})`
       : "at(0)";
   return {
-    code: `      const entry = output?.${shape.list.replace(/\./g, "?.")}?.${lookup};\n      if (!entry) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(entry) };`,
+    code: `      const entry = output?.${shape.list ? `${shape.list.replace(/\./g, "?.")}?.` : ""}${lookup};\n      if (!entry) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(entry) };`,
     todos:
       conditions.length > 0
         ? []
         : [
-            `find the resource's entry, since the entries of ${shape.list} have no field of the key`,
+            `find the resource's entry, since the entries of ${shape.list || "the list"} have no field of the key`,
           ],
   };
 }

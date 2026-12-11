@@ -69,6 +69,9 @@
  *                              replacement retires the resource
  *   *:create:find              the find, before a create, of a resource
  *                              that already exists
+ *   *:create:creating-read:*   the read, before a create that starts from a
+ *                              "creating" record, of the resource that an
+ *                              earlier create may have made
  *   *:create:existing          the find of a resource that the provider
  *                              reported as already existing
  *   *:delete:find              the find of the resource of a "creating"

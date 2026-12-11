@@ -9,6 +9,20 @@ import type { StepRunner } from "./operation.types";
 export const DEFAULT_MAX_OPERATION_ATTEMPTS = 30;
 
 /**
+ * Thrown by `retryPending` when the last attempt is still pending. `pending`
+ * is the error of that attempt.
+ */
+export class PendingAttemptsExhaustedError extends Error {
+  constructor(
+    readonly pending: ResourceOperationPendingError,
+    readonly attempts: number,
+  ) {
+    super(`${pending.message} after ${attempts} attempts`, { cause: pending });
+    this.name = "PendingAttemptsExhaustedError";
+  }
+}
+
+/**
  * Runs `attempt` until it does not throw a `ResourceOperationPendingError`,
  * waiting `retryAfterMs` between attempts and passing each attempt the
  * callback context of the one before. `attempt` must put its attempt number
@@ -28,27 +42,19 @@ export async function* retryPending<T>(
   }
 
   let context: ResourceOperationContext | undefined;
-  let pending: ResourceOperationPendingError | undefined;
 
-  for (let n = 0; n < maxAttempts; n += 1) {
+  for (let n = 0; ; n += 1) {
     try {
       return yield* attempt(n, context);
     } catch (error) {
       if (!ResourceOperationPendingError.is(error)) throw error;
-
-      pending = error;
-      context = error.callbackContext;
-
-      if (n + 1 < maxAttempts) {
-        yield* step.delay(`${key}:retry-delay:${n}`, error.retryAfterMs);
+      if (n + 1 >= maxAttempts) {
+        throw new PendingAttemptsExhaustedError(error, maxAttempts);
       }
+      context = error.callbackContext;
+      yield* step.delay(`${key}:retry-delay:${n}`, error.retryAfterMs);
     }
   }
-
-  throw new Error(
-    `${pending?.message ?? "Resource operation remained pending"} after ${maxAttempts} attempts`,
-    { cause: pending },
-  );
 }
 
 /**

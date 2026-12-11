@@ -1,18 +1,29 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-apigatewayv2";
-import { ApiInstance } from "./api";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateIntegrationInput,
+  DeleteIntegrationInput,
+  GetIntegrationOutput,
+  UpdateIntegrationInput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/integration";
+import { Api, type ApiInstance } from "./api";
+import { withRemovedEntries, withRemovedMappings } from "./changes";
 import { LambdaFunctionInstance } from "../lambda";
 import { getLambdaInvocationUri } from "src/resources/templates/arn";
-import { apiGatewayClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 
 export type LambdaIntegrationSchema = AwsSchema<{
-  Key: sdk.DeleteIntegrationRequest;
-  CreateParams: sdk.CreateIntegrationRequest;
-  UpdateParams: sdk.UpdateIntegrationRequest;
-  ReadResult: sdk.GetIntegrationResult;
+  Key: DeleteIntegrationInput;
+  CreateParams: CreateIntegrationInput;
+  UpdateParams: CreateIntegrationInput;
+  ReadResult: Partial<GetIntegrationOutput>;
 }>;
 
 export type LambdaIntegrationDependencies = {
@@ -23,6 +34,9 @@ export type LambdaIntegrationDependencies = {
 const integration = resource<LambdaIntegrationSchema>({
   type: "aws/apiGateway/LambdaIntegration",
   provider: "@notation/aws/resources",
+  // Deleting the API deletes its integrations, and creating the API again
+  // doesn't bring them back.
+  blocksDeleteOf: [Api.type],
 });
 
 const integrationSchema = integration.defineSchema({
@@ -51,12 +65,13 @@ const integrationSchema = integration.defineSchema({
   ConnectionType: {
     propertyType: "param",
     presence: "optional",
-    value: v.enum(sdk.ConnectionType),
+    value: v.picklist(values.ConnectionType),
   },
+  /** Only a WebSocket API takes it. */
   ContentHandlingStrategy: {
     propertyType: "param",
     presence: "optional",
-    value: v.enum(sdk.ContentHandlingStrategy),
+    value: v.picklist(values.ContentHandlingStrategy),
   },
   CredentialsArn: {
     propertyType: "param",
@@ -71,45 +86,46 @@ const integrationSchema = integration.defineSchema({
   IntegrationMethod: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.picklist(values.IntegrationMethod),
   },
   IntegrationSubtype: {
     propertyType: "param",
     presence: "optional",
-    immutable: true,
-    value: v.string(),
+    value: v.picklist(values.IntegrationSubtype),
   },
   IntegrationType: {
     propertyType: "param",
     presence: "required",
-    immutable: true,
-    value: v.enum(sdk.IntegrationType),
+    value: v.picklist(values.IntegrationType),
   },
   IntegrationUri: {
     propertyType: "param",
     presence: "optional",
     value: v.string(),
   },
+  /** An HTTP API takes it and doesn't keep it. */
   PassthroughBehavior: {
     propertyType: "param",
     presence: "optional",
-    value: v.enum(sdk.PassthroughBehavior),
+    value: v.picklist(values.PassthroughBehavior),
   },
   PayloadFormatVersion: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.picklist(values.PayloadFormatVersion),
   },
   RequestParameters: {
     propertyType: "param",
     presence: "optional",
     value: v.record(v.string(), v.string()),
   },
+  /** Only a WebSocket API takes them. */
   RequestTemplates: {
     propertyType: "param",
     presence: "optional",
     value: v.record(v.string(), v.string()),
   },
+  /** Only an HTTP API takes them. */
   ResponseParameters: {
     propertyType: "param",
     presence: "optional",
@@ -132,38 +148,89 @@ const integrationSchema = integration.defineSchema({
   },
 } as const);
 
+/**
+ * The integration of an API Gateway API with a Lambda function, which routes
+ * target. Each create makes a new integration, so a create whose outcome is
+ * unknown can leave a second integration. Delete succeeds when the integration
+ * or its API is already gone.
+ *
+ * Follows the blueprint `aws/apigatewayv2/integration` at version 2.1.0.
+ */
 export const LambdaIntegration = integrationSchema
   .defineOperations({
-    create: awsCreate(async (params) => {
-      const command = new sdk.CreateIntegrationCommand(params);
-      const result = await apiGatewayClient().send(command);
-      return { IntegrationId: result.IntegrationId! };
-    }),
-    read: async (key) => {
+    create: async (params) => {
+      let IntegrationId: string;
       try {
-        const command = new sdk.GetIntegrationCommand(key);
-        const output = await apiGatewayClient().send(command);
-        return output;
+        ({ IntegrationId } =
+          await apiGatewayV2Client().createIntegration(params));
       } catch (error) {
-        if (error instanceof sdk.NotFoundException) {
+        throw mapToStandardCreateError(error);
+      }
+      return { IntegrationId };
+    },
+    read: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      let output: GetIntegrationOutput;
+      try {
+        output = await apiGatewayV2.getIntegration(key);
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getIntegration);
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError(
             "API Gateway integration was not found",
             { cause: error },
           );
         }
-        throw error;
+        throw mapToStandardError(error, { known });
+      }
+      return {
+        ...key,
+        ApiGatewayManaged: output.ApiGatewayManaged,
+        ConnectionId: output.ConnectionId,
+        ConnectionType: output.ConnectionType,
+        ContentHandlingStrategy: output.ContentHandlingStrategy,
+        CredentialsArn: output.CredentialsArn,
+        Description: output.Description,
+        IntegrationMethod: output.IntegrationMethod,
+        IntegrationSubtype: output.IntegrationSubtype,
+        IntegrationType: output.IntegrationType,
+        IntegrationUri: output.IntegrationUri,
+        PassthroughBehavior: output.PassthroughBehavior,
+        PayloadFormatVersion: output.PayloadFormatVersion,
+        RequestParameters: output.RequestParameters,
+        RequestTemplates: output.RequestTemplates,
+        ResponseParameters: output.ResponseParameters,
+        TemplateSelectionExpression: output.TemplateSelectionExpression,
+        TimeoutInMillis: output.TimeoutInMillis,
+        TlsConfig: output.TlsConfig,
+      };
+    },
+    update: async (key, patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        // UpdateIntegration changes only the entries that it is given. The
+        // integration's current entries show what config removed.
+        const current =
+          "RequestParameters" in patch ||
+          "RequestTemplates" in patch ||
+          "ResponseParameters" in patch
+            ? await apiGatewayV2.getIntegration(key)
+            : undefined;
+        await apiGatewayV2.updateIntegration(
+          updateRequest(key, patch, params, current),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
       }
     },
-    update: async (key, params) => {
-      const command = new sdk.UpdateIntegrationCommand({ ...key, ...params });
-      await apiGatewayClient().send(command);
-    },
     delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
       try {
-        const command = new sdk.DeleteIntegrationCommand(key);
-        await apiGatewayClient().send(command);
+        await apiGatewayV2.deleteIntegration(key);
       } catch (error) {
-        if (!(error instanceof sdk.NotFoundException)) throw error;
+        const known = matchError(error, apiGatewayV2.deleteIntegration);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
@@ -179,3 +246,37 @@ export const LambdaIntegration = integrationSchema
   }));
 
 export type LambdaIntegrationInstance = InstanceType<typeof LambdaIntegration>;
+
+// UpdateIntegration leaves a field that it isn't given as it is. An empty
+// string removes a CredentialsArn or a Description that config no longer
+// sets, and an entry whose value is `""` removes the entry. A status code of
+// ResponseParameters whose value is `{}` is removed with its mappings.
+function updateRequest(
+  key: DeleteIntegrationInput,
+  patch: Partial<CreateIntegrationInput>,
+  params: CreateIntegrationInput,
+  current: GetIntegrationOutput | undefined,
+): UpdateIntegrationInput {
+  const { ApiId: _, ...rest } = params;
+  const removed = (name: "CredentialsArn" | "Description") =>
+    name in patch && params[name] === undefined ? "" : params[name];
+  const entries = (name: "RequestParameters" | "RequestTemplates") =>
+    name in patch
+      ? withRemovedEntries(current?.[name], params[name])
+      : params[name];
+  return {
+    ...rest,
+    ...key,
+    CredentialsArn: removed("CredentialsArn"),
+    Description: removed("Description"),
+    RequestParameters: entries("RequestParameters"),
+    RequestTemplates: entries("RequestTemplates"),
+    ResponseParameters:
+      "ResponseParameters" in patch
+        ? withRemovedMappings(
+            current?.ResponseParameters,
+            params.ResponseParameters,
+          )
+        : params.ResponseParameters,
+  };
+}

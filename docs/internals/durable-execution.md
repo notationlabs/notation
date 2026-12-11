@@ -219,7 +219,7 @@ Cloud operations that have not converged throw `ResourceOperationPendingError`, 
 
 1. **Attempt execution** – Invokes `yield* attempt(n, context)`.
 2. **Pending interception** – Catches `ResourceOperationPendingError`, saves `error.callbackContext`, and if `n + 1 < maxAttempts`, yields `step.delay(\`${key}:retry-delay:${n}\`, error.retryAfterMs)`.
-3. **Exhaustion failure** – Rethrows non-pending errors immediately, or throws `new Error(\`... after ${maxAttempts} attempts\`, { cause: pending })` once `maxAttempts` are exhausted.
+3. **Exhaustion failure** – Rethrows non-pending errors immediately, or throws `PendingAttemptsExhaustedError` (message `... after ${maxAttempts} attempts`, `cause` and `pending` set to the last pending error) once `maxAttempts` are exhausted. `createResourceOperation` turns it into `ResourceCreationUnknownError` when the last attempt carried a `callbackContext`; see [Recovery](./recovery.md#record-restoration).
 
 ### Callback Context
 

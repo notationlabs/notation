@@ -1,19 +1,21 @@
 import * as v from "valibot";
-import { CloudflareApiError, cloudflare } from "./client";
+import {
+  Containers,
+  type GetApplicationOutput,
+} from "@notation/blueprints-cloudflare/containers";
+import {
+  values,
+  type ApplicationConstraintsJurisdiction,
+  type ApplicationConstraintsRegions,
+} from "@notation/blueprints-cloudflare/containers/application";
+import { apiToken } from "./client";
 
-/** Cloudflare's error code for a container application that doesn't exist. */
-const APPLICATION_NOT_FOUND = 1609;
-
-/** Cloudflare's error code for a namespace whose class is not a container class. */
-export const NAMESPACE_NOT_CONTAINER_ENABLED = 1607;
-
-/** Cloudflare's error code for a namespace that already has an application. */
-export const NAMESPACE_HAS_APPLICATION = 1608;
-
-export const isApplicationNotFound = (error: unknown): boolean =>
-  error instanceof CloudflareApiError && error.hasCode(APPLICATION_NOT_FOUND);
-
-const assignIpSchema = v.picklist(["none", "predefined"]);
+/**
+ * The client of Cloudflare Containers. It reads the API token before each
+ * call, so a call without `CLOUDFLARE_API_TOKEN` fails with a message that
+ * says which token deploy needs.
+ */
+export const containers = new Containers({ token: apiToken });
 
 // Cloudflare rejects a configuration with a key it doesn't know, so the
 // object is strict and a misspelt key fails before the request.
@@ -27,8 +29,18 @@ export const configurationSchema = v.pipe(
      * application depends on the image, and a new image starts a rollout.
      */
     image: v.string(),
-    instance_type: v.optional(v.string()),
-    vcpu: v.optional(v.number()),
+    instance_type: v.optional(
+      v.picklist(values["configuration.instance_type"]),
+    ),
+    vcpu: v.optional(
+      v.pipe(
+        v.number(),
+        v.minValue(
+          1,
+          "Cloudflare refuses vcpu below 1. Set instance_type for a smaller instance",
+        ),
+      ),
+    ),
     memory_mib: v.optional(v.number()),
     /**
      * The disk size of each instance, in MB. It can only be set with `vcpu`
@@ -55,10 +67,14 @@ export const configurationSchema = v.pipe(
     network: v.optional(
       v.strictObject({
         /** `predefined` makes the container public, and can't be combined with `mode: "private"`. */
-        assign_ipv4: v.optional(assignIpSchema),
-        assign_ipv6: v.optional(assignIpSchema),
+        assign_ipv4: v.optional(
+          v.picklist(values["configuration.network.assign_ipv4"]),
+        ),
+        assign_ipv6: v.optional(
+          v.picklist(values["configuration.network.assign_ipv6"]),
+        ),
         /** Cloudflare can't change the mode of an existing application. */
-        mode: v.optional(v.picklist(["private", "public"])),
+        mode: v.optional(v.picklist(values["configuration.network.mode"])),
       }),
     ),
   }),
@@ -69,16 +85,22 @@ export const configurationSchema = v.pipe(
         configuration.memory_mib === undefined),
     "Set either instance_type, or vcpu and memory_mib, not both",
   ),
-  // Cloudflare refuses `disk` next to an instance type in a create, and
-  // ignores it in a rollout.
+  // Cloudflare refuses `disk` next to an instance type in a create, and a
+  // rollout accepts it and ignores it, as the blueprint
+  // `cloudflare/containers/application` 1.3.0 records.
   v.check(
     (configuration) =>
       configuration.disk === undefined ||
       configuration.instance_type === undefined,
     "Set disk only with vcpu and memory_mib. An instance type sets its own disk size",
   ),
-  // Without vcpu and memory_mib, Cloudflare uses those of `lite`, which
-  // can't take a custom disk size.
+  // The blueprint `cloudflare/containers/application` 1.3.0 records that a
+  // create with `disk` but without `vcpu` or `memory_mib` is refused with 400
+  // 1602, by an error that names the vCPU or the memory, not the disk. A
+  // rollout takes the missing sizes from the application's current ones. It
+  // is refused when they are the defaults, but accepted when they are custom
+  // sizes: it applies the disk and silently keeps the old `vcpu` and
+  // `memory_mib`, which the config no longer sets. So the check stays.
   v.check(
     (configuration) =>
       configuration.disk === undefined ||
@@ -90,27 +112,10 @@ export const configurationSchema = v.pipe(
 
 export type ContainerConfiguration = v.InferOutput<typeof configurationSchema>;
 
-const REGIONS = [
-  "ENAM",
-  "WNAM",
-  "EEUR",
-  "WEUR",
-  "APAC",
-  "SAM",
-  "ME",
-  "OC",
-  "AFR",
-] as const;
-
-type Region = (typeof REGIONS)[number];
-
-// Cloudflare refuses a list of only these regions.
-const LIMITED_CAPACITY_REGIONS: readonly Region[] = ["ME", "OC", "AFR"];
-
-const JURISDICTIONS = ["eu", "us", "fedramp"] as const;
+type Region = ApplicationConstraintsRegions;
 
 const JURISDICTION_REGIONS: Record<
-  (typeof JURISDICTIONS)[number],
+  ApplicationConstraintsJurisdiction,
   readonly Region[]
 > = {
   eu: ["EEUR", "WEUR"],
@@ -122,27 +127,20 @@ export const constraintsSchema = v.pipe(
   v.strictObject({
     /**
      * The regions where the containers can run, such as `["WEUR", "EEUR"]`.
-     * `ME`, `OC` and `AFR` have limited capacity, and need another region
-     * next to them.
+     * `ME`, `OC` and `AFR` have limited capacity. Cloudflare refuses a list
+     * of only these regions unless the account has the capability for them.
      */
     regions: v.optional(
       v.pipe(
-        v.array(v.picklist(REGIONS)),
+        v.array(v.picklist(values["constraints.regions"])),
         v.nonEmpty("Set at least one region, or leave regions out"),
-        v.check(
-          (regions) =>
-            regions.some(
-              (region) => !LIMITED_CAPACITY_REGIONS.includes(region),
-            ),
-          "The regions ME, OC and AFR have limited capacity, and Cloudflare refuses them on their own. Add another region",
-        ),
       ),
     ),
     /**
      * Keeps the containers in a compliance boundary: `eu` runs them in
      * `EEUR` and `WEUR`, and `us` and `fedramp` run them in `ENAM` and `WNAM`.
      */
-    jurisdiction: v.optional(v.picklist(JURISDICTIONS)),
+    jurisdiction: v.optional(v.picklist(values["constraints.jurisdiction"])),
   }),
   v.forward(
     v.check(({ regions, jurisdiction }) => {
@@ -177,7 +175,7 @@ export function applicationConstraints(
  * always sends the same tiers.
  */
 export function readConstraints(
-  constraints: Application["constraints"],
+  constraints: GetApplicationOutput["constraints"],
 ): ContainerConstraints | undefined {
   const regions = constraints?.regions?.length
     ? constraints.regions
@@ -284,167 +282,3 @@ export const applicationNameSchema = v.pipe(
     "An application name must not contain two consecutive dashes",
   ),
 );
-
-export type CreateApplication = {
-  name: string;
-  max_instances: number;
-  /**
-   * Under the `default` policy the image is set on the application. Under
-   * the `durable_object` policy the application takes no image, and the
-   * images are set in the Worker's upload.
-   */
-  scheduling_policy: "default";
-  /**
-   * Cloudflare requires this key, though `max_instances` replaces it.
-   * Wrangler sends 0.
-   */
-  instances: 0;
-  configuration: ContainerConfiguration;
-  constraints?: ApplicationConstraints;
-  durable_objects: { namespace_id: string };
-};
-
-/** The members of an application that the resources read. */
-export type Application = {
-  id: string;
-  name: string;
-  max_instances?: number | null;
-  durable_objects?: { namespace_id: string } | null;
-  constraints?: Partial<ApplicationConstraints> | null;
-};
-
-const applicationsPath = (account: string) =>
-  `/accounts/${encodeURIComponent(account)}/containers/applications`;
-
-const applicationPath = (account: string, applicationId: string) =>
-  `${applicationsPath(account)}/${encodeURIComponent(applicationId)}`;
-
-export async function createApplication(
-  account: string,
-  body: CreateApplication,
-): Promise<Application> {
-  return await cloudflare<Application>("POST", applicationsPath(account), body);
-}
-
-export async function listApplications(
-  account: string,
-): Promise<Application[]> {
-  return (
-    (await cloudflare<Application[] | null>(
-      "GET",
-      applicationsPath(account),
-    )) ?? []
-  );
-}
-
-/** Returns `undefined` if the application doesn't exist. */
-export async function getApplication(
-  account: string,
-  applicationId: string,
-): Promise<Application | undefined> {
-  try {
-    return await cloudflare<Application>(
-      "GET",
-      applicationPath(account, applicationId),
-    );
-  } catch (error) {
-    if (isApplicationNotFound(error)) return undefined;
-    throw error;
-  }
-}
-
-export async function updateApplication(
-  account: string,
-  applicationId: string,
-  settings: { max_instances?: number; constraints?: ApplicationConstraints },
-): Promise<void> {
-  await cloudflare("PATCH", applicationPath(account, applicationId), settings);
-}
-
-/**
- * Starts a rollout that replaces the instances with ones that run
- * `configuration`, 25% of them at a time. Cloudflare finishes the rollout
- * after the call returns.
- *
- * Cloudflare merges the target configuration with the current one, so a key
- * that is left out of it stays as it was. `rolloutTarget` builds a target
- * that clears the keys that were removed.
- */
-export async function rollOutConfiguration(
-  account: string,
-  applicationId: string,
-  configuration: ContainerConfiguration,
-): Promise<void> {
-  await cloudflare(
-    "POST",
-    `${applicationPath(account, applicationId)}/rollouts`,
-    {
-      description: "Deployed by notation",
-      strategy: "rolling",
-      kind: "full_auto",
-      step_percentage: 25,
-      target_configuration: configuration,
-    },
-  );
-}
-
-export async function deleteApplication(
-  account: string,
-  applicationId: string,
-): Promise<void> {
-  await cloudflare("DELETE", applicationPath(account, applicationId));
-}
-
-export const registryKindSchema = v.picklist(["ECR", "DockerHub", "GAR"]);
-
-export type RegistryKind = v.InferOutput<typeof registryKindSchema>;
-
-export const registryAuthSchema = v.strictObject({
-  /** The Secrets Store secret that holds the private part of the credential. */
-  private_credential: v.strictObject({
-    store_id: v.string(),
-    secret_name: v.string(),
-  }),
-  /** An AWS access key ID, a Docker Hub username, or a service account email. */
-  public_credential: v.string(),
-});
-
-export type RegistryAuth = v.InferOutput<typeof registryAuthSchema>;
-
-export type Registry = {
-  domain: string;
-  kind?: RegistryKind | "default" | null;
-};
-
-const registriesPath = (account: string) =>
-  `/accounts/${encodeURIComponent(account)}/containers/registries`;
-
-export async function createRegistry(
-  account: string,
-  body: { domain: string; kind: RegistryKind; auth: RegistryAuth },
-): Promise<void> {
-  await cloudflare("POST", registriesPath(account), body);
-}
-
-/**
- * Returns the registry configured for `domain`, or `undefined`. Cloudflare
- * has no request that gets one registry, so this lists them.
- */
-export async function findRegistry(
-  account: string,
-  domain: string,
-): Promise<Registry | undefined> {
-  const registries =
-    (await cloudflare<Registry[] | null>("GET", registriesPath(account))) ?? [];
-  return registries.find((registry) => registry.domain === domain);
-}
-
-export async function deleteRegistry(
-  account: string,
-  domain: string,
-): Promise<void> {
-  await cloudflare(
-    "DELETE",
-    `${registriesPath(account)}/${encodeURIComponent(domain)}`,
-  );
-}

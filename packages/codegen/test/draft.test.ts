@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBlueprint, type Blueprint } from "../src/blueprint.ts";
-import { draft, type DraftOptions } from "../src/draft.ts";
+import { draft, draftPaths, type DraftOptions } from "../src/draft.ts";
 import { writeDraft } from "../src/write.ts";
 
 const fixtures = fileURLToPath(
@@ -284,6 +284,31 @@ describe("an update whose steps don't change a param", () => {
   });
 });
 
+describe("a step with alternative calls", () => {
+  const blueprint: Blueprint = structuredClone(logGroup);
+  const update = blueprint.operations.find(
+    (operation) => operation.name === "update",
+  )!;
+  update.steps = [
+    { call: ["AssociateKmsKey", "PutRetentionPolicy"] },
+    { call: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
+  ];
+  const resource = draft(blueprint, options()).code;
+
+  it("makes the first call, with a TODO that names the others", () => {
+    expect(resource).toContain("await cloudWatchLogs.associateKmsKey(");
+    expect(resource).toMatch(
+      /TODO: PutRetentionPolicy can make the step instead of AssociateKmsKey/,
+    );
+  });
+
+  it("names every alternative of the other steps", () => {
+    expect(resource).toMatch(
+      /TODO: after AssociateKmsKey, make DisassociateKmsKey or\s+\/\/\s+DeleteRetentionPolicy when x/,
+    );
+  });
+});
+
 describe("a blueprint without calls", () => {
   it("refuses to draft", () => {
     const blueprint: Blueprint = { ...structuredClone(logGroup), calls: [] };
@@ -313,6 +338,237 @@ describe("a blueprint of another provider than AWS with a call without a functio
     const { code } = draft(withoutFunction("listCustomDomains"), options());
 
     expect(code).toContain("await r2.getCustomDomain(keyRequest(key));");
+  });
+});
+
+/**
+ * Returns a copy of the blueprint with the fields at the top level given new
+ * types.
+ */
+function retyped(blueprint: Blueprint, types: Record<string, string>) {
+  const copy: Blueprint = structuredClone(blueprint);
+  for (const field of copy.fields) {
+    if (types[field.name]) field.type = types[field.name]!;
+  }
+  return copy;
+}
+
+describe("a timestamp field", () => {
+  it("is a Date in an AWS draft, as the AWS SDK returns it", () => {
+    const { code } = draft(
+      retyped(logGroup, { creationTime: "timestamp" }),
+      options(),
+    );
+
+    expect(code).toContain("  CreationTime?: Date;");
+    expect(code).toMatch(/CreationTime: \{[^}]*value: v\.date\(\),/);
+  });
+
+  it("is a string in a Cloudflare draft, as Cloudflare's API returns it", () => {
+    const { code } = draft(
+      retyped(customDomain, { zoneName: "timestamp" }),
+      options(),
+    );
+
+    expect(code).toContain("  ZoneName?: string;");
+    expect(code).toMatch(/ZoneName: \{[^}]*value: v\.string\(\),/);
+  });
+});
+
+/**
+ * Returns a copy of the bucket blueprint whose call sends the given fields
+ * too, as `[path, field]`.
+ */
+function sendingInside(call: string, sends: [string, string][]) {
+  const copy: Blueprint = structuredClone(bucket);
+  copy.calls
+    .find((entry) => entry.name === call)!
+    .sends.push(...sends.map(([path, field]) => ({ path, field })));
+  return copy;
+}
+
+describe("a create that sends fields inside an object", () => {
+  const post = "POST /accounts/{account_id}/r2/buckets";
+
+  it("makes the object a param, and sends the fields in one object, left out when the param is unset", () => {
+    const { code } = draft(
+      sendingInside(post, [["local_uploads.enabled", "localUploads.enabled"]]),
+      options(),
+    );
+
+    expect(code).toMatch(/^\s+LocalUploads: \{/m);
+    expect(code).toContain(
+      "local_uploads: params.LocalUploads && { enabled: params.LocalUploads.enabled, }",
+    );
+  });
+
+  it("reads a field inside an optional object of the param through ?.", () => {
+    const { code } = draft(
+      sendingInside(post, [["sippy.provider", "sippy.source.provider"]]),
+      options(),
+    );
+
+    expect(code).toContain(
+      "sippy: params.Sippy && { provider: params.Sippy.source?.provider, }",
+    );
+  });
+
+  it("names the fields of the object that it doesn't send, with a TODO", () => {
+    const { code } = draft(
+      sendingInside(post, [["sippy.provider", "sippy.source.provider"]]),
+      options(),
+    );
+
+    expect(code).toMatch(
+      /TODO: POST \/accounts\/\{account_id\}\/r2\/buckets doesn't send\s+\/\/\s+sippy\.source\.bucket, [^]*?sippy\.destination, which the value accepts\./,
+    );
+  });
+
+  it("sends each field on its own when the fields aren't in one object of the request", () => {
+    const { code } = draft(
+      sendingInside(post, [
+        ["provider", "sippy.source.provider"],
+        ["destination_provider", "sippy.destination.provider"],
+      ]),
+      options(),
+    );
+
+    expect(code).toContain("provider: params.Sippy?.source?.provider,");
+    expect(code).toContain(
+      "destination_provider: params.Sippy?.destination?.provider,",
+    );
+  });
+
+  it("is refused for a field of a list's entries, which the request can't set", () => {
+    expect(() =>
+      draft(
+        sendingInside(post, [["cors_rule_id", "cors.rules[].id"]]),
+        options(),
+      ),
+    ).toThrow(
+      `${post} sends cors.rules[].id, a field of an entry of a list in cors, which the request can't set`,
+    );
+  });
+
+  it("leaves out of the update the fields inside an immutable param, with a TODO", () => {
+    const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
+    const blueprint = sendingInside(post, [
+      ["local_uploads.enabled", "localUploads.enabled"],
+    ]);
+    blueprint.calls
+      .find((entry) => entry.name === patch)!
+      .sends.push({
+        path: "local_uploads.enabled",
+        field: "localUploads.enabled",
+      });
+    const localUploads = blueprint.fields.find(
+      (field) => field.name === "localUploads",
+    )!;
+    localUploads.fields!.find((field) => field.name === "enabled")!.changeCall =
+      patch;
+    const { code } = draft(blueprint, options());
+
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "local_uploads",
+    );
+    expect(code).toMatch(
+      /TODO: PATCH \/accounts\/\{account_id\}\/r2\/buckets\/\{bucket_name\} changes\s+\/\/\s+localUploads\.enabled, which the update doesn't send, since the param is\s+\/\/\s+immutable\./,
+    );
+  });
+});
+
+describe("a json field", () => {
+  it("takes any value", () => {
+    const { code } = draft(
+      retyped(logGroup, { tags: "map<string, json>" }),
+      options(),
+    );
+
+    expect(code).toContain("  Tags?: Record<string, unknown>;");
+    expect(code).toMatch(
+      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.unknown\(\)\),/,
+    );
+  });
+});
+
+describe("the client of a service", () => {
+  const ofService = (blueprint: Blueprint, service: string, id?: string) =>
+    draft(
+      { ...structuredClone(blueprint), service, id: id ?? blueprint.id },
+      options(),
+    ).code;
+
+  it("is named in camelCase in an AWS draft, with a leading acronym in lower case", () => {
+    const iam = ofService(logGroup, "IAM");
+    expect(iam).toContain(
+      'import { iamClient } from "src/resources/utils/aws-clients";',
+    );
+    expect(iam).toContain("const iam = iamClient();");
+
+    const apiGateway = ofService(logGroup, "API Gateway V2");
+    expect(apiGateway).toContain(
+      'import { apiGatewayV2Client } from "src/resources/utils/aws-clients";',
+    );
+    expect(apiGateway).toContain("const apiGatewayV2 = apiGatewayV2Client();");
+  });
+
+  it("is the service's id in camelCase in a Cloudflare draft", () => {
+    const code = ofService(
+      customDomain,
+      "Secrets Store",
+      "cloudflare/secrets-store/custom-domain",
+    );
+
+    expect(code).toContain(
+      'import { secretsStore } from "src/api/secrets-store";',
+    );
+    expect(code).toContain("await secretsStore.createCustomDomain(");
+  });
+});
+
+/**
+ * Returns a copy of the custom domain blueprint whose read returns the given
+ * entries.
+ */
+function readReturns(returns: (path: string) => string) {
+  const blueprint: Blueprint = structuredClone(customDomain);
+  const read = blueprint.calls.find(
+    (call) => call.function === "getCustomDomain",
+  )!;
+  read.returns = read.returns.map((entry) => ({
+    ...entry,
+    path: returns(entry.path),
+  }));
+  return draft(blueprint, options()).code;
+}
+
+describe("a Cloudflare read that returns a list without pages", () => {
+  const resource = readReturns((path) =>
+    path.replace(/^result\./, "result[]."),
+  );
+
+  it("reads the entries of the list that the method returns", () => {
+    expect(resource).toContain(
+      "const readParams = (output: GetCustomDomainOutput[number]) => ({",
+    );
+    expect(resource).toContain("ZoneName: output.zoneName,");
+  });
+
+  it("finds the resource's entry in the list by its key", () => {
+    expect(resource).toContain(
+      "const entry = output?.find((entry) => entry.domain === key.Domain);",
+    );
+  });
+});
+
+describe("a Cloudflare read that returns bytes", () => {
+  it("reads them from the body that the method returns", () => {
+    const resource = readReturns((path) =>
+      path === "result.zoneName" ? "$" : path,
+    );
+
+    expect(resource).toContain("ZoneName: output.body,");
+    expect(resource).not.toContain("output.$");
   });
 });
 
@@ -367,6 +623,96 @@ describe("writeDraft", () => {
 
     expect(() => writeDraft(moved, repo)).toThrow(
       /is not at a path that ends in cloudflare\/r2\/custom-domain.json/,
+    );
+  });
+
+  /** Copies the blueprint to `file` in the repo, and returns its path. */
+  const install = (blueprint: Blueprint, file: string) => {
+    const full = path.join(repo, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, JSON.stringify(blueprint));
+    return full;
+  };
+
+  it("takes a blueprint at its path in the Cloudflare package, and finds a related blueprint in it", () => {
+    const blueprints =
+      "packages/cloudflare/node_modules/@notation/blueprints-cloudflare";
+    install(bucket, `${blueprints}/r2/bucket.json`);
+    const file = install(customDomain, `${blueprints}/r2/custom-domain.json`);
+    fs.writeFileSync(
+      path.join(repo, "packages/cloudflare/src/resources/r2/r2-bucket.ts"),
+      "",
+    );
+
+    const { file: written } = writeDraft(file, repo);
+
+    expect(fs.readFileSync(path.join(repo, written), "utf8")).toContain(
+      "bucket: R2BucketInstance;",
+    );
+  });
+
+  it("takes a blueprint at its path in an AWS package, and finds a related blueprint in the package of its service", () => {
+    const blueprints = "packages/aws/node_modules/@notation";
+    const key: Blueprint = {
+      ...structuredClone(logGroup),
+      id: "aws/kms/key",
+      service: "KMS",
+    };
+    install(key, `${blueprints}/blueprints-aws-kms/key.json`);
+    const file = install(
+      logGroup,
+      `${blueprints}/blueprints-aws-cloudwatch-logs/log-group.json`,
+    );
+    const keyModule = path.join(repo, "packages/aws", draftPaths(key).resource);
+    fs.mkdirSync(path.dirname(keyModule), { recursive: true });
+    fs.writeFileSync(keyModule, "");
+
+    const { file: written, written: wasWritten } = writeDraft(file, repo);
+
+    expect(wasWritten).toBe(true);
+    expect(fs.readFileSync(path.join(repo, written), "utf8")).not.toContain(
+      "depend on aws/kms/key, which has no resource",
+    );
+  });
+});
+
+describe("a field that names a call of another blueprint of its service", () => {
+  const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
+  const other = { blueprint: "cloudflare/r2/other", call: patch };
+  const blueprint: Blueprint = structuredClone(bucket);
+  const field = (name: string) =>
+    blueprint.fields.find((entry) => entry.name === name)!;
+  field("location").changeCall = [other];
+  field("jurisdiction").refuses![0]!.calls = [
+    "POST /accounts/{account_id}/r2/buckets",
+    other,
+  ];
+  field("cors").changeCall = {
+    blueprint: "cloudflare/r2/other",
+    call: "PutCors",
+  };
+  // The TODOs as one line, without the comment markers that wrap them.
+  const todos = draft(blueprint, options()).code.replace(
+    /\s*\n\s*\/\/\s*/g,
+    " ",
+  );
+
+  it("is immutable when only the other blueprint's call changes it, even one with the update's name", () => {
+    expect(todos).toContain(
+      `immutable, since it is changed by ${patch} of cloudflare/r2/other, which the update doesn't make`,
+    );
+    expect(todos).toMatch(/Location: \{[^}]*immutable: true/);
+  });
+
+  it("names the other blueprint in a refusal's calls", () => {
+    expect(todos).toContain(
+      `refuses in POST /accounts/{account_id}/r2/buckets, ${patch} of cloudflare/r2/other with`,
+    );
+  });
+
+  it("names the other blueprint's call that sets a field that isn't a param", () => {
+    expect(todos).toContain(
+      "cors is not a param, since POST /accounts/{account_id}/r2/buckets doesn't send it. It is set by PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors, PutCors of cloudflare/r2/other",
     );
   });
 });

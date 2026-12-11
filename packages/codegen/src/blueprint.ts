@@ -2,6 +2,8 @@ import * as fs from "node:fs";
 import type {
   Blueprint,
   Call,
+  CallRef,
+  CallRefs,
   Calls,
   Condition,
   Error as BlueprintError,
@@ -15,6 +17,8 @@ export type {
   Blueprint,
   BlueprintError,
   Call,
+  CallRef,
+  CallRefs,
   Calls,
   Condition,
   ErrorRef,
@@ -23,7 +27,9 @@ export type {
   Unmapped,
 };
 
-export function isMapped(entry: Mapping | Unmapped): entry is Mapping {
+export function isMapped<T extends { path: string }>(
+  entry: T,
+): entry is Extract<T, { field: string }> {
   return "field" in entry;
 }
 
@@ -34,6 +40,31 @@ export function loadBlueprint(filePath: string): Blueprint {
 export function callList(calls: Calls | null | undefined): string[] {
   if (calls === null || calls === undefined) return [];
   return typeof calls === "string" ? [calls] : calls;
+}
+
+/**
+ * The calls that a field's `changeCall` or `readCall`, or a refusal's `calls`,
+ * name, each by its name or as a call of another blueprint of the service.
+ */
+export function callRefList(calls: CallRefs | null | undefined): CallRef[] {
+  if (calls === null || calls === undefined) return [];
+  return Array.isArray(calls) ? calls : [calls];
+}
+
+/**
+ * The call's name, or, for a call that another blueprint lists, its name and
+ * that blueprint, such as `TagResource of aws/apigatewayv2/api`.
+ */
+export function callRefName(ref: CallRef): string {
+  return typeof ref === "string" ? ref : `${ref.call} of ${ref.blueprint}`;
+}
+
+/**
+ * True if the calls name the call of the blueprint itself. A call of another
+ * blueprint is never one of them, even when it has the same name.
+ */
+export function namesCall(calls: CallRefs | null | undefined, call: string) {
+  return callRefList(calls).includes(call);
 }
 
 /** The error's code, or status, and kind, such as `10052 already exists`. */
@@ -150,6 +181,12 @@ export function requiredBy(field: Field, call: string): boolean {
 }
 
 /**
+ * The validator and TS type of a `timestamp` field's value, which are those of
+ * the value that the provider's Blueprints clients take and return.
+ */
+export type Timestamp = { validator: string; type: string };
+
+/**
  * Emits valibot validators for blueprint fields. Objects, lists and maps are
  * inlined. Excluded fields are left out of an object.
  */
@@ -166,14 +203,17 @@ export class BlueprintEmitter {
   private readonly index: FieldIndex;
   private readonly excluded: (path: string) => boolean;
   private readonly required: (path: string) => boolean;
+  private readonly timestamp: Timestamp;
 
   constructor(
     index: FieldIndex,
     excluded: (path: string) => boolean,
     /** Whether the request that sends the value must send the field. */
     required: (path: string) => boolean,
+    timestamp: Timestamp,
   ) {
     this.index = index;
+    this.timestamp = timestamp;
     this.excluded = excluded;
     this.required = required;
   }
@@ -281,7 +321,7 @@ export class BlueprintEmitter {
       this.usesValues = true;
       return `v.picklist(values${propertyAccess(path)})`;
     }
-    return scalar(item, path);
+    return scalar(item, path, this.timestamp);
   }
 
   private member(path: string, required: boolean): string {
@@ -295,7 +335,7 @@ export class BlueprintEmitter {
 const NUMBERS = new Set(["integer", "long", "double", "float", "number"]);
 
 /** Returns the validator of a field without values. */
-function scalar(type: string, path: string) {
+function scalar(type: string, path: string, timestamp: Timestamp) {
   switch (type) {
     case "string":
     case "binary":
@@ -303,8 +343,14 @@ function scalar(type: string, path: string) {
     case "integer":
     case "long":
       return "v.pipe(v.number(), v.integer())";
+    case "number":
+      return "v.number()";
     case "boolean":
       return "v.boolean()";
+    case "timestamp":
+      return timestamp.validator;
+    case "json":
+      return "v.unknown()";
     case "enum":
       throw new Error(`The enum ${path} has no values`);
     default:
@@ -323,6 +369,7 @@ export function requestType(
   path: string,
   required: (path: string) => boolean,
   uses: { values: boolean },
+  timestamp: Timestamp,
 ): string {
   const field = index.get(path);
   const { collection, item } = parseType(field.type);
@@ -335,14 +382,14 @@ export function requestType(
       .map((member) => {
         const name = propertyKey(index.get(member).name);
         const optional = required(member) ? "" : "?";
-        return `${name}${optional}: ${requestType(index, member, required, uses)};`;
+        return `${name}${optional}: ${requestType(index, member, required, uses, timestamp)};`;
       });
     entry = `{ ${members.join(" ")} }`;
   } else if (index.hasValues(path)) {
     uses.values = true;
     entry = `(typeof values)[${JSON.stringify(path)}][number]`;
   } else {
-    entry = scalarType(field);
+    entry = scalarType(field, timestamp);
   }
 
   if (collection === "list") return `Array<${entry}>`;
@@ -350,10 +397,12 @@ export function requestType(
   return entry;
 }
 
-function scalarType(field: Field): string {
+function scalarType(field: Field, timestamp: Timestamp): string {
   const { item } = parseType(field.type);
   if (NUMBERS.has(item)) return "number";
   if (item === "boolean") return "boolean";
+  if (item === "timestamp") return timestamp.type;
+  if (item === "json") return "unknown";
   return "string";
 }
 

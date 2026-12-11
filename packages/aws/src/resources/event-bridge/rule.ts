@@ -4,12 +4,27 @@ import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  DescribeRuleInput,
+  DescribeRuleOutput,
+  ListTargetsByRuleOutput,
+  PutRuleInput,
+  PutTargetsInput,
+  PutTargetsOutput,
+  RemoveTargetsOutput,
+} from "@notation/blueprints-aws-eventbridge";
+import { values as ruleValues } from "@notation/blueprints-aws-eventbridge/rule";
+import { values as targetValues } from "@notation/blueprints-aws-eventbridge/target";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
-import * as sdk from "@aws-sdk/client-eventbridge";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { LambdaFunctionInstance } from "../lambda";
 import {
   EventBus,
@@ -17,16 +32,19 @@ import {
   type EventBusInstance,
 } from "./event-bus";
 
+type Targets = PutTargetsInput["Targets"];
+
+// The rule's tags are left out, because PutRule sets them only when it
+// creates the rule, and ignores them after that.
+type RuleParams = Omit<PutRuleInput, "Tags"> & { Targets: Targets };
+
 export type EventBridgeRuleSchema = AwsSchema<{
-  Key: sdk.DescribeRuleCommandInput;
-  // We omit the 'Rule' field since this is just an alias of the 'Name' field
-  CreateParams: sdk.PutRuleCommandInput &
-    Omit<sdk.PutTargetsCommandInput, "Rule">;
-  UpdateParams: sdk.PutRuleCommandInput &
-    Omit<sdk.PutTargetsCommandInput, "Rule">;
-  ReadResult: Omit<
-    sdk.DescribeRuleCommandOutput & sdk.ListTargetsByRuleCommandOutput,
-    "$metadata"
+  Key: DescribeRuleInput;
+  CreateParams: RuleParams;
+  UpdateParams: RuleParams;
+  // The read returns the fields of DescribeRule and the rule's targets.
+  ReadResult: Partial<
+    DescribeRuleOutput & { Targets: ListTargetsByRuleOutput["Targets"] }
   >;
 }>;
 
@@ -37,21 +55,20 @@ export type EventBridgeRuleDependencies = {
   eventBus?: EventBusInstance | DefaultEventBusInstance;
 };
 
-type TargetsResult = {
-  FailedEntryCount?: number;
-  FailedEntries?: {
-    TargetId?: string;
-    ErrorCode?: string;
-    ErrorMessage?: string;
-  }[];
-};
+/**
+ * The error code of a failed entry that can succeed when the call is made
+ * again.
+ */
+const RETRYABLE_TARGET_ERROR = "ConcurrentModificationException";
 
-// PutTargets and RemoveTargets report per-target failures in the response
-// rather than throwing, so a partially failed call has to be detected here.
+// PutTargets and RemoveTargets can answer 200 and still not put or remove a
+// target, listing it in FailedEntries, so a partially failed call has to be
+// detected here. A call with a failed entry counts as a failed call. The
+// call is retried when every failed entry can succeed later.
 function assertNoFailedTargets(
   action: string,
   rule: string | undefined,
-  result: TargetsResult,
+  result: PutTargetsOutput | RemoveTargetsOutput,
 ) {
   const failed = result.FailedEntries ?? [];
   if (!result.FailedEntryCount && failed.length === 0) return;
@@ -64,10 +81,18 @@ function assertNoFailedTargets(
     .join("\n");
   const count = result.FailedEntryCount || failed.length;
 
-  throw new Error(
+  const error = new Error(
     `Failed to ${action} ${count} target(s) on EventBridge rule "${rule}"` +
       (details ? `:\n${details}` : ""),
   );
+  const retryable =
+    failed.length > 0 &&
+    failed.every((entry) => entry.ErrorCode === RETRYABLE_TARGET_ERROR);
+  throw retryable
+    ? mapToStandardError(error, {
+        known: { kind: "retry", code: RETRYABLE_TARGET_ERROR },
+      })
+    : error;
 }
 
 const eventBridgeRule = resource<EventBridgeRuleSchema>({
@@ -83,14 +108,20 @@ const keyValue = v.object({ Key: v.string(), Value: v.string() });
 const ecsParameters = v.object({
   TaskDefinitionArn: v.string(),
   TaskCount: v.optional(v.number()),
-  LaunchType: v.optional(v.enum(sdk.LaunchType)),
+  LaunchType: v.optional(v.picklist(targetValues["EcsParameters.LaunchType"])),
   NetworkConfiguration: v.optional(
     v.object({
       awsvpcConfiguration: v.optional(
         v.object({
           Subnets: v.array(v.string()),
           SecurityGroups: v.optional(v.array(v.string())),
-          AssignPublicIp: v.optional(v.enum(sdk.AssignPublicIp)),
+          AssignPublicIp: v.optional(
+            v.picklist(
+              targetValues[
+                "EcsParameters.NetworkConfiguration.awsvpcConfiguration.AssignPublicIp"
+              ],
+            ),
+          ),
         }),
       ),
     }),
@@ -111,7 +142,9 @@ const ecsParameters = v.object({
   PlacementConstraints: v.optional(
     v.array(
       v.object({
-        type: v.optional(v.enum(sdk.PlacementConstraintType)),
+        type: v.optional(
+          v.picklist(targetValues["EcsParameters.PlacementConstraints[].type"]),
+        ),
         expression: v.optional(v.string()),
       }),
     ),
@@ -119,12 +152,16 @@ const ecsParameters = v.object({
   PlacementStrategy: v.optional(
     v.array(
       v.object({
-        type: v.optional(v.enum(sdk.PlacementStrategyType)),
+        type: v.optional(
+          v.picklist(targetValues["EcsParameters.PlacementStrategy[].type"]),
+        ),
         field: v.optional(v.string()),
       }),
     ),
   ),
-  PropagateTags: v.optional(v.enum(sdk.PropagateTags)),
+  PropagateTags: v.optional(
+    v.picklist(targetValues["EcsParameters.PropagateTags"]),
+  ),
   ReferenceId: v.optional(v.string()),
   Tags: v.optional(v.array(keyValue)),
 });
@@ -186,7 +223,7 @@ const target = v.object({
       ),
     }),
   ),
-  DeadLetterConfig: v.optional(v.object({ Arn: v.optional(v.string()) })),
+  DeadLetterConfig: v.optional(v.object({ Arn: v.string() })),
   RetryPolicy: v.optional(
     v.object({
       MaximumRetryAttempts: v.optional(v.number()),
@@ -228,7 +265,7 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
   State: {
     presence: "optional",
     propertyType: "param",
-    value: v.enum(sdk.RuleState),
+    value: v.picklist(ruleValues.State),
   },
   Targets: {
     presence: "required",
@@ -242,41 +279,36 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
   },
 });
 
+/**
+ * An EventBridge rule and its targets. Create fails when a rule of the same
+ * name exists on the bus, since PutRule would change that rule. Delete
+ * removes the rule's targets first, and succeeds when the rule is already
+ * gone.
+ *
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.0.0 and
+ * `aws/eventbridge/target` at version 2.1.0.
+ */
 export const EventBridgeRule = eventBridgeRuleSchema
   .defineOperations({
     read: async (key) => {
-      try {
-        const describeRuleCommand = new sdk.DescribeRuleCommand(key);
-        const listRuleTargetsCommand = new sdk.ListTargetsByRuleCommand({
-          Rule: key.Name,
-          EventBusName: key.EventBusName,
-        });
-
-        const [ruleDescriptionResult, listRuleTargetsResult] =
-          await Promise.all([
-            eventBridgeClient().send(describeRuleCommand),
-            eventBridgeClient().send(listRuleTargetsCommand),
-          ]);
-
-        const { EventPattern } = ruleDescriptionResult;
-        return {
-          ...ruleDescriptionResult,
-          EventPattern: EventPattern && compactJson(EventPattern),
-          ...listRuleTargetsResult,
-        };
-      } catch (error) {
-        if (error instanceof sdk.ResourceNotFoundException) {
-          throw new ResourceNotFoundError("EventBridge rule was not found", {
-            cause: error,
-          });
-        }
-        throw error;
+      const [rule, targets] = await Promise.all([
+        describeRule(key),
+        listTargets(key),
+      ]);
+      if (!rule || !targets) {
+        throw new ResourceNotFoundError("EventBridge rule was not found");
       }
+      const { EventPattern } = rule;
+      return {
+        ...rule,
+        EventPattern: EventPattern && compactJson(EventPattern),
+        Targets: targets,
+      };
     },
 
-    // PutRule overwrites an existing rule instead of failing, so create
+    // PutRule changes an existing rule instead of failing, so create
     // checks for the rule first.
-    create: awsCreate(async (params) => {
+    create: async (params) => {
       const key = { Name: params.Name, EventBusName: params.EventBusName };
       if (await describeRule(key)) {
         throw new ResourceAlreadyExistsError(
@@ -284,77 +316,57 @@ export const EventBridgeRule = eventBridgeRuleSchema
         );
       }
       const { Targets, ...ruleConfig } = params;
-      await eventBridgeClient().send(new sdk.PutRuleCommand(ruleConfig));
+      const eventBridge = eventBridgeClient();
       try {
-        assertNoFailedTargets(
-          "put",
-          params.Name,
-          await eventBridgeClient().send(
-            new sdk.PutTargetsCommand({
-              Rule: params.Name,
-              EventBusName: params.EventBusName,
-              Targets,
-            }),
-          ),
-        );
+        await eventBridge.putRule(ruleConfig);
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+      try {
+        await putTargets(key, Targets);
       } catch (error) {
         // The create failed, so it leaves no rule. A rule kept without its
         // targets would match events and deliver them nowhere.
-        await deleteCreatedRule(key, errorMessage(error));
+        await deleteCreatedRule(key, error);
       }
-    }),
-    update: async (key, patch, params) => {
-      // PutRule replaces the rule's settings, so it is sent the whole rule,
-      // not just the changed fields.
-      const { Targets, ...ruleConfig } = params;
+    },
 
-      const updateRuleCommand = new sdk.PutRuleCommand(ruleConfig);
-      await eventBridgeClient().send(updateRuleCommand);
+    update: async (key, patch, params) => {
+      // PutRule replaces the rule's settings, and removes those that the
+      // request leaves out, so it is sent the whole rule, not just the
+      // changed fields.
+      const { Targets, ...ruleConfig } = params;
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.putRule(ruleConfig);
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
 
       // PutTargets only adds or replaces targets, so any target no longer in
       // config has to be removed explicitly. The rule's current targets are
       // listed rather than taken from state, so targets added outside of
       // Notation are removed too.
-      const existingTargets = await eventBridgeClient().send(
-        new sdk.ListTargetsByRuleCommand({
-          Rule: ruleConfig.Name,
-          EventBusName: ruleConfig.EventBusName,
-        }),
-      );
+      const ruleKey = {
+        Name: ruleConfig.Name,
+        EventBusName: ruleConfig.EventBusName,
+      };
+      const existingTargets = await listTargets(ruleKey);
+      if (!existingTargets) {
+        throw new ResourceNotFoundError("EventBridge rule was not found");
+      }
 
       const desiredTargetIds = new Set(Targets?.map((target) => target.Id));
-      const staleTargetIds = (existingTargets.Targets ?? [])
-        .map((target) => target.Id!)
+      const staleTargetIds = existingTargets
+        .map((target) => target.Id)
         .filter((id) => !desiredTargetIds.has(id));
 
       // Stale targets are removed first so that swapping targets never takes
       // the rule over its target limit.
-      if (staleTargetIds.length > 0) {
-        const removeTargetsCommand = new sdk.RemoveTargetsCommand({
-          Rule: ruleConfig.Name,
-          EventBusName: ruleConfig.EventBusName,
-          Ids: staleTargetIds,
-        });
-        assertNoFailedTargets(
-          "remove",
-          ruleConfig.Name,
-          await eventBridgeClient().send(removeTargetsCommand),
-        );
-      }
-
-      if (Targets && Targets.length > 0) {
-        const updateTargetsCommand = new sdk.PutTargetsCommand({
-          Rule: ruleConfig.Name,
-          EventBusName: ruleConfig.EventBusName,
-          Targets: Targets,
-        });
-        assertNoFailedTargets(
-          "put",
-          ruleConfig.Name,
-          await eventBridgeClient().send(updateTargetsCommand),
-        );
-      }
+      await removeTargets(ruleKey, staleTargetIds);
+      if (Targets && Targets.length > 0) await putTargets(ruleKey, Targets);
     },
+
     delete: async (key) => deleteRule(key),
   })
   .requireDependencies<EventBridgeRuleDependencies>()
@@ -368,11 +380,16 @@ export const EventBridgeRule = eventBridgeRuleSchema
     return derived;
   });
 
-/** Deletes the rule, then throws. */
+/**
+ * Deletes the rule, then throws. When deploy can try the create again, it
+ * throws the error of PutTargets. Otherwise it throws an error that says the
+ * rule was deleted.
+ */
 async function deleteCreatedRule(
-  key: sdk.DescribeRuleCommandInput,
-  message: string,
+  key: DescribeRuleInput,
+  cause: unknown,
 ): Promise<never> {
+  const message = errorMessage(cause);
   try {
     await deleteRule(key);
   } catch (error) {
@@ -382,55 +399,104 @@ async function deleteCreatedRule(
       { cause: error },
     );
   }
+  if (ResourceOperationPendingError.is(cause)) throw cause;
   throw new Error(
     `The targets of EventBridge rule "${key.Name}" were not put, so the ` +
       `rule was deleted: ${message}`,
+    { cause },
   );
 }
 
+/** Reads the rule, or returns undefined when it doesn't exist. */
 async function describeRule(
-  key: sdk.DescribeRuleCommandInput,
-): Promise<sdk.DescribeRuleCommandOutput | undefined> {
+  key: DescribeRuleInput,
+): Promise<DescribeRuleOutput | undefined> {
+  const eventBridge = eventBridgeClient();
   try {
-    return await eventBridgeClient().send(new sdk.DescribeRuleCommand(key));
+    return await eventBridge.describeRule(key);
   } catch (error) {
-    if (error instanceof sdk.ResourceNotFoundException) return undefined;
-    throw error;
+    const known = matchError(error, eventBridge.describeRule);
+    if (known?.kind === "not found") return undefined;
+    throw mapToStandardError(error, { known });
   }
+}
+
+/**
+ * Lists every target of the rule, page by page, or returns undefined when
+ * the rule doesn't exist.
+ */
+async function listTargets(
+  key: DescribeRuleInput,
+): Promise<ListTargetsByRuleOutput["Targets"] | undefined> {
+  const eventBridge = eventBridgeClient();
+  const targets: ListTargetsByRuleOutput["Targets"] = [];
+  let NextToken: string | undefined;
+  do {
+    let page: ListTargetsByRuleOutput;
+    try {
+      page = await eventBridge.listTargetsByRule({
+        Rule: key.Name,
+        EventBusName: key.EventBusName,
+        NextToken,
+      });
+    } catch (error) {
+      const known = matchError(error, eventBridge.listTargetsByRule);
+      if (known?.kind === "not found") return undefined;
+      throw mapToStandardError(error, { known });
+    }
+    targets.push(...(page.Targets ?? []));
+    NextToken = page.NextToken;
+  } while (NextToken);
+  return targets;
+}
+
+async function putTargets(key: DescribeRuleInput, Targets: Targets) {
+  let result: PutTargetsOutput;
+  try {
+    result = await eventBridgeClient().putTargets({
+      Rule: key.Name,
+      EventBusName: key.EventBusName,
+      Targets,
+    });
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+  assertNoFailedTargets("put", key.Name, result);
+}
+
+/** Removes the targets. RemoveTargets succeeds for a target that is gone. */
+async function removeTargets(key: DescribeRuleInput, Ids: string[]) {
+  if (Ids.length === 0) return;
+  let result: RemoveTargetsOutput;
+  try {
+    result = await eventBridgeClient().removeTargets({
+      Rule: key.Name,
+      EventBusName: key.EventBusName,
+      Ids,
+    });
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+  assertNoFailedTargets("remove", key.Name, result);
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function deleteRule(key: sdk.DescribeRuleCommandInput) {
+// DeleteRule refuses a rule that has targets, so the targets are removed
+// first. DeleteRule succeeds when the rule is already gone.
+async function deleteRule(key: DescribeRuleInput) {
+  const targets = await listTargets(key);
+  if (!targets) return;
+  await removeTargets(
+    key,
+    targets.map((target) => target.Id),
+  );
   try {
-    // The targets must be deleted first, otherwise the API will return an error response
-    const existingTargets = await eventBridgeClient().send(
-      new sdk.ListTargetsByRuleCommand({
-        Rule: key.Name,
-        EventBusName: key.EventBusName,
-      }),
-    );
-
-    if (existingTargets.Targets && existingTargets.Targets.length > 0) {
-      const deleteTargetsCommand = new sdk.RemoveTargetsCommand({
-        Rule: key.Name,
-        EventBusName: key.EventBusName,
-        Ids: existingTargets.Targets.map((target) => target.Id!),
-      });
-
-      assertNoFailedTargets(
-        "remove",
-        key.Name,
-        await eventBridgeClient().send(deleteTargetsCommand),
-      );
-    }
-
-    const deleteRuleCommand = new sdk.DeleteRuleCommand(key);
-    await eventBridgeClient().send(deleteRuleCommand);
+    await eventBridgeClient().deleteRule(key);
   } catch (error) {
-    if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+    throw mapToStandardError(error);
   }
 }
 

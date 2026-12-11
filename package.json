@@ -26,7 +26,7 @@
     "execa": "^9.6.1",
     "husky": "^9.1.7",
     "pok-plugins": "github:djgrant/pok-plugins",
-    "pokit": "^0.5.1",
+    "pokit": "^0.5.2",
     "prettier": "^3.9.10",
     "tsconfig": "workspace:*",
     "tsdown": "^0.23.7",

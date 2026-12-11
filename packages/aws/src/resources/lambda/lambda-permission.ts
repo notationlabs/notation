@@ -1,9 +1,11 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-lambda";
+import { matchError } from "@notation/blueprints-core";
 import { lambdaClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
-import { isLambdaAlreadyExists } from "src/resources/utils/lambda-mutation";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { statementId } from "src/resources/utils/statement-id";
 import type { LambdaFunctionInstance } from "./lambda";
@@ -85,18 +87,22 @@ const lambdaPermissionSchema = lambdaPermission.defineSchema({
  * invoke the function. Its params follow Lambda's AddPermission, with a
  * service as the only kind of principal.
  * The `StatementId` is made from the resource ID, so it is unique among the
- * function's statements while resource IDs are unique.
+ * function's statements while resource IDs are unique. The statement is in
+ * the policy of the unqualified function.
+ *
+ * Follows the blueprint `aws/lambda/permission` at version 2.0.0.
  */
 export const LambdaPermission = lambdaPermissionSchema
   .defineOperations({
     // AddPermission fails when the StatementId exists, so a create whose
     // outcome is unknown is found by `read`, whose key is made of params.
-    create: awsCreate(
-      async (params) => {
-        await lambdaClient().send(new sdk.AddPermissionCommand(params));
-      },
-      { alreadyExists: isLambdaAlreadyExists },
-    ),
+    create: async (params) => {
+      try {
+        await lambdaClient().addPermission(params);
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
     read: async (key) => {
       const statement = await findStatement(key);
       if (!statement) {
@@ -113,10 +119,13 @@ export const LambdaPermission = lambdaPermissionSchema
       };
     },
     delete: async (key) => {
+      const lambda = lambdaClient();
       try {
-        await lambdaClient().send(new sdk.RemovePermissionCommand(key));
+        await lambda.removePermission(key);
       } catch (error) {
-        if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+        const known = matchError(error, lambda.removePermission);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
@@ -138,17 +147,20 @@ type PolicyStatement = {
 async function findStatement(
   key: LambdaPermissionKey,
 ): Promise<PolicyStatement | undefined> {
+  const lambda = lambdaClient();
+  let policy: string | undefined;
   try {
-    const { Policy } = await lambdaClient().send(
-      new sdk.GetPolicyCommand({ FunctionName: key.FunctionName }),
-    );
-    const statements: PolicyStatement[] = Policy
-      ? JSON.parse(Policy).Statement
-      : [];
-    return statements.find((statement) => statement.Sid === key.StatementId);
+    ({ Policy: policy } = await lambda.getPolicy({
+      FunctionName: key.FunctionName,
+    }));
   } catch (error) {
+    const known = matchError(error, lambda.getPolicy);
     // Lambda reports a function with no policy as not found, too.
-    if (error instanceof sdk.ResourceNotFoundException) return undefined;
-    throw error;
+    if (known?.kind === "not found") return undefined;
+    throw mapToStandardError(error, { known });
   }
+  const statements: PolicyStatement[] = policy
+    ? JSON.parse(policy).Statement
+    : [];
+  return statements.find((statement) => statement.Sid === key.StatementId);
 }

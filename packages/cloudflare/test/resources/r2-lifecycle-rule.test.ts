@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { R2LifecycleRule } from "src/resources/r2/r2-lifecycle-rule";
 
@@ -129,12 +130,66 @@ describe("R2LifecycleRule", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("fails to create a rule in a bucket that doesn't exist", async () => {
-    mockResponses([noSuchBucket()]);
+  describe("while Cloudflare answers that a new bucket doesn't exist", () => {
+    const lag = {
+      message:
+        "Cloudflare answers that the bucket app--dev--uploads doesn't exist, which it can for a few seconds after the bucket's create.",
+      retryAfterMs: 2_000,
+      callbackContext: undefined,
+    };
 
-    await expect(rule.create(params)).rejects.toThrow(
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
-    );
+    it("reports the create as pending without a callback context, and the next attempt reads the rules again and adds the rule", async () => {
+      mockResponses([noSuchBucket(), ok({ rules: [defaultRule] }), ok()]);
+
+      const error = await rule.create(params).catch((e: unknown) => e);
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
+
+      await rule.create(params);
+
+      expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
+      expect(calls[2]!.body).toEqual({ rules: [defaultRule, apiRule] });
+    });
+
+    it("reports a create whose PUT finds no bucket as pending without a callback context, as the PUT wrote nothing", async () => {
+      mockResponses([ok({ rules: [defaultRule] }), noSuchBucket()]);
+
+      const error = await rule.create(params).catch((e: unknown) => e);
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
+    });
+
+    it("reports the update as pending without a callback context, and the next attempt reads the rules again and replaces the rule", async () => {
+      mockResponses([
+        noSuchBucket(),
+        ok({ rules: [apiRule, defaultRule] }),
+        ok(),
+      ]);
+      const update = { ...params, Enabled: false };
+
+      const error = await rule.update!(key, {} as any, update, params).catch(
+        (e: unknown) => e,
+      );
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
+
+      await rule.update!(key, {} as any, update, params);
+
+      expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
+      expect(calls[2]!.body).toEqual({
+        rules: [defaultRule, { ...apiRule, enabled: false }],
+      });
+    });
+
+    it("reports an update whose PUT finds no bucket as pending without a callback context", async () => {
+      mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
+
+      const error = await rule.update!(key, {} as any, params, params).catch(
+        (e: unknown) => e,
+      );
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject(lag);
+    });
   });
 
   it("fails before any call for a rule without a transition", async () => {
@@ -241,14 +296,6 @@ describe("R2LifecycleRule", () => {
     expect(calls[1]!.body).toEqual({
       rules: [defaultRule, { ...apiRule, enabled: false }],
     });
-  });
-
-  it("fails to update a rule in a bucket that is deleted after the read", async () => {
-    mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
-
-    await expect(rule.update!(key, {} as any, params, params)).rejects.toThrow(
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc doesn't exist.",
-    );
   });
 
   it("deletes a rule whose bucket is deleted after the read", async () => {

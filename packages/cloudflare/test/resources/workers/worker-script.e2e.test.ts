@@ -1,4 +1,9 @@
+import crypto from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, it } from "vitest";
+import { setConfigFile } from "@notation/core";
 import { decideDriftAction } from "@notation/reconciler";
 import {
   WorkerScript,
@@ -10,6 +15,7 @@ import {
   api,
   describeE2e,
   poll,
+  runPrefix,
   useProject,
   versionIds,
 } from "../../e2e";
@@ -154,6 +160,10 @@ describeE2e("WorkerScript log settings", () => {
 
   // Reads the Worker with the log params that `$worker` gives it, and
   // returns the read and the drift decision.
+  // A read straight after a change of the log settings can still show them
+  // as they were, as one run saw for Logpush, so the tests poll the read.
+  const settled = { timeout: 40_000, interval: 1_000 };
+
   const readLogs = async (
     name: string,
     logs: {
@@ -185,9 +195,9 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: false,
       TailConsumers: [],
     };
-    const { read, action } = await readLogs(await nameOf("plain"), off);
-    expect(read).toMatchObject(off);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(async () => readLogs(await nameOf("plain"), off), settled)
+      .toMatchObject({ read: off, action: { decision: "noop" } });
   });
 
   it("reads Workers Logs, Logpush and a tail consumer as they were deployed, with no drift", async () => {
@@ -200,9 +210,9 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: true,
       TailConsumers: [{ service: await nameOf("sink") }],
     };
-    const { read, action } = await readLogs(await nameOf("producer"), logs);
-    expect(read).toMatchObject(logs);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(async () => readLogs(await nameOf("producer"), logs), settled)
+      .toMatchObject({ read: logs, action: { decision: "noop" } });
   });
 
   it("shows Logpush turned on outside notation as drift, and deploy turns it off", async () => {
@@ -210,13 +220,9 @@ describeE2e("WorkerScript log settings", () => {
     await project.notation("deploy");
     const name = await nameOf("plain");
 
-    const form = new FormData();
-    form.set("settings", JSON.stringify({ logpush: true }));
-    const patched = await api(
-      "PATCH",
-      `/workers/scripts/${name}/settings`,
-      form,
-    );
+    const patched = await api("PATCH", `/workers/workers/${name}`, {
+      logpush: true,
+    });
     expect(patched.errors).toEqual([]);
 
     const off = {
@@ -224,13 +230,57 @@ describeE2e("WorkerScript log settings", () => {
       Logpush: false,
       TailConsumers: [],
     };
-    const drifted = await readLogs(name, off);
-    expect(drifted.read).toMatchObject({ Logpush: true });
-    expect(drifted.action.decision).toBe("drift-update");
+    await expect
+      .poll(() => readLogs(name, off), settled)
+      .toMatchObject({
+        read: { Logpush: true },
+        action: { decision: "drift-update" },
+      });
 
     await project.notation("deploy");
-    const { read, action } = await readLogs(name, off);
-    expect(read).toMatchObject(off);
-    expect(action).toEqual({ decision: "noop" });
+    await expect
+      .poll(() => readLogs(name, off), settled)
+      .toMatchObject({ read: off, action: { decision: "noop" } });
+  });
+});
+
+describeE2e("WorkerScript over a Worker that deploy didn't create", () => {
+  const taken = `${runPrefix}-taken`;
+
+  it("refuses to take the Worker over, and leaves it as it was", async () => {
+    const created = await api("POST", "/workers/workers", { name: taken });
+    expect(created.errors).toEqual([]);
+    const root = mkdtempSync(path.join(os.tmpdir(), "notation-cf-taken-"));
+    try {
+      writeFileSync(path.join(root, "notation.config.ts"), "export default {}");
+      setConfigFile(path.join(root, "notation.config.ts"));
+      const code = "export default { fetch: () => new Response('notation') };";
+      mkdirSync(path.join(root, "dist"));
+      writeFileSync(path.join(root, "dist/index.mjs"), code);
+
+      await expect(
+        script.create({
+          AccountId: accountId,
+          ScriptName: taken,
+          MainModule: "index.mjs",
+          CodeFilePath: "dist/index.mjs",
+          CodeSha256: crypto.createHash("sha256").update(code).digest("base64"),
+          CompatibilityDate: "2026-10-12",
+          Logpush: true,
+        }),
+      ).rejects.toThrow(
+        `A Worker named ${taken} already exists in the Cloudflare account ${accountId}, and this deployment did not create it.`,
+      );
+
+      const versions = await api("GET", `/workers/workers/${taken}/versions`);
+      expect(versions.result).toEqual([]);
+      const worker = await api("GET", `/workers/workers/${taken}`);
+      expect(worker.result).toMatchObject({ logpush: false });
+    } finally {
+      setConfigFile(undefined);
+      rmSync(root, { recursive: true, force: true });
+      const deleted = await api("DELETE", `/workers/workers/${taken}`);
+      expect(deleted.errors).toEqual([]);
+    }
   });
 });

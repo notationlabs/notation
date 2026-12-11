@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-apigatewayv2";
+import {
+  AwsAlreadyExistsError,
+  AwsError,
+  AwsInvalidInputError,
+  AwsNetworkError,
+  AwsNotFoundError,
+  type ErrorEntry,
+} from "@notation/blueprints-aws-apigatewayv2";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -9,7 +16,7 @@ import {
 } from "@notation/resource";
 import { createPlan } from "@notation/reconciler";
 import { MemoryStateBackend } from "@notation/state";
-import { apiGatewayClient } from "src/resources/utils/aws-clients";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import { Api } from "src/resources/api-gateway/api";
 import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
@@ -20,79 +27,169 @@ vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
 }));
 
+const methods = [
+  "createApi",
+  "getApi",
+  "getApis",
+  "updateApi",
+  "deleteApi",
+  "deleteCorsConfiguration",
+  "createStage",
+  "getStage",
+  "updateStage",
+  "deleteStage",
+  "deleteAccessLogSettings",
+  "deleteRouteSettings",
+  "createRoute",
+  "getRoute",
+  "getRoutes",
+  "updateRoute",
+  "deleteRoute",
+  "deleteRouteRequestParameter",
+  "createIntegration",
+  "getIntegration",
+  "updateIntegration",
+  "deleteIntegration",
+  "createAuthorizer",
+  "getAuthorizer",
+  "getAuthorizers",
+  "updateAuthorizer",
+  "deleteAuthorizer",
+  "tagResource",
+  "untagResource",
+] as const;
+
+type Method = (typeof methods)[number];
+
+/**
+ * Replaces the methods of the API Gateway client. A method answers with what
+ * its function in `answers` returns or throws, or with `{}`. Returns the
+ * calls that were made, in order.
+ */
+function mockClient(
+  answers: Partial<Record<Method, (input: any) => unknown>> = {},
+) {
+  const apiGatewayV2 = apiGatewayV2Client();
+  const calls: { method: Method; input: any }[] = [];
+  for (const method of methods) {
+    vi.spyOn(apiGatewayV2 as Record<Method, any>, method).mockImplementation(
+      async (input: unknown) => {
+        calls.push({ method, input });
+        return answers[method] ? answers[method](input) : {};
+      },
+    );
+  }
+  return calls;
+}
+
+/**
+ * Makes the error that the client's method for `call` throws for an answer
+ * that matched `matched`, as the client would.
+ */
+function awsError(
+  Class: typeof AwsError,
+  call: string,
+  details: { code: string; message: string; status?: number },
+  matched?: ErrorEntry,
+): AwsError {
+  return new Class({
+    service: "apigatewayv2",
+    call,
+    status: 400,
+    ...details,
+    matched,
+  });
+}
+
+function notFound(call: string): AwsError {
+  return awsError(
+    AwsNotFoundError,
+    call,
+    { code: "NotFoundException", message: "Not found", status: 404 },
+    { kind: "not found", code: "NotFoundException" },
+  );
+}
+
+function networkError(call: string): AwsError {
+  return new AwsNetworkError({
+    service: "apigatewayv2",
+    call,
+    message: `${call} failed before AWS answered: socket hang up`,
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
-
-function mockSend(handler: (command: unknown) => unknown) {
-  return vi
-    .spyOn(apiGatewayClient(), "send")
-    .mockImplementation(async (command) => handler(command) as any);
-}
 
 describe("API Gateway API", () => {
   const api = new Api("api", {
     config: { ProtocolType: "HTTP" },
   });
+  const params = { Name: "app", ProtocolType: "HTTP" } as const;
 
-  it("reports a create that gets a server error as unknown", async () => {
-    const serverError = { $metadata: { httpStatusCode: 503 } };
-    mockSend(() => {
-      throw serverError;
-    });
+  it("creates the API and returns its ID", async () => {
+    const calls = mockClient({ createApi: () => ({ ApiId: "api-1" }) });
 
-    const created = api.create({ Name: "app", ProtocolType: "HTTP" } as any);
-
-    await expect(created).rejects.toSatisfy(ResourceCreationUnknownError.is);
-    await expect(created).rejects.toMatchObject({ cause: serverError });
+    await expect(api.create(params)).resolves.toEqual({ ApiId: "api-1" });
+    expect(calls).toEqual([{ method: "createApi", input: params }]);
   });
 
-  it("rethrows a create that gets a client error", async () => {
-    const clientError = { $metadata: { httpStatusCode: 400 } };
-    mockSend(() => {
-      throw clientError;
+  it("reports a create that failed before AWS answered as unknown", async () => {
+    mockClient({
+      createApi: () => {
+        throw networkError("CreateApi");
+      },
     });
 
-    await expect(
-      api.create({ Name: "app", ProtocolType: "HTTP" } as any),
-    ).rejects.toBe(clientError);
-  });
-
-  it("finds the API with the name on a later page", async () => {
-    mockSend((command) => {
-      const { NextToken } = (command as sdk.GetApisCommand).input;
-      if (!NextToken) {
-        return {
-          Items: [{ ApiId: "other", Name: "other" }],
-          NextToken: "page-2",
-        };
-      }
-      return { Items: [{ ApiId: "api-1", Name: "app" }] };
-    });
-
-    await expect(api.find!({ Name: "app" } as any)).resolves.toEqual({
-      ApiId: "api-1",
-    });
-  });
-
-  it("reports no API when none has the name", async () => {
-    mockSend(() => ({ Items: [{ ApiId: "other", Name: "other" }] }));
-
-    await expect(api.find!({ Name: "app" } as any)).rejects.toSatisfy(
-      ResourceNotFoundError.is,
+    await expect(api.create(params)).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
     );
   });
 
-  it("fails to find the API when several have the name, and names them", async () => {
-    mockSend((command) => {
-      const { NextToken } = (command as sdk.GetApisCommand).input;
-      if (!NextToken) {
-        return { Items: [{ ApiId: "api-1", Name: "app" }], NextToken: "p2" };
-      }
-      return { Items: [{ ApiId: "api-2", Name: "app" }] };
+  it("fails a create that AWS refused with its error unchanged", async () => {
+    const error = awsError(
+      AwsInvalidInputError,
+      "CreateApi",
+      { code: "BadRequestException", message: "Invalid API name specified" },
+      { kind: "invalid input", code: "BadRequestException" },
+    );
+    mockClient({
+      createApi: () => {
+        throw error;
+      },
     });
 
-    const found = api.find!({ Name: "app" } as any);
+    await expect(api.create(params)).rejects.toBe(error);
+  });
+
+  it("finds the API with the name on a later page", async () => {
+    mockClient({
+      getApis: ({ NextToken }) =>
+        NextToken
+          ? { Items: [{ ApiId: "api-1", Name: "app" }] }
+          : { Items: [{ ApiId: "other", Name: "other" }], NextToken: "p2" },
+    });
+
+    await expect(api.find!(params)).resolves.toEqual({ ApiId: "api-1" });
+  });
+
+  it("reports no API when none has the name", async () => {
+    mockClient({ getApis: () => ({ Items: [{ ApiId: "o", Name: "other" }] }) });
+
+    await expect(api.find!(params)).rejects.toSatisfy(ResourceNotFoundError.is);
+  });
+
+  it("fails to find the API when several have the name, and names them", async () => {
+    mockClient({
+      getApis: ({ NextToken }) =>
+        NextToken
+          ? { Items: [{ ApiId: "api-2", Name: "app" }] }
+          : { Items: [{ ApiId: "api-1", Name: "app" }], NextToken: "p2" },
+    });
+
+    const found = api.find!(params);
 
     await expect(found).rejects.toThrow(
       "Found 2 resources for API Gateway API named app, so cannot tell " +
@@ -102,16 +199,21 @@ describe("API Gateway API", () => {
   });
 
   it("reads an API in the shape its validators accept", async () => {
-    mockSend(() => ({
-      ApiId: "api-1",
-      ApiEndpoint: "https://api-1.execute-api.eu-west-2.amazonaws.com",
-      CreatedDate: new Date("2026-07-22T00:00:00.000Z"),
-      Name: "app",
-      ProtocolType: "HTTP",
-      CorsConfiguration: { AllowOrigins: ["*"], MaxAge: 300 },
-      Tags: { team: "web", "notation:create-token": "hash" },
-      $metadata: {},
-    }));
+    mockClient({
+      getApi: () => ({
+        ApiId: "api-1",
+        ApiEndpoint: "https://api-1.execute-api.eu-west-2.amazonaws.com",
+        ApiKeySelectionExpression: "$request.header.x-api-key",
+        CreatedDate: new Date("2026-07-22T00:00:00.000Z"),
+        DisableExecuteApiEndpoint: false,
+        IpAddressType: "ipv4",
+        Name: "app",
+        ProtocolType: "HTTP",
+        RouteSelectionExpression: "$request.method $request.path",
+        CorsConfiguration: { AllowOrigins: ["*"], MaxAge: 300 },
+        Tags: { team: "web", "notation:create-token": "hash" },
+      }),
+    });
     const result = await api.read!({ ApiId: "api-1" });
 
     expect(() =>
@@ -119,6 +221,32 @@ describe("API Gateway API", () => {
     ).not.toThrow();
     expect(result.ExecuteApiSourceArn).toBe(
       "arn:aws:execute-api:us-west-2:123456789012:api-1/*/*",
+    );
+    expect((result as { Tags: unknown }).Tags).toEqual({ team: "web" });
+  });
+
+  it("reads the tags without the create token tag of an earlier version", async () => {
+    mockClient({
+      getApi: () => ({
+        ApiId: "api-1",
+        Tags: { "notation:create-token": "h" },
+      }),
+    });
+
+    const result = await api.read!({ ApiId: "api-1" });
+
+    expect((result as { Tags: unknown }).Tags).toBeUndefined();
+  });
+
+  it("reports a missing API as not found", async () => {
+    mockClient({
+      getApi: () => {
+        throw notFound("GetApi");
+      },
+    });
+
+    await expect(api.read!({ ApiId: "api-1" })).rejects.toSatisfy(
+      ResourceNotFoundError.is,
     );
   });
 
@@ -130,95 +258,139 @@ describe("API Gateway API", () => {
         }),
     ).toThrow(ValueValidationError);
   });
-});
 
-describe("API Gateway API with the create token tag of an earlier version", () => {
-  const api = new Api("api", {
-    config: { ProtocolType: "HTTP" },
+  it("removes a description that config no longer sets", async () => {
+    const calls = mockClient();
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { Description: undefined } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      {
+        method: "updateApi",
+        input: expect.objectContaining({ ApiId: "api-1", Description: "" }),
+      },
+    ]);
   });
 
-  it("reads the tags without the tag", async () => {
-    mockSend(() => ({
-      ApiId: "api-1",
-      Tags: { team: "web", "notation:create-token": "hash" },
-    }));
-    const tagged = (await api.read!({ ApiId: "api-1" })) as { Tags: unknown };
-    expect(tagged.Tags).toEqual({ team: "web" });
+  it("changes the tags with the API's ARN, without an update of the API", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({
+      getApi: () => ({
+        Tags: { a: "1", b: "2", "notation:create-token": "hash" },
+      }),
+    });
+    const Tags = { a: "3" };
 
-    vi.restoreAllMocks();
-    mockSend(() => ({
-      ApiId: "api-1",
-      Tags: { "notation:create-token": "hash" },
-    }));
-    const untagged = (await api.read!({ ApiId: "api-1" })) as { Tags: unknown };
-    expect(untagged.Tags).toBeUndefined();
+    await api.update!(
+      { ApiId: "api-1" },
+      { Tags } as any,
+      { ...params, Tags },
+      {} as any,
+    );
+
+    const ResourceArn = "arn:aws:apigateway:eu-north-1::/apis/api-1";
+    expect(calls).toEqual([
+      { method: "getApi", input: { ApiId: "api-1" } },
+      { method: "untagResource", input: { ResourceArn, TagKeys: ["b"] } },
+      { method: "tagResource", input: { ResourceArn, Tags } },
+    ]);
   });
-});
 
-describe("API Gateway authorizer", () => {
-  const auth = new RouteAuth("auth", {
-    config: { Name: "jwt" } as any,
-    dependencies: {} as any,
+  it("removes every tag that config no longer sets", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({ getApi: () => ({ Tags: { a: "1" } }) });
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { Tags: undefined } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls.slice(1)).toEqual([
+      {
+        method: "untagResource",
+        input: {
+          ResourceArn: "arn:aws:apigateway:eu-north-1::/apis/api-1",
+          TagKeys: ["a"],
+        },
+      },
+    ]);
   });
-  const params = { ApiId: "api-1", Name: "jwt" } as any;
 
-  it("reports a create that gets a server error as unknown", async () => {
-    mockSend(() => {
-      throw { $metadata: { httpStatusCode: 503 } };
+  it("deletes the CORS configuration before an update that removes one of its members", async () => {
+    const calls = mockClient({
+      getApi: () => ({
+        CorsConfiguration: { AllowOrigins: ["*"], MaxAge: 60 },
+      }),
+    });
+    const CorsConfiguration = { AllowOrigins: ["*"] };
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { CorsConfiguration } as any,
+      { ...params, CorsConfiguration },
+      {} as any,
+    );
+
+    expect(calls.map(({ method }) => method)).toEqual([
+      "getApi",
+      "deleteCorsConfiguration",
+      "updateApi",
+    ]);
+    expect(calls[2]!.input.CorsConfiguration).toEqual(CorsConfiguration);
+  });
+
+  it("keeps the CORS configuration when an update only adds to it", async () => {
+    const calls = mockClient({
+      getApi: () => ({ CorsConfiguration: { AllowOrigins: ["*"] } }),
+    });
+    const CorsConfiguration = { AllowOrigins: ["*"], MaxAge: 60 };
+
+    await api.update!(
+      { ApiId: "api-1" },
+      { CorsConfiguration } as any,
+      { ...params, CorsConfiguration },
+      {} as any,
+    );
+
+    expect(calls.map(({ method }) => method)).toEqual(["getApi", "updateApi"]);
+  });
+
+  it("deletes the CORS configuration that config no longer sets", async () => {
+    const calls = mockClient({
+      getApi: () => ({ CorsConfiguration: { AllowOrigins: ["*"] } }),
     });
 
-    await expect(auth.create(params)).rejects.toSatisfy(
-      ResourceCreationUnknownError.is,
+    await api.update!(
+      { ApiId: "api-1" },
+      { CorsConfiguration: undefined } as any,
+      params,
+      {} as any,
     );
+
+    expect(calls.map(({ method }) => method)).toEqual([
+      "getApi",
+      "deleteCorsConfiguration",
+      "updateApi",
+    ]);
   });
 
-  it("finds the authorizer with the name in the API", async () => {
-    const send = mockSend(() => ({
-      Items: [
-        { AuthorizerId: "a-1", Name: "other" },
-        { AuthorizerId: "a-2", Name: "jwt" },
-      ],
-    }));
-
-    await expect(auth.find!(params)).resolves.toEqual({ AuthorizerId: "a-2" });
-    expect((send.mock.calls[0]![0] as sdk.GetAuthorizersCommand).input).toEqual(
-      { ApiId: "api-1", NextToken: undefined },
-    );
-  });
-
-  it("reports no authorizer when none has the name", async () => {
-    mockSend(() => ({ Items: [{ AuthorizerId: "a-1", Name: "other" }] }));
-
-    await expect(auth.find!(params)).rejects.toSatisfy(
-      ResourceNotFoundError.is,
-    );
-  });
-
-  it("reports no authorizer when the API does not exist", async () => {
-    mockSend(() => {
-      throw new sdk.NotFoundException({
-        message: "Invalid API identifier specified",
-        $metadata: {},
-      });
+  it("deletes an API that is gone without an error", async () => {
+    mockClient({
+      deleteApi: () => {
+        throw notFound("DeleteApi");
+      },
     });
 
-    await expect(auth.find!(params)).rejects.toSatisfy(
-      ResourceNotFoundError.is,
-    );
-  });
-
-  it("fails to find the authorizer when several have the name, and names them", async () => {
-    mockSend(() => ({
-      Items: [
-        { AuthorizerId: "a-1", Name: "jwt" },
-        { AuthorizerId: "a-2", Name: "jwt" },
-      ],
-    }));
-
-    const found = auth.find!(params);
-
-    await expect(found).rejects.toThrow("a-1, a-2");
-    await expect(found).rejects.not.toSatisfy(ResourceNotFoundError.is);
+    await expect(
+      api.delete({ ApiId: "api-1" }, {} as any),
+    ).resolves.toBeUndefined();
   });
 });
 
@@ -230,12 +402,14 @@ describe("API Gateway API drift", () => {
     const config = { ProtocolType: "HTTP" as const, ...tags };
     const api = new Api("api", { config });
     const params = { ...(await api.getParams()), Name: "app" };
-    mockSend(() => ({
-      ApiId: "api-1",
-      Name: "app",
-      ProtocolType: "HTTP",
-      Tags: { "notation:create-token": "hash" },
-    }));
+    mockClient({
+      getApi: () => ({
+        ApiId: "api-1",
+        Name: "app",
+        ProtocolType: "HTTP",
+        Tags: { "notation:create-token": "hash" },
+      }),
+    });
 
     const plan = await createPlan({
       app: "app",
@@ -260,49 +434,342 @@ describe("API Gateway API drift", () => {
   });
 });
 
+describe("API Gateway stage drift", () => {
+  it.each([
+    [
+      "an HTTP API with one throttling limit",
+      { ThrottlingBurstLimit: 10 },
+      {
+        DetailedMetricsEnabled: false,
+        ThrottlingBurstLimit: 10,
+        ThrottlingRateLimit: 10000,
+      },
+    ],
+    [
+      "a WebSocket API with detailed metrics",
+      { DetailedMetricsEnabled: true },
+      {
+        DataTraceEnabled: false,
+        DetailedMetricsEnabled: true,
+        LoggingLevel: "OFF",
+      },
+    ],
+  ])(
+    "reports no drift for the default route settings of a stage of %s",
+    async (_name, DefaultRouteSettings, read) => {
+      const api = new Api("api", { config: { ProtocolType: "HTTP" } });
+      const stage = new Stage("stage", {
+        config: { StageName: "$default", DefaultRouteSettings },
+        dependencies: { api },
+      });
+      const apiParams = { ProtocolType: "HTTP", Name: "app" };
+      const stageParams = {
+        StageName: "$default",
+        ApiId: "api-1",
+        DefaultRouteSettings,
+      };
+      mockClient({
+        getApi: () => ({ ApiId: "api-1", ...apiParams }),
+        getStage: () => ({ StageName: "$default", DefaultRouteSettings: read }),
+      });
+      const record = (
+        id: string,
+        type: string,
+        params: Record<string, unknown>,
+        output: Record<string, unknown>,
+      ) => ({
+        version: 1,
+        id,
+        type,
+        provider: "test",
+        config: params,
+        params,
+        output,
+        lastOperation: "create",
+        lastOperationAt: "2026-07-22T00:00:00.000Z",
+      });
+
+      const plan = await createPlan({
+        app: "app",
+        stage: "test",
+        resources: [api, stage],
+        state: new MemoryStateBackend({
+          api: record("api", Api.type, apiParams, {
+            ...apiParams,
+            ApiId: "api-1",
+          }),
+          stage: record("stage", Stage.type, stageParams, stageParams),
+        } as any),
+      });
+
+      expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+        decision: "noop",
+      });
+    },
+  );
+
+  it("reads a default route setting that was changed outside notation, so that deploy resets it", async () => {
+    mockClient({
+      getStage: () => ({
+        DefaultRouteSettings: {
+          DetailedMetricsEnabled: true,
+          ThrottlingBurstLimit: 10,
+          ThrottlingRateLimit: 10000,
+        },
+      }),
+    });
+    const stage = new Stage("stage", {
+      config: { StageName: "$default" } as any,
+      dependencies: {} as any,
+    });
+    const key = { ApiId: "api-1", StageName: "$default" };
+
+    const read = (await stage.read!(key, undefined, {
+      ...key,
+      DefaultRouteSettings: { ThrottlingBurstLimit: 10 },
+    })) as Record<string, unknown>;
+
+    expect(read.DefaultRouteSettings).toEqual({
+      DetailedMetricsEnabled: true,
+      ThrottlingBurstLimit: 10,
+    });
+  });
+
+  it("leaves out of a route's settings the throttling limit that API Gateway fills in, only when config sets the other limit", async () => {
+    mockClient({
+      getStage: () => ({
+        RouteSettings: {
+          "GET /rate": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+          "GET /burst": {
+            ThrottlingBurstLimit: 20,
+            ThrottlingRateLimit: 10000,
+          },
+          "GET /both": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+          "GET /metrics": {
+            DetailedMetricsEnabled: true,
+            ThrottlingBurstLimit: 5000,
+          },
+          "GET /removed": {
+            ThrottlingBurstLimit: 5000,
+            ThrottlingRateLimit: 1,
+          },
+        },
+      }),
+    });
+    const stage = new Stage("stage", {
+      config: { StageName: "$default" } as any,
+      dependencies: {} as any,
+    });
+    const key = { ApiId: "api-1", StageName: "$default" };
+
+    const read = (await stage.read!(key, undefined, {
+      ...key,
+      RouteSettings: {
+        "GET /rate": { ThrottlingRateLimit: 50 },
+        "GET /burst": { ThrottlingBurstLimit: 20 },
+        "GET /both": { ThrottlingBurstLimit: 10, ThrottlingRateLimit: 50 },
+        "GET /metrics": { DetailedMetricsEnabled: true },
+      },
+    })) as Record<string, unknown>;
+
+    expect(read.RouteSettings).toEqual({
+      "GET /rate": { ThrottlingRateLimit: 50 },
+      "GET /burst": { ThrottlingBurstLimit: 20 },
+      "GET /both": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+      "GET /metrics": {
+        DetailedMetricsEnabled: true,
+        ThrottlingBurstLimit: 5000,
+      },
+      "GET /removed": { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 1 },
+    });
+  });
+
+  it("reports no drift for a route's settings with one throttling limit", async () => {
+    const api = new Api("api", { config: { ProtocolType: "HTTP" } });
+    const RouteSettings = { $default: { ThrottlingRateLimit: 50 } };
+    const stage = new Stage("stage", {
+      config: { StageName: "$default", RouteSettings },
+      dependencies: { api },
+    });
+    const apiParams = { ProtocolType: "HTTP", Name: "app" };
+    const stageParams = {
+      StageName: "$default",
+      ApiId: "api-1",
+      RouteSettings,
+    };
+    mockClient({
+      getApi: () => ({ ApiId: "api-1", ...apiParams }),
+      getStage: () => ({
+        StageName: "$default",
+        RouteSettings: {
+          $default: { ThrottlingBurstLimit: 5000, ThrottlingRateLimit: 50 },
+        },
+      }),
+    });
+    const record = (
+      id: string,
+      type: string,
+      params: Record<string, unknown>,
+      output: Record<string, unknown>,
+    ) => ({
+      version: 1,
+      id,
+      type,
+      provider: "test",
+      config: params,
+      params,
+      output,
+      lastOperation: "create",
+      lastOperationAt: "2026-07-22T00:00:00.000Z",
+    });
+
+    const plan = await createPlan({
+      app: "app",
+      stage: "test",
+      resources: [api, stage],
+      state: new MemoryStateBackend({
+        api: record("api", Api.type, apiParams, {
+          ...apiParams,
+          ApiId: "api-1",
+        }),
+        stage: record("stage", Stage.type, stageParams, stageParams),
+      } as any),
+    });
+
+    expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+      decision: "noop",
+    });
+  });
+});
+
+describe("API Gateway authorizer", () => {
+  const auth = new RouteAuth("auth", {
+    config: { Name: "jwt" } as any,
+    dependencies: {} as any,
+  });
+  const params = { ApiId: "api-1", Name: "jwt" } as any;
+
+  it("reports a create that failed before AWS answered as unknown", async () => {
+    mockClient({
+      createAuthorizer: () => {
+        throw networkError("CreateAuthorizer");
+      },
+    });
+
+    await expect(auth.create(params)).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
+    );
+  });
+
+  it("finds the authorizer with the name in the API", async () => {
+    const calls = mockClient({
+      getAuthorizers: () => ({
+        Items: [
+          { AuthorizerId: "a-1", Name: "other" },
+          { AuthorizerId: "a-2", Name: "jwt" },
+        ],
+      }),
+    });
+
+    await expect(auth.find!(params)).resolves.toEqual({ AuthorizerId: "a-2" });
+    expect(calls[0]!.input).toEqual({ ApiId: "api-1", NextToken: undefined });
+  });
+
+  it("reports no authorizer when none has the name", async () => {
+    mockClient({
+      getAuthorizers: () => ({ Items: [{ AuthorizerId: "a-1", Name: "x" }] }),
+    });
+
+    await expect(auth.find!(params)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
+
+  it("fails to find the authorizer when several have the name, and names them", async () => {
+    mockClient({
+      getAuthorizers: () => ({
+        Items: [
+          { AuthorizerId: "a-1", Name: "jwt" },
+          { AuthorizerId: "a-2", Name: "jwt" },
+        ],
+      }),
+    });
+
+    const found = auth.find!(params);
+
+    await expect(found).rejects.toThrow("a-1, a-2");
+    await expect(found).rejects.not.toSatisfy(ResourceNotFoundError.is);
+  });
+
+  it("deletes an authorizer that is gone without an error", async () => {
+    mockClient({
+      deleteAuthorizer: () => {
+        throw notFound("DeleteAuthorizer");
+      },
+    });
+
+    await expect(
+      auth.delete({ ApiId: "api-1", AuthorizerId: "a-1" }, {} as any),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe("API Gateway route", () => {
   const route = new Route("route", {
     config: { RouteKey: "GET /todos" } as any,
     dependencies: {} as any,
   });
+  const key = { ApiId: "api-1", RouteId: "r-1" };
+  const params = {
+    ApiId: "api-1",
+    RouteKey: "GET /todos",
+    AuthorizationType: "NONE",
+    Target: "integrations/i-1",
+  } as const;
 
   it("reports a route key that the API already has as already existing", async () => {
-    const conflict = new sdk.ConflictException({
-      message: "Route with key GET /todos already exists for this API",
-      $metadata: {},
-    });
-    mockSend(() => {
-      throw conflict;
+    const conflict = awsError(
+      AwsAlreadyExistsError,
+      "CreateRoute",
+      {
+        code: "ConflictException",
+        message: "Route with key GET /todos already exists for this API",
+        status: 409,
+      },
+      { kind: "already exists", code: "ConflictException" },
+    );
+    mockClient({
+      createRoute: () => {
+        throw conflict;
+      },
     });
 
-    const created = route.create({
-      ApiId: "api-1",
-      RouteKey: "GET /todos",
-    } as any);
+    const created = route.create(params);
 
     await expect(created).rejects.toSatisfy(ResourceAlreadyExistsError.is);
     await expect(created).rejects.toMatchObject({ cause: conflict });
   });
 
   it("finds the route with the route key", async () => {
-    const send = mockSend(() => ({
-      Items: [
-        { RouteId: "r-1", RouteKey: "POST /todos" },
-        { RouteId: "r-2", RouteKey: "GET /todos" },
-      ],
-    }));
+    const calls = mockClient({
+      getRoutes: () => ({
+        Items: [
+          { RouteId: "r-1", RouteKey: "POST /todos" },
+          { RouteId: "r-2", RouteKey: "GET /todos" },
+        ],
+      }),
+    });
 
     await expect(
       route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
     ).resolves.toEqual({ RouteId: "r-2" });
-    expect((send.mock.calls[0]![0] as sdk.GetRoutesCommand).input).toEqual({
-      ApiId: "api-1",
-      NextToken: undefined,
-    });
+    expect(calls[0]!.input).toEqual({ ApiId: "api-1", NextToken: undefined });
   });
 
   it("reports no route when none has the route key", async () => {
-    mockSend(() => ({ Items: [{ RouteId: "r-1", RouteKey: "POST /todos" }] }));
+    mockClient({
+      getRoutes: () => ({ Items: [{ RouteId: "r-1", RouteKey: "POST /x" }] }),
+    });
 
     await expect(
       route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
@@ -310,57 +777,382 @@ describe("API Gateway route", () => {
   });
 
   it("reports no route when the API does not exist", async () => {
-    const notFound = new sdk.NotFoundException({
-      message: "Invalid API identifier specified",
-      $metadata: {},
-    });
-    mockSend(() => {
-      throw notFound;
+    const error = notFound("GetRoutes");
+    mockClient({
+      getRoutes: () => {
+        throw error;
+      },
     });
 
     const found = route.find!({ ApiId: "api-1", RouteKey: "GET /todos" });
 
     await expect(found).rejects.toSatisfy(ResourceNotFoundError.is);
-    await expect(found).rejects.toMatchObject({ cause: notFound });
+    await expect(found).rejects.toMatchObject({ cause: error });
+  });
+
+  it("sends an empty list of scopes, and removes the target and the request parameters that config no longer sets", async () => {
+    const calls = mockClient({
+      getRoute: () => ({
+        RequestParameters: { "route.request.header.a": { Required: true } },
+      }),
+    });
+    const { Target: _, ...withoutTarget } = params;
+
+    await route.update!(
+      key,
+      { Target: undefined, RequestParameters: undefined } as any,
+      withoutTarget,
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      { method: "getRoute", input: key },
+      {
+        method: "deleteRouteRequestParameter",
+        input: { ...key, RequestParameterKey: "route.request.header.a" },
+      },
+      {
+        method: "updateRoute",
+        input: expect.objectContaining({
+          ...key,
+          AuthorizationScopes: [],
+          AuthorizationType: "NONE",
+          Target: "",
+        }),
+      },
+    ]);
+  });
+
+  it("leaves out the fields that config never set from an update", async () => {
+    const calls = mockClient();
+
+    await route.update!(key, { RouteKey: "GET /x" } as any, params, {} as any);
+
+    expect(calls[0]!.input).not.toHaveProperty("OperationName", "");
+    expect(calls[0]!.input.OperationName).toBeUndefined();
   });
 });
 
 describe("API Gateway stage", () => {
+  const stage = new Stage("stage", {
+    config: { StageName: "$default" } as any,
+    dependencies: {} as any,
+  });
+  const key = { ApiId: "api-1", StageName: "$default" };
+
   it("reports a stage name that the API already has as already existing", async () => {
-    const conflict = new sdk.ConflictException({
-      message: "Stage already exists",
-      $metadata: {},
-    });
-    mockSend(() => {
-      throw conflict;
-    });
-    const stage = new Stage("stage", {
-      config: { StageName: "$default" } as any,
-      dependencies: {} as any,
+    const conflict = awsError(
+      AwsAlreadyExistsError,
+      "CreateStage",
+      {
+        code: "ConflictException",
+        message: "Stage already exists",
+        status: 409,
+      },
+      { kind: "already exists", code: "ConflictException" },
+    );
+    mockClient({
+      createStage: () => {
+        throw conflict;
+      },
     });
 
-    const created = stage.create({
-      ApiId: "api-1",
-      StageName: "$default",
-    } as any);
+    const created = stage.create(key);
 
     await expect(created).rejects.toSatisfy(ResourceAlreadyExistsError.is);
     await expect(created).rejects.toMatchObject({ cause: conflict });
   });
+
+  it("removes the access log settings, route settings and stage variables that config no longer sets", async () => {
+    const calls = mockClient({
+      getStage: () => ({
+        AccessLogSettings: { DestinationArn: "arn:log", Format: "$context" },
+        RouteSettings: {
+          "GET /a": { ThrottlingBurstLimit: 1 },
+          "GET /b": { ThrottlingBurstLimit: 1, ThrottlingRateLimit: 1 },
+        },
+        StageVariables: { a: "1", b: "2" },
+      }),
+    });
+    const params = {
+      ...key,
+      RouteSettings: { "GET /b": { ThrottlingBurstLimit: 2 } },
+      StageVariables: { a: "1" },
+    };
+
+    await stage.update!(
+      key,
+      {
+        AccessLogSettings: undefined,
+        RouteSettings: params.RouteSettings,
+        StageVariables: params.StageVariables,
+      } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      { method: "getStage", input: key },
+      { method: "deleteAccessLogSettings", input: key },
+      { method: "deleteRouteSettings", input: { ...key, RouteKey: "GET /a" } },
+      { method: "deleteRouteSettings", input: { ...key, RouteKey: "GET /b" } },
+      {
+        method: "updateStage",
+        input: expect.objectContaining({
+          ...key,
+          RouteSettings: params.RouteSettings,
+          StageVariables: { a: "1", b: "" },
+        }),
+      },
+    ]);
+  });
+
+  it("removes the client certificate and resets the default route settings that config no longer sets", async () => {
+    const calls = mockClient({
+      getStage: () => ({
+        ClientCertificateId: "cert-1",
+        DefaultRouteSettings: {
+          DataTraceEnabled: true,
+          DetailedMetricsEnabled: true,
+          LoggingLevel: "INFO",
+          ThrottlingBurstLimit: 10,
+        },
+      }),
+    });
+    const DefaultRouteSettings = { ThrottlingBurstLimit: 10 };
+
+    await stage.update!(
+      key,
+      { ClientCertificateId: undefined, DefaultRouteSettings } as any,
+      { ...key, DefaultRouteSettings },
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      { method: "getStage", input: key },
+      {
+        method: "updateStage",
+        input: expect.objectContaining({
+          ...key,
+          ClientCertificateId: "",
+          DefaultRouteSettings: {
+            DataTraceEnabled: false,
+            DetailedMetricsEnabled: false,
+            LoggingLevel: "OFF",
+            ThrottlingBurstLimit: 10,
+          },
+        }),
+      },
+    ]);
+  });
+
+  it("sends no reset for a default route setting that already has the value of a new stage", async () => {
+    // A stage of an HTTP API, which has no DataTraceEnabled or LoggingLevel.
+    const calls = mockClient({
+      getStage: () => ({
+        DefaultRouteSettings: { DetailedMetricsEnabled: false },
+      }),
+    });
+
+    await stage.update!(
+      key,
+      { DefaultRouteSettings: undefined } as any,
+      key,
+      {} as any,
+    );
+
+    expect(calls[1]).toEqual({
+      method: "updateStage",
+      input: expect.objectContaining({ DefaultRouteSettings: undefined }),
+    });
+  });
+
+  it("changes the tags with the stage's ARN, without an update of the stage", async () => {
+    vi.stubEnv("AWS_REGION", "eu-north-1");
+    const calls = mockClient({
+      getStage: () => ({ Tags: { a: "1", b: "2" } }),
+    });
+    const Tags = { a: "3" };
+
+    await stage.update!(key, { Tags } as any, { ...key, Tags }, {} as any);
+
+    const ResourceArn =
+      "arn:aws:apigateway:eu-north-1::/apis/api-1/stages/$default";
+    expect(calls).toEqual([
+      { method: "getStage", input: key },
+      { method: "untagResource", input: { ResourceArn, TagKeys: ["b"] } },
+      { method: "tagResource", input: { ResourceArn, Tags } },
+    ]);
+  });
+
+  it("refuses to remove a description or a throttling limit, which API Gateway can't remove", () => {
+    const rejectChange = Stage.rejectChange!;
+    const previous = {
+      ...key,
+      Description: "old",
+      DefaultRouteSettings: { ThrottlingRateLimit: 5 },
+    };
+
+    expect(
+      rejectChange(
+        previous,
+        { ...key, DefaultRouteSettings: { ThrottlingRateLimit: 5 } },
+        { replace: false },
+      ),
+    ).toBe(
+      'API Gateway can\'t remove the description of the stage $default. Set Description back to "old", or to another description.',
+    );
+    expect(
+      rejectChange(
+        previous,
+        { ...key, Description: "old" },
+        { replace: false },
+      ),
+    ).toBe(
+      "API Gateway can't remove ThrottlingRateLimit from the DefaultRouteSettings of the stage $default. Set ThrottlingRateLimit back to 5, or to another limit. A limit of 0 throttles every request.",
+    );
+    expect(
+      rejectChange(
+        previous,
+        {
+          ...key,
+          Description: "new",
+          DefaultRouteSettings: { ThrottlingRateLimit: 1 },
+        },
+        { replace: false },
+      ),
+    ).toBeUndefined();
+    expect(rejectChange(previous, key, { replace: true })).toBeUndefined();
+    expect(
+      rejectChange(previous, undefined, { replace: false }),
+    ).toBeUndefined();
+  });
+
+  it("updates the stage without reading it when no map or settings changed", async () => {
+    const calls = mockClient();
+
+    await stage.update!(
+      key,
+      { AutoDeploy: true } as any,
+      { ...key, AutoDeploy: true },
+      {} as any,
+    );
+
+    expect(calls.map(({ method }) => method)).toEqual(["updateStage"]);
+  });
 });
 
 describe("API Gateway Lambda integration", () => {
-  it("reports a create that gets a server error as unknown", async () => {
-    mockSend(() => {
-      throw { $metadata: { httpStatusCode: 503 } };
-    });
-    const integration = new LambdaIntegration("integration", {
-      config: {} as any,
-      dependencies: {} as any,
+  const integration = new LambdaIntegration("integration", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+  const key = { ApiId: "api-1", IntegrationId: "i-1" };
+  const params = {
+    ApiId: "api-1",
+    IntegrationType: "AWS_PROXY",
+    IntegrationUri: "arn:aws:apigateway:eu-west-2:lambda:path/fn",
+    PayloadFormatVersion: "2.0",
+  } as const;
+
+  it("reports a create that failed before AWS answered as unknown", async () => {
+    mockClient({
+      createIntegration: () => {
+        throw networkError("CreateIntegration");
+      },
     });
 
-    await expect(
-      integration.create({ ApiId: "api-1" } as any),
-    ).rejects.toSatisfy(ResourceCreationUnknownError.is);
+    await expect(integration.create(params)).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
+    );
+  });
+
+  it("rejects a payload format version that API Gateway does not have", () => {
+    expect(
+      () =>
+        new LambdaIntegration("bad-integration", {
+          config: { PayloadFormatVersion: "3.0" } as any,
+          dependencies: {} as any,
+        }),
+    ).toThrow(ValueValidationError);
+  });
+
+  it("removes the description and the request parameters that config no longer sets", async () => {
+    const calls = mockClient({
+      getIntegration: () => ({
+        RequestParameters: { "append:header.a": "x", "append:header.b": "y" },
+      }),
+    });
+    const RequestParameters = { "append:header.a": "x" };
+
+    await integration.update!(
+      key,
+      { Description: undefined, RequestParameters } as any,
+      { ...params, RequestParameters },
+      {} as any,
+    );
+
+    expect(calls).toEqual([
+      { method: "getIntegration", input: key },
+      {
+        method: "updateIntegration",
+        input: expect.objectContaining({
+          ...key,
+          Description: "",
+          IntegrationType: "AWS_PROXY",
+          RequestParameters: { "append:header.a": "x", "append:header.b": "" },
+        }),
+      },
+    ]);
+  });
+
+  it("removes the response parameters that config no longer sets", async () => {
+    const calls = mockClient({
+      getIntegration: () => ({
+        ResponseParameters: {
+          "200": { "overwrite:statuscode": "204", "append:header.a": "x" },
+          "500": { "overwrite:statuscode": "503" },
+        },
+      }),
+    });
+    const ResponseParameters = { "200": { "overwrite:statuscode": "204" } };
+
+    await integration.update!(
+      key,
+      { ResponseParameters } as any,
+      { ...params, ResponseParameters },
+      {} as any,
+    );
+
+    expect(calls[1]).toEqual({
+      method: "updateIntegration",
+      input: expect.objectContaining({
+        ResponseParameters: {
+          "200": { "overwrite:statuscode": "204", "append:header.a": "" },
+          "500": {},
+        },
+      }),
+    });
+  });
+
+  it("fails the delete of an integration that a route uses", async () => {
+    const error = awsError(
+      AwsError,
+      "DeleteIntegration",
+      {
+        code: "ConflictException",
+        message:
+          "Cannot delete Integration because it is referenced by the following Routes with Ids: [r-1]",
+        status: 409,
+      },
+      { kind: "refused", code: "ConflictException" },
+    );
+    mockClient({
+      deleteIntegration: () => {
+        throw error;
+      },
+    });
+
+    await expect(integration.delete(key, {} as any)).rejects.toBe(error);
   });
 });

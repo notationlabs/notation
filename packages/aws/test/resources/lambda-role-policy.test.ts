@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-iam";
+import { AwsNotFoundError } from "@notation/blueprints-aws-iam";
 import { createPlan, type ReconcilerEvent } from "@notation/reconciler";
+import { ResourceNotFoundError } from "@notation/resource";
 import { MemoryStateBackend } from "@notation/state";
 import { iamClient } from "src/resources/utils/aws-clients";
 import {
@@ -57,15 +58,12 @@ describe("LambdaRolePolicy document", () => {
   it("sends the document as JSON", async () => {
     const policy = createPolicy();
     policy.contribute({ PolicyDocument: { Statement: [orders] } });
-    const send = vi
-      .spyOn(iamClient(), "send")
-      .mockImplementation(async () => ({}));
+    const put = vi.spyOn(iamClient(), "putRolePolicy").mockResolvedValue({});
 
     await policy.create(await policy.getParams());
 
-    const command = send.mock.calls[0]![0] as sdk.PutRolePolicyCommand;
-    expect(command).toBeInstanceOf(sdk.PutRolePolicyCommand);
-    expect(JSON.parse(command.input.PolicyDocument!)).toEqual({
+    const input = put.mock.calls[0]![0];
+    expect(JSON.parse(input.PolicyDocument)).toEqual({
       Version: "2012-10-17",
       Statement: [orders],
     });
@@ -75,9 +73,7 @@ describe("LambdaRolePolicy document", () => {
     const policy = createPolicy();
     policy.contribute({ PolicyDocument: { Statement: [orders] } });
     const params = await policy.getParams();
-    const send = vi
-      .spyOn(iamClient(), "send")
-      .mockImplementation(async () => ({}));
+    const put = vi.spyOn(iamClient(), "putRolePolicy").mockResolvedValue({});
 
     await policy.update!(
       { RoleName: "app-role", PolicyName: "app-role-policy" },
@@ -86,21 +82,19 @@ describe("LambdaRolePolicy document", () => {
       {} as any,
     );
 
-    const command = send.mock.calls[0]![0] as sdk.PutRolePolicyCommand;
-    expect(JSON.parse(command.input.PolicyDocument!).Statement).toEqual([
-      orders,
-    ]);
+    const input = put.mock.calls[0]![0];
+    expect(JSON.parse(input.PolicyDocument).Statement).toEqual([orders]);
   });
 
   it("does not send a document with no statements", async () => {
     const policy = createPolicy();
     policy.contribute({ PolicyDocument: { Statement: [] } });
-    const send = vi.spyOn(iamClient(), "send");
+    const put = vi.spyOn(iamClient(), "putRolePolicy");
 
     await expect(policy.create(await policy.getParams())).rejects.toThrow(
       "Role policy app-role-policy has no statements",
     );
-    expect(send).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
   });
 });
 
@@ -109,15 +103,10 @@ describe("LambdaRolePolicy drift detection", () => {
     document: unknown,
     emit?: (event: ReconcilerEvent) => void,
   ) {
-    vi.spyOn(iamClient(), "send").mockImplementation(async (command) => {
-      if (command instanceof sdk.GetRolePolicyCommand) {
-        return {
-          RoleName: "app-role",
-          PolicyName: "app-role-policy",
-          PolicyDocument: encodeURIComponent(JSON.stringify(document)),
-        };
-      }
-      throw new Error("unexpected command");
+    vi.spyOn(iamClient(), "getRolePolicy").mockResolvedValue({
+      RoleName: "app-role",
+      PolicyName: "app-role-policy",
+      PolicyDocument: encodeURIComponent(JSON.stringify(document)),
     });
     const role = new LambdaIamRole("app-role");
     const policy = createPolicy(role);
@@ -195,5 +184,38 @@ describe("LambdaRolePolicy drift detection", () => {
         field: "PolicyDocument",
       }),
     );
+  });
+});
+
+describe("LambdaRolePolicy missing", () => {
+  const key = { RoleName: "app-role", PolicyName: "app-role-policy" };
+  const notFound = (call: string) =>
+    new AwsNotFoundError({
+      service: "iam",
+      call,
+      status: 404,
+      code: "NoSuchEntityException",
+      message: "The role policy with name app-role-policy cannot be found.",
+      matched: { kind: "not found", code: "NoSuchEntityException" },
+    });
+
+  it("reports a missing policy as not found", async () => {
+    vi.spyOn(iamClient(), "getRolePolicy").mockRejectedValue(
+      notFound("GetRolePolicy"),
+    );
+
+    await expect(createPolicy().read!(key)).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+  });
+
+  it("deletes a policy that is gone without an error", async () => {
+    vi.spyOn(iamClient(), "deleteRolePolicy").mockRejectedValue(
+      notFound("DeleteRolePolicy"),
+    );
+
+    await expect(
+      createPolicy().delete(key, {} as any),
+    ).resolves.toBeUndefined();
   });
 });

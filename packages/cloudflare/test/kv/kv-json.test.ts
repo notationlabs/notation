@@ -23,7 +23,7 @@ import {
 import { kvJson, type JsonPartial, type KVJsonGroup } from "src/kv";
 import { KVJsonValue } from "src/resources/kv/kv-json-value";
 import { KVNamespace } from "src/resources/kv/kv-namespace";
-import { calls, fail, mockFetch, ok } from "../mock-api";
+import { calls, fail, keyList, mockFetch, ok } from "../mock-api";
 
 const Flags = v.object({
   features: v.record(v.string(), v.boolean()),
@@ -58,6 +58,10 @@ function fakeKV() {
       return ok(namespace);
     }
     if (route === "/ns1" && call.method === "GET") return ok(namespace);
+    if (route === "/ns1/keys" && call.method === "GET") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return keyList([...values.keys()].filter((k) => k.startsWith(prefix)));
+    }
     const key = route.match(/^\/ns1\/values\/(.+)$/)?.[1];
     if (key === undefined) return fail(400, 1, `unexpected ${route}`);
     const name = decodeURIComponent(key);

@@ -7,12 +7,14 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
-import { accountId, cloudflareCreate } from "src/api/client";
+import { accountId } from "src/api/client";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import {
   CLOUDFLARE_REGISTRY,
   manifestDigest,
   registryCredentials,
   registryNamespace,
+  type RegistryCredentials,
 } from "src/api/image-registry";
 import { hashBuildInput, PLATFORM, type BuildInput } from "./build-context";
 import { DockerCommandError, runDocker } from "./docker";
@@ -133,17 +135,22 @@ const containerImageSchema = containerImage.defineSchema({
  *
  * Each read requests short-lived pull credentials, so plan needs a token
  * with the Containers: Edit permission.
+ *
+ * Makes the `otherCalls` of the blueprint `cloudflare/containers/registry` at
+ * version 1.5.0.
  */
 export const ContainerImage = containerImageSchema
   .defineOperations({
     // Running create again with the same input pushes the same tag, so a
-    // retried deploy is safe. A Cloudflare API request that fails on the
-    // network or with a 5xx makes the outcome unknown, as does a push that
-    // can't reach the registry.
-    create: cloudflareCreate(async (params: Params) => {
+    // retried deploy is safe. A Cloudflare call that fails on the network or
+    // with a 5xx makes the outcome unknown, as does a push that can't reach
+    // the registry.
+    create: async (params) => {
       await assertDockerRunning();
       const input = buildInput(params);
-      const namespace = await registryNamespace(params.AccountId);
+      const namespace = await duringCreate(() =>
+        registryNamespace(params.AccountId),
+      );
       const reference = `${CLOUDFLARE_REGISTRY}/${namespace}/${params.Repository}:${params.Tag}`;
       await runDocker([
         "build",
@@ -162,13 +169,19 @@ export const ContainerImage = containerImageSchema
         input.context,
       ]);
       await pushImage(params.AccountId, reference);
-    }),
+    },
 
     // `Image` holds the digest that the registry has for the tag, which is
     // the digest that Cloudflare pulls.
     read: async (key) => {
-      const namespace = await registryNamespace(key.AccountId);
-      const credentials = await registryCredentials(key.AccountId, ["pull"]);
+      let namespace: string;
+      let credentials: RegistryCredentials;
+      try {
+        namespace = await registryNamespace(key.AccountId);
+        credentials = await registryCredentials(key.AccountId, ["pull"]);
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
       const digest = await manifestDigest(
         credentials,
         namespace,
@@ -211,6 +224,19 @@ function buildInput(
   };
 }
 
+/**
+ * Makes a Cloudflare call of the create. After an error that the call may
+ * have reached Cloudflare with, such as a 5xx, the outcome is unknown, so
+ * deploy asks the registry whether it has the image.
+ */
+async function duringCreate<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw mapToStandardCreateError(error);
+  }
+}
+
 // Output of `docker login` or `docker push` that shows the connection to the
 // registry failed, rather than the registry refusing the request. A bare
 // `EOF` is left out, because the registry also closes the connection when it
@@ -247,7 +273,9 @@ async function pushImage(account: string, reference: string): Promise<void> {
   // The credentials expire after 15 minutes, so they are requested after
   // the build, which can take longer. `docker login` saves them in the
   // user's Docker config.
-  const credentials = await registryCredentials(account, ["push", "pull"]);
+  const credentials = await duringCreate(() =>
+    registryCredentials(account, ["push", "pull"]),
+  );
   try {
     await runDocker(
       [

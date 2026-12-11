@@ -173,8 +173,9 @@ export function decideAction(opts: {
 }): ResourceAction {
   const { resource, stateNode, params, replaceOverride } = opts;
   // A create that left a "creating" record may or may not have made the
-  // resource. Create runs again, and takes the resource over if the provider
-  // reports that it already exists.
+  // resource. Create runs again. It takes the resource over if a `find`, or
+  // a read of the key in params, finds it first, or if the provider reports
+  // that it already exists. See `createResourceOperation`.
   if (!stateNode || isCreatingRecord(stateNode)) {
     return { decision: "create" };
   }
