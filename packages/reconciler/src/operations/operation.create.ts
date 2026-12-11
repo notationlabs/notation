@@ -34,6 +34,8 @@ import {
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
   PendingAttemptsExhaustedError,
+  appliedSentVersions,
+  markSentVersions,
   retryPending,
   runPendingOperation,
 } from "./operation.pending";
@@ -139,13 +141,16 @@ export async function* createResourceOperation(
     yield* params.persist(creatingRecord(params), "creating");
 
     let created: CreateAttemptResult;
+    const versions = appliedSentVersions();
     try {
       created = yield* retryPending(
         step,
         "create:remote",
         (attempt, context) => createAttempt(step, params, attempt, context),
         params.maxOperationAttempts,
+        versions.pending,
       );
+      created = { ...created, sent: versions.sent(created.sent) };
     } catch (caught) {
       const error = appliedPendingError(resource, caught) ?? caught;
       if (!ResourceAlreadyExistsError.is(error)) {
@@ -707,7 +712,7 @@ async function* createAttempt(
         } catch (error) {
           // The effect records the error. See `runPendingOperation`.
           lastError = scrubError(error);
-          throw lastError;
+          throw markSentVersions(lastError, getSentVersions(resourceParams));
         }
       },
       failsOn: (error) =>

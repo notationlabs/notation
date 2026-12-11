@@ -11,7 +11,11 @@ import {
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
-import { runPendingOperation } from "./operation.pending";
+import {
+  appliedSentVersions,
+  markSentVersions,
+  runPendingOperation,
+} from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
 import { firstDeferredError } from "./deferred-checks";
 import {
@@ -40,37 +44,46 @@ export async function* updateResourceOperation(
       throw new Error(`${params.resource.type} has no update operation`);
     }
 
+    const versions = appliedSentVersions();
     const result = yield* runPendingOperation(
       step,
       "update:remote",
       async (context) => {
-        await params.resource.update!(
-          params.resource.key,
-          revealCredentials(
-            params.patch,
-            params.resource,
-            params.recordedParams,
-          ),
-          revealCredentials(
-            params.resourceParams,
-            params.resource,
-            params.recordedParams,
-          ),
-          getOperationState(params.resource),
-          context,
-        );
-        return { sent: getSentVersions(params.resourceParams) };
+        const sent = getSentVersions(params.resourceParams);
+        try {
+          await params.resource.update!(
+            params.resource.key,
+            revealCredentials(
+              params.patch,
+              params.resource,
+              params.recordedParams,
+            ),
+            revealCredentials(
+              params.resourceParams,
+              params.resource,
+              params.recordedParams,
+            ),
+            getOperationState(params.resource),
+            context,
+          );
+        } catch (error) {
+          throw markSentVersions(error, sent);
+        }
+        return { sent };
       },
       params.maxOperationAttempts,
+      versions.pending,
     );
-    // A redelivery replays the step, which returns the versions that the
+    // A redelivery replays the steps, which return the versions that the
     // first delivery sent, and the record holds those.
     params = {
       ...params,
       resourceParams: withSentVersions(
         params.resourceParams,
-        // A step recorded before steps returned versions holds no `sent`.
-        (result as { sent?: Record<string, string> } | undefined)?.sent,
+        versions.sent(
+          // A step recorded before steps returned versions holds no `sent`.
+          (result as { sent?: Record<string, string> } | undefined)?.sent,
+        ),
       ),
     };
 

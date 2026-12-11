@@ -23,10 +23,58 @@ export class PendingAttemptsExhaustedError extends Error {
 }
 
 /**
+ * Sets on a pending error the credential versions that its attempt sent, if
+ * the attempt applied its call, which it did if it gave a callback context.
+ * The attempts after it receive the context and may only check on that call,
+ * so they do not send the versions that they hold.
+ *
+ * The attempt's step records the versions with the error. A redelivery can
+ * rotate a credential again, and then replays the attempt from the journal
+ * with other versions than its own. See `appliedSentVersions`.
+ */
+export function markSentVersions(
+  error: unknown,
+  sent: Record<string, string>,
+): unknown {
+  if (
+    ResourceOperationPendingError.is(error) &&
+    error.callbackContext !== undefined
+  ) {
+    (error as { sentVersions?: Record<string, string> }).sentVersions = sent;
+  }
+  return error;
+}
+
+/**
+ * Returns a tracker of the versions that an operation's attempts sent: those
+ * of the first attempt that applied its call, or else those of the attempt
+ * that finished. Pass `pending` to `retryPending` as its `onPending`.
+ */
+export function appliedSentVersions() {
+  let applied: Record<string, string> | undefined;
+  return {
+    pending(error: ResourceOperationPendingError): void {
+      applied ??= (error as { sentVersions?: Record<string, string> })
+        .sentVersions;
+    },
+    /**
+     * `finished` holds the versions that the last attempt returned, if its
+     * step recorded them.
+     */
+    sent(
+      finished: Record<string, string> | undefined,
+    ): Record<string, string> | undefined {
+      return applied ?? finished;
+    },
+  };
+}
+
+/**
  * Runs `attempt` until it does not throw a `ResourceOperationPendingError`,
  * waiting `retryAfterMs` between attempts and passing each attempt the
  * callback context of the one before. `attempt` must put its attempt number
- * in its step keys.
+ * in its step keys. `onPending` receives each pending error, in order, also
+ * when the attempt's step replays it.
  */
 export async function* retryPending<T>(
   step: StepRunner,
@@ -36,6 +84,7 @@ export async function* retryPending<T>(
     context?: ResourceOperationContext,
   ) => AsyncGenerator<unknown, T, unknown>,
   maxAttempts = DEFAULT_MAX_OPERATION_ATTEMPTS,
+  onPending?: (error: ResourceOperationPendingError) => void,
 ): AsyncGenerator<unknown, T, unknown> {
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new RangeError("maxOperationAttempts must be a positive integer");
@@ -48,6 +97,7 @@ export async function* retryPending<T>(
       return yield* attempt(n, context);
     } catch (error) {
       if (!ResourceOperationPendingError.is(error)) throw error;
+      onPending?.(error);
       if (n + 1 >= maxAttempts) {
         throw new PendingAttemptsExhaustedError(error, maxAttempts);
       }
@@ -69,6 +119,7 @@ export function runPendingOperation(
     context?: ResourceOperationContext,
   ) => Promise<DurableObject | void>,
   maxAttempts = DEFAULT_MAX_OPERATION_ATTEMPTS,
+  onPending?: (error: ResourceOperationPendingError) => void,
 ): AsyncGenerator<unknown, DurableObject | void, unknown> {
   return retryPending(
     step,
@@ -80,5 +131,6 @@ export function runPendingOperation(
         }),
       ),
     maxAttempts,
+    onPending,
   );
 }
