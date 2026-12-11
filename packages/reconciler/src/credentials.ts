@@ -318,6 +318,55 @@ export function findUnheldCredentials(
 }
 
 /**
+ * The version of each credential marker in `value`, by credential. An
+ * operation's step returns this for the params that it sent, so that the
+ * journal keeps the versions that reached the provider.
+ */
+export function getSentVersions(value: unknown): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const { $credential } of findCredentialMarkers(value)) {
+    if ($credential.version === null) continue;
+    versions[credentialKey($credential)] = $credential.version;
+  }
+  return versions;
+}
+
+/**
+ * Copies a value, with each credential marker set to the version that `sent`
+ * holds for its credential. The state write of an operation records params
+ * through this, so that a redelivery whose step comes from the journal
+ * records the versions that the first delivery sent. A redelivery can rotate
+ * a credential again, after which the params hold a version that the
+ * provider never received.
+ *
+ * Without `sent`, as for a step recorded before steps returned versions,
+ * the value is returned as it is.
+ */
+export function withSentVersions<T>(
+  value: T,
+  sent: Record<string, string> | undefined,
+): T {
+  if (!sent) return value;
+  return mapCredentialMarkers(value, (marker) => {
+    const version = sent[credentialKey(marker.$credential)];
+    return version === undefined
+      ? marker
+      : credentialMarker(
+          marker.$credential.resource,
+          marker.$credential.name,
+          version,
+        );
+  }) as T;
+}
+
+function credentialKey({
+  resource,
+  name,
+}: CredentialMarker["$credential"]): string {
+  return JSON.stringify([resource, name]);
+}
+
+/**
  * Copies a value, with each credential marker replaced by the marker that
  * its resource's output holds now.
  */
