@@ -3,6 +3,7 @@ import {
   credentialMarker,
   credentialNames,
   findCredentialMarkers,
+  forcesReplacement,
   forEachOutputRef,
   isCredentialMarker,
   isCredentialRef,
@@ -394,6 +395,34 @@ export function getCredentialVersions(
     }
   }
   return versions;
+}
+
+/**
+ * Copies an update's patch, with each field of `params` added that is not in
+ * the patch and takes a credential whose version `recorded` does not hold
+ * there. After a rotation, the params and the patch hold the new version.
+ * The record of the update holds the params, so a field that takes the
+ * rotated credential and is not in the patch would be recorded with a
+ * version that the remote never received, while it keeps the revoked value.
+ *
+ * A field that only a replace changes is left out, as an update cannot send
+ * it.
+ */
+export function withRotatedFields(
+  patch: Record<string, unknown>,
+  params: Record<string, unknown>,
+  recorded: Record<string, unknown> | undefined,
+  resource: BaseResource,
+): Record<string, unknown> {
+  const added = { ...patch };
+  const comparable = toComparableParams(resource.schema, params);
+  for (const [name, value] of Object.entries(comparable)) {
+    if (name in added || forcesReplacement(resource.schema[name]!)) continue;
+    if (getChangedCredentials(value, recorded?.[name]).length > 0) {
+      added[name] = value;
+    }
+  }
+  return added;
 }
 
 /** Whether the resource's config or contributions hold the credential. */

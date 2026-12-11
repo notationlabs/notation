@@ -85,6 +85,7 @@ import {
   getSentVersions,
   setRecordedOutput,
   withCredentialVersions,
+  withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials } from "./credentials";
@@ -500,6 +501,8 @@ export async function* applyDecided(
  * version in `versions`, by `credentialKey`: the version that the `obtain`
  * node of its producer left. A credential that the operation does not
  * receive keeps the version that the decision read, which the record holds.
+ * An update's patch also gains each field that takes a credential whose
+ * version changed, as `withRotatedFields` describes.
  */
 export function withObtainedVersions(
   decided: Decided,
@@ -515,14 +518,28 @@ export function withObtainedVersions(
   }
   const pin = <T>(value: T) => withCredentialVersions(value, pinned);
   const { action, shared } = decided;
+  const resourceParams = pin(shared.resourceParams);
   return {
     ...decided,
     action:
-      "patch" in action ? { ...action, patch: pin(action.patch) } : action,
+      "patch" in action
+        ? {
+            ...action,
+            patch:
+              action.decision === "update" || action.decision === "drift-update"
+                ? withRotatedFields(
+                    pin(action.patch),
+                    resourceParams,
+                    shared.recordedParams,
+                    shared.resource,
+                  )
+                : pin(action.patch),
+          }
+        : action,
     received: pin(decided.received),
     shared: {
       ...shared,
-      resourceParams: pin(shared.resourceParams),
+      resourceParams,
       unnamedParams: pin(shared.unnamedParams),
     },
   };
