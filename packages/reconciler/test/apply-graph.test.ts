@@ -321,6 +321,47 @@ describe("plan and deploy", () => {
     expect(world.mismatches(next, { c1: "/new/" })).toEqual([]);
     runtime.close();
   });
+
+  it("rotate no credential of a producer that is deleted first for a replace, and plan keeps its outputs unknown", async () => {
+    // p blocks y's delete, so deploy deletes p first and creates it again,
+    // with a new key for c.
+    const types = {
+      Y: { blocks: [] },
+      P: { blocks: ["Y"], producer: true },
+      C: { blocks: [] },
+    };
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    const old: CodeResource[] = [
+      { id: "y", type: "Y", deps: [] },
+      { id: "p", type: "P", deps: [n("y")] },
+    ];
+    await runtime.deploy("old", world.declare(old, {}));
+    const next: CodeResource[] = [
+      ...old,
+      { id: "c", type: "C", deps: [{ ...n("p"), credential: true }] },
+    ];
+    const plan = await createPlan({
+      resources: world.declare(next, { y: "/new/" }),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    world.calls.length = 0;
+    await runtime.nextProcess("next", world.declare(next, { y: "/new/" }));
+
+    expect(plan.nodes.find((node) => node.id === "p")).toMatchObject({
+      decision: "replace",
+      replacedDependency: "y",
+    });
+    expect(plan.nodes.find((node) => node.id === "p")).not.toHaveProperty(
+      "rotates",
+    );
+    expect(world.calls).not.toContain("rotate p");
+    expect(world.mismatches(next, { y: "/new/" })).toEqual([]);
+    runtime.close();
+  });
 });
 
 describe("deletes that deploy cannot order", () => {

@@ -291,11 +291,14 @@ export async function createPlan({
     );
 
     // As deploy does before it reaches the resources that take a credential
-    // of this one. See `mintNeededCredentials`.
+    // of this one. See `mintNeededCredentials`. A resource that deploy
+    // deletes first for a replace of another is created again, with new
+    // credentials.
     const rotates =
       stateNode &&
       !isCreatingRecord(stateNode) &&
-      keepsResource(action.decision)
+      keepsResource(action.decision) &&
+      !cascaded.has(resource.id)
         ? await mintedCredentials({
             producer: resource,
             record: stateNode,
