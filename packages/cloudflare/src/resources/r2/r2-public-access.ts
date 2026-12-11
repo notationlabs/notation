@@ -72,9 +72,9 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
 
 // After a change of a bucket's r2.dev access, Cloudflare can read `enabled`
 // as it was, flipping between the old and the new value. Blueprint
-// `cloudflare/r2/bucket` 2.8.0, not yet released, records stale reads for up
-// to 14.25 seconds after a PUT and says they can last longer; a probe of
-// notation's saw the same for a custom domain at 26.5 seconds. So a check that
+// `cloudflare/r2/bucket` 2.8.0 records stale reads for up to 14.25 seconds
+// after a PUT and says they can last longer, and a probe saw the same for a
+// custom domain at 26.5 seconds. So a check that
 // reads the access as on can be wrong when the access was just turned off, as
 // deploy does when R2PublicAccess is removed and then added back. The create
 // then reads again every 2 seconds for up to 40 seconds, and goes on at the
@@ -94,8 +94,7 @@ const outputs = (domain: string) => ({
  * rate-limits the r2.dev domain and means it for development. Public
  * requests can take up to 60 seconds to start to succeed after the create.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.7.0, and its
- * unreleased 2.8.0 for the stale reads of the access.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.8.0.
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
