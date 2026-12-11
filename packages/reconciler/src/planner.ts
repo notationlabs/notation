@@ -24,6 +24,7 @@ import { isCycle, orderDeployUnits, type DeployUnit } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
 import {
   assertNoHiddenCredential,
+  assertNoReplaceOnlyCredential,
   findCredentialConsumers,
   setRecordedOutput,
   takesCredential,
@@ -647,5 +648,6 @@ export async function planKnownParams(
     ...recordedNames(names, stateNode),
   });
   await validateParams(resource, params, point);
+  assertNoReplaceOnlyCredential(resource, params);
   return { stateNode, params, unnamed };
 }

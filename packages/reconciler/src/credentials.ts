@@ -303,6 +303,45 @@ export function assertNoHiddenCredential(resource: BaseResource): void {
   }
 }
 
+/**
+ * Throws when a param that only a replace changes takes a credential, from
+ * config or from a contribution. Such a param is `immutable`, `primaryKey`
+ * or `secondaryKey`, or any param of a resource with no `update`. Each new
+ * value of the credential would replace the resource, and a rotation for
+ * any other consumer makes one, so deploy could destroy the resource and
+ * its data without warning. `params` are the params that plan knows, which
+ * hold a marker for a credential that a function contribution gives.
+ */
+export function assertNoReplaceOnlyCredential(
+  resource: BaseResource,
+  params: Record<string, unknown>,
+): void {
+  // A source is never replaced.
+  if (isCredentialSource(resource)) return;
+  for (const [field, item] of Object.entries(resource.schema)) {
+    if (item.propertyType !== "param") continue;
+    if (resource.update && !forcesReplacement(item)) continue;
+    const taken = [
+      ...resource
+        .getOutputRefs({ param: field })
+        .filter(isCredentialRef)
+        .map((ref) => [String(ref.path[0]), ref.resource.id]),
+      ...findCredentialMarkers(params[field]).map(({ $credential }) => [
+        $credential.name,
+        $credential.resource,
+      ]),
+    ];
+    if (taken.length === 0) continue;
+    const [name, producer] = taken[0]!;
+    const reason = resource.update
+      ? `${field} is a param that only a replace changes`
+      : `${resource.type} has no update, so only a replace changes ${field}`;
+    throw new Error(
+      `${resource.id} cannot take the credential ${name} of ${producer} in ${field}: ${reason}, and each new value of the credential would replace ${resource.id}. Take the credential in a param that an update can change.`,
+    );
+  }
+}
+
 /** The credentials in `markers` whose values are not held, each once. */
 export function findUnheldCredentials(
   markers: readonly CredentialMarker[],

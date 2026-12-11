@@ -342,9 +342,9 @@ export interface BaseResource {
   readonly credentials: {};
   /**
    * The output refs that the resource's config and its contributions of
-   * values hold.
+   * values hold. With `param`, only those in that param.
    */
-  getOutputRefs(): AnyOutputRef[];
+  getOutputRefs(options?: { param?: string }): AnyOutputRef[];
   /** See `Resource["~state"]`. */
   readonly "~state": { outputRef(key: string): unknown };
   /**
@@ -564,13 +564,16 @@ export abstract class Resource<
     return refs as any;
   }
 
-  getOutputRefs(): AnyOutputRef[] {
+  getOutputRefs({ param }: { param?: string } = {}): AnyOutputRef[] {
     this.#sealed = true;
     const found: AnyOutputRef[] = [];
-    forEachOutputRef(this.config, (token) => found.push(token));
+    const push = (token: AnyOutputRef) => found.push(token);
+    const config = this.config as Record<string, unknown> | undefined;
+    forEachOutputRef(param === undefined ? config : config?.[param], push);
     for (const contribution of this.#contributions) {
       if ("compute" in contribution) continue;
-      forEachOutputRef(contribution.values, (token) => found.push(token));
+      const { values } = contribution;
+      forEachOutputRef(param === undefined ? values : values[param], push);
     }
     return found;
   }
