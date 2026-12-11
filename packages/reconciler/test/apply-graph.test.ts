@@ -315,6 +315,34 @@ describe("apply graph", () => {
   });
 });
 
+// A producer's chain that nests one consumer's turn inside another's, from
+// the random scenarios (graphs seed 19). In state, `d` uses `e` and `e` uses
+// `y`, and every `T` blocks the delete of a `T`. In code, neither uses the
+// other, and `y` and `d` take p's key. `d` reaches `y` only through `e`, so
+// it is deleted for y's replace after `decide:y`, and `replace-delete:y`
+// waits for `apply:e`, which waits for `apply:d` ("apply before" for the
+// stale edge from `d` to `e`). So d's turn lies inside y's turn, and either
+// order of the turns makes a loop.
+const nestedTurns = {
+  types: {
+    P: { blocks: [], createFirst: false, producer: true },
+    T: { blocks: ["T"], createFirst: false },
+  },
+  old: [
+    { id: "p", type: "P", deps: [] },
+    { id: "y", type: "T", deps: [{ ...n("p"), credential: true }] },
+    { id: "e", type: "T", deps: [n("y")] },
+    { id: "d", type: "T", deps: [n("e"), { ...n("p"), credential: true }] },
+  ],
+  next: [
+    { id: "p", type: "P", deps: [] },
+    { id: "y", type: "T", deps: [{ ...n("p"), credential: true }] },
+    { id: "e", type: "T", deps: [] },
+    { id: "d", type: "T", deps: [{ ...n("p"), credential: true }] },
+  ],
+  forced: ["y"],
+} satisfies Scenario;
+
 describe("plan and deploy", () => {
   it("replace the same resources when a producer's credential can rotate", async () => {
     // c2 moves away from c1 in code, and blocks c1's delete in state. Deploy
@@ -354,6 +382,35 @@ describe("plan and deploy", () => {
     );
     expect(world.calls).not.toContain("delete c2");
     expect(world.mismatches(next, { c1: "/new/" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("replace the same resources when a producer's chain makes deploy delete a dependent first", async () => {
+    const { types, old, next } = nestedTurns;
+    const paths = { y: "/new/" };
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("old", world.declare(old, {}));
+    const plan = await createPlan({
+      resources: world.declare(next, paths),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    world.calls.length = 0;
+    await runtime.nextProcess("next", world.declare(next, paths));
+
+    expect(
+      plan.nodes
+        .filter(({ decision }) => decision === "replace")
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(["d", "y"]);
+    expect(world.calls).toEqual(
+      expect.arrayContaining(["delete d", "create d", "delete y", "create y"]),
+    );
+    expect(world.mismatches(next, paths)).toEqual([]);
     runtime.close();
   });
 
@@ -451,9 +508,7 @@ describe("credentials of producers that share a consumer", () => {
 
     expect(result.error).toBeUndefined();
     expect(result.mismatches).toEqual([]);
-    expect(result.calls.filter((call) => call === "update c")).toHaveLength(
-      1,
-    );
+    expect(result.calls.filter((call) => call === "update c")).toHaveLength(1);
   });
 
   it("refreshes a consumer of two producers before a later turn rotates the other producer's key", async () => {
@@ -1096,7 +1151,7 @@ describe("buildApplyGraph", () => {
     });
   });
 
-  it("orders a producer's consumers so that the chain makes no loop that the graph without it does not have", () => {
+  it("orders a producer's consumers so that the chain makes no loop where an order without one exists", () => {
     // In state, c2 uses c1. In code, c2 moves away from c1, so it is applied
     // before c1's delete. If c1 went first, c2's decide would come after
     // c1's apply, which waits for c2's apply.
@@ -1120,6 +1175,21 @@ describe("buildApplyGraph", () => {
     );
     expect(cascadeOf(graph, "c1")).toEqual([{ id: "c2", retiredOnly: true }]);
     expect(waitsFor(graph, "decide:c1", "apply:c2")).toBe(true);
+  });
+
+  it("falls back to \"delete before\" for a pair when a producer's chain nests one consumer's turn inside another's", () => {
+    const { types, old, next } = nestedTurns;
+    const graph = graphOf(types, next, stateOf(old), [
+      { producer: "p", consumers: ["y", "d"], rotates: true },
+    ]);
+
+    // Without the chain, `d` is applied before e's delete. With it, `d` is
+    // deleted first, which removes the loop.
+    expect(cascadeOf(graphOf(types, next, stateOf(old)), "e")).toEqual([
+      { id: "d", retiredOnly: true },
+    ]);
+    expect(cascadeOf(graph, "e")).toEqual([{ id: "d", retiredOnly: false }]);
+    expect(waitsFor(graph, "decide:d", "del-for:d:e")).toBe(true);
   });
 
   describe("in a cycle", () => {

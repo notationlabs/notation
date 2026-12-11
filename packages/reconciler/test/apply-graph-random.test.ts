@@ -543,9 +543,10 @@ const cascadesOf = (graph: ApplyGraph) =>
 /**
  * Builds the apply graphs of random states, and checks that each graph is in
  * a topological order. With `credentials`, it builds the graph with the
- * chains of the producers as deploy and plan do, and checks that the
- * chains change no choice between "apply before" and "delete before".
- * Returns how many it built and how many it refused.
+ * chains of the producers as deploy and plan do, and also without them.
+ * Returns how many it built and how many it refused, and the scenarios in
+ * which the chains change a choice between "apply before" and "delete
+ * before".
  */
 function buildRandomGraphs(opts: {
   cycle: boolean;
@@ -557,6 +558,7 @@ function buildRandomGraphs(opts: {
   const r = rng(opts.seed + SEED);
   let built = 0;
   let chained = 0;
+  const changed: Scenario[] = [];
   const refused: string[] = [];
   const distinct = new Set<string>();
   for (let index = 0; index < GRAPH_COUNT; index++) {
@@ -595,7 +597,12 @@ function buildRandomGraphs(opts: {
           records,
           registry: world.registry as ResourceRegistry,
         });
-        expect(cascadesOf(graph)).toEqual(cascadesOf(unchained));
+        const cascades = cascadesOf(graph);
+        if (
+          JSON.stringify(cascades) !== JSON.stringify(cascadesOf(unchained))
+        ) {
+          changed.push(scenario);
+        }
         chained++;
       }
     } catch (error) {
@@ -614,7 +621,7 @@ function buildRandomGraphs(opts: {
     }
     built++;
   }
-  return { built, chained, refused, distinct: distinct.size };
+  return { built, chained, changed, refused, distinct: distinct.size };
 }
 
 describe("apply graph, random scenarios", () => {
@@ -660,30 +667,42 @@ describe("apply graph, random scenarios", () => {
     600_000,
   );
 
-  // The chain of a producer's consumers adds no loop to the graph. So it
-  // does not change any choice between "apply before" and "delete before",
-  // and plan, which builds the same graph, makes the same choices as deploy.
+  // A chain can nest one consumer's turn inside another's, so that every
+  // order of the turns makes a loop, and the fallback then switches a pair
+  // to "delete before" that the graph without the chains applies before.
+  // The graph must still have no loop, and the scenario must deploy as plan
+  // says and converge. The records are those that a deploy of the old code
+  // writes, so a deploy of the scenario reaches the same state.
   it.each([
     { name: "without cycles", cycle: false, seed: 19, mutate: 0.5 },
     { name: "with a cycle", cycle: true, seed: 19, mutate: 0.5 },
   ])(
-    "builds a graph without a loop with the credential chains, and decides the deletes as without them, $name",
-    (opts) => {
-      const { built, chained, refused, distinct } = buildRandomGraphs({
+    "builds a graph without a loop with the credential chains, and deploys as plan says where a chain changes the deletes, $name",
+    async (opts) => {
+      const { built, chained, changed, refused, distinct } = buildRandomGraphs({
         ...opts,
         retired: false,
         credentials: true,
       });
+      const outcomes = tally();
+      for (const scenario of changed) {
+        outcomes.add(scenario, await runNamed(scenario));
+      }
       report(`graphs with credentials, cycle: ${opts.cycle}`, {
         built,
         chained,
+        changed: changed.length,
         refused: refused.length,
         distinct,
       });
+      outcomes.report(
+        `deploys where a chain changes the deletes, cycle: ${opts.cycle}`,
+      );
 
       expect(refused).toEqual([]);
       expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
       expect(chained).toBeGreaterThan(built / 2);
+      expect(outcomes.counts.get("refused")).toBeUndefined();
     },
     600_000,
   );

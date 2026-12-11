@@ -206,6 +206,11 @@ export function applyNodeId(
  * wait for the refresh nodes after the turn before, so that a rotation
  * never revokes a version that one of them is about to send.
  *
+ * The chains can nest one turn inside another in a way that every order of
+ * the turns makes a loop. The fallback to "delete before" then removes the
+ * loop as any other, so a chain can switch a pair that the graph without
+ * the chains applies before.
+ *
  * When a placeholder takes a credential of another placeholder of its
  * cycle, the full nodes of the two run one after the other, in the order
  * of the cycle's placeholders, as an `obtain` node of one writes the record
@@ -834,13 +839,14 @@ function chainGroups(
 }
 
 /**
- * Orders the turns of a chain by the graph as it is before the
- * chain is added. Each turn starts after the end of the turn before it, so
- * a turn goes after every turn whose start its end waits for, and the chain
- * makes no loop that the graph does not have. Among the turns that can go
- * next, the one whose start comes first goes first. When none can, as when
- * two turns each end after the other starts, every order makes a loop, and
- * the fallback to "delete before" handles it as any other.
+ * Orders the turns of a chain by the graph as it is before the chain is
+ * added. Each turn starts after the end of the turn before it, so a turn
+ * goes after every turn whose start its end waits for. Among the turns that
+ * can go next, the one whose start comes first goes first. When none can,
+ * as when a cascade nests one turn inside another so that each ends after
+ * the other starts, every order makes a loop that the graph without the
+ * chain does not have, and the fallback to "delete before" removes it as
+ * any other.
  */
 function chainOrder<T extends { start: string; end: string }>(
   nodes: Map<string, ApplyGraphNode>,
