@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+  credentialSourceResource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   resource,
@@ -856,11 +857,17 @@ function staleSecrets(provider: Provider): string[] {
 /**
  * A secret with `find` and `read`, whose read reports the marker of the
  * value it received while the secret exists. Its create of `unknown` stores
- * the value and then reports an unknown outcome, once.
+ * the value and then reports an unknown outcome, once. With `replaceOnly`,
+ * only a replace changes its value.
  */
-function defineFoundSecret(provider: Provider & { unknown?: string }) {
+function defineFoundSecret(
+  provider: Provider & { unknown?: string },
+  { replaceOnly = false }: { replaceOnly?: boolean } = {},
+) {
   return resource<SecretSchema>({
-    type: "test/credentials/FoundSecret",
+    type: replaceOnly
+      ? "test/credentials/ReplaceOnlyFoundSecret"
+      : "test/credentials/FoundSecret",
     provider: "test",
   })
     .defineSchema({
@@ -875,6 +882,7 @@ function defineFoundSecret(provider: Provider & { unknown?: string }) {
         propertyType: "param",
         presence: "required",
         sensitive: true,
+        ...(replaceOnly ? { immutable: true as const } : {}),
         value: v.string(),
       },
     } as const)
@@ -900,6 +908,7 @@ function defineFoundSecret(provider: Provider & { unknown?: string }) {
         }
       },
       update: async (key, patch) => {
+        if (replaceOnly) throw new Error("only a replace changes a secret");
         provider.calls.push(`update ${key.name}`);
         if (patch.Value !== undefined) {
           provider.secrets.set(key.name, patch.Value);
@@ -1073,6 +1082,40 @@ describe("a redelivery after a crash inside the create of a resource that takes 
   });
 });
 
+/**
+ * A source whose value is `source-value`, and `b` of `FoundSecret`, which
+ * takes it.
+ */
+function declareSourced(
+  provider: Provider,
+  FoundSecret: ReturnType<typeof defineFoundSecret>,
+): BaseResource[] {
+  const Source = credentialSourceResource<{
+    Params: { key: string };
+    Value: string;
+  }>({ type: "test/credentials/Source", provider: "test" })
+    .defineSchema({
+      key: { propertyType: "param", presence: "required", value: v.string() },
+      revision: {
+        propertyType: "computed",
+        presence: "required",
+        value: v.string(),
+      },
+      value: { propertyType: "credential", value: v.string() },
+    } as const)
+    .defineOperations({
+      read: async () => ({ revision: "1" }),
+      loadCredential: async () => "source-value",
+    });
+  const source = new Source("source", { config: { key: "source" } });
+  return [
+    source,
+    new FoundSecret("secret:b", {
+      config: { name: "b", Value: source.credentials.value },
+    }),
+  ];
+}
+
 describe("a takeover of a resource that takes a credential, where deploy sent no create", () => {
   // `read` reports the marker of the params it received, which does not show
   // the value that `b` holds. The same applies to the read of an unfinished
@@ -1095,6 +1138,61 @@ describe("a takeover of a resource that takes a credential, where deploy sent no
     provider.calls.length = 0;
     await runtime.nextProcess("second", declareFound(types, FoundSecret, []));
     expect(provider.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // The cost of not trusting the read: deploy cannot tell a current value
+  // from an old one.
+  it("updates a resource that already holds the value", async () => {
+    const provider = createProvider();
+    const FoundSecret = defineFoundSecret(provider);
+    const runtime = createRuntime();
+    provider.secrets.set("b", "source-value");
+
+    await runtime.deploy("first", declareSourced(provider, FoundSecret));
+    await runtime.nextProcess("second", declareSourced(provider, FoundSecret));
+
+    expect(provider.calls).toEqual(["update b"]);
+    expect(provider.secrets.get("b")).toBe("source-value");
+    runtime.close();
+  });
+
+  // A replace with no evidence that the value is wrong would replace a
+  // resource that holds the right one.
+  it("records the desired version for a field that only a replace changes, and does not replace the resource", async () => {
+    const provider = createProvider();
+    const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
+    const runtime = createRuntime();
+    provider.secrets.set("b", "source-value");
+
+    await runtime.deploy("first", declareSourced(provider, FoundSecret));
+    await runtime.nextProcess("second", declareSourced(provider, FoundSecret));
+
+    expect(provider.calls).toEqual([]);
+    const source = await runtime.state.get("source");
+    expect(await recordedVersion(runtime, "secret:b")).toBe(
+      (source!.output.value as any).$credential.version,
+    );
+    runtime.close();
+  });
+
+  // Known issue: the record says `b` holds the current version, so no deploy
+  // replaces it. See the test above for why the takeover does not replace.
+  it("leaves a field that only a replace changes with the old value it holds", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const FoundSecret = defineFoundSecret(provider, { replaceOnly: true });
+    const runtime = createRuntime();
+    provider.secrets.set("b", "an-old-value");
+
+    await runtime.deploy("first", declareFound(types, FoundSecret, []));
+    await runtime.nextProcess("second", declareFound(types, FoundSecret, []));
+
+    expect(provider.calls).toEqual(["create token-0"]);
+    expect(staleSecrets(provider)).toEqual(["b"]);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(
+      await recordedVersion(runtime, "token", "output"),
+    );
     runtime.close();
   });
 });
