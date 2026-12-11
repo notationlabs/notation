@@ -6684,6 +6684,53 @@ describe("dependency cycles", () => {
     runtime.close();
   });
 
+  // Before `a` exists, reading its name stops the contribution, so validate
+  // does not see the read of its version.
+  it("fails in the member's params step when it reads an output of the placeholder that an update changes only once the placeholder exists", async () => {
+    const { worker, bind, calls, remote } = defineWorkers({ versioned: true });
+    const a = worker("a");
+    const b = worker("b");
+    bind(a, b);
+    b.contribute(
+      ({ deps }: any) => ({
+        bindings: [deps.a.output.name, deps.a.output.version],
+      }),
+      { deps: { a } },
+    );
+    const runtime = createRuntime([a, b], "cycle-late-read");
+
+    // The check in the params step throws `ResourceCycleError`, which fails
+    // `b`'s node. The full node of `a` is left as it is.
+    await expect(runtime.run("cycle-late-read-1")).rejects.toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [
+        {
+          resourceId: "b",
+          message: expect.stringContaining(
+            "b reads a.version, an output of a, which is in a cycle with it.",
+          ),
+        },
+      ],
+      blocked: [{ resourceId: "a", after: ["b"] }],
+    });
+    // The placeholder was created without its contributions, as on any first
+    // deploy of the cycle, and `b` has no record.
+    expect(calls).toEqual(["create a []"]);
+    expect(remote.has("b")).toBe(false);
+    expect(await runtime.state.get("b")).toBeUndefined();
+    expect(await runtime.state.get("a")).toMatchObject({
+      params: { name: "a" },
+    });
+
+    // Now that `a` exists, the next deploy refuses before any change.
+    calls.length = 0;
+    await expect(runtime.run("cycle-late-read-2")).rejects.toThrow(
+      ResourceCycleError,
+    );
+    expect(calls).toEqual([]);
+    runtime.close();
+  });
+
   it("deletes the members of a cycle in destroy while a member in state still refers to them", async () => {
     const { worker, bind, remote, calls } = defineWorkers();
     const a = worker("a");

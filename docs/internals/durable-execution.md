@@ -292,7 +292,15 @@ A cycle has a fixed shape in the apply graph: the placeholder's three nodes, the
 | A placeholder whose class blocks the delete of a member that it takes a contribution from | The placeholder's `full` node would have to run before that member's delete |
 | A member that reads an output of the placeholder that an update can change | The member would read the output before `full:P` changes it |
 
-An output that only a replace can change, such as an `immutable` computed output or a primary key, passes the third check (`onlyReplaceChanges` in `@notation/resource`). Deploy finds the outputs a member reads by planning its params with an output-read listener. A member whose params read an output only once it exists is also checked inside its `params` step, so the check replays with the step.
+An output that only a replace can change, such as an `immutable` computed output or a primary key, passes the third check (`onlyReplaceChanges` in `@notation/resource`). Deploy finds the outputs a member reads by planning its params with an output-read listener.
+
+The third check at validate does not see every read. For example, member `b` takes a function contribution that reads `a.name` and then `a.version`. On the first deploy, `a` has no record, so reading `a.name` stops the function and validate never sees the read of `a.version`. Deploy runs the same check again inside `b`'s `params` step (`placeholderReads` in `decideResource`), so the check replays with the step:
+
+1. `a`'s placeholder node creates `a` without its contributions, as on any first deploy of the cycle.
+2. `b`'s `params` step reads `a.version` and throws `ResourceCycleError`. The step runs before `b`'s decision, so `b` gets no record and no operation.
+3. The graph fails `b`'s node and leaves `full:a` as it is. Deploy throws `ResourcesFailedError`, which names `b` with the message of the `ResourceCycleError`.
+
+**The state that this leaves is one that deploy writes anyway**: `a` exists, and its record holds params without the contributions. The next deploy finds `a`'s record, so validate sees the read of `a.version` and throws `ResourceCycleError` before any change.
 
 ## Pending Operation Retries
 
