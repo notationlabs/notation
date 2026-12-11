@@ -171,6 +171,8 @@ export function orderDeletes(
       remaining.find((id) =>
         dependentsOf(id).every((dependent) => !blocksDelete(dependent, id)),
       ) ??
+      // Only destroy passes edges from code, so for the sweep this finds
+      // what the line above found.
       remaining.find((id) =>
         dependentsOf(id).every(
           (dependent) =>

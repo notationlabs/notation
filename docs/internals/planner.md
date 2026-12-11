@@ -193,7 +193,7 @@ After planning all declared units, `createPlan` simulates the end-of-deploy swee
 - **Orphans** – Combines `node.dependsOn ?? []` with every `instance.dependsOn` in `node.retired`.
 - **Declared records** – Uses only `retired` edges because the live resource now points to its replacement.
 
-`orderSweep` runs `buildDepthLevels` over those edges and returns `[...unordered, ...levels.reverse().flat()]`. Dependents delete before dependencies, while cycle orphans and records without recorded edges delete first in storage order.
+`orderSweep` calls `orderDeletes`, which runs `buildDepthLevels` over those edges. Dependents delete before dependencies. Records in a loop of edges, and the records that depend on them, delete first. Among them, each still comes after its dependents where the edges allow, and inside a loop, a record that no remaining record blocks the delete of (by `blocksDeleteOf`) goes next. Storage order breaks ties.
 
 ### Unregistered Types
 
