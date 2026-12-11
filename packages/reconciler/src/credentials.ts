@@ -347,8 +347,20 @@ export function withSentVersions<T>(
   sent: Record<string, string> | undefined,
 ): T {
   if (!sent) return value;
+  return withCredentialVersions(value, sent);
+}
+
+/**
+ * Copies a value, with each credential marker set to the version that
+ * `versions` holds for its credential, by `credentialKey`. A marker of a
+ * credential that `versions` does not name stays as it is.
+ */
+export function withCredentialVersions<T>(
+  value: T,
+  versions: Record<string, string>,
+): T {
   return mapCredentialMarkers(value, (marker) => {
-    const version = sent[credentialKey(marker.$credential)];
+    const version = versions[credentialKey(marker.$credential)];
     return version === undefined
       ? marker
       : credentialMarker(
@@ -359,28 +371,29 @@ export function withSentVersions<T>(
   }) as T;
 }
 
-function credentialKey({
+/** The key of a credential in a map of versions. */
+export function credentialKey({
   resource,
   name,
-}: CredentialMarker["$credential"]): string {
+}: Pick<CredentialMarker["$credential"], "resource" | "name">): string {
   return JSON.stringify([resource, name]);
 }
 
 /**
- * Copies a value, with each credential marker replaced by the marker that
- * its resource's output holds now.
+ * The version that the producer's output holds for each of its credentials,
+ * by `credentialKey`. A credential with no version is left out.
  */
-export function refreshCredentialMarkers<T>(
-  value: T,
-  resources: readonly BaseResource[],
-): T {
-  return mapCredentialMarkers(value, (marker) => {
-    const { resource: id, name } = marker.$credential;
-    const resource = resources.find((candidate) => candidate.id === id);
-    const output = resource?.output as Record<string, unknown> | null;
-    const current = output?.[name];
-    return isCredentialMarker(current) ? current : marker;
-  }) as T;
+export function getCredentialVersions(
+  producer: BaseResource,
+): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const name of credentialNames(producer.schema)) {
+    const version = getCredentialVersion(producer, name);
+    if (version !== null) {
+      versions[credentialKey({ resource: producer.id, name })] = version;
+    }
+  }
+  return versions;
 }
 
 /** Whether the resource's config or contributions hold the credential. */

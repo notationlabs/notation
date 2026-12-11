@@ -25,9 +25,22 @@ import type { ResourceRegistry } from "./resource-registry";
  * - `del-for`: deletes a record that blocks the delete of `replaced`, if the
  *   `decide` of `replaced` chose a delete-first replace. With
  *   `retiredOnly`, deletes only the record's retired instances.
+ * - `obtain`: gets the value of each credential of the resource that the
+ *   operation of `consumer` receives and that deploy does not hold, after
+ *   the `decide` of `consumer`. It rotates the credential, which writes the
+ *   resource's record, or loads the value of a source.
+ * - `refresh`: updates the resource, a consumer of `producer`, when its
+ *   record holds an older version of a credential of `producer` than the
+ *   one that `obtain` of `producer` at `consumer` left.
  */
 export type ApplyNodeKind =
-  "decide" | "replace-delete" | "apply" | "full" | "del-for";
+  | "decide"
+  | "replace-delete"
+  | "apply"
+  | "full"
+  | "del-for"
+  | "obtain"
+  | "refresh";
 
 /**
  * How the failure of an earlier node reaches a later one:
@@ -53,7 +66,25 @@ export type ApplyGraphNode = {
    * still block the delete.
    */
   retiredOnly?: boolean;
+  /**
+   * For `obtain`: the consumer whose operation receives the credentials.
+   * For `refresh`: the consumer whose `obtain` node it follows.
+   */
+  consumer?: string;
+  /** For `refresh`: the resource whose credentials it takes. */
+  producer?: string;
   after: { id: string; kind: ApplyEdgeKind }[];
+};
+
+/**
+ * The resources in code that take a credential of `producer`. `rotates` is
+ * set when an `obtain` node can rotate one of them, so that earlier
+ * consumers need a `refresh` node.
+ */
+export type CredentialConsumers = {
+  producer: string;
+  consumers: string[];
+  rotates: boolean;
 };
 
 export type ApplyGraph = {
@@ -67,14 +98,16 @@ export type ApplyGraph = {
   cascades: Map<string, { id: string; retiredOnly: boolean }[]>;
 };
 
-/** The ID of a node, unique within a graph. */
+/**
+ * The ID of a node, unique within a graph: its kind, its resource, and the
+ * other resources that tell apart the nodes of that kind for the resource.
+ */
 export function applyNodeId(
   kind: ApplyNodeKind,
   resourceId: string,
-  replaced?: string,
+  ...others: string[]
 ): string {
-  const ids = [resourceId, ...(replaced === undefined ? [] : [replaced])];
-  return [kind, ...ids.map(encodeURIComponent)].join(":");
+  return [kind, ...[resourceId, ...others].map(encodeURIComponent)].join(":");
 }
 
 /**
@@ -95,17 +128,32 @@ export function applyNodeId(
  * `Y:decide`, it has its edges in code by then, so the node deletes only its
  * retired instances, after `D:apply`. Otherwise `D:decide` comes after it.
  *
- * The delete nodes of each record are chained, and so are the resources in
- * each of `chains`, each from its last node to the next one's `decide`. Each
- * chain follows a topological order of the graph without the chains.
- * Throws if the graph has a cycle.
+ * For each producer P of `credentials` and its consumers C1 to Cn, in a
+ * topological order of the graph without these edges:
+ *
+ *     Ci-1:apply ─▶ Ci:decide ─▶ P:obtain@Ci ─▶ Ci:replace-delete, Ci:apply
+ *
+ * `Ci:decide` waits for the last node of the consumer before it, as it reads
+ * the version of P's credential that an earlier `obtain` node can change.
+ * `P:obtain@Ci` waits for the last node of every earlier consumer, so that
+ * it knows whether one of them failed. When P can rotate, `Ck:refresh@Ci`
+ * follows `P:obtain@Ci` and the last node of `Ck`, for each k up to i. A
+ * consumer that takes P's credential only through a contribution that its
+ * first node leaves out, as a placeholder of P's cycle does, has no `obtain`
+ * node: its decide comes before P is applied.
+ *
+ * The nodes of each resource other than its decide, replace-delete, apply
+ * and full nodes write its record, and are chained: its `del-for`, its
+ * `obtain` and its `refresh` nodes. Each chain follows a topological order
+ * of the graph as it is before the chain is added. Throws if the graph has a
+ * cycle.
  */
 export function buildApplyGraph(opts: {
   units: DeployUnit[];
   records: StateNode[];
   registry: ResourceRegistry;
-  /** Groups of resource IDs whose nodes must not run at the same time. */
-  chains?: string[][];
+  /** The consumers of the credentials of each producer in code. */
+  credentials?: CredentialConsumers[];
 }): ApplyGraph {
   const { units, records, registry } = opts;
   const resources = units.flatMap((unit) => unit.members);
@@ -125,8 +173,11 @@ export function buildApplyGraph(opts: {
     after: ApplyGraphNode["after"],
     extra: Partial<ApplyGraphNode> = {},
   ) => {
+    const others = [extra.replaced, extra.producer, extra.consumer].filter(
+      (id): id is string => id !== undefined,
+    );
     const node: ApplyGraphNode = {
-      id: applyNodeId(kind, resourceId, extra.replaced),
+      id: applyNodeId(kind, resourceId, ...others),
       kind,
       resourceId,
       ...extra,
@@ -144,6 +195,8 @@ export function buildApplyGraph(opts: {
   const lastNode = (resource: BaseResource) =>
     applyNodeId(isPlaceholder(resource) ? "full" : "apply", resource.id);
 
+  // The resources that each resource's decide node waits for.
+  const decidesAfter = new Map<string, Set<string>>();
   for (const unit of units) {
     const members = new Set(unit.members);
     for (const resource of unit.members) {
@@ -154,6 +207,7 @@ export function buildApplyGraph(opts: {
       ).filter(
         (dependency) => dependency !== resource && inCode.has(dependency),
       );
+      decidesAfter.set(resource.id, new Set(dependencies.map(({ id }) => id)));
       const decide = add(
         "decide",
         resource.id,
@@ -262,30 +316,26 @@ export function buildApplyGraph(opts: {
     }
   }
 
-  // The delete nodes of each record, one at a time.
-  const deletesOf = new Map<string, string[]>();
+  addCredentialNodes(
+    nodes,
+    opts.credentials ?? [],
+    resourceById,
+    decidesAfter,
+    lastNode,
+  );
+
+  // The nodes that write a record outside its own sequence, one at a time.
+  const writersOf = new Map<string, string[]>();
   for (const node of nodes.values()) {
-    if (node.kind !== "del-for") continue;
-    deletesOf.set(node.resourceId, [
-      ...(deletesOf.get(node.resourceId) ?? []),
+    if (!["del-for", "obtain", "refresh"].includes(node.kind)) continue;
+    writersOf.set(node.resourceId, [
+      ...(writersOf.get(node.resourceId) ?? []),
       node.id,
     ]);
   }
   chain(
     nodes,
-    [...deletesOf.values()].map((ids) => ids.map((id) => [id, id])),
-  );
-  // The resources of each chain, one at a time, from the last node of one
-  // to the decide node of the next.
-  chain(
-    nodes,
-    (opts.chains ?? []).map((ids) =>
-      ids.flatMap((id) => {
-        const resource = resourceById.get(id);
-        if (!resource) return [];
-        return [[applyNodeId("decide", id), lastNode(resource)]];
-      }),
-    ),
+    [...writersOf.values()].map((ids) => ids.map((id) => [id, id])),
   );
 
   const order = topologicalOrder(nodes);
@@ -295,6 +345,135 @@ export function buildApplyGraph(opts: {
     );
   }
   return { nodes: order.map((id) => nodes.get(id)!), cascades };
+}
+
+/**
+ * Adds the `obtain` and `refresh` nodes of each producer, and chains its
+ * consumers. See `buildApplyGraph`.
+ */
+function addCredentialNodes(
+  nodes: Map<string, ApplyGraphNode>,
+  credentials: CredentialConsumers[],
+  resourceById: Map<string, BaseResource>,
+  decidesAfter: Map<string, Set<string>>,
+  lastNode: (resource: BaseResource) => string,
+): void {
+  const add = (node: Omit<ApplyGraphNode, "id">) => {
+    const id = applyNodeId(
+      node.kind,
+      node.resourceId,
+      ...(node.producer === undefined ? [] : [node.producer]),
+      node.consumer!,
+    );
+    nodes.set(id, { id, ...node });
+  };
+  const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
+  const waitFor = (id: string, edge: ApplyGraphNode["after"][number]) => {
+    const node = nodes.get(id)!;
+    if (!node.after.some((other) => other.id === edge.id)) {
+      node.after.push(edge);
+    }
+  };
+  // One order for every producer, so that the chains of a consumer of two
+  // producers agree.
+  const rank = new Map(
+    (topologicalOrder(nodes) ?? []).map((id, index) => [id, index]),
+  );
+
+  for (const { producer, consumers, rotates } of credentials) {
+    if (!resourceById.has(producer)) continue;
+    const ordered = [...new Set(consumers)]
+      .filter((id) => id !== producer && resourceById.has(id))
+      .sort(
+        (a, b) =>
+          rank.get(applyNodeId("decide", a))! -
+          rank.get(applyNodeId("decide", b))!,
+      );
+    const last = (id: string) => lastNode(resourceById.get(id)!);
+    // The last node of an earlier consumer that a later consumer's decide
+    // can wait for. A placeholder's full node waits for the other members of
+    // its cycle, so a later member waits for its first node instead.
+    const linkOf = (id: string, decide: string) => {
+      const apply = applyNodeId("apply", id);
+      return waitsFor(nodes, last(id), decide) ? apply : last(id);
+    };
+    // The consumers that a rotation in a later `obtain` node refreshes.
+    const refreshed: string[] = [];
+    ordered.forEach((consumer, index) => {
+      const decide = applyNodeId("decide", consumer);
+      const earlier = ordered.slice(0, index);
+      if (index > 0) {
+        waitFor(decide, after(linkOf(earlier.at(-1)!, decide), "ordering"));
+      }
+      if (rotates) refreshed.push(consumer);
+      if (!decidesAfter.get(consumer)!.has(producer)) return;
+      const obtain = applyNodeId("obtain", producer, consumer);
+      add({
+        kind: "obtain",
+        resourceId: producer,
+        consumer,
+        after: [
+          after(decide, "sequence"),
+          ...earlier.map((id) => after(linkOf(id, decide), "ordering")),
+        ],
+      });
+      // The nodes that act on the consumer's decision.
+      for (const node of nodes.values()) {
+        const acts =
+          (node.resourceId === consumer &&
+            (node.kind === "replace-delete" || node.kind === "apply")) ||
+          (node.kind === "del-for" && node.replaced === consumer);
+        if (acts) waitFor(node.id, after(obtain, "sequence"));
+      }
+      for (const id of refreshed) {
+        add({
+          kind: "refresh",
+          resourceId: id,
+          producer,
+          consumer,
+          after: [after(last(id), "sequence"), after(obtain, "sequence")],
+        });
+      }
+    });
+  }
+
+  // A consumer refreshes after the resources it depends on that are
+  // refreshed after the same `obtain` node, so that it reads their outputs
+  // as they are after their refresh. Members of a cycle depend on each
+  // other, and keep the first such edge.
+  for (const node of nodes.values()) {
+    if (node.kind !== "refresh") continue;
+    const resource = resourceById.get(node.resourceId)!;
+    for (const dependency of resource.getDependencies()) {
+      const earlier = applyNodeId(
+        "refresh",
+        dependency.id,
+        node.producer!,
+        node.consumer!,
+      );
+      if (!nodes.has(earlier) || waitsFor(nodes, earlier, node.id)) continue;
+      waitFor(node.id, after(earlier, "ordering"));
+    }
+  }
+}
+
+/** Whether node `id` waits for node `other`, directly or through others. */
+function waitsFor(
+  nodes: Map<string, ApplyGraphNode>,
+  id: string,
+  other: string,
+): boolean {
+  const seen = new Set<string>();
+  const pending = [id];
+  while (pending.length > 0) {
+    for (const { id: earlier } of nodes.get(pending.pop()!)?.after ?? []) {
+      if (earlier === other) return true;
+      if (seen.has(earlier)) continue;
+      seen.add(earlier);
+      pending.push(earlier);
+    }
+  }
+  return false;
 }
 
 /**

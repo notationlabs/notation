@@ -2,19 +2,23 @@
  * Deploy's apply graph, run as a `step.dag`. See `buildApplyGraph` for its
  * nodes and edges.
  */
+import { createHash } from "node:crypto";
 import {
   credentialNames,
+  isCredentialSource,
   type BaseResource,
   type ResourceClass,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import type { DagNode } from "@notation/durable";
+import { sortedJson } from "@notation/utils";
 import {
   buildApplyGraph,
   type ApplyGraph,
   type ApplyGraphNode,
+  type CredentialConsumers,
 } from "../apply-graph";
-import { takesCredential } from "../credentials";
+import { findCredentialConsumers, getCredentialVersions } from "../credentials";
 import {
   ResourceCycleError,
   isCycle,
@@ -33,9 +37,12 @@ import {
   deleteRetiredOf,
   deletesFirst,
   instantiateRecord,
+  refreshResource,
   replaceDelete,
+  withObtainedVersions,
   type Decided,
 } from "./reconcile";
+import { obtainCredentials } from "./credentials";
 import { scopeStep, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
 import type { DurableStep } from "./sdk";
@@ -43,10 +50,17 @@ import type { DurableStep } from "./sdk";
 /**
  * What a node of the apply graph returns. `decided` is what the resource's
  * decide node decided, which its later nodes pass on. `deleted` is set by a
- * delete node that removed its record.
+ * delete node that removed its record. `obtained` is set by an `obtain`
+ * node: the versions of the producer's credentials that it left, by
+ * `credentialKey`, and whether it rotated one.
  */
 type ApplyOutcome =
-  | { status: "done"; decided?: Decided; deleted?: boolean }
+  | {
+      status: "done";
+      decided?: Decided;
+      deleted?: boolean;
+      obtained?: { versions: Record<string, string>; rotated: boolean };
+    }
   | { status: "failed"; error: unknown }
   /**
    * The node did not act. `after` names the resources whose nodes failed or
@@ -81,7 +95,7 @@ export async function* apply(
     units,
     records,
     registry,
-    chains: credentialChains(opts.resources),
+    credentials: credentialConsumers(opts.resources),
   });
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const resourceById = new Map(opts.resources.map((r) => [r.id, r]));
@@ -132,6 +146,19 @@ export async function* apply(
         });
       case "replace-delete":
         return replaceDeleteNode(own, opts, earlier);
+      case "obtain":
+        return obtainNode(
+          scopeStep(
+            step,
+            `notation:deploy:${encodeURIComponent(node.resourceId)}:obtain:${encodeURIComponent(node.consumer!)}`,
+            `obtain:${encodeURIComponent(node.consumer!)}`,
+          ),
+          opts,
+          resource!,
+          earlier,
+        );
+      case "refresh":
+        return refreshNode(step, opts, node, resource!, earlier, cycle);
       case "apply":
         return applyNode(own, opts, earlier);
       case "full":
@@ -196,9 +223,7 @@ type Earlier = (ApplyGraphNode["after"][number] & {
 
 /**
  * The outcome of each resource: failed if a node of it failed, and blocked
- * if a node of it was blocked by another resource. A delete node that was
- * blocked only leaves its record in place for a replace that does not
- * happen, so it counts for the replaced resource only.
+ * if a node of it was blocked by another resource.
  */
 function resourceOutcomes(
   graph: ApplyGraph,
@@ -212,7 +237,14 @@ function resourceOutcomes(
     if (outcome.status === "failed" && !failed.has(node.resourceId)) {
       failed.set(node.resourceId, outcome.error);
     }
-    if (outcome.status === "blocked" && node.kind !== "del-for") {
+    // A delete node that was blocked leaves its record for a replace that
+    // does not happen, and an `obtain` node that was blocked does not get a
+    // value for a consumer, which its apply node reports.
+    if (
+      outcome.status === "blocked" &&
+      node.kind !== "del-for" &&
+      node.kind !== "obtain"
+    ) {
       const after = outcome.after.filter((id) => id !== node.resourceId);
       if (after.length === 0) continue;
       if (!blocked.has(node.resourceId))
@@ -322,6 +354,8 @@ async function* replaceDeleteNode(
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const decide = earlier.find(({ node }) => node.kind === "decide")!.outcome;
   if (decide.status !== "done") return blockedLike(decide);
+  const notObtained = obtainBlocked(earlier);
+  if (notObtained) return notObtained;
   if (!deletesFirst(decide.decided)) return decide;
   const blockers = unfinished(
     earlier.filter(({ node }) => node.kind === "del-for"),
@@ -344,12 +378,133 @@ async function* applyNode(
     const outcome = earlier.find(({ node }) => node.kind === kind)!.outcome;
     if (outcome.status !== "done") return blockedLike(outcome);
   }
+  const notObtained = obtainBlocked(earlier);
+  if (notObtained) return notObtained;
   const { decided } = earlier.find(({ node }) => node.kind === "decide")!
     .outcome as Extract<ApplyOutcome, { status: "done" }>;
+  const versions: Record<string, string> = {};
+  for (const { node, outcome } of earlier) {
+    if (node.kind !== "obtain" || outcome.status !== "done") continue;
+    Object.assign(versions, outcome.obtained!.versions);
+  }
   return yield* settle(
     (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      yield* applyDecided(step, opts, decided!);
+      yield* applyDecided(step, opts, withObtainedVersions(decided!, versions));
       return { status: "done", decided };
+    })(),
+  );
+}
+
+/**
+ * The outcome of a node whose `obtain` nodes did not all finish: blocked by
+ * the producer whose `obtain` node failed, or by the consumers that blocked
+ * a rotation. Undefined when they all finished.
+ */
+function obtainBlocked(earlier: Earlier): ApplyOutcome | undefined {
+  for (const { node, outcome } of earlier) {
+    if (node.kind !== "obtain" || outcome.status === "done") continue;
+    return {
+      status: "blocked",
+      after: outcome.status === "failed" ? [node.resourceId] : outcome.after,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * The `obtain` node of a producer for one consumer: gets the value of each
+ * credential of the producer that the consumer's operation receives and that
+ * deploy does not hold. It rotates nothing when an earlier consumer of the
+ * producer failed or was blocked, as a rotation would revoke the value that
+ * that consumer still uses, and the consumer is then blocked if it needs a
+ * rotation.
+ */
+async function* obtainNode(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  producer: BaseResource,
+  earlier: Earlier,
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const decide = earlier.find(({ node }) => node.kind === "decide")!.outcome;
+  if (decide.status !== "done") return blockedLike(decide);
+  const { decided } = decide;
+  const failedBefore = unfinished(
+    earlier.filter(({ kind }) => kind === "ordering"),
+  );
+  return yield* settle(
+    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
+      const markers =
+        decided?.kind === "action"
+          ? decided.received.filter(
+              ({ $credential }) => $credential.resource === producer.id,
+            )
+          : [];
+      const result = yield* obtainCredentials(
+        step,
+        opts,
+        decided!.resource,
+        markers,
+        failedBefore.length > 0 ? "refuse" : "rotate",
+      );
+      if (result === "refused") {
+        return { status: "blocked", after: failedBefore };
+      }
+      return {
+        status: "done",
+        obtained: {
+          versions: getCredentialVersions(producer),
+          rotated: result.rotated,
+        },
+      };
+    })(),
+  );
+}
+
+/**
+ * A `refresh` node: updates a consumer whose record holds an older version
+ * of a credential of the producer than the `obtain` node before it left. It
+ * acts after its consumer's own `obtain` node, for an operation that a
+ * redelivery replayed with an older version, and after a later `obtain`
+ * node that rotated.
+ */
+async function* refreshNode(
+  step: DurableStep,
+  opts: DeployContext,
+  node: ApplyGraphNode,
+  resource: BaseResource,
+  earlier: Earlier,
+  cycle: DeployUnit | undefined,
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const own = earlier.find(
+    ({ kind, node: other }) =>
+      kind === "sequence" && other.resourceId === node.resourceId,
+  )!.outcome;
+  const obtain = earlier.find(
+    ({ kind, node: other }) => kind === "sequence" && other.kind === "obtain",
+  )!.outcome;
+  // A consumer that failed, or an `obtain` node that did not finish, is
+  // reported by its own node.
+  if (own.status !== "done" || obtain.status !== "done" || opts.dryRun) {
+    return done;
+  }
+  const { versions, rotated } = obtain.obtained!;
+  if (node.consumer !== node.resourceId && !rotated) return done;
+  // The versions are in the keys, so that an `obtain` node that rotates
+  // again in a later delivery refreshes the consumer again.
+  const tag = createHash("sha256")
+    .update(sortedJson.encode(versions))
+    .digest("hex")
+    .slice(0, 16);
+  const ids = [node.producer!, node.consumer!].map(encodeURIComponent);
+  const scoped = scopeStep(
+    step,
+    `notation:deploy:${encodeURIComponent(node.resourceId)}:refresh:${ids.join(":")}:${tag}`,
+    `refresh:${ids.join(":")}:${tag}`,
+  );
+  return yield* settle(
+    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
+      yield* refreshResource(scoped, opts, resource, versions, { cycle });
+      return done;
     })(),
   );
 }
@@ -384,13 +539,26 @@ async function* fullNode(
         step,
         resource,
         { ...opts, driftDetection: false },
-        { cycle, driftRead: kept?.driftRead },
+        { cycle, driftRead: kept?.driftRead, repeat: true },
       );
       if (
         decided.kind === "action" &&
         !keepsResource(decided.action.decision)
       ) {
         throw recreateError(cycle, resource, decided);
+      }
+      // The `obtain` nodes act on the first node's decision. A credential
+      // that this decision alone receives, and that deploy does not hold,
+      // fails the update when it reveals the value, as one without `rotate`
+      // does: a rotation here would change another resource.
+      if (decided.kind === "action") {
+        yield* obtainCredentials(
+          step,
+          opts,
+          resource,
+          decided.received,
+          "defer",
+        );
       }
       yield* applyDecided(step, opts, decided);
       return done;
@@ -467,21 +635,24 @@ async function* deleteForNode(
 }
 
 /**
- * The resources that take each credential of a resource in code, when more
- * than one does. Deploy reconciles them one at a time, as the one that finds
- * the credential needs a new value rotates it and reconciles again those
- * that it reached before. See `obtainCredentials`.
+ * The resources in code that take a credential of each resource in code.
+ * Only a producer with a `rotate` operation can change a version that a
+ * consumer has taken, so only its consumers are refreshed.
  */
-function credentialChains(resources: BaseResource[]): string[][] {
-  const chains: string[][] = [];
-  for (const producer of resources) {
-    for (const name of credentialNames(producer.schema)) {
-      const consumers = resources.filter(
-        (resource) =>
-          resource !== producer && takesCredential(resource, producer, name),
-      );
-      if (consumers.length > 1) chains.push(consumers.map(({ id }) => id));
-    }
-  }
-  return chains;
+function credentialConsumers(resources: BaseResource[]): CredentialConsumers[] {
+  return resources.flatMap((producer) => {
+    const consumers = findCredentialConsumers(producer, resources);
+    if (consumers.length === 0) return [];
+    return [
+      {
+        producer: producer.id,
+        consumers: consumers.map(({ id }) => id),
+        rotates:
+          !isCredentialSource(producer) &&
+          credentialNames(producer.schema).some((name) =>
+            Boolean(producer.rotate?.[name]),
+          ),
+      },
+    ];
+  });
 }

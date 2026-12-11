@@ -10,13 +10,12 @@ import { scrubError } from "@notation/utils";
 import {
   findCredentialConsumers,
   getCredentialsToMint,
+  getCredentialVersion,
   deferUnobtainable,
   holdCredential,
   holdsCredential,
   getOperationState,
   recordSecretStrings,
-  takesCredential,
-  findUnheldCredentials,
 } from "../credentials";
 import {
   emitLifecycleEvent,
@@ -30,11 +29,7 @@ import {
   unobtainableCredential,
 } from "../unobtainable-credential";
 import { loadSourceCredential } from "./source";
-import {
-  openStateSession,
-  reconcileResource,
-  type ResourceStateSession,
-} from "./reconcile";
+import { openStateSession, type ResourceStateSession } from "./reconcile";
 import { durableEmitter, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
 
@@ -62,14 +57,17 @@ export async function* mintNeededCredentials(
   session: RecordedSession,
   resource: BaseResource,
   dependsOn: string[],
+  /**
+   * Set when deploy has decided the resource before, as the second node of a
+   * placeholder does. Each flag sets the value once.
+   */
+  repeat: boolean,
 ): AsyncGenerator<any, RecordedSession, any> {
   let current = session;
   const passed = (opts.overrides?.credential ?? []).filter(
     (target) => target.id === resource.id,
   );
-  // A cycle reconciles a resource more than once, and each flag sets the
-  // value once.
-  if (!opts.dryRun && !opts.reconciled.has(resource)) {
+  if (!opts.dryRun && !repeat) {
     for (const target of passed) {
       const scope = step.scope(`credential-passed:${target.name}`);
       const version = yield* applyPassedCredential(
@@ -142,45 +140,61 @@ export async function* mintNeededCredentials(
 }
 
 /**
- * Makes sure that deploy holds the value of every credential in `markers`,
- * the credentials that an operation of `consumer` is about to receive.
- * Deploy holds none for a credential that was made in an earlier deploy, or
- * in an earlier delivery of this one.
+ * What `obtainCredentials` does for a credential with a `rotate` operation:
+ *
+ * - `rotate`: rotates it.
+ * - `refuse`: rotates nothing, and returns `"refused"`.
+ * - `defer`: treats it as a credential without `rotate`.
+ */
+export type OnRotate = "rotate" | "refuse" | "defer";
+
+/**
+ * Makes sure that deploy holds the value of each credential in `markers`,
+ * the credentials that an operation of `consumer` is about to receive. The
+ * operation takes the version that the producer's output holds now. Deploy
+ * holds no value for a credential that was made in an earlier deploy, or in
+ * an earlier delivery of this one.
  *
  * 1. A source's credential is loaded with `loadCredential`. Its version
- *    stays the same, so no other resource is updated.
- * 2. A credential with a `rotate` operation is rotated, and the new version
- *    is written to the record of its resource. Every resource that takes
- *    the credential and that deploy has already reconciled is reconciled
- *    again, so that it is updated with the new value.
+ *    stays the same.
+ * 2. A credential with a `rotate` operation is rotated, as `onRotate` says,
+ *    and the new version is written to the record of its resource. The
+ *    resources that took the credential before are updated by their
+ *    `refresh` nodes.
  *
  * Any other credential fails the operation that receives it, when the
  * operation runs. See `deferUnobtainable`.
  *
- * Returns true when a credential was rotated, so `markers` name
- * a version that is no longer the current one.
+ * Returns whether it rotated a credential, or `"refused"`.
  */
 export async function* obtainCredentials(
   step: DurableStepRunner,
   opts: DeployContext,
   consumer: BaseResource,
   markers: readonly CredentialMarker[],
-): AsyncGenerator<any, boolean, any> {
+  onRotate: OnRotate,
+): AsyncGenerator<any, { rotated: boolean } | "refused", any> {
   let rotated = false;
-  for (const { $credential } of findUnheldCredentials(markers)) {
+  const seen = new Set<string>();
+  for (const { $credential } of markers) {
     const { resource: id, name } = $credential;
+    if (seen.has(`${id}.${name}`)) continue;
+    seen.add(`${id}.${name}`);
     const producer = opts.resources.find((candidate) => candidate.id === id);
     if (!producer) {
       throw new Error(
         `${consumer.id} takes the credential ${name} of ${id}, which is not declared`,
       );
     }
+    // An earlier `obtain` node, or a redelivery of the decision, can leave
+    // the producer with a newer version than `markers` name.
+    if (holdsCredential(getCredentialVersion(producer, name))) continue;
     const base = step.scope(`credential:${encodeURIComponent(id)}:${name}`);
     if (isCredentialSource(producer)) {
       yield* loadSourceCredential(base, opts, producer);
       continue;
     }
-    if (!producer.rotate?.[name]) {
+    if (!producer.rotate?.[name] || onRotate === "defer") {
       // The operation throws this error when it reveals the credential. An
       // operation replayed from the journal reveals nothing, so a redelivery
       // does not fail for a value that it no longer needs.
@@ -205,6 +219,7 @@ export async function* obtainCredentials(
       );
       continue;
     }
+    if (onRotate === "refuse") return "refused";
 
     rotated = true;
     // A redelivery finds the version of an earlier attempt in the journal,
@@ -223,25 +238,10 @@ export async function* obtainCredentials(
           session.node.dependsOn ?? getDependencyIds(producer),
         );
       }
-      for (const sibling of opts.reconciled) {
-        if (sibling === consumer || !takesCredential(sibling, producer, name)) {
-          continue;
-        }
-        yield* reconcileResource(
-          scope.scope(
-            `refresh:${encodeURIComponent(sibling.id)}`,
-            `credential:${version}`,
-          ),
-          sibling,
-          // The first reconcile of the resource read it for drift.
-          { ...opts, driftDetection: false },
-          { quietNoop: true },
-        );
-      }
       break;
     }
   }
-  return rotated;
+  return { rotated };
 }
 
 /**

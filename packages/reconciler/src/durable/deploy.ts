@@ -89,7 +89,6 @@ export async function* deploy(
       ...opts,
       recordedOutputs,
       getPrefetched,
-      reconciled: new Set(),
     };
     // Throws when a resource failed or was blocked, so that the cleanup runs
     // only after every resource in code has been applied, and a dependent
@@ -117,7 +116,7 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * checked later, just before the operation of the resource that holds it.
  *
  * A required output missing from the record of a resource with no `read` is
- * not checked here, on purpose. It is checked in `reconcileResource`, so a
+ * not checked here, on purpose. It is checked in `decideResource`, so a
  * deploy can fail there after it has deployed the resources before it. A
  * check here would need deploy's decision for the resource, which depends on
  * drift reads and on the outputs of dependencies that deploy creates again.

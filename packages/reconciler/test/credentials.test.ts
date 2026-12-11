@@ -511,7 +511,7 @@ describe("a deploy that fails before a resource took the new value", () => {
 });
 
 describe("a resource that is replaced and takes a credential", () => {
-  it("rotates the credential when it is reached, and updates the resources before it", async () => {
+  it("rotates the credential when it is reached, and then updates the resources before it", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const runtime = createRuntime();
@@ -525,12 +525,17 @@ describe("a resource that is replaced and takes a credential", () => {
     });
     await runtime.nextProcess("second", [token!, a!, b]);
 
-    expect(provider.calls).toEqual([
-      "rotate token-0",
-      "update a",
-      "delete b",
+    // The refresh of `a` runs after the rotation, at the same time as the
+    // replace of `b`.
+    expect(provider.calls[0]).toBe("rotate token-0");
+    expect(provider.calls.slice(1).sort()).toEqual([
       "create b2",
+      "delete b",
+      "update a",
     ]);
+    expect(provider.calls.indexOf("delete b")).toBeLessThan(
+      provider.calls.indexOf("create b2"),
+    );
     expect(provider.secrets.get("a")).toBe("token-value-2");
     expect(provider.secrets.get("b2")).toBe("token-value-2");
 
@@ -914,8 +919,8 @@ function defineFoundSecret(provider: Provider & { unknown?: string }) {
 
 // The step of the operation is in the journal and the state write is not.
 // The redelivery holds no value, so it rotates again. The record must hold
-// the version that the operation sent, so that a deploy finds the resource
-// behind.
+// the version that the operation sent, so that the resource's refresh node
+// finds it behind and updates it in the same deploy.
 describe("a redelivery after the operation of a resource that takes a credential, before its state write", () => {
   it("records the version that an update sent", async () => {
     const provider = createProvider();
@@ -932,14 +937,20 @@ describe("a redelivery after the operation of a resource that takes a credential
     const sent = await recordedVersion(runtime, "token", "output");
 
     await runtime.abandon("second");
+    provider.calls.length = 0;
     await runtime.nextProcess("second", declared());
 
-    expect(staleSecrets(provider)).toEqual(["a"]);
-    expect(await recordedVersion(runtime, "secret:a")).toBe(sent);
-    expect(await recordedVersion(runtime, "token", "output")).not.toBe(sent);
-
-    await runtime.nextProcess("third", declared());
+    // The update from the journal sent `sent`, and the refresh sends the
+    // version that the redelivery rotated to.
+    expect(provider.calls).toEqual(["rotate token-0", "update a", "create b"]);
     expect(staleSecrets(provider)).toEqual([]);
+    const current = await recordedVersion(runtime, "token", "output");
+    expect(current).not.toBe(sent);
+    expect(await recordedVersion(runtime, "secret:a")).toBe(current);
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 
@@ -957,13 +968,21 @@ describe("a redelivery after the operation of a resource that takes a credential
     const sent = await recordedVersion(runtime, "token", "output");
 
     await runtime.abandon("second");
+    provider.calls.length = 0;
     await runtime.nextProcess("second", declared());
 
-    expect(staleSecrets(provider)).toEqual(["b"]);
-    expect(await recordedVersion(runtime, "secret:b")).toBe(sent);
-
-    await runtime.nextProcess("third", declared());
+    // The create from the journal sent `sent`, and the refresh sends the
+    // version that the redelivery rotated to.
+    expect(provider.calls).toContain("update b");
+    expect(provider.calls).not.toContain("create b");
     expect(staleSecrets(provider)).toEqual([]);
+    const current = await recordedVersion(runtime, "token", "output");
+    expect(current).not.toBe(sent);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(current);
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 

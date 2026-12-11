@@ -80,12 +80,14 @@ import {
   unknownNames,
 } from "../physical-names";
 import {
+  credentialKey,
   getChangedCredentials,
-  refreshCredentialMarkers,
+  getSentVersions,
   setRecordedOutput,
+  withCredentialVersions,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
-import { mintNeededCredentials, obtainCredentials } from "./credentials";
+import { mintNeededCredentials } from "./credentials";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { reconcileSource } from "./source";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
@@ -152,6 +154,19 @@ export type DecideOptions = {
    * before any of them is deleted.
    */
   cascade?: readonly StateNode[];
+  /**
+   * Set when deploy has decided the resource before, in the second node of
+   * a placeholder or in a refresh. A `--replace` and a `--credential` of
+   * the resource then act no more.
+   */
+  repeat?: boolean;
+  /**
+   * Set for a refresh: the version that the params take for each
+   * credential, by `credentialKey`, in place of the version that the
+   * producer's output holds. A refresh gets no new value for the resource's
+   * own credentials.
+   */
+  pinned?: Record<string, string>;
 };
 
 /**
@@ -173,6 +188,11 @@ export type Decided =
       action: ResourceAction;
       shared: SharedParams;
       placeholder: boolean;
+      /**
+       * The credentials that the operation receives. The `obtain` nodes of
+       * their producers make sure that deploy holds their values.
+       */
+      received: CredentialMarker[];
     };
 
 /**
@@ -191,31 +211,14 @@ export function deletesFirst(decided: Decided | undefined): boolean {
 }
 
 /**
- * Reconciles one resource in place: decides, and then acts, including both
- * halves of a delete-first replace. It is for a resource that deploy reaches
- * outside the apply graph, such as a resource that takes a rotated
- * credential. A delete-first replace that records block fails, as only the
- * graph deletes those records first.
- */
-export async function* reconcileResource(
-  step: DurableStepRunner,
-  resource: BaseResource,
-  opts: DeployContext,
-  options: DecideOptions = {},
-): AsyncGenerator<any, void, any> {
-  const decided = yield* decideResource(step, resource, opts, options);
-  yield* applyDecided(step, opts, decided, { inline: true });
-}
-
-/**
  * The decide node of a resource: loads the persisted record, decides, reads
- * the remote when the decision needs it, gets the credentials that the
+ * the remote when the decision needs it, lists the credentials that the
  * resource receives, and announces the decision. `step` must already be
  * scoped to the resource.
  *
  * It changes no resource but its own, and only to record or rotate one of
- * its credentials before the resources that take it, except where a
- * credential it takes must be rotated, see `obtainCredentials`.
+ * its credentials before the resources that take it. The credentials that it
+ * receives are obtained by the `obtain` nodes of their producers.
  */
 export async function* decideResource(
   step: DurableStepRunner,
@@ -252,18 +255,21 @@ export async function* decideResource(
     reads.check();
     return params;
   });
+  const unnamedParams = options.pinned
+    ? withCredentialVersions(configParams, options.pinned)
+    : configParams;
   const names = nameFields(resource);
-  assertNamesNotSupplied(resource, names, configParams);
+  assertNamesNotSupplied(resource, names, unnamedParams);
   // A name in the record wins over a new one, so that a resource that
   // exists, or that an earlier deploy started to create, is not renamed.
   const recorded = recordedNames(names, session.node);
-  let params = fillPhysicalNames(configParams, {
+  const params = fillPhysicalNames(unnamedParams, {
     ...(yield* generateNamesStep(
       step,
       opts,
       resource,
       names.filter(({ field }) => !(field in recorded)),
-      configParams,
+      unnamedParams,
     )),
     ...recorded,
   });
@@ -277,9 +283,8 @@ export async function* decideResource(
     excluded ? remainingDependencies(resource, excluded) : undefined,
   );
 
-  // A placeholder's second node, and a resource that takes a rotated
-  // credential, reconcile it again, and each `--replace` replaces it once.
-  const replaceOverride = opts.reconciled.has(resource)
+  // Each `--replace` replaces the resource once.
+  const replaceOverride = options.repeat
     ? undefined
     : findReplaceOverride(opts.overrides, resource.id);
   // The params that an update compares credentials with: it receives the
@@ -358,16 +363,24 @@ export async function* decideResource(
     });
   }
 
-  if (!opts.reconciled.has(resource) && !keepsResource(action.decision)) {
+  if (!options.repeat && !keepsResource(action.decision)) {
     assertNoPassedCredential(opts.overrides, resource);
   }
-  if (session.node && !creating && keepsResource(action.decision)) {
+  // A refresh comes after the decide nodes of the resources that take the
+  // resource's credentials, which already got new values here.
+  if (
+    !options.pinned &&
+    session.node &&
+    !creating &&
+    keepsResource(action.decision)
+  ) {
     session = yield* mintNeededCredentials(
       step,
       opts,
       session,
       resource,
       dependsOn,
+      Boolean(options.repeat),
     );
   }
 
@@ -375,7 +388,6 @@ export async function* decideResource(
   // operation receives all of them. A drift update compares with the read,
   // so that it receives the value of a credential that the remote lost, such
   // as a Worker secret deleted outside notation.
-  let unnamedParams = configParams;
   const updates =
     action.decision === "update" || action.decision === "drift-update";
   const comparedParams =
@@ -383,23 +395,11 @@ export async function* decideResource(
       ? { ...recordedParams, ...action.remote }
       : recordedParams;
   const received: CredentialMarker[] =
-    "patch" in action && updates
-      ? getChangedCredentials(action.patch, comparedParams)
-      : findCredentialMarkers(params);
-  if (
-    !opts.dryRun &&
-    action.decision !== "noop" &&
-    (yield* obtainCredentials(step, opts, resource, received))
-  ) {
-    params = refreshCredentialMarkers(params, opts.resources);
-    unnamedParams = refreshCredentialMarkers(unnamedParams, opts.resources);
-    if ("patch" in action) {
-      action = {
-        ...action,
-        patch: refreshCredentialMarkers(action.patch, opts.resources),
-      };
-    }
-  }
+    opts.dryRun || action.decision === "noop"
+      ? []
+      : "patch" in action && updates
+        ? getChangedCredentials(action.patch, comparedParams)
+        : findCredentialMarkers(params);
 
   if (action.decision !== "noop" || !options.quietNoop) {
     yield* emitDecision(emit, resource, action, { placeholder });
@@ -420,6 +420,7 @@ export async function* decideResource(
     session,
     action,
     placeholder,
+    received,
     shared: {
       executionId: opts.executionId,
       resource,
@@ -492,7 +493,89 @@ export async function* applyDecided(
       );
       break;
   }
-  opts.reconciled.add(decided.resource);
+}
+
+/**
+ * The decision with each credential that its operation receives set to the
+ * version in `versions`, by `credentialKey`: the version that the `obtain`
+ * node of its producer left. A credential that the operation does not
+ * receive keeps the version that the decision read, which the record holds.
+ */
+export function withObtainedVersions(
+  decided: Decided,
+  versions: Record<string, string>,
+): Decided {
+  if (decided.kind !== "action" || decided.received.length === 0) {
+    return decided;
+  }
+  const pinned: Record<string, string> = {};
+  for (const { $credential } of decided.received) {
+    const key = credentialKey($credential);
+    if (versions[key] !== undefined) pinned[key] = versions[key];
+  }
+  const pin = <T>(value: T) => withCredentialVersions(value, pinned);
+  const { action, shared } = decided;
+  return {
+    ...decided,
+    action:
+      "patch" in action ? { ...action, patch: pin(action.patch) } : action,
+    received: pin(decided.received),
+    shared: {
+      ...shared,
+      resourceParams: pin(shared.resourceParams),
+      unnamedParams: pin(shared.unnamedParams),
+    },
+  };
+}
+
+/**
+ * The refresh of a resource that takes credentials of a producer: when its
+ * record holds another version of one of them than `versions`, the
+ * producer's versions by `credentialKey`, it decides again with those
+ * versions, and updates the resource. The other credentials that it takes keep the versions in its
+ * record, which their own producers' refresh nodes change. `step` must
+ * already be scoped to the refresh and the versions.
+ *
+ * It reads the record rather than the params that the resource was applied
+ * with: after a redelivery, the operation may have come from the journal
+ * with an older version than the params hold.
+ */
+export async function* refreshResource(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  resource: BaseResource,
+  versions: Record<string, string>,
+  options: Pick<DecideOptions, "cycle"> = {},
+): AsyncGenerator<any, void, any> {
+  // Only the versions, as the result is copied into the journal.
+  const recorded = yield* step.run("recorded-versions", async () => {
+    const record = await opts.state.get(resource.id);
+    if (!record || isCreatingRecord(record)) return null;
+    return getSentVersions(record.params);
+  });
+  if (!recorded) return;
+  const newer = Object.fromEntries(
+    Object.entries(versions).filter(
+      ([key, version]) =>
+        recorded[key] !== undefined && recorded[key] !== version,
+    ),
+  );
+  if (Object.keys(newer).length === 0) return;
+  const decided = yield* decideResource(
+    step,
+    resource,
+    // The resource's own decide node read it for drift.
+    { ...opts, driftDetection: false },
+    {
+      ...options,
+      quietNoop: true,
+      repeat: true,
+      pinned: { ...recorded, ...newer },
+    },
+  );
+  // A delete-first replace runs here only when no record blocks the
+  // delete. See `assertNoBlockingDependents`.
+  yield* applyDecided(step, opts, decided, { inline: true });
 }
 
 async function* emitDecision(

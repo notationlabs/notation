@@ -51,6 +51,4 @@ export type DeployContext = DurableDeployOptions & {
    * source that `canPrefetch` accepts runs.
    */
   getPrefetched: () => Promise<PrefetchedValues>;
-  /** The resources that the deploy has reconciled so far. */
-  reconciled: Set<BaseResource>;
 };

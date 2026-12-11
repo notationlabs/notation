@@ -15,7 +15,11 @@ import {
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
 import { describe, expect, it } from "vitest";
-import { applyNodeId, buildApplyGraph } from "../src/apply-graph";
+import {
+  applyNodeId,
+  buildApplyGraph,
+  type CredentialConsumers,
+} from "../src/apply-graph";
 import { orderDeployUnits } from "../src/cycles";
 import { createPlan } from "../src/planner";
 import {
@@ -555,7 +559,7 @@ describe("buildApplyGraph", () => {
       string,
       { type: string; edges: string[]; retired?: string[][] }
     >,
-    chains?: string[][],
+    credentials?: CredentialConsumers[],
   ) {
     const world = defineWorld(types);
     const resources = world.declare(code, {});
@@ -565,7 +569,7 @@ describe("buildApplyGraph", () => {
         record(id, type, edges, retired),
       ),
       registry: world.registry as ResourceRegistry,
-      chains,
+      credentials,
     });
   }
   const stateOf = (code: CodeResource[]) =>
@@ -729,24 +733,145 @@ describe("buildApplyGraph", () => {
     );
   });
 
-  it("chains the resources of each chain, from the last node of one to the decide of the next", () => {
-    const graph = graphOf(real, bucketCode, {}, [["rule", "domain"]]);
+  const ids = (graph: ReturnType<typeof graphOf>, kind: string) =>
+    graph.nodes.filter((node) => node.kind === kind).map((node) => node.id);
+  const bucketConsumers = (rotates = true): CredentialConsumers[] => [
+    {
+      producer: "bucket",
+      consumers: ["public", "rule", "domain"],
+      rotates,
+    },
+  ];
 
-    // domain comes first in a topological order.
-    expect(afterOf(graph, "decide:rule")).toEqual(
-      expect.arrayContaining([{ id: "apply:domain", kind: "ordering" }]),
-    );
-  });
+  it("chains the consumers of a producer in a topological order, from the last node of one to the decide of the next", () => {
+    const graph = graphOf(real, bucketCode, {}, bucketConsumers());
 
-  it("orders each chain by a topological order, whatever order it is given in", () => {
-    const graph = graphOf(real, bucketCode, {}, [["public", "rule"]]);
-
-    expect(afterOf(graph, "decide:public")).toEqual(
-      expect.arrayContaining([{ id: "apply:rule", kind: "ordering" }]),
-    );
     expect(afterOf(graph, "decide:rule")).toEqual([
       { id: "apply:bucket", kind: "dependency" },
+      { id: "apply:domain", kind: "ordering" },
     ]);
+    expect(afterOf(graph, "decide:public")).toEqual([
+      { id: "apply:bucket", kind: "dependency" },
+      { id: "apply:rule", kind: "ordering" },
+    ]);
+  });
+
+  it("gives the producer an obtain node for each consumer, after its decide and before it acts, after every earlier consumer", () => {
+    const graph = graphOf(real, bucketCode, {}, bucketConsumers());
+
+    expect(ids(graph, "obtain")).toEqual([
+      "obtain:bucket:domain",
+      "obtain:bucket:rule",
+      "obtain:bucket:public",
+    ]);
+    expect(graph.nodes.find(({ id }) => id === "obtain:bucket:rule")).toEqual(
+      expect.objectContaining({ resourceId: "bucket", consumer: "rule" }),
+    );
+    expect(afterOf(graph, "obtain:bucket:public")).toEqual([
+      { id: "decide:public", kind: "sequence" },
+      { id: "apply:domain", kind: "ordering" },
+      { id: "apply:rule", kind: "ordering" },
+      // The nodes that write the bucket's record, one at a time.
+      { id: "obtain:bucket:rule", kind: "ordering" },
+    ]);
+    expect(afterOf(graph, "replace-delete:rule")).toContainEqual({
+      id: "obtain:bucket:rule",
+      kind: "sequence",
+    });
+    expect(afterOf(graph, "apply:rule")).toContainEqual({
+      id: "obtain:bucket:rule",
+      kind: "sequence",
+    });
+  });
+
+  it("refreshes each consumer after its own obtain node and after each later one", () => {
+    const graph = graphOf(real, bucketCode, {}, bucketConsumers());
+
+    expect(ids(graph, "refresh").sort()).toEqual([
+      "refresh:domain:bucket:domain",
+      "refresh:domain:bucket:public",
+      "refresh:domain:bucket:rule",
+      "refresh:public:bucket:public",
+      "refresh:rule:bucket:public",
+      "refresh:rule:bucket:rule",
+    ]);
+    expect(afterOf(graph, "refresh:domain:bucket:rule")).toEqual([
+      { id: "apply:domain", kind: "sequence" },
+      { id: "obtain:bucket:rule", kind: "sequence" },
+      // The refreshes of the same consumer, one at a time.
+      { id: "refresh:domain:bucket:domain", kind: "ordering" },
+    ]);
+  });
+
+  it("refreshes no consumer of a producer that cannot rotate", () => {
+    const graph = graphOf(real, bucketCode, {}, bucketConsumers(false));
+
+    expect(ids(graph, "obtain")).toHaveLength(3);
+    expect(ids(graph, "refresh")).toEqual([]);
+  });
+
+  it("deletes the records that block a consumer's delete only after its obtain node", () => {
+    const graph = graphOf(real, apiCode, stateOf(apiCode), [
+      { producer: "fn", consumers: ["int1", "int2"], rotates: true },
+    ]);
+
+    expect(afterOf(graph, "del-for:r1:int1")).toContainEqual({
+      id: "obtain:fn:int1",
+      kind: "sequence",
+    });
+  });
+
+  describe("in a cycle", () => {
+    const types = {
+      X: { blocks: [] },
+      P: { blocks: [] },
+      M: { blocks: [] },
+    };
+
+    it("chains a later member of the cycle after the first node of a placeholder, not after its full node", () => {
+      const code: CodeResource[] = [
+        { id: "x", type: "X", deps: [] },
+        { id: "p", type: "P", deps: [n("m"), n("x")] },
+        { id: "m", type: "M", deps: [n("p"), n("x")] },
+      ];
+      const graph = graphOf(types, code, {}, [
+        { producer: "x", consumers: ["p", "m"], rotates: true },
+      ]);
+
+      // The full node of `p` waits for `m`.
+      expect(afterOf(graph, "obtain:x:m")).toEqual([
+        { id: "decide:m", kind: "sequence" },
+        { id: "apply:p", kind: "ordering" },
+        { id: "obtain:x:p", kind: "ordering" },
+      ]);
+      expect(afterOf(graph, "refresh:p:x:m")).toEqual(
+        expect.arrayContaining([
+          { id: "full:p", kind: "sequence" },
+          { id: "obtain:x:m", kind: "sequence" },
+        ]),
+      );
+    });
+
+    it("gives no obtain node to a placeholder that takes the credential of a member of its cycle only through a contribution, and refreshes it after later ones", () => {
+      const code: CodeResource[] = [
+        { id: "p", type: "P", deps: [n("m")] },
+        { id: "m", type: "M", deps: [n("p")] },
+        { id: "c", type: "X", deps: [n("m")] },
+      ];
+      const graph = graphOf(types, code, {}, [
+        { producer: "m", consumers: ["p", "c"], rotates: true },
+      ]);
+
+      expect(ids(graph, "obtain")).toEqual(["obtain:m:c"]);
+      expect(afterOf(graph, "decide:c")).toContainEqual({
+        id: "full:p",
+        kind: "ordering",
+      });
+      expect(ids(graph, "refresh").sort()).toEqual([
+        "refresh:c:m:c",
+        "refresh:p:m:c",
+      ]);
+    });
   });
 
   it("gives each node a unique ID", () => {
