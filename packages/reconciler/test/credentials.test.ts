@@ -883,7 +883,7 @@ function defineFoundSecret(provider: Provider & { unknown?: string }) {
         if (!provider.secrets.has(params.name)) {
           throw new ResourceNotFoundError(params.name);
         }
-        return { name: params.name };
+        return { name: params.name } as any;
       },
       read: async (key, _context, params) => {
         if (!provider.secrets.has(key.name)) {
