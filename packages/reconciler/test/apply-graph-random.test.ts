@@ -5,7 +5,9 @@
  * moves and reverses edges, removes resources and forces replaces. The next
  * deploy must build a graph without a loop and converge, or refuse before
  * any change, as plan does. With a failure injected, the deploy after it
- * must converge.
+ * must converge. Plan must build the graph that deploy runs, and replace
+ * what deploy replaces. The scenarios with credentials add producers of a
+ * key that a rotate revokes, and consumers that take it.
  *
  * `APPLY_GRAPH_RANDOM` and `APPLY_GRAPH_RANDOM_FAILURES` set the number of
  * scenarios of each kind, `APPLY_GRAPH_RANDOM_SEED` the first seed, and
@@ -13,9 +15,10 @@
  * and its refusals.
  */
 import { appendFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StateNode } from "@notation/state";
 import { buildApplyGraph, type ApplyGraph } from "../src/apply-graph";
+import { credentialConsumers } from "../src/credentials";
 import {
   ResourceCycleError,
   assertCycleDeletesOrdered,
@@ -23,6 +26,7 @@ import {
   type DeployUnit,
 } from "../src/cycles";
 import { ResourcesFailedError } from "../src/durable/graph";
+import type { Plan } from "../src/plan";
 import { createPlan } from "../src/planner";
 import type { ResourceRegistry } from "../src/resource-registry";
 import {
@@ -34,6 +38,21 @@ import {
   type TypeInfo,
 } from "./apply-graph-world";
 import { createRuntime } from "./credentials-runtime";
+
+// Each apply graph that plan or deploy builds, so that a test can check
+// that plan builds the graph that deploy runs.
+const builtGraphs = vi.hoisted(() => [] as unknown[]);
+vi.mock("../src/apply-graph", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/apply-graph")>();
+  return {
+    ...actual,
+    buildApplyGraph: (opts: Parameters<typeof actual.buildApplyGraph>[0]) => {
+      const graph = actual.buildApplyGraph(opts);
+      builtGraphs.push(graph);
+      return graph;
+    },
+  };
+});
 
 const COUNT = Number(process.env.APPLY_GRAPH_RANDOM ?? 150);
 const FAILURE_COUNT = Number(process.env.APPLY_GRAPH_RANDOM_FAILURES ?? 15);
@@ -115,10 +134,18 @@ function shuffle<T>(items: T[], r: () => number): T[] {
   return items;
 }
 
-/** Old code, and a next version of it, as `gen2.ts` makes them. */
+/**
+ * Old code, and a next version of it, as `gen2.ts` makes them. With
+ * `credentials`, some types issue a key, and some of the resources that
+ * depend on one of them take its key.
+ */
 function randomScenario(
   r: () => number,
-  { cycle, mutate }: { cycle: boolean; mutate: number },
+  {
+    cycle,
+    mutate,
+    credentials = false,
+  }: { cycle: boolean; mutate: number; credentials?: boolean },
 ): Scenario {
   const typeCount = 2 + Math.floor(r() * 4);
   const names = Array.from({ length: typeCount }, (_, t) => `T${t}`);
@@ -128,8 +155,15 @@ function randomScenario(
       // Unlike `gen2.ts`, a type can block its own type.
       blocks: names.filter((other) => r() < (other === name ? 0.2 : 0.4)),
       createFirst: r() < 0.4,
+      ...(credentials && r() < 0.5 ? { producer: true } : {}),
     };
   }
+  // Without `credentials`, no draw, so that the other scenarios stay as
+  // they were.
+  const dep = (id: string, type: string, key: boolean): Dep =>
+    credentials && types[type]!.producer && r() < 0.6
+      ? { id, key, credential: true }
+      : { id, key };
   const count = 3 + Math.floor(r() * 6);
   const old: CodeResource[] = [];
   for (let index = 0; index < count; index++) {
@@ -138,7 +172,7 @@ function randomScenario(
       type: names[Math.floor(r() * typeCount)]!,
       deps: old
         .filter(() => r() < 0.35)
-        .map(({ id }) => ({ id, key: r() < 0.4 })),
+        .map(({ id, type }) => dep(id, type, r() < 0.4)),
     });
   }
   let placeholder: string | undefined;
@@ -149,9 +183,9 @@ function randomScenario(
     const m = p + 1 + Math.floor(r() * (count - 1 - p));
     const member = old[m]!;
     if (!reaches(old, member.id, `x${p}`)) {
-      member.deps.push({ id: `x${p}`, key: r() < 0.4 });
+      member.deps.push(dep(`x${p}`, old[p]!.type, r() < 0.4));
     }
-    old[p]!.deps.push({ id: member.id, key: false });
+    old[p]!.deps.push(dep(member.id, member.type, false));
     placeholder = `x${p}`;
   }
   const members = placeholder ? cycleOf(old, placeholder) : new Set();
@@ -190,7 +224,7 @@ function randomScenario(
           !reaches(current, id, resource.id) &&
           r() < 0.35,
       )
-      .map((id) => ({ id, key: r() < 0.4 }));
+      .map((id) => dep(id, next.get(id)!.type, r() < 0.4));
     next.set(resource.id, {
       ...resource,
       deps: [
@@ -212,7 +246,12 @@ function randomScenario(
 
 type Outcome =
   | { kind: "skipped"; reason: string }
-  | { kind: "converged"; failed?: boolean }
+  | {
+      kind: "converged";
+      failed?: boolean;
+      /** Whether the deploy that converged rotated a key. */
+      rotated?: boolean;
+    }
   | { kind: "refused"; message: string; after?: string }
   | { kind: "retired loop"; message: string };
 
@@ -238,9 +277,52 @@ function isRetiredLoop(error: unknown, scenario: Scenario): boolean {
 }
 
 /**
+ * The resources that a plan replaces, by ID: `certain` those that it
+ * replaces whatever the values that are unknown until deploy, and `possible`
+ * also those that such a value can replace, and those that deploy deletes
+ * first for one of them.
+ */
+function plannedReplaces(plan: Plan) {
+  const replaces = plan.nodes.filter(({ decision }) =>
+    ["replace", "drift-replace"].includes(decision),
+  );
+  const certain = new Set(
+    replaces
+      .filter(({ replaceFields = [] }) => replaceFields.some((f) => f.known))
+      .map(({ id }) => id),
+  );
+  for (let size = -1; size !== certain.size;) {
+    size = certain.size;
+    for (const { id, replacedDependency } of replaces) {
+      if (replacedDependency && certain.has(replacedDependency)) {
+        certain.add(id);
+      }
+    }
+  }
+  return {
+    certain: [...certain].sort(),
+    possible: [...new Set(replaces.map(({ id }) => id))].sort(),
+  };
+}
+
+const deployedReplaces = (calls: string[]) =>
+  [
+    ...new Set(
+      calls
+        .filter((call) => call.startsWith("create "))
+        .map((call) => call.slice("create ".length))
+        .filter((id) => calls.includes(`delete ${id}`)),
+    ),
+  ].sort();
+
+/**
  * Deploys `scenario.old`, then `scenario.next` with `failure` injected and,
  * after a failure, `scenario.next` again. Checks that plan refuses when the
- * deploy refuses, and that a refusal changes nothing.
+ * deploy refuses, that a refusal changes nothing, and that a deploy without
+ * a failure replaces the resources that plan says it replaces, and only
+ * those that plan says it can replace. Each deploy
+ * of the next code runs in a new process, which holds no key, so that a
+ * resource that takes a key needs a rotate.
  */
 async function run(
   scenario: Scenario,
@@ -265,9 +347,12 @@ async function run(
 
     /**
      * Deploys the next code, and returns the error of a refusal, after it
-     * checks that plan refuses with the same message and nothing changed.
+     * checks that plan refuses with the same message and nothing changed,
+     * and otherwise that plan built the graph that deploy ran.
      */
     const deployNext = async (executionId: string) => {
+      builtGraphs.length = 0;
+      let plan: Plan | undefined;
       const planError = await createPlan({
         resources: world.declare(scenario.next, paths),
         state: runtime.state,
@@ -275,13 +360,17 @@ async function run(
         stage: "prod",
         registry: world.registry,
       })
-        .then(() => undefined)
+        .then((result) => {
+          plan = result;
+        })
         .catch((error: unknown) => error);
+      const planGraphs = builtGraphs.splice(0);
       world.calls.length = 0;
       const error = await runtime
-        .deploy(executionId, world.declare(scenario.next, paths))
+        .nextProcess(executionId, world.declare(scenario.next, paths))
         .then(() => undefined)
         .catch((error: unknown) => error);
+      const deployGraphs = builtGraphs.splice(0);
       expect(String((error as Error | undefined)?.message)).not.toContain(
         "This is a bug in the reconciler",
       );
@@ -291,6 +380,16 @@ async function run(
         return error;
       }
       expect(planError).toBeUndefined();
+      expect(planGraphs).toHaveLength(1);
+      expect(deployGraphs.length).toBeGreaterThan(0);
+      for (const graph of deployGraphs) expect(graph).toEqual(planGraphs[0]);
+      // A failure can stop a replace halfway.
+      if (error === undefined) {
+        const deployed = deployedReplaces(world.calls);
+        const { certain, possible } = plannedReplaces(plan!);
+        expect(certain.filter((id) => !deployed.includes(id))).toEqual([]);
+        expect(deployed.filter((id) => !possible.includes(id))).toEqual([]);
+      }
       return error;
     };
 
@@ -306,7 +405,7 @@ async function run(
       }
       expect(first).toBeUndefined();
       expect(world.mismatches(scenario.next, paths)).toEqual([]);
-      return { kind: "converged" };
+      return { kind: "converged", rotated: rotated(world.calls) };
     }
     await runtime.abandon("next");
     const again = await deployNext("again");
@@ -322,11 +421,18 @@ async function run(
     }
     expect(again).toBeUndefined();
     expect(world.mismatches(scenario.next, paths)).toEqual([]);
-    return { kind: "converged", failed: true };
+    return {
+      kind: "converged",
+      failed: true,
+      rotated: rotated(world.calls),
+    };
   } finally {
     runtime.close();
   }
 }
+
+const rotated = (calls: string[]) =>
+  calls.some((call) => call.startsWith("rotate "));
 
 /** Runs `run`, and names the scenario in a failed expectation. */
 async function runNamed(
@@ -341,6 +447,12 @@ async function runNamed(
       (failure ? `\nFailure: ${failure.op} ${failure.rid}` : "");
     throw error;
   }
+}
+
+/** Appends a line to the file of `APPLY_GRAPH_RANDOM_REPORT`, if set. */
+function report(label: string, counts: Record<string, number>) {
+  const path = process.env.APPLY_GRAPH_RANDOM_REPORT;
+  if (path) appendFileSync(path, `${JSON.stringify({ label, counts })}\n`);
 }
 
 /**
@@ -361,6 +473,9 @@ function tally() {
             ? "converged after a failure"
             : outcome.kind;
       counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (outcome.kind === "converged" && outcome.rotated) {
+        counts.set("rotated", (counts.get("rotated") ?? 0) + 1);
+      }
       if (outcome.kind === "refused" || outcome.kind === "retired loop") {
         refusals.push({ scenario, outcome });
       }
@@ -421,24 +536,40 @@ function recordsOf(
 }
 
 /**
+ * The `del-for` nodes of a graph, with whether each deletes only retired
+ * instances: the choice between "apply before" and "delete before".
+ */
+const cascadesOf = (graph: ApplyGraph) =>
+  graph.nodes
+    .filter((node) => node.kind === "del-for")
+    .map((node) => `${node.id} ${Boolean(node.retiredOnly)}`)
+    .sort();
+
+/**
  * Builds the apply graph of random states, and checks that each is in a
- * topological order. Returns how many it built and how many it refused.
+ * topological order. With `credentials`, it builds the graph with the
+ * chains of the producers as deploy and plan do, and checks that the
+ * chains change no choice between "apply before" and "delete before".
+ * Returns how many it built and how many it refused.
  */
 function buildRandomGraphs(opts: {
   cycle: boolean;
   seed: number;
   mutate: number;
   retired: boolean;
+  credentials?: boolean;
 }) {
   const r = rng(opts.seed + SEED);
   let built = 0;
+  let chained = 0;
   const refused: string[] = [];
   for (let index = 0; index < GRAPH_COUNT; index++) {
     const scenario = randomScenario(r, opts);
     const world = defineWorld(scenario.types);
     let units: DeployUnit[];
+    const resources = world.declare(scenario.next, {});
     try {
-      units = orderDeployUnits(world.declare(scenario.next, {}));
+      units = orderDeployUnits(resources);
       // As deploy and plan refuse the cycles of decision 5 first.
       for (const code of [scenario.old, scenario.next]) {
         for (const unit of orderDeployUnits(world.declare(code, {}))) {
@@ -450,13 +581,26 @@ function buildRandomGraphs(opts: {
       continue;
     }
     const records = recordsOf(scenario, r, opts.retired);
+    const credentials = opts.credentials
+      ? credentialConsumers(resources)
+      : undefined;
     let graph: ApplyGraph;
     try {
       graph = buildApplyGraph({
         units,
         records,
         registry: world.registry as ResourceRegistry,
+        credentials,
       });
+      if (credentials && credentials.length > 0) {
+        const unchained = buildApplyGraph({
+          units,
+          records,
+          registry: world.registry as ResourceRegistry,
+        });
+        expect(cascadesOf(graph)).toEqual(cascadesOf(unchained));
+        chained++;
+      }
     } catch (error) {
       if (ResourceCycleError.is(error)) {
         refused.push(error.message);
@@ -473,7 +617,7 @@ function buildRandomGraphs(opts: {
     }
     built++;
   }
-  return { built, refused };
+  return { built, chained, refused };
 }
 
 describe("apply graph, random scenarios", () => {
@@ -491,6 +635,34 @@ describe("apply graph, random scenarios", () => {
 
       expect(refused).toEqual([]);
       expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
+    },
+    600_000,
+  );
+
+  // The chain of a producer's consumers makes no loop that the graph
+  // without it does not have, so it changes no choice between "apply
+  // before" and "delete before", and plan, which builds the same graph,
+  // decides as deploy does.
+  it.each([
+    { name: "without cycles", cycle: false, seed: 19, mutate: 0.5 },
+    { name: "with a cycle", cycle: true, seed: 19, mutate: 0.5 },
+  ])(
+    "builds a graph without a loop with the credential chains, and decides the deletes as without them, $name",
+    (opts) => {
+      const { built, chained, refused } = buildRandomGraphs({
+        ...opts,
+        retired: false,
+        credentials: true,
+      });
+      report(`graphs with credentials, cycle: ${opts.cycle}`, {
+        built,
+        chained,
+        refused: refused.length,
+      });
+
+      expect(refused).toEqual([]);
+      expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
+      expect(chained).toBeGreaterThan(built / 2);
     },
     600_000,
   );
@@ -514,20 +686,46 @@ describe("apply graph, random scenarios", () => {
   );
 
   it.each([
-    { name: "without cycles", cycle: false, seed: 7 },
-    { name: "with a cycle", cycle: true, seed: 11 },
+    { name: "without cycles", cycle: false, seed: 7, credentials: false },
+    { name: "with a cycle", cycle: true, seed: 11, credentials: false },
+    {
+      name: "without cycles, with credentials",
+      cycle: false,
+      seed: 23,
+      credentials: true,
+    },
+    {
+      name: "with a cycle, with credentials",
+      cycle: true,
+      seed: 29,
+      credentials: true,
+    },
   ])(
     "builds a graph without a loop and converges in one deploy, $name",
-    async ({ cycle, seed }) => {
+    async ({ cycle, seed, credentials }) => {
       const r = rng(seed + SEED);
       const outcomes = tally();
       for (let index = 0; index < COUNT; index++) {
-        const scenario = randomScenario(r, { cycle, mutate: MUTATE });
+        const scenario = randomScenario(r, {
+          cycle,
+          mutate: MUTATE,
+          credentials,
+        });
         outcomes.add(scenario, await runNamed(scenario));
       }
-      outcomes.report(`no failures, cycle: ${cycle}`);
+      outcomes.report(
+        `no failures, cycle: ${cycle}, credentials: ${credentials}`,
+      );
+      if (credentials) {
+        expect(outcomes.counts.get("rotated") ?? 0).toBeGreaterThan(0);
+      }
 
-      expect(outcomes.counts.get("converged") ?? 0).toBeGreaterThan(COUNT / 2);
+      // Deploy refuses a cycle in which a resource reads a key of another
+      // member, so more old versions are refused with credentials.
+      const reached = COUNT - (outcomes.counts.get("old version refused") ?? 0);
+      expect(outcomes.counts.get("converged") ?? 0).toBeGreaterThan(
+        reached / 2,
+      );
       expect(outcomes.counts.get("refused")).toBeUndefined();
       if (!cycle) expect(outcomes.counts.get("retired loop")).toBeUndefined();
     },
@@ -535,15 +733,31 @@ describe("apply graph, random scenarios", () => {
   );
 
   it.each([
-    { name: "without cycles", cycle: false, seed: 17 },
-    { name: "with a cycle", cycle: true, seed: 13 },
+    { name: "without cycles", cycle: false, seed: 17, credentials: false },
+    { name: "with a cycle", cycle: true, seed: 13, credentials: false },
+    {
+      name: "without cycles, with credentials",
+      cycle: false,
+      seed: 31,
+      credentials: true,
+    },
+    {
+      name: "with a cycle, with credentials",
+      cycle: true,
+      seed: 37,
+      credentials: true,
+    },
   ])(
     "converges on the next deploy after a failure of any operation, $name",
-    async ({ cycle, seed }) => {
+    async ({ cycle, seed, credentials }) => {
       const r = rng(seed + SEED);
       const outcomes = tally();
       for (let index = 0; index < FAILURE_COUNT; index++) {
-        const scenario = randomScenario(r, { cycle, mutate: MUTATE });
+        const scenario = randomScenario(r, {
+          cycle,
+          mutate: MUTATE,
+          credentials,
+        });
         const ids = [
           ...new Set([...scenario.old, ...scenario.next].map(({ id }) => id)),
         ];
@@ -553,7 +767,7 @@ describe("apply graph, random scenarios", () => {
           }
         }
       }
-      outcomes.report(`failures, cycle: ${cycle}`);
+      outcomes.report(`failures, cycle: ${cycle}, credentials: ${credentials}`);
 
       expect(
         outcomes.counts.get("converged after a failure") ?? 0,

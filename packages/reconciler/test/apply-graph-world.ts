@@ -71,7 +71,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   };
   const assertLive = (name: string, secrets: string[]) => {
     const revoked = secrets.find(
-      (key) => issued.get(key.slice(0, key.lastIndexOf("#"))) !== key,
+      (key) =>
+        typeof key !== "string" ||
+        issued.get(key.slice(0, key.lastIndexOf("#"))) !== key,
     );
     if (revoked) throw new Error(`${name} uses ${revoked}, which is revoked`);
   };
@@ -188,10 +190,14 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             const found = live.get(key.name);
             if (!found) throw new Error(`${key.name} does not exist`);
             assertExist(key.name, params.links);
-            // Only the patch holds the values of the credentials it changes.
+            // The patch holds the value of each credential that it changes,
+            // and no value where the resource holds the key already.
             if (patch.secrets !== undefined) {
-              assertLive(key.name, patch.secrets);
-              found.secrets = patch.secrets;
+              const secrets = (patch.secrets as (string | undefined)[]).map(
+                (secret, index) => secret ?? found.secrets[index]!,
+              );
+              assertLive(key.name, secrets);
+              found.secrets = secrets;
             }
             found.links = params.links;
             calls.push(`update ${params.rid}`);
