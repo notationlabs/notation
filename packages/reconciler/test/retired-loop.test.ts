@@ -12,6 +12,7 @@ import {
 } from "@notation/resource";
 import { expect, it } from "vitest";
 import { createResourceRegistry } from "../src/resource-registry";
+import { deployScenario, type Scenario } from "./apply-graph-world";
 import { createRuntime } from "./credentials-runtime";
 
 /**
@@ -144,3 +145,143 @@ it("deletes the retired instance of a cycle member that blocks the delete of the
     runtime.close();
   }
 });
+
+/** Scenarios found by `apply-graph-random.test.ts`. */
+const scenarios: Scenario[] = [
+  {
+    types: {
+      T0: { blocks: [], createFirst: true },
+      T1: { blocks: ["T2"], createFirst: true },
+      T2: { blocks: [], createFirst: true },
+    },
+    old: [
+      { id: "x0", type: "T1", deps: [] },
+      { id: "x1", type: "T1", deps: [] },
+      { id: "x2", type: "T2", deps: [] },
+      { id: "x3", type: "T2", deps: [{ id: "x0", key: false }] },
+      {
+        id: "x4",
+        type: "T2",
+        deps: [
+          { id: "x1", key: true },
+          { id: "x6", key: false },
+        ],
+      },
+      {
+        id: "x5",
+        type: "T0",
+        deps: [
+          { id: "x2", key: false },
+          { id: "x3", key: true },
+        ],
+      },
+      {
+        id: "x6",
+        type: "T1",
+        deps: [
+          { id: "x1", key: true },
+          { id: "x4", key: true },
+        ],
+      },
+    ],
+    next: [
+      { id: "x0", type: "T1", deps: [] },
+      { id: "x3", type: "T2", deps: [] },
+      {
+        id: "x4",
+        type: "T2",
+        deps: [
+          { id: "x6", key: false },
+          { id: "x0", key: false },
+          { id: "x3", key: false },
+        ],
+      },
+      { id: "x6", type: "T1", deps: [{ id: "x4", key: true }] },
+      {
+        id: "x2",
+        type: "T2",
+        deps: [
+          { id: "x0", key: false },
+          { id: "x3", key: true },
+          { id: "x4", key: true },
+        ],
+      },
+      {
+        id: "x5",
+        type: "T0",
+        deps: [
+          { id: "x2", key: false },
+          { id: "x3", key: true },
+        ],
+      },
+    ],
+    forced: ["x5"],
+  },
+  {
+    types: {
+      T0: { blocks: ["T1", "T2"], createFirst: true },
+      T1: { blocks: [], createFirst: true },
+      T2: { blocks: ["T0", "T2"], createFirst: true },
+    },
+    old: [
+      { id: "x0", type: "T2", deps: [] },
+      { id: "x1", type: "T2", deps: [] },
+      { id: "x2", type: "T2", deps: [] },
+      {
+        id: "x3",
+        type: "T1",
+        deps: [
+          { id: "x1", key: false },
+          { id: "x2", key: false },
+          { id: "x5", key: false },
+        ],
+      },
+      {
+        id: "x4",
+        type: "T1",
+        deps: [
+          { id: "x2", key: false },
+          { id: "x3", key: false },
+        ],
+      },
+      { id: "x5", type: "T0", deps: [{ id: "x3", key: true }] },
+    ],
+    next: [
+      { id: "x0", type: "T2", deps: [] },
+      { id: "x1", type: "T2", deps: [{ id: "x0", key: true }] },
+      { id: "x2", type: "T2", deps: [] },
+      {
+        id: "x3",
+        type: "T1",
+        deps: [
+          { id: "x1", key: false },
+          { id: "x2", key: false },
+          { id: "x5", key: false },
+        ],
+      },
+      { id: "x5", type: "T0", deps: [{ id: "x3", key: true }] },
+      {
+        id: "x4",
+        type: "T1",
+        deps: [
+          { id: "x2", key: false },
+          { id: "x3", key: false },
+        ],
+      },
+    ],
+    forced: ["x0", "x1", "x3"],
+  },
+];
+
+it.each(scenarios.map((scenario, index) => ({ index, scenario })))(
+  "deletes a loop of retired instances, scenario $index",
+  async ({ scenario }) => {
+    const { world, runtime, paths, error } = await deployScenario(scenario);
+    try {
+      expect(error).toBeUndefined();
+      expect(world.mismatches(scenario.next, paths)).toEqual([]);
+    } finally {
+      runtime.close();
+    }
+  },
+);

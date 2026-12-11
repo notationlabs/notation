@@ -158,7 +158,10 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               secrets: params.secrets ?? [],
             });
             calls.push(`create ${params.rid}`);
-            return info.producer ? { Key: issue(params.name) } : undefined;
+            // A producer returns its key, which the schema above declares.
+            return (
+              info.producer ? { Key: issue(params.name) } : undefined
+            ) as any;
           },
           ...(info.producer
             ? {

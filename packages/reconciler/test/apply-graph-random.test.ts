@@ -25,7 +25,6 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../src/cycles";
-import { ResourcesFailedError } from "../src/durable/graph";
 import type { Plan } from "../src/plan";
 import { createPlan } from "../src/planner";
 import type { ResourceRegistry } from "../src/resource-registry";
@@ -252,29 +251,7 @@ type Outcome =
       /** Whether the deploy that converged rotated a key. */
       rotated?: boolean;
     }
-  | { kind: "refused"; message: string; after?: string }
-  | { kind: "retired loop"; message: string };
-
-/**
- * Whether `error` is the failure of a known bug outside the apply graph.
- * The retired instances of the members of a cycle depend on each other, and
- * the cleanup deletes such instances first, in storage order. So it can
- * delete one that the retired instance of another member, or of a resource
- * outside the cycle, still uses, and the next deploy fails the same way.
- */
-function isRetiredLoop(error: unknown, scenario: Scenario): boolean {
-  if (!(error instanceof Error)) return false;
-  const messages = ResourcesFailedError.is(error)
-    ? error.failed.map(({ message }) => message)
-    : [error.message];
-  return messages.every((message) => {
-    const match =
-      /^Cannot delete a retired instance of (\w+): \1 is in use by \w+\./.exec(
-        message,
-      );
-    return match !== null && reaches(scenario.old, match[1]!, match[1]!);
-  });
-}
+  | { kind: "refused"; message: string; after?: string };
 
 /**
  * The resources that a plan replaces, by ID: `certain` those that it
@@ -400,9 +377,6 @@ async function run(
     }
     if (!failure || world.failing.size > 0) {
       // No failure, or one that this deploy never reached.
-      if (isRetiredLoop(first, scenario)) {
-        return { kind: "retired loop", message: (first as Error).message };
-      }
       expect(first).toBeUndefined();
       expect(world.mismatches(scenario.next, paths)).toEqual([]);
       return { kind: "converged", rotated: rotated(world.calls) };
@@ -415,9 +389,6 @@ async function run(
         message: again.message,
         after: `${failure.op} ${failure.rid}`,
       };
-    }
-    if (isRetiredLoop(again, scenario)) {
-      return { kind: "retired loop", message: (again as Error).message };
     }
     expect(again).toBeUndefined();
     expect(world.mismatches(scenario.next, paths)).toEqual([]);
@@ -455,10 +426,7 @@ function report(label: string, counts: Record<string, number>) {
   if (path) appendFileSync(path, `${JSON.stringify({ label, counts })}\n`);
 }
 
-/**
- * The tally of the outcomes, and every refusal and retired loop with its
- * scenario.
- */
+/** The tally of the outcomes, and every refusal with its scenario. */
 function tally() {
   const counts = new Map<string, number>();
   const refusals: { scenario: Scenario; outcome: Outcome }[] = [];
@@ -476,7 +444,7 @@ function tally() {
       if (outcome.kind === "converged" && outcome.rotated) {
         counts.set("rotated", (counts.get("rotated") ?? 0) + 1);
       }
-      if (outcome.kind === "refused" || outcome.kind === "retired loop") {
+      if (outcome.kind === "refused") {
         refusals.push({ scenario, outcome });
       }
     },
@@ -727,7 +695,6 @@ describe("apply graph, random scenarios", () => {
         reached / 2,
       );
       expect(outcomes.counts.get("refused")).toBeUndefined();
-      if (!cycle) expect(outcomes.counts.get("retired loop")).toBeUndefined();
     },
     600_000,
   );
@@ -773,7 +740,6 @@ describe("apply graph, random scenarios", () => {
         outcomes.counts.get("converged after a failure") ?? 0,
       ).toBeGreaterThan(0);
       expect(outcomes.counts.get("refused")).toBeUndefined();
-      if (!cycle) expect(outcomes.counts.get("retired loop")).toBeUndefined();
     },
     600_000,
   );
