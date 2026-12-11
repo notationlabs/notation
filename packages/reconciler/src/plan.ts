@@ -148,9 +148,10 @@ export type ResourceAction =
        */
       remote: Record<string, unknown>;
       /**
-       * The whole output of the read, which the update's check of immutable
-       * outputs compares with in place of the record: a remote created again
-       * outside notation can hold other values than the record.
+       * The whole output of the read. The update checks its immutable
+       * outputs against these values in place of the record, because a
+       * remote that was created again outside notation can hold other values
+       * than the record.
        */
       observed: Record<string, unknown>;
     }
@@ -177,10 +178,10 @@ export function decideAction(opts: {
   params: Record<string, unknown>;
   replaceOverride?: ReplaceOverride;
   /**
-   * Set when `params` leave out contributions, as a placeholder's do. A
-   * change that is not a replace is then not checked with `rejectChange`,
-   * which would see the contributions as removed. The full params are
-   * checked when they are applied.
+   * Set when `params` leave out contributions, as a placeholder's params
+   * do. A change that is not a replace is then not checked with
+   * `rejectChange`, which would see the contributions as removed. The full
+   * params are checked when they are applied.
    */
   partial?: boolean;
 }): ResourceAction {

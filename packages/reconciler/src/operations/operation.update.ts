@@ -74,8 +74,8 @@ export async function* updateResourceOperation(
       params.maxOperationAttempts,
       versions.pending,
     );
-    // A redelivery replays the steps, which return the versions that the
-    // first delivery sent, and the record holds those.
+    // On a redelivery, the replayed steps return the versions that the
+    // first delivery sent, so the record holds those versions.
     params = {
       ...params,
       resourceParams: withSentVersions(
@@ -122,9 +122,10 @@ export async function* updateResourceOperation(
       },
       async function* () {
         if (!params.persistedOutput) return;
-        // A drift read that found other immutable outputs than the record
-        // found a resource made again outside notation, which the update
-        // did not change.
+        // For a drift update, the check takes the outputs that the drift
+        // read found in place of the record's. If an immutable output
+        // differs from the record, the resource was created again outside
+        // notation, and the update did not change that output.
         assertImmutableOutputs(
           params.resource,
           { ...params.persistedOutput, ...params.observedOutput },

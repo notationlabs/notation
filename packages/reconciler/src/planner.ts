@@ -187,17 +187,18 @@ export async function createPlan({
   const stateById = new Map(stateNodes.map((node) => [node.id, node]));
   const classes = workflowRegistry({ resources, registry });
   const units = orderDeployUnits(resources);
-  // As deploy checks them before it changes anything, with each unit's
-  // dependencies loaded first.
+  // Loads the outputs of each unit from state, and checks each cycle as
+  // deploy does before it changes anything. A cycle is checked after the
+  // outputs of the units before it are loaded.
   for (const unit of units) {
     for (const member of await loadUnit(unit, state)) {
       if (!isCycle(unit)) await loadOutput(member, state);
     }
     await assertCycleDeployable(unit, recordedOutputs);
   }
-  // Deploy's apply graph, for the records that each delete-first replace
-  // deletes first, and for an order in which each resource is planned after
-  // every node that deploy runs before its decision.
+  // Builds deploy's apply graph. Plan uses it to find the records that each
+  // delete-first replace deletes first, and to plan each resource after
+  // every node that deploy runs before it decides the resource.
   const graph = buildApplyGraph({
     units,
     records: stateNodes,
@@ -531,11 +532,11 @@ export async function createPlan({
   }
   for (const unit of units) {
     if (!isCycle(unit)) continue;
-    // A placeholder took the output of a member from state. Deploy updates
-    // it with the unknown output of a member that it replaces, once that
-    // member is created, so it is planned again. The first plan read it for
-    // drift, so the second plan doesn't, and a placeholder with drift keeps
-    // its first node.
+    // A placeholder took the outputs of the other members from state. When
+    // deploy replaces a member, it updates the placeholder with the new,
+    // unknown outputs once the replacement exists, so the placeholder is
+    // planned again. The first plan read it for drift, so the second plan
+    // doesn't, and a placeholder with drift keeps its first node.
     const isReplaced = (node: PlanNode) =>
       node.decision === "replace" || node.decision === "drift-replace";
     if (!unit.members.some((member) => isReplaced(nodeById.get(member.id)!))) {

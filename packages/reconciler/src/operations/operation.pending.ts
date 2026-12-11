@@ -24,13 +24,13 @@ export class PendingAttemptsExhaustedError extends Error {
 
 /**
  * Sets on a pending error the credential versions that its attempt sent, if
- * the attempt applied its call, which it did if it gave a callback context.
- * The attempts after it receive the context and may only check on that call,
- * so they do not send the versions that they hold.
+ * the attempt applied its call. An attempt applied its call when its error
+ * has a callback context. The attempts after it receive that context and may
+ * only check on the call, so they do not send the versions that they hold.
  *
  * The attempt's step records the versions with the error. A redelivery can
  * rotate a credential again, and then replays the attempt from the journal
- * with other versions than its own. See `appliedSentVersions`.
+ * with other versions than the attempt sent. See `appliedSentVersions`.
  */
 export function markSentVersions(
   error: unknown,
@@ -58,7 +58,8 @@ export function appliedSentVersions() {
         .sentVersions;
     },
     /**
-     * `finished` holds the versions that the last attempt returned, if its
+     * Returns the versions of the first attempt that applied its call, or
+     * else `finished`, the versions that the last attempt returned if its
      * step recorded them.
      */
     sent(

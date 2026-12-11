@@ -185,8 +185,8 @@ export async function* createResourceOperation(
 
     const computedPrimaryKey = created.key;
     const credentials = credentialNames(resource.schema);
-    // A redelivery replays the effect, which returns the versions that the
-    // first delivery sent, and the record holds those.
+    // On a redelivery, the replayed effect returns the versions that the
+    // first delivery sent, so the record holds those versions.
     const sentParams = withSentVersions(resourceParams, created.sent);
     setRecordedOutput(resource, {
       ...sentParams,
@@ -769,8 +769,9 @@ function getLookupFunction(
   resourceParams: Record<string, unknown>,
 ): (() => Promise<EffectLookup<CreateAttemptResult>>) | undefined {
   const { find } = resource;
-  // The create whose outcome the lookup settles received these params: the
-  // effect's input holds them, and an effect refuses a different input.
+  // The create whose outcome the lookup settles received these params,
+  // because the effect's input holds them and an effect refuses a different
+  // input.
   const settled = (key?: DurableObject) =>
     ({
       status: "settled",

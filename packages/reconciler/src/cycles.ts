@@ -231,15 +231,16 @@ function blocksDeleteOf(resource: BaseResource): readonly string[] {
  * Throws `ResourceCycleError` for a cycle that deploy cannot replace a member
  * of in a fixed order:
  *
- * - Members whose edges in code, each from a member whose type blocks the
- *   delete of the type of the member it depends on, form a loop. A replace
- *   that has to delete them could delete none of them first.
+ * - Some members form a loop of edges in code, in which the type of each
+ *   member blocks the delete of the member that it depends on. A replace
+ *   that has to delete these members cannot delete any of them first.
  * - A placeholder takes a contribution from a member whose delete it blocks.
  *   Deploy applies the placeholder before it decides the member, so the
  *   placeholder would still use the member when a replace deletes it.
  *
- * Both depend only on code and types, so deploy and plan refuse them before
- * anything changes, whether or not this deploy replaces a member.
+ * These checks depend only on code and types, so deploy and plan refuse
+ * such a cycle before anything changes, whether or not this deploy replaces
+ * a member.
  */
 export function assertCycleDeletesOrdered(cycle: DeployUnit): void {
   if (!isCycle(cycle)) return;
@@ -323,9 +324,9 @@ export function placeholderReads(
 /**
  * Runs the checks of `assertCycleDeletesOrdered` and `placeholderReads` on
  * a cycle, with the params as plan knows them. The outputs of the members
- * must already be loaded from state. An output that no record holds yet
- * stops the code that reads it, so on a first deploy a member's later reads
- * are checked only when deploy computes its params.
+ * must already be loaded from state. Plan cannot compute params past a read
+ * of an output that no record holds yet. So on a first deploy, the reads
+ * that come after it are checked only when deploy computes the params.
  */
 export async function assertCycleDeployable(
   unit: DeployUnit,

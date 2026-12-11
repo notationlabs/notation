@@ -14,7 +14,7 @@ export type SweptRecord = { node: StateNode; orphan: boolean };
 export type SweepStep = SweptRecord & {
   /**
    * True for a record in a cycle of edges, or that depends on one. The sweep
-   * deletes these first, one at a time, in storage order.
+   * deletes these first, one at a time, in the order of `orderLoop`.
    */
   unordered: boolean;
 } & (
@@ -143,12 +143,12 @@ function orderSweep(
 }
 
 /**
- * Orders records whose edges form a loop. Each record comes after the
- * records that depend on it, as far as the edges allow. Where they form a
- * loop, the record taken next is one that no remaining record blocks the
- * delete of. Its remaining dependents still refer to it, and its provider
- * deletes it regardless. Storage order breaks ties, and decides alone where
- * the blocking edges themselves form a loop.
+ * Orders records whose edges form a loop, for deletes one at a time. Each
+ * record comes after the records that depend on it, as far as the edges
+ * allow. On a loop, the next record is one whose delete is not blocked by
+ * any remaining record. Its remaining dependents still refer to it, but its
+ * provider deletes it anyway. Storage order breaks ties. When the blocking
+ * edges themselves form a loop, storage order alone picks the next record.
  */
 function orderLoop<T extends SweptRecord>(
   records: T[],

@@ -153,25 +153,32 @@ export function applyNodeId(
  *   `X:full-decide` follows `X:apply` and the `apply` of every other member
  *   of its cycle, and `X:full` follows `X:full-decide`.
  *
- * For each record D that blocks the delete of a resource Y that has a
- * record, by its edges in state or those of its retired instances, through
- * other such records, there is a node `D:del-for-Y`. It comes after
- * `Y:decide` and after the nodes `E:del-for-Y` of the records E that block
- * D, and `Y:replace-delete` comes after it. When D is applied before
- * `Y:decide`, it has its edges in code by then, so the node deletes only its
- * retired instances, after `D:apply`, and only the edges in state of other
- * records can block that delete. If D is a placeholder, the node also comes
- * before `D:full-decide`, unless it already follows `D:full`, as both
- * phases write D's record. Otherwise `D:decide` comes after it.
+ * Let Y be a resource that has a record. A record D blocks the delete of Y
+ * when D's edges in state, or the edges of D's retired instances, point at
+ * Y, directly or through other records that block the delete of Y. For each
+ * such D there is a node `D:del-for-Y`. It comes after `Y:decide`, and after
+ * the node `E:del-for-Y` of each record E that blocks the delete of D.
+ * `Y:replace-delete` comes after it.
+ *
+ * When D is applied before `Y:decide`, D has its edges in code by then. So
+ * `D:del-for-Y` deletes only D's retired instances, after `D:apply`, and
+ * only the edges in state of other records can block that delete. If D is
+ * a placeholder, the node also comes before `D:full-decide`, unless it
+ * already follows `D:full`, because both phases write D's record. When D is
+ * not applied before `Y:decide`, `D:decide` comes after the node.
  *
  * D has a stale edge to Y when its edges in state include Y and D does not
- * reach Y in code. Such a D in code is either applied before Y's delete
- * ("apply before"): `D:del-for-Y` deletes only its retired instances, after
- * `D:apply`, or `D:full` for a placeholder, which moves D away from Y. Or
- * it is deleted and created again ("delete before"). Neither alone gives a
- * graph without a loop for every state. Each pair is "apply before" unless
- * its `del-for` node is on a loop, and then it falls back to "delete
- * before", one pair at a time until no loop is left.
+ * reach Y in code. Deploy handles such a D in code in one of these ways:
+ *
+ * - "Apply before": deploy applies D before it deletes Y, which moves D
+ *   away from Y. `D:del-for-Y` deletes only D's retired instances, after
+ *   `D:apply`, or after `D:full` for a placeholder.
+ * - "Delete before": deploy deletes D and creates it again.
+ *
+ * Neither way alone gives a graph without a loop for every state. Each pair
+ * of D and Y is "apply before", unless its `del-for` node is on a loop. Then
+ * the pair falls back to "delete before", one pair at a time, until the
+ * graph has no loop.
  *
  * For each producer P of `credentials`, each consumer C has a turn in P's
  * chain: from `C:decide` to `C:apply`, if `C:decide` waits for P, and for a
@@ -217,8 +224,9 @@ export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
     }
     const pairs = loop.flatMap((id) => applyBefore.get(id) ?? []);
     if (pairs.length === 0) throw loopError(nodes, loop);
-    // One pair at a time: falling back for one can remove the loop, and
-    // falling back for all can make another.
+    // Fall back for a single pair, and then look for a loop again. The
+    // fallback of a single pair can remove the loop, and the fallback of
+    // every pair on the loop can create a new loop.
     deleteBefore.add(pairs.sort()[0]!);
   }
 }
@@ -354,13 +362,15 @@ function constructApplyGraph(
   const reachesInCode = reachability(resources);
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
-  // The records that block a delete are deleted first only by the graph, so
-  // only a record can start a cascade or be in one.
+  // Only a resource with a record has an instance to delete, and only a
+  // record can block that delete. So a resource without a record has no
+  // cascade, and each member of a cascade is a record.
   for (const replaced of resources) {
     if (!recordById.has(replaced.id)) continue;
     const applied = appliedBefore(nodes, applyNodeId("decide", replaced.id));
     // The dependents with a stale edge to the replaced resource that are
-    // applied before its delete.
+    // applied before its delete ("apply before"), unless their pair fell back
+    // to "delete before".
     const movedAway = new Set(
       records
         .map(({ id }) => id)
@@ -469,7 +479,8 @@ function constructApplyGraph(
     );
   }
 
-  // The credential chains and the record chains follow a topological order.
+  // The credential chains and the record chains follow a topological order,
+  // which exists only for a graph without a loop.
   const cascadeLoop = findLoop(nodes);
   if (cascadeLoop) return { nodes, applyBefore, loop: cascadeLoop };
 
@@ -480,7 +491,9 @@ function constructApplyGraph(
     sameUnit: (a, b) => unitOf.get(a) === unitOf.get(b),
   });
 
-  // The nodes that write a record outside its own sequence, one at a time.
+  // Chains the nodes that write a resource's record outside its decide,
+  // replace-delete, apply and full nodes, so that they write it one at a
+  // time.
   const writersOf = new Map<string, string[]>();
   for (const node of nodes.values()) {
     if (!["del-for", "obtain", "refresh"].includes(node.kind)) continue;
