@@ -132,7 +132,7 @@ export type DecideOptions = {
   quietNoop?: boolean;
   /**
    * The cycle of the resource. Each output of one of its placeholders that
-   * the params read is checked, see `placeholderReads`.
+   * the params read is checked, as `placeholderReads` describes.
    */
   cycle?: DeployUnit;
   /**
@@ -158,14 +158,14 @@ export type DecideOptions = {
   /**
    * Set when deploy has acted on a decision of the resource before: in the
    * second node of a placeholder that the first node did not keep, or in a
-   * refresh. A `--replace` and a `--credential` of the resource then act no
-   * more.
+   * refresh. A `--replace` and a `--credential` of the resource then do not
+   * act again.
    */
   repeat?: boolean;
   /**
    * Set for a refresh: the version that the params take for each
-   * credential, by `credentialKey`, in place of the version that the
-   * producer's output holds. A refresh gets no new value for the resource's
+   * credential, by `credentialKey`, in place of the version in the
+   * producer's output. A refresh gets no new value for the resource's
    * own credentials.
    */
   pinned?: Record<string, string>;
@@ -192,15 +192,15 @@ export type Decided =
       placeholder: boolean;
       /**
        * The credentials that the operation receives. The `obtain` nodes of
-       * their producers make sure that deploy holds their values.
+       * their producers make sure that deploy has their values in memory.
        */
       received: CredentialMarker[];
     };
 
 /**
- * Whether the decision replaces the resource by deleting it first, so that
- * the resource's replace-delete node and the deletes of the records that
- * block it act.
+ * Whether the decision replaces the resource by deleting it first. Only then
+ * do the resource's replace-delete node, and the nodes that delete the
+ * records that block it, act.
  */
 export function deletesFirst(decided: Decided | undefined): boolean {
   return (
@@ -246,7 +246,8 @@ export async function* decideResource(
   // Resolved once and then carried: deriveParams is user code and need not be
   // deterministic, so an operation resolving them again could persist params
   // other than the ones the decision was taken against. The step also pins
-  // the answer across a replay, and the check of what the params read.
+  // the answer and the check of what the params read the same across a
+  // replay.
   const configParams = yield* step.run("params", async () => {
     const reads = placeholderReads(options.cycle, resource);
     const params = await resource.getParams({
@@ -368,8 +369,9 @@ export async function* decideResource(
   if (!options.repeat && !keepsResource(action.decision)) {
     assertNoPassedCredential(opts.overrides, resource);
   }
-  // A refresh comes after the decide nodes of the resources that take the
-  // resource's credentials, which already got new values here.
+  // A refresh skips this. It runs after the decide nodes of the resources
+  // that take this resource's credentials, and this resource's decide node
+  // already got new values for them.
   if (
     !options.pinned &&
     session.node &&
@@ -468,9 +470,12 @@ export async function* replaceDelete(
 }
 
 /**
- * The apply node of a resource: carries out its decision. A delete-first
- * replace creates the resource again, after its replace-delete node has
- * deleted it, unless `inline` is set, and then it deletes it first itself.
+ * The apply node of a resource: carries out its decision. For a delete-first
+ * replace, the replace-delete node has already deleted the resource, and
+ * this node only creates it again. With `inline`, this node deletes the
+ * resource itself before it creates it again. A refresh and a takeover use
+ * `inline`, because they decide the replace after the replace-delete node
+ * has run.
  */
 export async function* applyDecided(
   step: DurableStepRunner,
@@ -499,9 +504,9 @@ export async function* applyDecided(
 
 /**
  * The decision with each credential that its operation receives set to the
- * version in `versions`, by `credentialKey`: the version that the `obtain`
- * node of its producer left. A credential that the operation does not
- * receive keeps the version that the decision read, which the record holds.
+ * version in `versions`, by `credentialKey`. That is the version that the
+ * `obtain` node of its producer returned. A credential that the operation
+ * does not receive keeps the version that the decision read from the record.
  * An update's patch also gains each field that takes a credential whose
  * version changed, as `withRotatedFields` describes.
  */
@@ -547,12 +552,13 @@ export function withObtainedVersions(
 }
 
 /**
- * The refresh of a resource that takes credentials of a producer: when its
- * record holds another version of one of them than `versions`, the
- * producer's versions by `credentialKey`, it decides again with those
- * versions, and updates the resource. The other credentials that it takes keep the versions in its
- * record, which their own producers' refresh nodes change. `step` must
- * already be scoped to the refresh and the versions.
+ * Refreshes a resource that takes credentials of a producer. `versions` are
+ * the producer's versions, by `credentialKey`. When the resource's record
+ * has a different version of one of them, the refresh decides again with
+ * the versions in `versions` and updates the resource. The other
+ * credentials that the resource takes keep the versions in its record. The
+ * refresh nodes of their own producers change those. `step` must already be
+ * scoped to the refresh and the versions.
  */
 export async function* refreshResource(
   step: DurableStepRunner,
@@ -561,10 +567,10 @@ export async function* refreshResource(
   versions: Record<string, string>,
   options: Pick<DecideOptions, "cycle"> = {},
 ): AsyncGenerator<any, void, any> {
-  // The record, not the params that the resource was applied with: after a
-  // redelivery, the operation may have come from the journal with an older
-  // version than the params hold. Only the versions, as the result is
-  // copied into the journal.
+  // Reads the record, not the params that the resource was applied with.
+  // After a redelivery, the operation may have come from the journal with
+  // an older version than the params have. Returns only the versions,
+  // because the result is copied into the journal.
   const recorded = yield* step.run("recorded-versions", async () => {
     const record = await opts.state.get(resource.id);
     if (!record || isCreatingRecord(record)) return null;
@@ -863,7 +869,7 @@ export function sameGroup(
  *    record's retired instances in the same write.
  * 3. Create the replacement.
  *
- * No dependent is deleted. The sweep at the end of the deploy deletes the
+ * No dependent is deleted. The cleanup at the end of the deploy deletes the
  * replaced resource.
  *
  * A failed create writes back the record of the replaced resource. A create
@@ -871,8 +877,8 @@ export function sameGroup(
  * resource stays retired.
  *
  * Contributions that refer to the resource's own outputs take the outputs of
- * the replaced resource. A cycle updates the replacement with its own outputs
- * in the next pass.
+ * the replaced resource. In a cycle, the full node of the placeholder then
+ * updates the replacement with its own outputs.
  */
 async function* replaceCreateFirst(
   step: DurableStepRunner,
@@ -914,7 +920,7 @@ async function* replaceCreateFirst(
     persist: session.persist,
   });
   if (opts.dryRun) {
-    // Reports the delete that the sweep makes at the end of the deploy.
+    // Reports the delete that the cleanup makes at the end of the deploy.
     yield* emitLifecycleEvent(
       { resource: shared.resource, emit },
       "delete",
@@ -1041,8 +1047,9 @@ function findBlockingRecords(
 /**
  * Throws when records block the delete of `resource`, so that a delete-first
  * replace outside the apply graph does not delete it while they use it.
- * Only the graph deletes those records first, when it decides the replace
- * before it applies the resource. The next deploy does that.
+ * Only the apply graph can delete those records first, and only when the
+ * resource's decide node decides the replace. A replace that is decided
+ * later, after a takeover or in a refresh, waits for the next deploy.
  */
 async function* assertNoBlockingDependents(
   step: DurableStepRunner,
@@ -1050,7 +1057,8 @@ async function* assertNoBlockingDependents(
   resource: BaseResource,
 ): AsyncGenerator<any, void, any> {
   const registry = workflowRegistry(opts);
-  // Skips listing state, which copies every record into the journal.
+  // Lists state only when a class can block this delete, because listing
+  // copies every record into the journal.
   const blockable = [...registry.values()].some((Class) =>
     Class.blocksDeleteOf.includes(resource.type),
   );
@@ -1118,12 +1126,12 @@ async function* assertCascadeAllowed(
 /**
  * Deletes one resource. A resource with no persisted record was never created
  * — or has already been deleted — and is skipped, which is also what makes
- * the sweep of a partly-deleted deployment idempotent. Returns whether it
- * removed a record. The retired instances
- * that the record lists are deleted first. `step` must already be scoped to
- * the resource.
- * If the record's type differs from `declared`'s type, the record's own class
- * deletes it.
+ * the sweep of a partly-deleted deployment idempotent. The retired instances
+ * that the record lists are deleted first. If the record's type differs from
+ * `declared`'s type, the record's own class deletes it. `step` must already
+ * be scoped to the resource.
+ *
+ * Returns whether it removed a record. A dry run removes none.
  */
 export async function* deleteResource(
   step: DurableStepRunner,
@@ -1214,7 +1222,7 @@ function retiredDependents(node: StateNode, id: string) {
 /**
  * `readDeletion` for a retired instance. The dependents in code are left
  * out, as they have moved to the replacement. The retired instances of other
- * records that depend on the resource are added. The sweep deletes them
+ * records that depend on the resource are added. The cleanup deletes them
  * first, except when retired instances depend on each other, as the retired
  * members of a cycle do.
  */

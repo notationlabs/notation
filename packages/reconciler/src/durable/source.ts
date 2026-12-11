@@ -118,7 +118,8 @@ export async function* loadSourceCredential(
 ): AsyncGenerator<any, void, any> {
   const name = "value";
   const version = getCredentialVersion(source, name);
-  // The source's apply node, which sets the version, comes first.
+  // The source's apply node sets the version, and runs before the nodes
+  // of its consumers.
   if (version === null) {
     throw new Error(
       `Cannot load the credential of ${source.id}: deploy has not reconciled the source`,

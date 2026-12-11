@@ -18,10 +18,10 @@
  *   notation:recorded-outputs  the outputs that `~state` refs read, from
  *                              state at the start of the deploy
  *   notation:apply             the `step.dag` of deploy's apply graph
- *   notation:apply:list        the one read of persisted state by the
- *                              apply graph, for the records that block a
- *                              delete-first replace, only when a class
- *                              blocks the delete of another
+ *   notation:apply:list        the single read of persisted state by the
+ *                              apply graph, to find the records that block
+ *                              a delete-first replace. Only made when a
+ *                              class blocks the delete of another
  *   notation:deploy:<id>:*     the decide, replace-delete and apply nodes
  *                              of a resource
  *   notation:deploy:<id>:placeholder:*   those nodes, for the placeholder

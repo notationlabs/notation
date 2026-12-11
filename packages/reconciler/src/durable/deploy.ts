@@ -90,10 +90,9 @@ export async function* deploy(
       recordedOutputs,
       getPrefetched,
     };
-    // Throws when a resource failed or was blocked, so that the cleanup runs
-    // only after every resource in code has been applied, and a dependent
-    // that a failed apply did not move keeps the retired instance that it
-    // still uses.
+    // `apply` throws when a resource failed or was blocked, and the cleanup
+    // then does not run. A dependent that a failed apply did not move keeps
+    // the retired instance that it still uses.
     yield* apply(step, deployOpts);
     yield* cleanup(step, deployOpts);
   });

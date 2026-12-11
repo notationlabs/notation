@@ -35,8 +35,9 @@ export async function* runDeleteGraph(
   graph: DeleteGraphNode[],
   deleteRecord: (id: string) => AsyncGenerator<any, void, any>,
 ): AsyncGenerator<any, Map<string, NodeOutcome>, any> {
-  // Each node sets only its own entry, and the map is read only after
-  // `step.dag` returns. See rule 4 of `step.dag`.
+  // Every node captures this map, which rule 4 of `step.dag` allows only for
+  // chained nodes. It is safe here because each node sets only its own
+  // entry, and the map is read only after `step.dag` returns.
   const outcomes = new Map<string, NodeOutcome>();
   yield* step.dag(
     "notation:cleanup",
@@ -65,13 +66,13 @@ export async function* runDeleteGraph(
         };
         nodes.set(id, node(id, deps, run));
       }
-      // The outcomes hold errors, so they are not returned through
-      // `step.dag`'s result.
+      // `step.dag` records its result, and the outcomes contain errors, so
+      // they are passed back through `outcomes` instead.
       return [];
     },
     { concurrency: opts.concurrency ?? DEFAULT_CONCURRENCY },
   );
-  // Ordered as the graph, not as the nodes finished.
+  // In the order of the graph, not the order in which the nodes finished.
   return new Map(graph.map(({ id }) => [id, outcomes.get(id)!]));
 }
 

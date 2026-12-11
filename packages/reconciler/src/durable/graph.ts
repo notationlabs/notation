@@ -42,8 +42,8 @@ export type NodeOutcome =
  * - A `DeploymentHoldLostError`, so that no node starts another operation.
  * - A `WorkflowCancelledError`.
  * - A `VersionConflict`, the failed write of a state record.
- * - A `SourcePrefetchError`, which a deploy fetches once for all its
- *   sources, so that every node that reads a source would fail with it.
+ * - A `SourcePrefetchError`. A deploy fetches all of its sources together,
+ *   so every node that reads a source would fail with the same error.
  * - An error that the durable runtime records for a step that the reconciler
  *   got wrong: a `WorkflowValueError`, for a value that is not durable or
  *   that fails its schema, and a `WorkflowEffectError` for an effect request
@@ -102,8 +102,8 @@ export type FailedResource = {
  * a single node failed and no node was blocked. Then the error of that node
  * is thrown as it is.
  *
- * It keeps only strings and plain data, so that the durable runtime can
- * record it whatever the errors of the nodes hold.
+ * It contains only strings and plain data, so that the durable runtime can
+ * record it whatever the errors of the nodes contain.
  */
 export class ResourcesFailedError extends Error {
   readonly _tag = "ResourcesFailedError" as const;

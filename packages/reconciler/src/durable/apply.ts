@@ -65,15 +65,15 @@ type ApplyOutcome =
       deleted?: boolean;
       /**
        * Set by an `obtain` node: the versions of the producer's credentials
-       * that it left, by `credentialKey`, and whether it rotated one.
+       * after the node ran, by `credentialKey`, and whether it rotated one.
        *
        * Unlike the other fields, this is not fixed by the node's steps. The
-       * node skips a credential whose value deploy holds in memory, and a
-       * redelivery holds none, so a redelivery can rotate where the first
-       * delivery did not, and return other versions. A reader must not take
-       * it as a replay of an earlier delivery: the refresh nodes put the
-       * versions in their step keys, and a `taken` refresh reads the record
-       * even when nothing rotated.
+       * node skips a credential whose value deploy already has in memory. A
+       * redelivery starts with no values in memory, so it can rotate where
+       * the first delivery did not, and return other versions. A reader must
+       * not treat it as a replay of an earlier delivery. For this reason the
+       * refresh nodes put the versions in their step keys, and a `taken`
+       * refresh reads the record even when no credential was rotated.
        */
       obtained?: { versions: Record<string, string>; rotated: boolean };
     }
@@ -89,9 +89,9 @@ const done: ApplyOutcome = { status: "done" };
 /**
  * Creates, updates and replaces the resources in code, each as soon as the
  * resources it depends on are applied. A node whose operation fails does not
- * stop the others: the nodes that need it do not act, and every other node
- * runs. Throws for every failed and blocked resource together once the graph
- * has run.
+ * stop the others. The nodes that need it do not act, and every other node
+ * runs. Once the graph has run, throws for every failed and blocked resource
+ * together.
  */
 export async function* apply(
   step: DurableStep,
@@ -99,8 +99,9 @@ export async function* apply(
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
-  // Only a class that blocks a delete needs records to be deleted first, and
-  // listing state copies every record into the journal.
+  // Lists state only when a class blocks the delete of another class,
+  // because only then must records be deleted first. Listing state copies
+  // every record into the journal.
   const blockable = [...registry.values()].some(
     (Class) => Class.blocksDeleteOf.length > 0,
   );
@@ -152,7 +153,7 @@ export async function* apply(
         return decideNode(own, opts, resource!, earlier, {
           cycle,
           placeholder,
-          // In storage order.
+          // Kept in storage order.
           cascade: records.filter(({ id }) =>
             cascades.get(node.resourceId)?.has(id),
           ),
@@ -201,8 +202,9 @@ export async function* apply(
     }
   };
 
-  // Each node sets only its own entry, and the map is read only after
-  // `step.dag` returns. See rule 4 of `step.dag`.
+  // Every node captures this map, which rule 4 of `step.dag` allows only for
+  // chained nodes. It is safe here because each node sets only its own
+  // entry, and the map is read only after `step.dag` returns.
   const outcomes = new Map<string, ApplyOutcome>();
   yield* step.dag(
     "notation:apply",
@@ -219,8 +221,8 @@ export async function* apply(
           }),
         );
       }
-      // The outcomes hold errors and decisions, so they are not returned
-      // through `step.dag`'s result.
+      // `step.dag` records its result, and the outcomes contain errors and
+      // decisions, so they are passed back through `outcomes` instead.
       return [];
     },
     { concurrency: opts.concurrency ?? DEFAULT_CONCURRENCY },
@@ -253,9 +255,11 @@ function resourceOutcomes(
     if (outcome.status === "failed" && !failed.has(node.resourceId)) {
       failed.set(node.resourceId, outcome.error);
     }
-    // A delete node that was blocked leaves its record for a replace that
-    // does not happen, and an `obtain` node that was blocked does not get a
-    // value for a consumer, which its apply node reports.
+    // A blocked delete node or `obtain` node does not count as blocking its
+    // resource. A blocked delete node leaves its record in place, because the
+    // replace that needed the delete does not happen. A blocked `obtain`
+    // node gets no value for its consumer, and the consumer's apply node
+    // reports that.
     if (
       outcome.status === "blocked" &&
       node.kind !== "del-for" &&
@@ -305,6 +309,12 @@ function blockedLike(outcome: ApplyOutcome): ApplyOutcome {
   };
 }
 
+/**
+ * The decide node of a resource. It is blocked when a dependency did not
+ * finish, unless a replace in this deploy deleted the resource's record. The
+ * resource is then created again against the records of its dependencies,
+ * if each of them still has a full record.
+ */
 async function* decideNode(
   step: DurableStepRunner,
   opts: DeployContext,
@@ -362,6 +372,11 @@ async function* decideNode(
   });
 }
 
+/**
+ * The replace-delete node of a resource. It acts only when the decision
+ * deletes the resource first, after the records that block that delete are
+ * deleted, and it passes on the outcome of the decide node.
+ */
 async function* replaceDeleteNode(
   step: DurableStepRunner,
   opts: DeployContext,
@@ -385,7 +400,7 @@ async function* replaceDeleteNode(
 /**
  * The `apply` node of a resource, or the `full` node of a placeholder:
  * applies what its decide node, of kind `decideKind`, decided, with the
- * versions that the `obtain` nodes before it left.
+ * versions that the `obtain` nodes before it returned.
  */
 async function* applyNode(
   step: DurableStepRunner,
@@ -434,10 +449,10 @@ function obtainBlocked(earlier: Earlier): ApplyOutcome | undefined {
 /**
  * The `obtain` node of a producer for one consumer: gets the value of each
  * credential of the producer that the consumer's operation receives and that
- * deploy does not hold. It rotates nothing when an earlier consumer of the
- * producer failed or was blocked, as a rotation would revoke the value that
- * that consumer still uses, and the consumer is then blocked if it needs a
- * rotation.
+ * deploy does not already have in memory. It rotates nothing when an earlier
+ * consumer of the producer failed or was blocked, because a rotation would
+ * revoke the value that that consumer still uses. If this consumer needs a
+ * rotation, it is then blocked.
  */
 async function* obtainNode(
   step: DurableStepRunner,
@@ -453,8 +468,9 @@ async function* obtainNode(
   // A dry run's full-decide node decides nothing for a placeholder that it
   // would create.
   if (!decided) return done;
-  // The last nodes of the earlier consumers' turns. The producer's own
-  // earlier writes, such as its refresh nodes, do not stop a rotation.
+  // The apply and full nodes before this node are the last nodes of the
+  // earlier consumers. The producer's own earlier writes, such as its
+  // refresh nodes, do not stop a rotation.
   const failedBefore = unfinished(
     earlier.filter(({ node }) => node.kind === "apply" || node.kind === "full"),
   );
@@ -484,11 +500,12 @@ async function* obtainNode(
 }
 
 /**
- * A `refresh` node: updates a consumer whose record holds an older version
- * of a credential of the producer than the `obtain` node before it left. It
- * acts after the last `obtain` node that its consumer's own nodes waited
- * for, for an operation that a redelivery replayed with an older version,
- * and after a later `obtain` node that rotated.
+ * A `refresh` node: updates a consumer whose record has an older version of
+ * a credential of the producer than the version that the `obtain` node
+ * before it returned. A refresh node comes after the last `obtain` node that
+ * the consumer's own nodes waited for, which covers an operation that a
+ * redelivery replayed with an older version. A refresh node can also come
+ * after a later `obtain` node, and then acts only if that node rotated.
  */
 async function* refreshNode(
   step: DurableStep,
