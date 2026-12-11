@@ -26,18 +26,21 @@
  *                              of a resource
  *   notation:deploy:<id>:placeholder:*   those nodes, for the placeholder
  *                              of a cycle
- *   notation:deploy:<id>:full:*   the node that updates a placeholder with
- *                              its full params
+ *   notation:deploy:<id>:full:*   the full-decide and full nodes, which
+ *                              decide and update a placeholder with its
+ *                              full params
  *   notation:deploy:<id>:replace:dependents:<dependent id>:*   the node
  *                              that deletes a record that blocks the
  *                              delete-first replace of <id>
  *   notation:deploy:<id>:replace:dependents:params:<dependent id>   the
  *                              params that the dependent would be created
  *                              again with, for its `rejectChange`
- *   notation:deploy:<id>:obtain:<consumer id>:*   the node that gets the
- *                              credentials of <id> that the operation of
- *                              <consumer id> receives
- *   notation:deploy:<id>:refresh:<producer id>:<consumer id>:<versions>:*
+ *   notation:deploy:<id>:obtain:<consumer id>[:full]:*   the node that
+ *                              gets the credentials of <id> that the
+ *                              operation of <consumer id> receives. With
+ *                              :full, the operation of the second phase
+ *                              of the placeholder <consumer id>
+ *   notation:deploy:<id>:refresh:<producer id>:<consumer id>[:full]:<versions>:*
  *                              the node that updates <id> to the versions
  *                              of the credentials of <producer id> that
  *                              the obtain node of <consumer id> left.
@@ -88,12 +91,13 @@
  *   state:persist:<id>:retired:<n>   conditional write that removes
  *                              retired instance <n> from the record
  *   state:delete:<id>          conditional removal of one
- *   state:<write>:<id>:full    a write by the node that updates a
- *                              placeholder with its full params
- *   state:persist:<id>:credential:<version>:obtain:<consumer id>   the
- *                              write of a rotated version to the record of
- *                              <id>, by its obtain node for <consumer id>
- *   state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>:<versions>
+ *   state:<write>:<id>:full    a write by the nodes that decide and
+ *                              update a placeholder with its full params
+ *   state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]
+ *                              the write of a rotated version to the
+ *                              record of <id>, by its obtain node for
+ *                              <consumer id>
+ *   state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>[:full]:<versions>
  *                              a write by a refresh node
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
