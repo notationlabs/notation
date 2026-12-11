@@ -385,7 +385,8 @@ describe("a secret that takes an account token's value", () => {
     await expect(deploy("first")).rejects.toThrow("invalid secret value");
     expect(secrets.size).toBe(0);
     rejectWrites = false;
-    // The next deploy runs in a new process, which holds no value.
+    // The next deploy runs in a new process, which has no credential values
+    // in memory.
     clearHeldCredentials();
 
     await deploy("second");

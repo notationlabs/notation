@@ -331,8 +331,8 @@ export function onlyReplaceChanges(item: SchemaItem): boolean {
  * param that is `immutable`, `primaryKey` or `secondaryKey`, or that has
  * `physicalName`, or a computed output that is `immutable` or `primaryKey`.
  * An output that an update changes would be read one deploy late, with no
- * error. Also throws for a `hidden` item, which the state record does not
- * hold, so the ref would always resolve to undefined.
+ * error. Also throws for a `hidden` item, which is not saved in the state
+ * record, so the ref would always resolve to undefined.
  */
 export function stateOutputRef<T = unknown>(
   resource: BaseResource,
@@ -702,8 +702,8 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
   const planOutput = (dep: BaseResource): unknown => {
     const output = dep.output as Record<string, unknown> | null;
     if (output == null) {
-      // The listener learns the first output that the code reads, before
-      // the read throws.
+      // Report the key of the first read to the listener before the read
+      // throws.
       if (!onOutputRead) return throwPending(dep);
       return new Proxy(
         {},
@@ -777,8 +777,8 @@ export function deployViews<Deps extends Record<string, BaseResource | void>>(
  */
 export type OutputReadListener = (resource: BaseResource, key: string) => void;
 
-// The output of `dep`, which tells `onOutputRead` each top-level key that is
-// read from it.
+// Returns `output` wrapped so that each read of a top-level key is reported to
+// `onOutputRead`.
 function trackReads(
   dep: BaseResource,
   output: unknown,

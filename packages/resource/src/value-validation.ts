@@ -437,9 +437,9 @@ export function assertRequiredOutputs(
 
 /**
  * Throws when `output` changed an output that the schema says only a replace
- * changes: a computed output that is `immutable` or `primaryKey`. Only the
- * outputs that `recorded` holds a value for are compared, so an output that
- * was not recorded before can appear.
+ * changes: a computed output that is `immutable` or `primaryKey`. An output
+ * that has no value in `recorded` is not compared, so the update may set it
+ * for the first time.
  */
 export function assertImmutableOutputs(
   subject: ValidationSubject,

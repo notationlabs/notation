@@ -26,8 +26,8 @@ export async function runWithErrorHandling(
       return 1;
     }
     const scrubbed = scrubError(error);
-    // `withDeployCommands` wraps a ResourcesFailedError to add the commands
-    // to run.
+    // `withDeployCommands` wraps a ResourcesFailedError in an error that adds
+    // the commands to run, so the ResourcesFailedError can be the cause.
     const failures = [scrubbed, (scrubbed as Error | undefined)?.cause].find(
       ResourcesFailedError.is,
     );
@@ -74,10 +74,10 @@ function describe({ operation, credential, resourceId }: ReportedOperation) {
 }
 
 /**
- * Lists every failed and blocked resource. A failure that an error event has
- * printed is named by its operation. Any other gives its message and the
- * frames of its stack that are in the project. With `debug`, every failure
- * gives its whole stack.
+ * Lists every failed and blocked resource. When an error event has already
+ * printed a failure, the line names only the operation that failed.
+ * Otherwise the line has the error message and the stack frames of files in
+ * the project. With `debug`, each line has the whole stack instead.
  */
 function formatFailures(
   error: ResourcesFailedError,

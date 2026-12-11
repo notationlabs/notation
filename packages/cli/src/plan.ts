@@ -84,9 +84,9 @@ export async function plan(
 
 /**
  * Runs `run`, and throws an UnobtainableCredentialError from it again as a
- * new error whose deploy commands have `--config` and `--stage`. So does a
- * ResourcesFailedError in which resources failed with such errors: the new
- * error lists each of their credentials once.
+ * new error whose deploy commands have `--config` and `--stage`. A
+ * ResourcesFailedError whose resources failed with such errors is rethrown
+ * in the same way, and the new error lists each of their credentials once.
  */
 export async function withDeployCommands<T>(
   deployment: Deployment,

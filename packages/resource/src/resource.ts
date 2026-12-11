@@ -346,8 +346,8 @@ export interface BaseResource {
   /** See `Resource.credentials`. */
   readonly credentials: {};
   /**
-   * The output refs that the resource's config and its contributions of
-   * values hold. With `param`, only those in that param.
+   * The output refs in the resource's config and in its contributions of
+   * values. With `param`, only the refs in that param.
    */
   getOutputRefs(options?: { param?: string }): AnyOutputRef[];
   /** See `Resource["~state"]`. */
