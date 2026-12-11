@@ -13,3 +13,4 @@ export * from "./overrides";
 export * from "./unobtainable-credential";
 export { SourcePrefetchError, type FailedSource } from "./prefetch";
 export * from "./reported-error";
+export { clearHeldCredentials } from "./credentials";

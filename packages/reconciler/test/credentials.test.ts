@@ -1755,6 +1755,101 @@ describe("--credential", () => {
   });
 });
 
+describe("a placeholder of a cycle that produces a credential, taken by a new resource outside the cycle", () => {
+  type CycleSchema = {
+    Key: { name: string };
+    CreateParams: { name: string; bindings?: string[] };
+    UpdateParams: { bindings?: string[] };
+    ReadResult: {};
+  };
+
+  const bindings = {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+    collect: (items: string[][]) => items.flat(),
+  } as const;
+  const name = {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  } as const;
+
+  function declareCycle(rotate: boolean) {
+    const provider = createProvider();
+    const { Secret } = defineResources(provider, { rotate: false });
+    let issued = 0;
+    const issue = () => `cycle-token-value-${(issued += 1)}`;
+    const Token = resource<CycleSchema>({
+      type: "test/credentials/CycleToken",
+      provider: "test",
+    })
+      .defineSchema({
+        name,
+        bindings,
+        Value: { propertyType: "credential", value: v.string() },
+      } as const)
+      .defineOperations({
+        create: async (params) => {
+          provider.calls.push(`create ${params.name}`);
+          return { Value: issue() };
+        },
+        update: async (key) => void provider.calls.push(`update ${key.name}`),
+        ...(rotate
+          ? {
+              rotate: {
+                Value: async (key) => {
+                  provider.calls.push(`rotate ${key.name}`);
+                  return issue();
+                },
+              },
+            }
+          : {}),
+        delete: async () => undefined,
+      });
+    const Peer = resource<CycleSchema>({
+      type: "test/credentials/CyclePeer",
+      provider: "test",
+    })
+      .defineSchema({ name, bindings } as const)
+      .defineOperations({
+        create: async (params) =>
+          void provider.calls.push(`create ${params.name}`),
+        update: async (key) => void provider.calls.push(`update ${key.name}`),
+        delete: async () => undefined,
+      });
+    const token = new Token("token", { config: { name: "token" } });
+    const peer = new Peer("peer", { config: { name: "peer" } });
+    token.contribute({ bindings: [peer.outputRef("name")] } as any);
+    peer.contribute({ bindings: [token.outputRef("name")] } as any);
+    const secret = new Secret("secret:a", {
+      config: { name: "a", Value: token.credentials.Value },
+    });
+    return { provider, resources: [token, peer, secret] };
+  }
+
+  it.each([false, true])(
+    "takes the value that the placeholder's create returned (rotate: %s)",
+    async (rotate) => {
+      const { provider, resources } = declareCycle(rotate);
+      const runtime = createRuntime();
+
+      await runtime.deploy("first", resources);
+
+      expect(provider.calls).toEqual([
+        "create token",
+        "create peer",
+        "update token",
+        "create a",
+      ]);
+      expect(provider.secrets.get("a")).toBe("cycle-token-value-1");
+      runtime.close();
+    },
+  );
+});
+
 describe("credentialVariable", () => {
   it("names a variable from the resource ID and credential name", () => {
     expect(credentialVariable("api-token", "Value")).toBe("API_TOKEN_VALUE");

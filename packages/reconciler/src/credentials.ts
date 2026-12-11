@@ -21,9 +21,8 @@ import { recordSecretValue, sortedJson } from "@notation/utils";
 
 // The values of credentials, by version. They are kept here only, for the
 // life of the process, so a deploy in a new process starts with none. A
-// process runs one deploy: `getCredentialsToMint` reads records and not this
-// map, so a second deploy in the process would rotate a credential whose
-// value is still held.
+// process runs one deploy, so a value held here is one that this deploy
+// obtained, and deploy gives it to a consumer without minting another.
 const held = new Map<string, unknown>();
 
 // The error that an operation of each resource throws when it reveals a
