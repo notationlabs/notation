@@ -46,10 +46,36 @@ describe("throwIfFailed", () => {
         resourceId: "a",
         name: "Error",
         message: "create refused",
+        stack: reported.stack,
         reportedOperation: { operation: "create", resourceId: "a" },
       },
-      { resourceId: "b", name: "TypeError", message: "bad params" },
+      {
+        resourceId: "b",
+        name: "TypeError",
+        message: "bad params",
+        stack: other.stack,
+      },
     ]);
+  });
+
+  it("keeps the stack of each error, with the stacks of its causes", () => {
+    const cause = new Error("too short");
+    const failure = new Error("invalid params", { cause });
+
+    const error = thrown(() =>
+      throwIfFailed(
+        new Map([
+          ["a", { status: "failed", error: failure }],
+          ["b", { status: "blocked", after: ["a"] }],
+        ]),
+        "deploy",
+        "reason",
+      ),
+    ) as ResourcesFailedError;
+
+    expect(error.failed[0]!.stack).toBe(
+      `${failure.stack}\nCaused by: ${cause.stack}`,
+    );
   });
 
   it("lists the credentials of every UnobtainableCredentialError once, with their overrides", () => {

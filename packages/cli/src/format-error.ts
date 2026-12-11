@@ -42,6 +42,17 @@ function errorLines(
   return lines;
 }
 
+// Keeps the lines of a stack that `formatError` keeps: the frames in the
+// project at `root`, and the first line of each cause, which starts with
+// "Caused by:".
+export function projectFrames(stack: string, root: string): string[] {
+  return stack.split("\n").filter((line) => {
+    if (line.startsWith("Caused by:")) return true;
+    const file = framePath(line);
+    return file !== undefined && isProjectFile(file, root);
+  });
+}
+
 // Reads the file from a V8 frame, in either of its two forms:
 //   at fn (/path/to/file.ts:1:2)
 //   at /path/to/file.ts:1:2

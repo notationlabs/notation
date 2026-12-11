@@ -72,6 +72,12 @@ export type FailedResource = {
   name: string;
   message: string;
   /**
+   * The stack of the node's error, then the stack of each of its causes,
+   * each after `Caused by: `. The CLI prints the frames that are in the
+   * user's project, or the whole stack with `--debug`.
+   */
+  stack?: string;
+  /**
    * The operation whose error event printed the error, if one did. The CLI
    * then names the operation instead of printing the message again.
    */
@@ -188,6 +194,7 @@ export function throwIfFailed(
         resourceId,
         name: error instanceof Error ? error.name : "UnknownError",
         message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof Error ? { stack: stackOf(error) } : {}),
         ...(reported ? { reportedOperation: reported } : {}),
       };
     }),
@@ -202,4 +209,19 @@ export function throwIfFailed(
       : {}),
     ...(overrides ? { overrides } : {}),
   });
+}
+
+/** The stack of `error`, then the stack of each of its causes. */
+function stackOf(error: Error): string {
+  const stacks: string[] = [];
+  const seen = new Set<unknown>();
+  for (
+    let current: unknown = error;
+    current instanceof Error && !seen.has(current);
+    current = current.cause
+  ) {
+    seen.add(current);
+    stacks.push(current.stack ?? `${current.name}: ${current.message}`);
+  }
+  return stacks.join("\nCaused by: ");
 }

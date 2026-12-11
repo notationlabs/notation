@@ -214,6 +214,65 @@ describe("CLI error handling", () => {
       ]);
     });
 
+    it("prints the project's frames of a failure that no event reported, and its whole stack with debug", async () => {
+      const stack = [
+        "ValueValidationError: Invalid params:",
+        "name is required",
+        reconcilerFrame,
+        infraFrame,
+        "Caused by: Error: too short",
+        reconcilerFrame,
+      ].join("\n");
+      const error = failures([
+        {
+          resourceId: "table",
+          name: "ValueValidationError",
+          message: "Invalid params:\nname is required",
+          stack,
+        },
+        {
+          resourceId: "api",
+          name: "Error",
+          message: "The API was refused",
+          stack: `Error: The API was refused\n${reconcilerFrame}`,
+          reportedOperation: { operation: "create", resourceId: "api" },
+        },
+      ]);
+      const run = async (debug: boolean) => {
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        await runWithErrorHandling(
+          async () => {
+            throw error;
+          },
+          { logger, command: "deploy", debug },
+        );
+        return logger.error.mock.calls;
+      };
+
+      expect(await run(false)).toEqual([
+        [
+          [
+            "\nnotation deploy stopped because these resources failed:",
+            "  table: Invalid params:",
+            "    name is required",
+            `    ${infraFrame}`,
+            "    Caused by: Error: too short",
+            "  api: create api failed",
+          ].join("\n"),
+        ],
+      ]);
+      expect(await run(true)).toEqual([
+        [
+          [
+            "\nnotation deploy stopped because these resources failed:",
+            `  table: ${stack.replaceAll("\n", "\n    ")}`,
+            "  api: Error: The API was refused",
+            `    ${reconcilerFrame}`,
+          ].join("\n"),
+        ],
+      ]);
+    });
+
     it("adds the guidance for missing AWS credentials", async () => {
       const error = failures([
         {
