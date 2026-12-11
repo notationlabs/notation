@@ -1,5 +1,14 @@
 # @notation/1password
 
+## 0.32.0
+
+### Patch Changes
+
+- Updated dependencies [99c1dac]
+  - @notation/utils@0.32.0
+  - @notation/std@0.32.0
+  - @notation/resource@0.32.0
+
 ## 0.31.0
 
 ### Patch Changes

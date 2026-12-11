@@ -1,5 +1,60 @@
 # @notation/cloudflare
 
+## 0.32.0
+
+### Patch Changes
+
+- 99c1dac: A new `Name` for an `AccountToken` now renames the token in place, where it used to replace the token, and a token renamed in the dashboard is renamed back on the next deploy.
+
+  `AccountToken` refuses to create a token whose `ExpiresOn` has passed, before it calls Cloudflare, which would create the token already expired and unreadable. A policy that maps a resource to an empty map now fails the create with a message saying what to change, where Cloudflare answered with a server error that made the outcome unknown.
+
+  When Cloudflare refuses a token call because of the deploy token's permissions, the error now says that `CLOUDFLARE_API_TOKEN` needs Account API Tokens: Edit on the account in `CLOUDFLARE_ACCOUNT_ID`.
+
+  A policy that names a permission group that a token can't be granted, which Cloudflare marks as not selectable, now fails before the create with a message naming the group, where Cloudflare's refusal didn't name it.
+
+  A `Name` that is only whitespace now fails validation, as Cloudflare doesn't keep it. A token renamed to only whitespace in the dashboard is renamed back on the next deploy.
+
+- 99c1dac: `AccountToken` no longer deletes the account's tokens that have its name. Before each create, and after a create whose outcome was unknown, deploy deleted every token with the generated name, including tokens that another deployment or a person made, since Cloudflare allows two tokens with the same name. Now a create with an unknown outcome fails the deploy with an error that names the token, and the next deploy creates the token again. If the failed create made a token, delete it in the Cloudflare dashboard.
+- 99c1dac: `KVValue` and `KVJsonValue` check that a create wrote the key from the key list, so a create no longer fails for up to a minute because Cloudflare cached a 404 for the key.
+
+  `SecretsStoreSecret` waits until a new or updated secret is active. Its `Name` must use the characters Cloudflare accepts, which are ASCII letters, digits, `-`, `_`, `[`, `\`, `]`, `^` and `` ` ``, so an app or stage name with other characters now fails validation. Its `Value` must be 1 to 65,536 bytes.
+
+  A `KVValue` or `KVJsonValue` key with a NUL, a line feed or a carriage return now fails validation, as Cloudflare refuses it in the calls that write, read and delete the key.
+
+- 99c1dac: A container application's create waits out Cloudflare's short refusal (1606) after its Worker's upload, and fails with a clear message when the name is taken or the namespace already has an application.
+
+  `MaxInstances` now accepts 0. A region list of only ME, OC and AFR is no longer refused. `instance_type`, `network`, `regions` and `jurisdiction` now accept only the values Cloudflare takes, and `vcpu` must be at least 1. A registry's `Kind` no longer accepts `default`, which Cloudflare refuses on create.
+
+  `$durableObject`'s container `instanceType` is now typed with the instance types Cloudflare accepts, in place of any string.
+
+  A change to a container application's `Configuration` now waits for its rollout to finish, so the deploy ends with the new configuration in place. It fails, naming the application and the rollout and giving the reason Cloudflare reports for the rollout's unfinished step, when the rollout hasn't finished after 10 minutes, such as when the new instances never become healthy.
+
+  A container application's create no longer waits when Cloudflare lists no Durable Object namespace for its class, or when Cloudflare refuses the namespace as not container-enabled (1607). It fails straight away, naming the class and the Worker when the namespace is missing.
+
+  A container application's create no longer skips Durable Object namespaces marked with `dispatch_namespace` when it looks up the namespace of its class, as no evidence shows Cloudflare marks them that way.
+
+- 99c1dac: A KV namespace title is now limited to 512 Unicode code points, as Cloudflare counts it, so a title of emoji that fits is no longer refused. A KV key's length is now counted the way Cloudflare percent-encodes it, so keys containing characters such as `+`, `&` or `:` that fit are no longer refused.
+- 99c1dac: A deploy that creates an R2 bucket, or creates it again, and then a resource that depends on it no longer fails while Cloudflare still answers that the new bucket doesn't exist, which it can do for a few seconds after the create. The create of an `R2LifecycleRule`, `R2PublicAccess` or `R2CustomDomain`, and the update of an `R2LifecycleRule` or `R2CustomDomain`, now try again every 2 seconds while it does, until deploy's attempts run out, which takes about a minute with the default of 30 attempts. After that they fail as before.
+- 99c1dac: Adding an `R2PublicAccess` back seconds after deploy turned the access off no longer fails with "already has public access". For a few seconds after a change, Cloudflare can read a bucket's r2.dev access as it was, so the create now reads again every 2 seconds while the access reads as on, and turns it on at the first read that shows it off. It still fails, as before, when the access reads as on for 40 seconds.
+- 99c1dac: A Worker whose default export is a `WorkerEntrypoint` class with only RPC methods now deploys. Cloudflare refused its upload with "The uploaded script has no registered event handlers. (10068)", because the default export had no event handler, such as `fetch`, and no named export was a class or a function. The bundle of a `$worker`, or of `bundle()` with `platform: "workerd"`, now also exports a default-exported class by its name, such as `export { Github }`. When the module already exports another value under that name, the class takes the name with a suffix, such as `Github_1`.
+- 99c1dac: Deploy no longer takes over a Worker that notation didn't create: when a Worker with the name already exists, the create fails with a message saying so, where it used to overwrite the Worker's code.
+
+  A Worker's secrets are now kept from one version to the next by inheriting them from the deployed version, and a secret that config no longer sets is gone from the next version without a separate delete. Deleting a Worker that another Worker sends its logs to as a tail consumer now gets the same handling as its other references.
+
+  A deploy no longer fails when Cloudflare briefly reports the version it just deployed as not found: the read after a create or an update now tries again, for up to about 20 seconds.
+
+  After a create or an update deploys a version, deploy now waits, for up to about 20 seconds, until Cloudflare finds the Worker and lists the version as deployed, so that it records the new version rather than the previous one, and doesn't fail when the list of a new Worker's deployments isn't found yet. A Worker that is gone is still reported as not found when deploy checks for drift.
+
+  A Worker's workers.dev URL on an account with no workers.dev subdomain now fails with Cloudflare's own error, where it used to explain how to set one up. Deleting a Worker no longer counts a Worker that uses it as the outbound Worker of a dispatch namespace among the references that stop the delete. When a Durable Object namespace moves to another Worker, deploy no longer skips the namespaces of Workers in dispatch namespaces.
+
+- Updated dependencies [99c1dac]
+- Updated dependencies [99c1dac]
+  - @notation/utils@0.32.0
+  - @notation/build@0.32.0
+  - @notation/core@0.32.0
+  - @notation/std@0.32.0
+  - @notation/resource@0.32.0
+
 ## 0.31.0
 
 ### Patch Changes
