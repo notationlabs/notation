@@ -192,6 +192,10 @@ export function createRuntime(
       clearHeldCredentials();
       return deploy(executionId, declared, overrides);
     },
+    /** Moves the clock forward, as for a suspended execution's wait. */
+    advance(ms: number) {
+      skew += ms;
+    },
     /**
      * Stops the process of the execution, as a crash does, and moves the
      * clock past the end of its lease.

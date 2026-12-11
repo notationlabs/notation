@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import {
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+  resource,
+  type BaseResource,
+} from "@notation/resource";
 import { isCreatingRecord } from "@notation/state";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -825,6 +830,180 @@ describe("a re-run after a crash in the create of a resource that takes a creden
     expect(provider.secrets.get("a")).toBe("passed-value");
     expect(isCreatingRecord((await runtime.state.get("secret:a"))!)).toBe(
       false,
+    );
+    runtime.close();
+  });
+});
+
+/** The credential version in a resource's record, at `field`. */
+async function recordedVersion(
+  runtime: Runtime,
+  id: string,
+  field: "params" | "output" = "params",
+): Promise<string | null> {
+  const record = await runtime.state.get(id);
+  return (record![field].Value as any).$credential.version;
+}
+
+/** The secrets that do not hold the token's live value. */
+function staleSecrets(provider: Provider): string[] {
+  const live = provider.tokens.get("token-0");
+  return [...provider.secrets]
+    .filter(([, value]) => value !== live)
+    .map(([name]) => name);
+}
+
+/**
+ * A secret with `find` and `read`, whose read reports the marker of the
+ * value it received while the secret exists. Its create of `unknown` stores
+ * the value and then reports an unknown outcome, once.
+ */
+function defineFoundSecret(provider: Provider & { unknown?: string }) {
+  return resource<SecretSchema>({
+    type: "test/credentials/FoundSecret",
+    provider: "test",
+  })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: {
+        propertyType: "param",
+        presence: "required",
+        sensitive: true,
+        value: v.string(),
+      },
+    } as const)
+    .defineOperations({
+      find: async (params) => {
+        if (!provider.secrets.has(params.name)) {
+          throw new ResourceNotFoundError(params.name);
+        }
+        return { name: params.name };
+      },
+      read: async (key, _context, params) => {
+        if (!provider.secrets.has(key.name)) {
+          throw new ResourceNotFoundError(key.name);
+        }
+        return { name: key.name, Value: params?.Value } as any;
+      },
+      create: async (params) => {
+        provider.calls.push(`create ${params.name}`);
+        provider.secrets.set(params.name, params.Value);
+        if (provider.unknown === params.name) {
+          provider.unknown = undefined;
+          throw new ResourceCreationUnknownError("socket timed out");
+        }
+      },
+      update: async (key, patch) => {
+        provider.calls.push(`update ${key.name}`);
+        if (patch.Value !== undefined) {
+          provider.secrets.set(key.name, patch.Value);
+        }
+      },
+      delete: async (key) => {
+        provider.calls.push(`delete ${key.name}`);
+        provider.secrets.delete(key.name);
+      },
+    });
+}
+
+// The step of the operation is in the journal and the state write is not.
+// The redelivery holds no value, so it rotates again. The record must hold
+// the version that the operation sent, so that a deploy finds the resource
+// behind.
+describe("a redelivery after the operation of a resource that takes a credential, before its state write", () => {
+  it("records the version that an update sent", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Aa:update:remote:attempt:0",
+    });
+    await runtime.deploy("first", declare(types, { secrets: ["a"] }));
+    // `b` is added, so the token gets a new value, which `a` is updated with.
+    const declared = () => declare(types, { secrets: ["a", "b"] });
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+    const sent = await recordedVersion(runtime, "token", "output");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(staleSecrets(provider)).toEqual(["a"]);
+    expect(await recordedVersion(runtime, "secret:a")).toBe(sent);
+    expect(await recordedVersion(runtime, "token", "output")).not.toBe(sent);
+
+    await runtime.nextProcess("third", declared());
+    expect(staleSecrets(provider)).toEqual([]);
+    runtime.close();
+  });
+
+  it("records the version that a create sent", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Ab:create:remote:effect:0",
+    });
+    await runtime.deploy("first", declare(types, { secrets: ["a"] }));
+    const declared = () => declare(types, { secrets: ["a", "b"] });
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+    const sent = await recordedVersion(runtime, "token", "output");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(staleSecrets(provider)).toEqual(["b"]);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(sent);
+
+    await runtime.nextProcess("third", declared());
+    expect(staleSecrets(provider)).toEqual([]);
+    runtime.close();
+  });
+
+  it("records the version that a create sent when its lookup found the resource, and takes it over", async () => {
+    const provider: Provider & { unknown?: string } = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const FoundSecret = defineFoundSecret(provider);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Ab:create:remote:effect:0",
+    });
+    const declared = (secrets: string[]) => {
+      const [token, ...rest] = declare(types, { secrets });
+      return [
+        token!,
+        ...rest,
+        new FoundSecret("secret:b", {
+          config: { name: "b", Value: (token as any).credentials.Value },
+        }),
+      ];
+    };
+    await runtime.deploy("first", declare(types, { secrets: ["a"] }));
+    provider.unknown = "b";
+    // The create of `b` has an unknown outcome, so the execution waits to
+    // look it up.
+    await expect(
+      runtime.nextProcess("second", declared(["a"])),
+    ).resolves.toMatchObject({ status: "suspended" });
+    runtime.advance(1_000);
+    await expect(runtime.deploy("second", declared(["a"]))).rejects.toThrow(
+      "simulated process crash",
+    );
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared(["a"]));
+
+    // The comparison after the takeover found `b` behind, and updated it.
+    expect(provider.calls.slice(-1)).toEqual(["update b"]);
+    expect(staleSecrets(provider)).toEqual([]);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(
+      await recordedVersion(runtime, "token", "output"),
     );
     runtime.close();
   });

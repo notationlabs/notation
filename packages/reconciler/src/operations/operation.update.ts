@@ -17,7 +17,9 @@ import { firstDeferredError } from "./deferred-checks";
 import {
   getCredentialOutputs,
   getOperationState,
+  getSentVersions,
   revealCredentials,
+  withSentVersions,
 } from "../credentials";
 
 export async function* updateResourceOperation(
@@ -38,11 +40,11 @@ export async function* updateResourceOperation(
       throw new Error(`${params.resource.type} has no update operation`);
     }
 
-    yield* runPendingOperation(
+    const result = yield* runPendingOperation(
       step,
       "update:remote",
-      (context) =>
-        params.resource.update!(
+      async (context) => {
+        await params.resource.update!(
           params.resource.key,
           revealCredentials(
             params.patch,
@@ -56,9 +58,21 @@ export async function* updateResourceOperation(
           ),
           getOperationState(params.resource),
           context,
-        ),
+        );
+        return { sent: getSentVersions(params.resourceParams) };
+      },
       params.maxOperationAttempts,
     );
+    // A redelivery replays the step, which returns the versions that the
+    // first delivery sent, and the record holds those.
+    params = {
+      ...params,
+      resourceParams: withSentVersions(
+        params.resourceParams,
+        // A step recorded before steps returned versions holds no `sent`.
+        (result as { sent?: Record<string, string> } | undefined)?.sent,
+      ),
+    };
 
     params.resource.setOutput({
       ...getCredentialOutputs(params.resource),
