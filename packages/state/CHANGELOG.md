@@ -1,5 +1,11 @@
 # @notation/state
 
+## 0.32.0
+
+### Patch Changes
+
+- @notation/resource@0.32.0
+
 ## 0.31.0
 
 ### Patch Changes

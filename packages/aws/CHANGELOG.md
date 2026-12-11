@@ -1,5 +1,47 @@
 # @notation/aws
 
+## 0.32.0
+
+### Minor Changes
+
+- 99c1dac: The Lambda, API Gateway, SQS and IAM resources call AWS through the clients of the `@notation/blueprints-aws-*` packages, and act on each error as the blueprints describe it.
+
+  - `LambdaFunction` changes `Tags` in place, where it used to replace the function. It sends an `Architectures` change with the code update, which applies it, and changes `CodeSigningConfigArn` in place. Removing `VpcConfig` from config now removes the function from its VPC, and a function without a VPC no longer reads as drift. A VPC function whose config leaves out `Ipv6AllowedForDualStack` no longer reads as drift, which Lambda's `false` for it made it do. A function that is `Inactive` after being idle now reads as settled, so a deploy over it no longer waits until it gives up. A function whose state is `Failed` fails the read at once, where deploy used to wait for it. The `CodeSigningPolicy` and `SigningConfigArn` params and the `ImageUri` output are removed, as Lambda has no such settings.
+  - API Gateway `Api`, `Stage` and `LambdaIntegration` remove a setting that config no longer sets. `Api` no longer takes `RouteKey`, which API Gateway refuses without a target. `LambdaIntegration` changes `IntegrationType` and `IntegrationSubtype` in place. A stage's `AccessLogSettings` needs both of its members.
+  - `LambdaIamRole` changes its trust policy and permissions boundary in place, where it used to replace the role.
+  - `Queue` refuses a name whose `.fifo` ending doesn't match `FifoQueue`, and `ContentBasedDeduplication` on a standard queue. A queue that the credentials can't access fails the deploy, where it used to be treated as missing.
+
+- 99c1dac: `EventBus`, `DefaultEventBus` and `EventBridgeRule` call EventBridge through the `EventBridge` client of `@notation/blueprints-aws-eventbridge`, and act on each error of their calls as the event bus, rule and target blueprints describe it. A call that EventBridge throttles, or answers with `ConcurrentModificationException` or `InternalException`, is tried again by deploy, after the SDK's own retries. An error of an EventBridge call has AWS's message, and deploy prints the service, the command, the status and AWS's error code below it.
+
+  `PutTargets` and `RemoveTargets` can answer 200 and still list a target in `FailedEntries`. When every failed entry is a `ConcurrentModificationException`, deploy now tries the operation again, in place of failing. `EventBridgeRule` reads every page of a rule's targets, in place of the first page only.
+
+  The params and read result of `EventBridgeRule` are typed by the blueprint client in place of `@aws-sdk/client-eventbridge`. A target's `DeadLetterConfig` needs an `Arn`, which EventBridge requires.
+
+### Patch Changes
+
+- 99c1dac: Changing the `Tags` of an API Gateway API or stage now updates them in place, where it used to replace the API or stage.
+
+  A stage now removes a `ClientCertificateId` that config no longer sets, and sets `DataTraceEnabled`, `DetailedMetricsEnabled` and `LoggingLevel` back to `false`, `false` and `"OFF"` when config no longer sets them. API Gateway can't remove a stage's description or throttling limits, so deploy now fails with a message saying what to set instead, where it used to leave the old value in place without saying so.
+
+  Removing a status code or a mapping from a Lambda integration's `ResponseParameters` now removes it. Before, the removal did nothing.
+
+- 99c1dac: An API Gateway stage whose `DefaultRouteSettings` sets only some settings no longer plans an update on every deploy. Drift detection now leaves out the settings that API Gateway fills in and config doesn't set: `DetailedMetricsEnabled` of `false`, on a WebSocket API also `DataTraceEnabled` of `false` and `LoggingLevel` of `"OFF"`, and the account's throttling limit that a stage given only the other limit gets. A setting changed to another value outside notation is still set back.
+
+  An entry of a stage's `RouteSettings` that sets only one throttling limit no longer plans an update on every deploy either. Drift detection leaves out the account's value of the other limit that API Gateway fills in, so a change made outside notation to that limit isn't detected.
+
+- 99c1dac: `LambdaRolePolicyAttachment` reads its attachment through `ListAttachedRolePolicies`, so deploy attaches a managed policy again when it was detached outside notation. Deploy now needs `iam:ListAttachedRolePolicies` on the role.
+- 99c1dac: `LambdaIamRole` removes a permissions boundary that was added to the role outside notation, when config sets none. It also clears the role's description when config no longer sets one, or when one was added outside notation. IAM can't remove a description, so deploy sets it to `""`.
+
+  `LambdaIamRole` also sets `MaxSessionDuration` back to 3600, IAM's default, when config no longer sets it.
+
+- Updated dependencies [99c1dac]
+- Updated dependencies [99c1dac]
+  - @notation/utils@0.32.0
+  - @notation/build@0.32.0
+  - @notation/core@0.32.0
+  - @notation/std@0.32.0
+  - @notation/resource@0.32.0
+
 ## 0.31.0
 
 ### Patch Changes

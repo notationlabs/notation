@@ -1,5 +1,16 @@
 # @notation/reconciler
 
+## 0.32.0
+
+### Patch Changes
+
+- 99c1dac: A deploy that stopped after the provider made a resource, but before it recorded the resource, no longer leaves the resource orphaned. The next deploy reads the resource before it creates it again, and takes it over if it exists. Before, the next deploy created the resource again and relied on the provider to report that it exists, so a resource that refuses to take over an existing resource, such as a Cloudflare `WorkerScript` or `R2Bucket`, failed every later deploy. The read runs only for a resource with a "creating" record whose class has `read` and whose key is made only of params.
+- 99c1dac: A create that made the resource and then stayed pending until it ran out of attempts no longer leaves the resource orphaned. Such a create, such as an `R2CustomDomain` that waits for its certificate or a `WorkerScript` that waits for its deployment, now keeps its "creating" record, and its error says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy reads the resource and takes it over. Before, the create cleared the record, so the next deploy created the resource again and failed because it exists. A create counts as having made the resource when its last pending attempt carried a callback context. A create that stays pending with no callback context, such as one that is rate limited, made nothing, and still writes back the record that it started from.
+- Updated dependencies [99c1dac]
+  - @notation/utils@0.32.0
+  - @notation/resource@0.32.0
+  - @notation/state@0.32.0
+
 ## 0.31.0
 
 ### Minor Changes

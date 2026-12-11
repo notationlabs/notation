@@ -1,5 +1,11 @@
 # @notation/utils
 
+## 0.32.0
+
+### Patch Changes
+
+- 99c1dac: Secret values are now removed from every string field of an error, including nested fields, before the error is shown or logged.
+
 ## 0.31.0
 
 ## 0.30.0
