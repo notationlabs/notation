@@ -13,7 +13,43 @@ Before acquiring the deployment hold, `deploy` runs two checks:
 - **Dependency presence** – `assertDependenciesPresent(opts.resources)` verifies that every dependency is in the deployment or already has an output.
 - **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Later deliveries of the execution replay the step, so they skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
 
-Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), walks `orderDeployUnits(opts.resources)` (`reconcileCycle` or `reconcileResource`), and finishes with the [cleanup graph](#cleanup-graph). A failure in the walk throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
+Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), runs the [apply graph](#apply-graph), and finishes with the [cleanup graph](#cleanup-graph). A failure in the apply graph throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
+
+### Apply Graph
+
+The apply graph creates, updates and replaces the resources in code. `buildApplyGraph` (`packages/reconciler/src/apply-graph.ts`) builds it from the deploy units of `orderDeployUnits` and the records at the start of the deploy, and `apply` (`packages/reconciler/src/durable/apply.ts`) runs it as a `step.dag` under the key `notation:apply`. Every delivery builds the same graph, because the records come from the step `notation:apply:list`. That step runs only when some class lists a type in `blocksDeleteOf`, since only then can a record block a delete.
+
+Take an R2 bucket `bucket` with a lifecycle rule `rule` that uses it. The rule's class lists the bucket type in `blocksDeleteOf`, and the bucket is replaced delete-first. Each resource gets three nodes, and the rule's record gets a fourth:
+
+| Node | What it does |
+| :--- | :--- |
+| `decide:bucket` | Computes params, reads drift, and decides create, update, replace or noop |
+| `del-for:rule:bucket` | Deletes the rule, if `decide:bucket` chose a delete-first replace. Otherwise does nothing |
+| `replace-delete:bucket` | Deletes the bucket, if `decide:bucket` chose a delete-first replace |
+| `apply:bucket` | Creates, updates, or creates the replacement |
+| `decide:rule`, `replace-delete:rule`, `apply:rule` | The same for the rule, after `apply:bucket` and after `del-for:rule:bucket` |
+
+So `decide:rule` sees the rule's record after the cascade has run. If the cascade deleted it, the rule decides a create.
+
+**A cascade is fixed when the graph is built.** For each resource Y with a record, `buildApplyGraph` follows the edges of the records, those of their retired instances and, for records applied before Y decides, their edges in code, through every record whose class blocks the delete of the next. Each record D it reaches gets a node `del-for:D:Y`, after `decide:Y` and after the `del-for` nodes of the records that block D. `replace-delete:Y` waits for all of them. When D is applied before Y decides, its live instance already has its edges in code, so the node deletes only D's retired instances. The `del-for` nodes of one record are chained, so they never run at once.
+
+Edges come in three kinds, which differ in what a failure of the earlier node does:
+
+| Edge | Example | When the earlier node failed or was blocked |
+| :--- | :--- | :--- |
+| `dependency` | `apply:bucket` to `decide:rule` | The later node is blocked, unless a cascade of this deploy deleted its record and each code dependency still has a record without `"creating"`. Then it creates the resource against the dependency as it is |
+| `sequence` | `decide:bucket` to `replace-delete:bucket` | The later node does not act |
+| `ordering` | `del-for:rule:bucket` to `decide:rule` | The later node runs, and acts on the state it finds |
+
+A blocked `del-for` node does not count against its record, so a deploy whose replace never decided delete-first reports nothing for the rule.
+
+**Placeholders.** A cycle's placeholder P gets a fourth node, `full:P`. P's own three nodes run under `notation:deploy:<id>:placeholder`. They use params without the contributions of the other members, and act only to create P, to replace it, or to recreate it after drift. Otherwise `apply:P` keeps P as it is and passes the drift read on. `full:P` waits for the `apply` of every other member, decides again with full params and that drift read, and updates P. If it would create or replace P, it throws `ResourceCycleError`, because the members already use P's outputs.
+
+**Credentials.** The consumers of one credential of one producer are chained with `ordering` edges, from the last node of one consumer to the `decide` of the next, in a topological order. A consumer obtains, mints and rotates in its `decide` node, so two consumers never rotate the same credential at once.
+
+**Replaces decided inside `apply`.** A takeover, or a credential refresh, can decide a delete-first replace after the cascade nodes have run. `apply` then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`).
+
+After the graph, `throwIfFailed` reports the outcomes per resource, as for the cleanup graph below. Records that the cascades delete are instantiated with `instantiateRecord` before `step.dag` starts.
 
 ### Cleanup Graph
 
@@ -44,10 +80,11 @@ A node catches the failure of its own delete and returns it as an outcome, so `s
 - `DeploymentHoldLostError`. Nodes that have not started run no step, and a running node starts no new step.
 - `WorkflowCancelledError`.
 - `VersionConflict`, the failed write of a state record.
+- `SourcePrefetchError`. A deploy fetches its sources once, so every node that reads a source would fail with the same error.
 
 After the graph, `throwIfFailed` reports the outcomes. If a single delete failed and none was blocked, it throws the error of that delete unchanged. Otherwise it throws a `ResourcesFailedError` that lists every failed record with its message, and every blocked record with the deletes it waited for. The error keeps only messages, so the durable runtime can record it whatever the nodes' errors hold.
 
-`step.dag` passes `opts.concurrency` (default `DEFAULT_CONCURRENCY`, 10) as its limit of nodes with a live step. Each node's steps keep the keys they had before the graph, such as `notation:orphans:<id>:*`. The outcomes are kept in a map that each node writes only its own entry of, and that is read after `step.dag` returns. Node values are not recorded, so a later delivery rebuilds them by replaying the nodes.
+`step.dag` passes `opts.concurrency` (default `DEFAULT_CONCURRENCY`, 10) as its limit of nodes with a live step, in both graphs. The CLI's `--concurrency` flag sets it, and an execution saves it with its other run options. Each node's steps keep the keys they had before the graph, such as `notation:orphans:<id>:*`. The outcomes are kept in a map that each node writes only its own entry of, and that is read after `step.dag` returns. Node values are not recorded, so a later delivery rebuilds them by replaying the nodes.
 
 `instantiateRecord` runs one at a time across nodes, because `collectResourceGraph` allows only one active collection.
 
@@ -100,9 +137,12 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:hold:wait:<n>` | Wait for the holder to change or its lease to end, in attempt `<n>` |
 | `notation:hold:emit:*` | `reconciler.hold.waiting` delivery |
 | `notation:hold:release` | Hold release on completion or failure |
-| `notation:deploy:<id>:*` | Single-unit reconciliation scope |
-| `notation:deploy:<id>:placeholder:*` | Cycle first-pass placeholder scope |
-| `notation:deploy:<id>:settle:<n>:*` | Cycle settle pass `<n>` scope |
+| `notation:apply` | `step.dag` of the apply graph |
+| `notation:apply:list` | State list read for the cascades of the apply graph |
+| `notation:deploy:<id>:*` | The `decide`, `replace-delete` and `apply` nodes of a resource |
+| `notation:deploy:<id>:placeholder:*` | Those nodes, for a cycle's placeholder |
+| `notation:deploy:<id>:full:*` | The `full` node of a placeholder |
+| `notation:deploy:<id>:replace:dependents:<dependent id>:*` | The `del-for` node of a record that blocks the delete of `<id>` |
 | `notation:destroy:<id>:*` | Declared resource destroy scope |
 | `notation:cleanup` | `step.dag` of the deletes of deploy's cleanup or of destroy |
 | `notation:orphans:list` | State list read for deploy's cleanup or destroy |
@@ -130,7 +170,10 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:delete:find` | Find lookup when deleting a `"creating"` record |
 | `*:dependents` | State scan for `deleteTakesDependents` |
 | `*:retired:<n>:*` | Delete of retired instance `<n>` |
-| `*:replace:dependents:*` | Blocking dependent deletion cascade |
+| `*:replace:dependents:params:<dependent id>` | Params of a cascaded dependent, for its `rejectChange` |
+| `*:dependency-records` | Check that the dependencies of a resource a cascade deleted have records |
+| `*:blocking:list` | State list read before a delete-first replace decided inside `apply` |
+| `*:drift-read:*` | Drift read of a placeholder in its first node |
 | `*:replace:delete:*` | Delete-first replacement deletion half |
 | `*:replace:create:*` | Replacement create half |
 | `*:replace:create:retired-at` | Timestamp when create-first replace retires old instance |
@@ -155,7 +198,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:retired:<n>` | Removal of retired instance `<n>` from `retired[]` |
 | `state:persist:<id>:credential:<version>` | Recorded new credential version marker |
 | `state:delete:<id>` | Conditional store deletion |
-| `state:<write>:<id>[:<stage>]:settle:<n>` | Write during cycle settle pass `<n>` |
+| `state:<write>:<id>[:<stage>]:full` | Write by a placeholder's `full` node |
 | `state:<write>:<id>[:<stage>]:after-takeover` | Write following a takeover |
 | `state:<write>:<id>[:<stage>]:credentials:<v>` | Write during credential refresh |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
@@ -200,7 +243,7 @@ export function scopeStep(
 }
 ```
 
-Nested `scope()` calls prepend prefixes and inherit `stateKey` unless overridden. When `openStateSession` calls `persist` or `remove`, `stateKey()` appends `:${step.stateKey}` so writes across `settle:<n>`, `replace:<replaced id>`, and `after-takeover` stay distinct in the journal.
+Nested `scope()` calls prepend prefixes and inherit `stateKey` unless overridden. When `openStateSession` calls `persist` or `remove`, `stateKey()` appends `:${step.stateKey}` so writes across `full`, `replace:<replaced id>`, and `after-takeover` stay distinct in the journal.
 
 ### Event Checkpointing
 
@@ -209,43 +252,17 @@ Nested `scope()` calls prepend prefixes and inherit `stateKey` unless overridden
 - **Deterministic keys** – `reconciler.operation.lifecycle` uses `emit:reconciler.operation.lifecycle:<operation>:<status>`; all other events use `emit:<event>`. Enclosing scopes separate multiple operations.
 - **Duplicate tolerance** – If a process crashes after `emit(event)` returns but before the step commits, replay invokes `emit` again. Subscribers must tolerate duplicate delivery.
 
-## Cycle Reconciliation
+## Cycles
 
-`reconcileCycle` (`packages/reconciler/src/durable/cycle.ts`) converges mutually dependent resources across a bounded number of passes.
+A cycle has a fixed shape in the apply graph: the placeholder's three nodes, the other members' nodes, and the placeholder's `full` node (see [Apply Graph](#apply-graph)). Deploy runs the cycle once, with no further passes, so it refuses before any change the cycles that this shape cannot apply. `assertCycleDeployable` (`packages/reconciler/src/cycles.ts`) runs in `notation:validate`, and the planner runs it too. It throws `ResourceCycleError` for:
 
-### Placeholder Initialization
+| Cycle | Why the shape cannot apply it |
+| :--- | :--- |
+| Members whose classes block each other's delete, along the cycle's edges | A delete-first replace of one would have to delete the other first, and the other's delete waits for the first |
+| A placeholder whose class blocks the delete of a member that it takes a contribution from | The placeholder's `full` node would have to run before that member's delete |
+| A member that reads an output of the placeholder that an update can change | The member would read the output before `full:P` changes it |
 
-In pass 1 over `cycle.members`, non-placeholder members reconcile under `notation:deploy:<id>`. Placeholders run `checkPlaceholder` under `notation:deploy:<id>:placeholder:check`:
-
-1. **Snapshot and type check** – `checkPlaceholder` opens a state session and repeats `assertSameType`.
-2. **Existing placeholder handling** – For non-`"creating"` records, `checkPlaceholder` calls `setRecordedOutput` and runs `readDriftOperation` when `(opts.driftDetection ?? true) && resource.read`. Unless `driftRead?.kind === "absent"`, it stores `driftRead` in `kept`.
-3. **Placeholder creation** – Missing, `"creating"`, or absent placeholders reconcile under `notation:deploy:<id>:placeholder` with `excludeContributionsFrom: members`, leaving out cycle contributions and cycle `dependsOn` edges.
-
-When `opts.dryRun` is true, `reconcileCycle` skips the settle loop. It reconciles only `kept` placeholders once under `settle:1` with `driftDetection: false` and their cached `driftRead`.
-
-### Settle Loop Bounds
-
-After the first pass, `reconcileCycle` computes the pass budget:
-
-```ts [packages/reconciler/src/durable/cycle.ts]
-passes += Math.max(2, cycle.members.length);
-```
-
-Here `passes` already includes `+1` for every `"replace"` or `"drift-replace"` decision intercepted by `onDecision`. A cycle of `N` members receives at least `2` settle passes and at most `Math.max(2, N) + replaces` passes.
-
-Each pass runs `reconcileResource` with full params under `settle:<pass>` (`driftDetection: false`, `quietNoop: !first`) and collects `changedOutputs(resource, before)` via `resource.toState(...)`. The loop exits when `changed.length === 0 && incomplete.size === 0`, or throws `ResourceCycleError` naming unsettled outputs if the budget expires.
-
-### Incomplete Contribution Tracking
-
-When a delete-first replacement inside a cycle deletes blocking dependents, `replacedWithout(cycle, resource, deleted)` finds cycle peers that `resource` depends on strictly via contributions and that are either `resource` itself or in `deleted`.
-
-If `placeholderParamsBlocker(resource, without)` returns `undefined`, `reconcileCycle` adds `resource` to `incomplete` and creates the replacement without those contributions. A later settle pass restores them and deletes `resource` from `incomplete`.
-
-### Double-Creation Guard
-
-Every create effect ID depends on `(executionId, resourceId, attempt)`. Creating or replacing the same cycle member twice in one execution would hit the first create's cached effect ID instead of executing.
-
-`reconcileCycle` tracks `created` across all passes and throws `recreateError` (`ResourceCycleError`) in `onDecision` if a resource hits `create`, `drift-recreate`, `replace`, or `drift-replace` twice. The error distinguishes replacements caused by changing cycle outputs from re-creates caused by cascading deletes.
+An output that only a replace can change, such as an `immutable` computed output or a primary key, passes the third check (`onlyReplaceChanges` in `@notation/resource`). Deploy finds the outputs a member reads by planning its params with an output-read listener. A member whose params read an output only once it exists is also checked inside its `params` step, so the check replays with the step.
 
 ## Pending Operation Retries
 

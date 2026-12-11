@@ -86,10 +86,10 @@ Mutable params omitted by `remote` are left out of the persisted record so the n
 
 ### Post-Takeover Reconciliation
 
-When `createResourceOperation` returns `{ tookOver: true }`, `applyAction` calls `reconcileTakenOver(step, opts, shared, replaceWithout)`:
+When `createResourceOperation` returns `{ tookOver: true }`, `applyAction` calls `reconcileTakenOver(step, opts, shared)`:
 
 - **Fresh state session** – Opens a new `openStateSession` under scope `taken-over` with `stateKey` `:after-takeover`. This prevents collisions with `state:persist:<id>:taken-over`.
-- **No repeat drift read** – Runs `decideAction` directly against the newly read record and emits `reconciler.deploy.decision`. It then invokes `applyAction` with `executionId: "${shared.executionId}/taken-over"`.
+- **No repeat drift read** – Runs `decideAction` directly against the newly read record and emits `reconciler.deploy.decision`. It then invokes `applyAction` inline with `executionId: "${shared.executionId}/taken-over"`, so a delete-first replace that it decides fails if a record blocks the delete (see [Delete-First Replacement](#delete-first-replacement)).
 
 ## Takeover Guards
 
@@ -140,7 +140,7 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 
 ## Replacement Strategies
 
-`packages/reconciler/src/durable/reconcile.ts` executes either `replaceCreateFirst` or `replaceDeleteFirst` based on `replaceOrder(resource)`.
+`packages/reconciler/src/durable/reconcile.ts` executes either `replaceCreateFirst` or a delete-first replacement based on `replaceOrder(resource)`.
 
 ### Create-First Replacement
 
@@ -160,12 +160,13 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 
 ### Delete-First Replacement
 
-`replaceDeleteFirst` runs in four phases:
+A delete-first replacement runs across three nodes of the [apply graph](./durable-execution.md#apply-graph):
 
-1. **`deleteBlockingDependents`** – Under `replace:dependents`, skips `opts.state.values()` unless a registered class lists `resource.type` in `blocksDeleteOf`. Otherwise it collects transitive blocking dependents via `collectDependents`, checks `assertOrphanDeleteAllowed` and `rejectChange(..., { replace: true })` (respecting `findReplaceOverride`), and deletes each under `stateKey` `replace:<encodedResourceId>` with `reason: "dependency-replaced"` and `replacedDependency: resource.id`.
-2. **Retired and active deletion** – Under `replace:delete`, calls `deleteRetiredInstances`, reads `readDeletion` (`dependents` step) if `deleteTakesDependents` is set, and runs `deleteResourceOperation` removing the store entry.
-3. **Cycle contribution filtering** – If `replaceWithout?.(new Set(deleted))` returns non-empty cycle peers, `withoutContributions` re-evaluates `getParams` under `replace:params` without those contributions.
-4. **Fresh session create** – Opens a new `openStateSession` under `replace:create` because the prior store instance was deleted. Calls `createResourceOperation` with `prior: undefined` and `replaces: { ...session.node, retired: [] }`.
+1. **Blocking records** – Before the replace, a `del-for:D:Y` node deletes each record D that blocks the delete of Y, under `notation:deploy:<Y>:replace:dependents:<D>` with `stateKey` `replace:<encodedResourceId>`, `reason: "dependency-replaced"` and `replacedDependency: Y`. `decide:Y` has already checked `assertOrphanDeleteAllowed` and `rejectChange(..., { replace: true })` for each (respecting `findReplaceOverride`), under `replace:dependents`. A record that is applied before Y decides loses only its retired instances.
+2. **Retired and active deletion** – `replace-delete:Y` (`deleteForReplace`), under `replace:delete`, calls `deleteRetiredInstances`, reads `readDeletion` (`dependents` step) if `deleteTakesDependents` is set, and runs `deleteResourceOperation` removing the store entry.
+3. **Fresh session create** – `apply:Y` opens a new `openStateSession` under `replace:create` because the prior store instance was deleted. It calls `createResourceOperation` with `prior: undefined` and `replaces: { ...session.node, retired: [] }`. A placeholder of a cycle is created without the contributions of the other members, and its `full` node adds them.
+
+A delete-first replace that a takeover or a credential refresh decides inside `apply:Y` runs steps 2 and 3 inline. It cannot delete blocking records first, so `assertNoBlockingDependents` (`blocking:list` step) fails with a message to deploy again if one exists.
 
 ## Output Backfill
 

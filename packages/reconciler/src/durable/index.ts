@@ -17,11 +17,23 @@
  *                              overrides
  *   notation:recorded-outputs  the outputs that `~state` refs read, from
  *                              state at the start of the deploy
- *   notation:deploy:<id>:*     per-resource reconciliation steps
- *   notation:deploy:<id>:placeholder:*   the first pass over a cycle, for
- *                              a placeholder
- *   notation:deploy:<id>:settle:<n>:*    pass <n> after the first over a
- *                              cycle
+ *   notation:apply             the `step.dag` of deploy's apply graph
+ *   notation:apply:list        the one read of persisted state by the
+ *                              apply graph, for the records that block a
+ *                              delete-first replace, only when a class
+ *                              blocks the delete of another
+ *   notation:deploy:<id>:*     the decide, replace-delete and apply nodes
+ *                              of a resource
+ *   notation:deploy:<id>:placeholder:*   those nodes, for the placeholder
+ *                              of a cycle
+ *   notation:deploy:<id>:full:*   the node that updates a placeholder with
+ *                              its full params
+ *   notation:deploy:<id>:replace:dependents:<dependent id>:*   the node
+ *                              that deletes a record that blocks the
+ *                              delete-first replace of <id>
+ *   notation:deploy:<id>:replace:dependents:params:<dependent id>   the
+ *                              params that the dependent would be created
+ *                              again with, for its `rejectChange`
  *   notation:destroy:<id>:*    per-resource deletion steps
  *   notation:cleanup           the `step.dag` of the deletes of deploy's
  *                              cleanup, or of destroy
@@ -33,6 +45,14 @@
  *                              record in code, by deploy's cleanup
  *   *:retired:<n>:*            the delete of a record's retired instance
  *                              <n>, oldest first
+ *   *:dependency-records       the check, by a resource whose record this
+ *                              deploy deleted and whose dependency failed,
+ *                              that each dependency still has a record
+ *   *:blocking:list            the read of persisted state before a
+ *                              delete-first replace that a takeover or a
+ *                              rotation decided inside the apply node
+ *   *:drift-read:*             the drift read of a placeholder in its
+ *                              first node
  *   *:physical-names           the names that deploy generates for a
  *                              resource, or for its replacement
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
@@ -56,7 +76,8 @@
  *   state:persist:<id>:retired:<n>   conditional write that removes
  *                              retired instance <n> from the record
  *   state:delete:<id>          conditional removal of one
- *   state:<write>:<id>:settle:<n>        a write in pass <n> over a cycle
+ *   state:<write>:<id>:full    a write by the node that updates a
+ *                              placeholder with its full params
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
  *                              takeover it follows

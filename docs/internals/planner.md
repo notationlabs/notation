@@ -155,10 +155,12 @@ At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws 
 
 ### Cycle Re-planning
 
-For a cycle unit, `createPlan` runs a second pass over members preceding a replaced member:
+`createPlan` plans resources in the order of the `decide` nodes of deploy's [apply graph](./durable-execution.md#apply-graph), so a resource that a cascade deletes is planned after the replace that deletes it. Before planning, it runs `assertCycleDeployable` on each unit, so a plan refuses the cycles that deploy refuses (see [Cycles](./durable-execution.md#cycles)).
+
+For a cycle with a replaced member, `createPlan` plans the placeholder again, as its `full` node would see it:
 
 - **Replaced output invalidation** – When `planResource` plans a replaced resource, it resets `resource.setOutput(null as any)`. It also replaces `physicalName` params with `unknownNames(resource)`.
-- **Predecessor re-evaluation** – After planning `unitNodes`, `createPlan` finds the last `replace` or `drift-replace` index. Every earlier `noop` or `update` member re-runs `planResource(members[index], cycle, false)` so its `PlanNode` sees unknown outputs instead of stale state.
+- **Placeholder re-evaluation** – A placeholder that decided `noop` or `update` re-runs `planResource(placeholder, cycle, false)`, so its `PlanNode` sees the unknown outputs of the replaced member instead of stale state.
 
 ## Delete Cascades
 
@@ -170,10 +172,10 @@ Replacements choose an ordering strategy and, for delete-first replacements, sim
 
 ### Blocking Dependents
 
-For a `"delete-first"` replacement, `createPlan` computes cascading deletes from `edgesById` merged with `retiredEdgesById`:
+For a `"delete-first"` replacement, `createPlan` takes the records to delete from `graph.cascades` of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first:
 
 1. **Block predicate** – `createBlocksDelete` (`packages/reconciler/src/delete-cascade.ts`) checks `resolveResourceClass(registry, dependent.type)?.blocksDeleteOf.includes(dependency.type)`. Records with `kind === "credential-source"` or without a registered class never block deletes.
-2. **Transitive collection** – `collectDependents` (`packages/reconciler/src/dependency-graph.ts`) runs a DFS from `resource.id` along reverse edges where `follows(dependentId, dependencyId)` is true. It orders discovered IDs via `buildDepthLevels` and returns `[...unordered, ...levels.reverse().flat()]`.
+2. **Transitive collection** – `buildApplyGraph` follows the edges of each record, of its retired instances, and, for a record applied before the replace decides, its edges in code, through every record whose class blocks the delete of the next.
 3. **Cascade node projection** – Each cascaded ID is recorded in `cascaded.set(id, resource.id)` and removed from `edgesById` and `retiredEdgesById`. Unreplaced cascades run `assertChangeAllowed(..., { replace: true })` and emit `decision: "replace"`, `replaceOrder: "delete-first"`, and `replacedDependency`.
 
 ### Broken Dependents

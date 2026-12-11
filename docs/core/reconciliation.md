@@ -70,7 +70,7 @@ Plan: 1 to create, 0 to update, 1 to replace, 0 to recreate, 0 to delete, 1 unch
 - **Create-first (`+/-`)** – Resources with a generated [physical name](./physical-names.md) or coexistable keys create the replacement while the old resource stays live, update downstream dependents in place, and delete the retired instance at the end of the deploy.
 - **Delete-first (`-/+`)** – Resources without coexistable identifiers delete blocking dependents in reverse dependency order, delete the target, create the replacement, and redeploy dependents.
 
-If two resources form a circular dependency through optional, non-replacing `contribute()` calls on an updatable resource, Notation creates that resource as a placeholder first and updates it until outputs converge. Unbreakable cycles fail early with `ResourceCycleError`.
+If two resources form a circular dependency through optional, non-replacing `contribute()` calls on an updatable resource, Notation creates that resource as a placeholder first, applies the other members, and then updates the placeholder once with the contributions. A cycle that this cannot apply fails with `ResourceCycleError` before deploy changes anything: members whose types block each other's delete, a placeholder whose type blocks the delete of a member it takes a contribution from, and a member that reads an output of the placeholder that an update can change.
 
 ## Loss protection
 

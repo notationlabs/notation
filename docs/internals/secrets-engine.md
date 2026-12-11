@@ -82,7 +82,7 @@ A `SourcePrefetchError` names each failed source, its type and its message:
 | Command | Call site | Runs before |
 | :--- | :--- | :--- |
 | `plan` | `createPlan` (`packages/reconciler/src/planner.ts`), after `readRecordedOutputs` | The first `planResource` |
-| `deploy` | `deploy()` (`packages/reconciler/src/durable/deploy.ts`), inside `withDeploymentHold`, with the recorded outputs of the `notation:recorded-outputs` step. In the `notation:prefetch` step right after it, until that step has once succeeded. After that, at the first `read` or `loadCredential` that runs in a delivery | The first `reconcileResource` or `reconcileCycle`, until the `notation:prefetch` step has once succeeded |
+| `deploy` | `deploy()` (`packages/reconciler/src/durable/deploy.ts`), inside `withDeploymentHold`, with the recorded outputs of the `notation:recorded-outputs` step. In the `notation:prefetch` step right after it, until that step has once succeeded. After that, at the first `read` or `loadCredential` that runs in a delivery | The first node of the apply graph that reads or loads a source, until the `notation:prefetch` step has once succeeded |
 | `destroy` | Not called | |
 
 **The eager call in `deploy()` is in the `notation:prefetch` step, but the step journals only `null`.** The durable runtime runs `deploy()` from the top on every delivery of the workflow, and replays the steps that finished from the journal. The result of `prefetch` is only in memory, so a delivery uses nothing that an earlier delivery fetched. A delivery ends when the deploy suspends, so a deploy has more than one delivery when it wakes after a suspend, such as a retry delay.
