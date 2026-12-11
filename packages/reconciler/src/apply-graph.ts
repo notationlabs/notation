@@ -174,7 +174,8 @@ export function applyNodeId(
  * For each producer P of `credentials`, each consumer C has a turn in P's
  * chain: from `C:decide` to `C:apply`, if `C:decide` waits for P, and for a
  * placeholder, from `C:full-decide` to `C:full`. In a topological order of
- * the graph without these edges:
+ * the graph without these edges, in which a turn goes after every turn
+ * whose start its end waits for (see `chainOrder`):
  *
  *     Ci-1:apply ─▶ Ci:decide ─▶ P:obtain@Ci ─▶ Ci:replace-delete, Ci:apply
  *     Ci-1:apply ─▶ Ci:full-decide ─▶ P:obtain@Ci:full ─▶ Ci:full
@@ -722,13 +723,13 @@ function addCredentialNodes(
 }
 
 /**
- * The turns of a producer's chain in a topological order of the graph as it
- * is before the chain is added. Each turn waits for the end of the turn
- * before it, so a turn goes after every turn whose start its end waits
- * for, and a chain in this order makes no loop. Otherwise turns go in the
- * order of their starts. A turn can only go first if the turns
- * whose starts its end waits for wait for its own end, which is a loop that
- * the chain must make, and that the fallback to "delete before" removes.
+ * Orders the turns of a producer's chain by the graph as it is before the
+ * chain is added. Each turn starts after the end of the turn before it, so
+ * a turn goes after every turn whose start its end waits for, and the chain
+ * makes no loop that the graph does not have. Among the turns that can go
+ * next, the one whose start comes first goes first. When none can, as when
+ * two turns each end after the other starts, every order makes a loop, and
+ * the fallback to "delete before" handles it as any other.
  */
 function chainOrder<T extends { start: string; end: string }>(
   nodes: Map<string, ApplyGraphNode>,
