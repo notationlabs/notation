@@ -54,7 +54,9 @@ type RecordedSession = Extract<ResourceStateSession, { node: StateNode }>;
  *    `rotate` fails the deploy.
  *
  * The new version is recorded at once, as a rotation revokes the value
- * before it. A dry run changes nothing.
+ * before it. The record keeps its edges: the resource holds them until its
+ * operation succeeds, which writes the edges in code. A dry run changes
+ * nothing.
  *
  * Returns the session with the record that these writes left.
  */
@@ -63,7 +65,6 @@ export async function* mintNeededCredentials(
   opts: DeployContext,
   session: RecordedSession,
   resource: BaseResource,
-  dependsOn: string[],
 ): AsyncGenerator<any, RecordedSession, any> {
   let current = session;
   const passed = (opts.overrides?.credential ?? []).filter(
@@ -85,7 +86,6 @@ export async function* mintNeededCredentials(
         resource,
         target.name,
         version,
-        dependsOn,
       );
     }
   }
@@ -136,13 +136,7 @@ export async function* mintNeededCredentials(
     if (opts.dryRun) continue;
     const scope = step.scope(`credential:${name}`);
     const version = yield* rotateStep(scope, opts, resource, name);
-    current = yield* recordCredential(
-      current,
-      resource,
-      name,
-      version,
-      dependsOn,
-    );
+    current = yield* recordCredential(current, resource, name, version);
   }
   return current;
 }
@@ -232,13 +226,7 @@ export async function* obtainCredentials(
       if (!holdsCredential(version)) continue;
       const session = yield* openStateSession(scope, opts, producer);
       if (session.node && !isCreatingRecord(session.node)) {
-        yield* recordCredential(
-          session,
-          producer,
-          name,
-          version,
-          session.node.dependsOn ?? getDependencyIds(producer),
-        );
+        yield* recordCredential(session, producer, name, version);
       }
       for (const sibling of opts.reconciled) {
         if (sibling === consumer || !takesCredential(sibling, producer, name)) {
@@ -362,14 +350,19 @@ async function* rotateStep(
   return version;
 }
 
-/** Writes the credential's version to the record of its resource. */
+/**
+ * Writes the credential's version to the record of its resource. The write
+ * comes before the resource's operation, which can fail, so the record keeps
+ * the edges that it holds. A record written before edges were recorded
+ * takes the edges in code.
+ */
 async function* recordCredential(
   session: RecordedSession,
   resource: BaseResource,
   name: string,
   version: string,
-  dependsOn: string[],
 ): AsyncGenerator<any, RecordedSession, any> {
+  const dependsOn = session.node.dependsOn ?? getDependencyIds(resource);
   const output = {
     ...session.node.output,
     [name]: credentialMarker(resource.id, name, version),

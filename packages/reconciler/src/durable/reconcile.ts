@@ -264,13 +264,7 @@ export async function* reconcileResource(
     assertNoPassedCredential(opts.overrides, resource);
   }
   if (session.node && !creating && keepsResource(action.decision)) {
-    session = yield* mintNeededCredentials(
-      step,
-      opts,
-      session,
-      resource,
-      dependsOn,
-    );
+    session = yield* mintNeededCredentials(step, opts, session, resource);
   }
 
   // An update receives the credentials whose version changed. Every other
