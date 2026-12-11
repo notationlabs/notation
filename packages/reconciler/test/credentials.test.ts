@@ -3,6 +3,7 @@ import {
   credentialSourceResource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   resource,
   type BaseResource,
 } from "@notation/resource";
@@ -1036,6 +1037,137 @@ function declareFound(
     }),
   ];
 }
+
+/**
+ * A secret whose create and update store the value and then report that
+ * they are pending, with a callback context. The next attempt, which
+ * receives the context, only checks on the earlier call.
+ */
+function definePendingSecret(provider: Provider) {
+  const pending = () =>
+    new ResourceOperationPendingError("not ready", {
+      retryAfterMs: 0,
+      callbackContext: { started: true },
+    });
+  return resource<SecretSchema>({
+    type: "test/credentials/PendingSecret",
+    provider: "test",
+  })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: {
+        propertyType: "param",
+        presence: "required",
+        sensitive: true,
+        value: v.string(),
+      },
+    } as const)
+    .defineOperations({
+      create: async (params, context) => {
+        if (context) {
+          provider.calls.push(`check ${params.name}`);
+          return;
+        }
+        provider.calls.push(`create ${params.name}`);
+        provider.secrets.set(params.name, params.Value);
+        throw pending();
+      },
+      update: async (key, patch, _params, _state, context) => {
+        if (context) {
+          provider.calls.push(`check ${key.name}`);
+          return;
+        }
+        provider.calls.push(`update ${key.name}`);
+        if (patch.Value !== undefined) {
+          provider.secrets.set(key.name, patch.Value);
+        }
+        throw pending();
+      },
+      delete: async (key) => {
+        provider.calls.push(`delete ${key.name}`);
+        provider.secrets.delete(key.name);
+      },
+    });
+}
+
+// The first attempt sent the value and reported that it is pending, and the
+// process stopped. The redelivery holds no value, so it rotates again, and
+// the next attempt only checks on the call that sent the older value.
+describe("a redelivery after a pending attempt of a resource that takes a credential", () => {
+  const declared = (
+    types: ReturnType<typeof defineResources>,
+    PendingSecret: ReturnType<typeof definePendingSecret>,
+    secrets: string[],
+  ) => {
+    const [token, ...rest] = declare(types, { secrets });
+    return [
+      token!,
+      ...rest,
+      new PendingSecret("secret:p", {
+        config: { name: "p", Value: (token as any).credentials.Value },
+      }),
+    ];
+  };
+
+  it("records the version that the first attempt of an update sent", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const PendingSecret = definePendingSecret(provider);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Ap:update:remote:attempt:0",
+    });
+    await runtime.deploy("first", declared(types, PendingSecret, []));
+    // `b` is added, so the token gets a new value, which `p` is updated with.
+    const next = () => declared(types, PendingSecret, ["b"]);
+    await expect(runtime.nextProcess("second", next())).rejects.toThrow(
+      "simulated process crash",
+    );
+    const sent = await recordedVersion(runtime, "token", "output");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", next());
+
+    expect(provider.calls.slice(-1)).toEqual(["check p"]);
+    expect(staleSecrets(provider)).toEqual(["p"]);
+    expect(await recordedVersion(runtime, "secret:p")).toBe(sent);
+
+    await runtime.nextProcess("third", next());
+    expect(staleSecrets(provider)).toEqual([]);
+    runtime.close();
+  });
+
+  it("records the version that the first attempt of a create sent", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const PendingSecret = definePendingSecret(provider);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:secret%3Ap:create:remote:effect:0",
+    });
+    await runtime.deploy("first", declare(types, { secrets: ["a"] }));
+    const next = () => declared(types, PendingSecret, ["a"]);
+    await expect(runtime.nextProcess("second", next())).rejects.toThrow(
+      "simulated process crash",
+    );
+    const sent = await recordedVersion(runtime, "token", "output");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", next());
+
+    expect(provider.calls.slice(-1)).toEqual(["check p"]);
+    expect(staleSecrets(provider)).toEqual(["p"]);
+    expect(await recordedVersion(runtime, "secret:p")).toBe(sent);
+
+    await runtime.nextProcess("third", next());
+    expect(staleSecrets(provider)).toEqual([]);
+    runtime.close();
+  });
+});
 
 describe("a redelivery after a crash inside the create of a resource that takes a credential", () => {
   // The provider stored `b`, and the process stopped before the effect
