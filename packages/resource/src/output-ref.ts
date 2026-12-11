@@ -1,5 +1,5 @@
 import type { BaseResource } from "./resource";
-import type { Schema } from "./resource.schema";
+import type { Schema, SchemaItem } from "./resource.schema";
 import type { DurableObject } from "./durable-value";
 import {
   UNKNOWN_AFTER_APPLY,
@@ -309,6 +309,24 @@ export function deferredOutputRef<
 export type RecordedOutputs = { [id: string]: DurableObject | null };
 
 /**
+ * Whether only a replace changes the output: a param that is `immutable`,
+ * `primaryKey` or `secondaryKey`, or that has `physicalName`, or a computed
+ * output that is `immutable` or `primaryKey`.
+ */
+export function onlyReplaceChanges(item: SchemaItem): boolean {
+  return (
+    (item.propertyType === "param" &&
+      Boolean(
+        item.immutable ||
+          item.primaryKey ||
+          item.secondaryKey ||
+          item.physicalName,
+      )) ||
+    isImmutableOutput(item)
+  );
+}
+
+/**
  * Makes a `~state` ref. Throws unless only a replace changes the output: a
  * param that is `immutable`, `primaryKey` or `secondaryKey`, or that has
  * `physicalName`, or a computed output that is `immutable` or `primaryKey`.
@@ -326,14 +344,7 @@ export function stateOutputRef<T = unknown>(
       `Cannot read ${key} of ${resource.id} from state: it is a hidden ${item.propertyType === "param" ? "param" : "output"}, which the state record does not hold`,
     );
   }
-  const readable =
-    (item?.propertyType === "param" &&
-      (item.immutable ||
-        item.primaryKey ||
-        item.secondaryKey ||
-        item.physicalName)) ||
-    (item !== undefined && isImmutableOutput(item));
-  if (!readable) {
+  if (!item || !onlyReplaceChanges(item)) {
     throw new Error(
       `Cannot read ${key} of ${resource.id} from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey`,
     );
@@ -652,7 +663,7 @@ export class PendingOutput extends Error {
  * the code has returned, outside `tryAtPlan`, so a ref that named the view
  * would throw `PendingOutput` there instead of planning as unknown.
  */
-export function createPlanViews() {
+export function createPlanViews(onOutputRead?: OutputReadListener) {
   const views = {
     readPending: false,
     of<Deps extends Record<string, BaseResource | void>>(deps: Deps): Deps {
@@ -690,7 +701,20 @@ export function createPlanViews() {
   // a read of its value throws.
   const planOutput = (dep: BaseResource): unknown => {
     const output = dep.output as Record<string, unknown> | null;
-    if (output == null) return throwPending(dep);
+    if (output == null) {
+      // The listener learns the first output that the code reads, before
+      // the read throws.
+      if (!onOutputRead) return throwPending(dep);
+      return new Proxy(
+        {},
+        {
+          get: (_, key) => {
+            if (typeof key === "string") onOutputRead(dep, key);
+            return throwPending(dep);
+          },
+        },
+      );
+    }
     const missing = missingRequiredOutputs(dep, output);
     if (missing.length === 0) return output;
     return Object.defineProperties(
@@ -706,7 +730,7 @@ export function createPlanViews() {
 
   const planView = (dep: BaseResource): BaseResource =>
     dependencyView(dep, {
-      output: () => planOutput(dep),
+      output: () => trackReads(dep, planOutput(dep), onOutputRead),
       config: () =>
         deriveParamsConfigView(
           dep,
@@ -725,12 +749,16 @@ export function createPlanViews() {
  */
 export function deployViews<Deps extends Record<string, BaseResource | void>>(
   deps: Deps,
+  onOutputRead?: OutputReadListener,
 ): Deps {
   const viewed: Record<string, BaseResource | void> = {};
   for (const [name, dep] of Object.entries(deps)) {
     viewed[name] =
       dep &&
       dependencyView(dep, {
+        ...(onOutputRead
+          ? { output: () => trackReads(dep, dep.output, onOutputRead) }
+          : {}),
         config: () =>
           deriveParamsConfigView(
             dep,
@@ -739,6 +767,32 @@ export function deployViews<Deps extends Record<string, BaseResource | void>>(
       });
   }
   return viewed as Deps;
+}
+
+/**
+ * Called with a resource and the top-level key of its output that code
+ * reads while params are computed: through an output ref, or through the
+ * view of a dependency that `deriveParams` or a function contribution
+ * receives.
+ */
+export type OutputReadListener = (resource: BaseResource, key: string) => void;
+
+// The output of `dep`, which tells `onOutputRead` each top-level key that is
+// read from it.
+function trackReads(
+  dep: BaseResource,
+  output: unknown,
+  onOutputRead: OutputReadListener | undefined,
+): unknown {
+  if (!onOutputRead || output === null || typeof output !== "object") {
+    return output;
+  }
+  return new Proxy(output, {
+    get: (target, key, receiver) => {
+      if (typeof key === "string") onOutputRead(dep, key);
+      return Reflect.get(target, key, receiver);
+    },
+  });
 }
 
 // A view has none of the dependency's private fields, so `outputRef`,
