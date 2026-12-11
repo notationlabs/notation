@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../src/credentials";
 import { createRuntime } from "./credentials-runtime";
 
-type Credential = "Value" | "Other";
+type Credential = "Value" | "Other" | "Key";
 
 /** What the fake provider holds, across deploys. */
 type Live = {
@@ -266,7 +266,22 @@ function define(live: Live) {
       },
     });
 
-  return { Token, Secret, Pinned, Found, PinnedFound, Binding, Reader };
+  // A secret that is itself a producer: it issues a key of its own.
+  const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
+    .defineSchema({
+      ...secretSchema(false),
+      Key: { propertyType: "credential", value: v.string() },
+    })
+    .defineOperations({
+      ...secretOperations,
+      create: async (params: any) => {
+        await secretOperations.create(params);
+        return { Key: issue("Key") };
+      },
+      rotate: { Key: rotate("Key") },
+    } as any);
+
+  return { Token, Secret, Pinned, Found, PinnedFound, Binding, Reader, Relay };
 }
 
 type Types = ReturnType<typeof define>;
@@ -921,3 +936,46 @@ describe.each([false, true])(
     });
   },
 );
+
+describe("a producer that is also a consumer", () => {
+  // `relay` takes the token's value and issues a key, which `k` takes. `s`
+  // takes the token's value too, and `k` reads `s`, so the obtain node of
+  // the relay for `k` comes after the relay's refresh for `s`.
+  const declared = (types: Types, s: string, k: string) => {
+    const { all, secrets } = declare(types, [{ id: "s", name: s }]);
+    const relay = new types.Relay("relay", {
+      config: { name: "relay", Value: (all[0]!.credentials as any).Value },
+    });
+    const key = new types.Secret("k", {
+      config: {
+        name: k,
+        Value: (relay.credentials as any).Key,
+        label: secrets[0]!.outputRef("name"),
+      },
+    });
+    // The relay comes before `s`, so that it is refreshed after `s`.
+    return [all[0]!, relay, ...all.slice(1), key];
+  };
+
+  it("rotates its key for a later consumer after its own refresh failed", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types, "s", "k"));
+    live.failing.add("relay");
+
+    // `s` and `k` are replaced in a new process, so each needs a new value.
+    const error = await runtime
+      .nextProcess("second", declared(types, "s2", "k2"))
+      .then(
+        () => undefined,
+        (error: Error) => error,
+      );
+
+    expect(error?.message).toContain("refused relay");
+    expect(error?.message).not.toContain("secret:k");
+    expect(count(live, "rotate Key")).toBe(1);
+    expect(stale(live, { s2: "Value", k2: "Key" })).toEqual([]);
+    runtime.close();
+  });
+});

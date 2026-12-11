@@ -8,6 +8,7 @@ import {
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { scrubError } from "@notation/utils";
 import {
+  credentialKey,
   findCredentialConsumers,
   getCredentialsToMint,
   getCredentialVersion,
@@ -140,14 +141,6 @@ export async function* mintNeededCredentials(
 }
 
 /**
- * What `obtainCredentials` does for a credential with a `rotate` operation:
- *
- * - `rotate`: rotates it.
- * - `refuse`: rotates nothing, and returns `"refused"`.
- */
-export type OnRotate = "rotate" | "refuse";
-
-/**
  * Makes sure that deploy holds the value of each credential in `markers`,
  * the credentials that an operation of `consumer` is about to receive. The
  * operation takes the version that the producer's output holds now. Deploy
@@ -156,29 +149,31 @@ export type OnRotate = "rotate" | "refuse";
  *
  * 1. A source's credential is loaded with `loadCredential`. Its version
  *    stays the same.
- * 2. A credential with a `rotate` operation is rotated, as `onRotate` says,
+ * 2. A credential with a `rotate` operation is rotated, if `mayRotate`,
  *    and the new version is written to the record of its resource. The
  *    resources that took the credential before are updated by their
- *    `refresh` nodes.
+ *    `refresh` nodes. Without `mayRotate`, it returns at the first such
+ *    credential.
  *
  * Any other credential fails the operation that receives it, when the
  * operation runs. See `deferUnobtainable`.
  *
- * Returns whether it rotated a credential, or `"refused"`.
+ * Returns whether a credential needed a rotation, which it did only if
+ * `mayRotate`.
  */
 export async function* obtainCredentials(
   step: DurableStepRunner,
   opts: DeployContext,
   consumer: BaseResource,
   markers: readonly CredentialMarker[],
-  onRotate: OnRotate,
-): AsyncGenerator<any, { rotated: boolean } | "refused", any> {
+  mayRotate: boolean,
+): AsyncGenerator<any, boolean, any> {
   let rotated = false;
   const seen = new Set<string>();
   for (const { $credential } of markers) {
     const { resource: id, name } = $credential;
-    if (seen.has(`${id}.${name}`)) continue;
-    seen.add(`${id}.${name}`);
+    if (seen.has(credentialKey($credential))) continue;
+    seen.add(credentialKey($credential));
     const producer = opts.resources.find((candidate) => candidate.id === id);
     if (!producer) {
       throw new Error(
@@ -218,7 +213,7 @@ export async function* obtainCredentials(
       );
       continue;
     }
-    if (onRotate === "refuse") return "refused";
+    if (!mayRotate) return true;
 
     rotated = true;
     // A redelivery finds the version of an earlier attempt in the journal,
@@ -240,7 +235,7 @@ export async function* obtainCredentials(
       break;
     }
   }
-  return { rotated };
+  return rotated;
 }
 
 /**

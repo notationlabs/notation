@@ -56,7 +56,10 @@ export async function* runDeleteGraph(
           const outcome: NodeOutcome =
             blockedBy.length > 0
               ? { status: "blocked", after: blockedBy }
-              : yield* settle(deleteRecord(id));
+              : yield* settle(async function* () {
+                  yield* deleteRecord(id);
+                  return { status: "done" } as const;
+                });
           outcomes.set(id, outcome);
           return outcome;
         };

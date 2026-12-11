@@ -30,7 +30,7 @@ import { keepsResource } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import {
   DEFAULT_CONCURRENCY,
-  mustPropagate,
+  settle,
   throwIfFailed,
   type NodeOutcome,
 } from "./graph";
@@ -54,15 +54,25 @@ import type { DurableStep } from "./sdk";
 /**
  * What a node of the apply graph returns. `decided` is what the resource's
  * decide node decided, which its later nodes pass on. `deleted` is set by a
- * delete node that removed its record. `obtained` is set by an `obtain`
- * node: the versions of the producer's credentials that it left, by
- * `credentialKey`, and whether it rotated one.
+ * delete node that removed its record.
  */
 type ApplyOutcome =
   | {
       status: "done";
       decided?: Decided;
       deleted?: boolean;
+      /**
+       * Set by an `obtain` node: the versions of the producer's credentials
+       * that it left, by `credentialKey`, and whether it rotated one.
+       *
+       * Unlike the other fields, this is not fixed by the node's steps. The
+       * node skips a credential whose value deploy holds in memory, and a
+       * redelivery holds none, so a redelivery can rotate where the first
+       * delivery did not, and return other versions. A reader must not take
+       * it as a replay of an earlier delivery: the refresh nodes put the
+       * versions in their step keys, and a `taken` refresh reads the record
+       * even when nothing rotated.
+       */
       obtained?: { versions: Record<string, string>; rotated: boolean };
     }
   | { status: "failed"; error: unknown }
@@ -166,7 +176,7 @@ export async function* apply(
       case "refresh":
         return refreshNode(step, opts, node, resource!, earlier, cycle);
       case "apply":
-        return applyNode(own, opts, earlier);
+        return applyNode(own, opts, earlier, "decide");
       case "full-decide":
         return fullDecideNode(
           scope(":full", "full"),
@@ -176,7 +186,7 @@ export async function* apply(
           earlier,
         );
       case "full":
-        return fullNode(scope(":full", "full"), opts, earlier);
+        return applyNode(scope(":full", "full"), opts, earlier, "full-decide");
       case "del-for":
         return deleteForNode(
           scopeStep(
@@ -275,21 +285,6 @@ function resourceOutcomes(
   return result;
 }
 
-/**
- * Runs a node's operation, and returns its failure as an outcome, unless
- * `mustPropagate` accepts the error.
- */
-async function* settle(
-  operation: AsyncGenerator<any, ApplyOutcome, any>,
-): AsyncGenerator<any, ApplyOutcome, any> {
-  try {
-    return yield* operation;
-  } catch (error) {
-    if (mustPropagate(error)) throw error;
-    return { status: "failed", error };
-  }
-}
-
 /** The resources of the earlier nodes that did not finish. */
 function unfinished(earlier: Earlier): string[] {
   return [
@@ -347,12 +342,10 @@ async function* decideNode(
     });
     if (missing.length > 0) return { status: "blocked", after: missing };
   }
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      const decided = yield* decideResource(step, resource, opts, options);
-      return { status: "done", decided };
-    })(),
-  );
+  return yield* settle(async function* () {
+    const decided = yield* decideResource(step, resource, opts, options);
+    return { status: "done", decided };
+  });
 }
 
 async function* replaceDeleteNode(
@@ -369,38 +362,43 @@ async function* replaceDeleteNode(
     earlier.filter(({ node }) => node.kind === "del-for"),
   );
   if (blockers.length > 0) return { status: "blocked", after: blockers };
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      yield* replaceDelete(step, opts, decide.decided!);
-      return decide;
-    })(),
-  );
+  return yield* settle(async function* () {
+    yield* replaceDelete(step, opts, decide.decided!);
+    return decide;
+  });
 }
 
+/**
+ * The `apply` node of a resource, or the `full` node of a placeholder:
+ * applies what its decide node, of kind `decideKind`, decided, with the
+ * versions that the `obtain` nodes before it left.
+ */
 async function* applyNode(
   step: DurableStepRunner,
   opts: DeployContext,
   earlier: Earlier,
+  decideKind: "decide" | "full-decide",
 ): AsyncGenerator<any, ApplyOutcome, any> {
-  for (const kind of ["decide", "replace-delete"]) {
-    const outcome = earlier.find(({ node }) => node.kind === kind)!.outcome;
+  for (const { node, outcome } of earlier) {
+    if (node.kind !== decideKind && node.kind !== "replace-delete") continue;
     if (outcome.status !== "done") return blockedLike(outcome);
   }
   const notObtained = obtainBlocked(earlier);
   if (notObtained) return notObtained;
-  const { decided } = earlier.find(({ node }) => node.kind === "decide")!
+  const { decided } = earlier.find(({ node }) => node.kind === decideKind)!
     .outcome as Extract<ApplyOutcome, { status: "done" }>;
+  // A dry run's full-decide node decides nothing for a placeholder that it
+  // would create.
+  if (!decided) return done;
   const versions: Record<string, string> = {};
   for (const { node, outcome } of earlier) {
     if (node.kind !== "obtain" || outcome.status !== "done") continue;
     Object.assign(versions, outcome.obtained?.versions);
   }
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      yield* applyDecided(step, opts, withObtainedVersions(decided!, versions));
-      return { status: "done", decided };
-    })(),
-  );
+  return yield* settle(async function* () {
+    yield* applyDecided(step, opts, withObtainedVersions(decided, versions));
+    return { status: "done", decided } as const;
+  });
 }
 
 /**
@@ -433,42 +431,42 @@ async function* obtainNode(
   producer: BaseResource,
   earlier: Earlier,
 ): AsyncGenerator<any, ApplyOutcome, any> {
-  const decide = earlier.find(({ kind }) => kind === "sequence")!.outcome;
+  const decide = earlier.find(
+    ({ node }) => node.kind === "decide" || node.kind === "full-decide",
+  )!.outcome;
   if (decide.status !== "done") return blockedLike(decide);
   const { decided } = decide;
   // A dry run's full-decide node decides nothing for a placeholder that it
   // would create.
   if (!decided) return done;
+  // The last nodes of the earlier consumers' turns. The producer's own
+  // earlier writes, such as its refresh nodes, do not stop a rotation.
   const failedBefore = unfinished(
-    earlier.filter(({ kind }) => kind === "ordering"),
+    earlier.filter(({ node }) => node.kind === "apply" || node.kind === "full"),
   );
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      const markers =
-        decided.kind === "action"
-          ? decided.received.filter(
-              ({ $credential }) => $credential.resource === producer.id,
-            )
-          : [];
-      const result = yield* obtainCredentials(
-        step,
-        opts,
-        decided.resource,
-        markers,
-        failedBefore.length > 0 ? "refuse" : "rotate",
-      );
-      if (result === "refused") {
-        return { status: "blocked", after: failedBefore };
-      }
-      return {
-        status: "done",
-        obtained: {
-          versions: getCredentialVersions(producer),
-          rotated: result.rotated,
-        },
-      };
-    })(),
-  );
+  return yield* settle(async function* () {
+    const markers =
+      decided.kind === "action"
+        ? decided.received.filter(
+            ({ $credential }) => $credential.resource === producer.id,
+          )
+        : [];
+    const mayRotate = failedBefore.length === 0;
+    const rotates = yield* obtainCredentials(
+      step,
+      opts,
+      decided.resource,
+      markers,
+      mayRotate,
+    );
+    if (rotates && !mayRotate) {
+      return { status: "blocked", after: failedBefore } as const;
+    }
+    return {
+      status: "done",
+      obtained: { versions: getCredentialVersions(producer), rotated: rotates },
+    } as const;
+  });
 }
 
 /**
@@ -487,11 +485,13 @@ async function* refreshNode(
   cycle: DeployUnit | undefined,
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const own = earlier.find(
-    ({ kind, node: other }) =>
-      kind === "sequence" && other.resourceId === node.resourceId,
+    ({ node: other }) =>
+      (other.kind === "apply" || other.kind === "full") &&
+      other.resourceId === node.resourceId,
   )!.outcome;
   const obtain = earlier.find(
-    ({ kind, node: other }) => kind === "sequence" && other.kind === "obtain",
+    ({ node: other }) =>
+      other.kind === "obtain" && other.resourceId === node.producer,
   )!.outcome;
   // A consumer that failed, or an `obtain` node that did not finish, is
   // reported by its own node.
@@ -515,12 +515,10 @@ async function* refreshNode(
     `notation:deploy:${encodeURIComponent(node.resourceId)}:refresh:${ids.join(":")}:${tag}`,
     `refresh:${ids.join(":")}:${tag}`,
   );
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      yield* refreshResource(scoped, opts, resource, versions, { cycle });
-      return done;
-    })(),
-  );
+  return yield* settle(async function* () {
+    yield* refreshResource(scoped, opts, resource, versions, { cycle });
+    return done;
+  });
 }
 
 /**
@@ -547,57 +545,19 @@ async function* fullDecideNode(
   if (members.length > 0) return { status: "blocked", after: members };
   const kept = first.decided?.kind === "kept" ? first.decided : undefined;
   if (opts.dryRun && !kept) return done;
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      // Drift detection ran in the first phase.
-      const decided = yield* decideResource(
-        step,
-        resource,
-        { ...opts, driftDetection: false },
-        { cycle, driftRead: kept?.driftRead, repeat: true },
-      );
-      if (
-        decided.kind === "action" &&
-        !keepsResource(decided.action.decision)
-      ) {
-        throw recreateError(cycle, resource, decided);
-      }
-      return { status: "done", decided };
-    })(),
-  );
-}
-
-/**
- * The full node of a placeholder: updates it as its full-decide node
- * decided, with the versions that the `obtain` nodes of its producers left.
- */
-async function* fullNode(
-  step: DurableStepRunner,
-  opts: DeployContext,
-  earlier: Earlier,
-): AsyncGenerator<any, ApplyOutcome, any> {
-  const decide = earlier.find(
-    ({ node }) => node.kind === "full-decide",
-  )!.outcome;
-  if (decide.status !== "done") return blockedLike(decide);
-  const notObtained = obtainBlocked(earlier);
-  if (notObtained) return notObtained;
-  if (!decide.decided) return done;
-  const versions: Record<string, string> = {};
-  for (const { node, outcome } of earlier) {
-    if (node.kind !== "obtain" || outcome.status !== "done") continue;
-    Object.assign(versions, outcome.obtained?.versions);
-  }
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      yield* applyDecided(
-        step,
-        opts,
-        withObtainedVersions(decide.decided!, versions),
-      );
-      return done;
-    })(),
-  );
+  return yield* settle(async function* () {
+    // Drift detection ran in the first phase.
+    const decided = yield* decideResource(
+      step,
+      resource,
+      { ...opts, driftDetection: false },
+      { cycle, driftRead: kept?.driftRead, repeat: true },
+    );
+    if (decided.kind === "action" && !keepsResource(decided.action.decision)) {
+      throw recreateError(cycle, resource, decided);
+    }
+    return { status: "done", decided };
+  });
 }
 
 /**
@@ -644,28 +604,26 @@ async function* deleteForNode(
     ),
   );
   if (blockers.length > 0) return { status: "blocked", after: blockers };
-  return yield* settle(
-    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      if (node.retiredOnly) {
-        const Resource = resolveRecordClass(
-          workflowRegistry(opts),
-          record,
-        ) as ResourceClass<any, any, any>;
-        yield* deleteRetiredOf(
-          step,
-          opts,
-          opts.resources.find((resource) => resource.id === node.resourceId)!,
-          Resource,
-        );
-        return done;
-      }
-      const deleted = yield* deleteResource(step, instance!, opts, "deploy", {
-        reason: "dependency-replaced",
-        replacedDependency: node.replaced,
-      });
-      return { status: "done", deleted };
-    })(),
-  );
+  return yield* settle(async function* () {
+    if (node.retiredOnly) {
+      const Resource = resolveRecordClass(
+        workflowRegistry(opts),
+        record,
+      ) as ResourceClass<any, any, any>;
+      yield* deleteRetiredOf(
+        step,
+        opts,
+        opts.resources.find((resource) => resource.id === node.resourceId)!,
+        Resource,
+      );
+      return done;
+    }
+    const deleted = yield* deleteResource(step, instance!, opts, "deploy", {
+      reason: "dependency-replaced",
+      replacedDependency: node.replaced,
+    });
+    return { status: "done", deleted };
+  });
 }
 
 /**

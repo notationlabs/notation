@@ -54,12 +54,11 @@ export function mustPropagate(error: unknown): boolean {
  * Runs the operation of a node, and returns its failure as an outcome,
  * unless `mustPropagate` accepts the error.
  */
-export async function* settle(
-  operation: AsyncGenerator<any, void, any>,
-): AsyncGenerator<any, NodeOutcome, any> {
+export async function* settle<T>(
+  run: () => AsyncGenerator<any, T, any>,
+): AsyncGenerator<any, T | { status: "failed"; error: unknown }, any> {
   try {
-    yield* operation;
-    return { status: "done" };
+    return yield* run();
   } catch (error) {
     if (mustPropagate(error)) throw error;
     return { status: "failed", error };
