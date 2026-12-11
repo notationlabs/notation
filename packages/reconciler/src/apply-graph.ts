@@ -97,6 +97,11 @@ export type ApplyGraphNode = {
    * that a redelivery took from the journal with an older version.
    */
   taken?: boolean;
+  /**
+   * For `refresh`: the `obtain` nodes of the turn it follows. The chain of
+   * the resource's record can make it wait for other `obtain` nodes too.
+   */
+  obtains?: string[];
   after: { id: string; kind: ApplyEdgeKind }[];
 };
 
@@ -771,6 +776,7 @@ function addCredentialNodes(
             consumer,
             ...(full ? { full } : {}),
             ...(id === consumer ? { taken: true } : {}),
+            obtains,
           },
         ).id;
         latest.set(id, refresh);

@@ -502,7 +502,7 @@ async function* obtainNode(
 /**
  * A `refresh` node: updates a consumer whose record has an older version of
  * a credential than the version that the `obtain` nodes of the turn before
- * it returned, with the new versions of all of them at once. A refresh node
+ * it returned, with the new versions of all those that finished at once. A refresh node
  * comes after the consumer's own last turn, which covers an operation that
  * a redelivery replayed with an older version. A refresh node can also come
  * after a later turn, and then acts only if one of its `obtain` nodes
@@ -521,31 +521,21 @@ async function* refreshNode(
       (other.kind === "apply" || other.kind === "full") &&
       other.resourceId === node.resourceId,
   )!.outcome;
-  // The resource's own `obtain` nodes, if it is a producer too, can come
-  // before it in the chain of its record, so only those of the turn count.
-  const obtains = earlier
-    .filter(
-      ({ node: other }) =>
-        other.kind === "obtain" &&
-        other.consumer === node.consumer &&
-        Boolean(other.full) === Boolean(node.full),
-    )
-    .map(({ outcome }) => outcome);
-  // A consumer that failed, or an `obtain` node that did not finish, is
-  // reported by its own node.
-  if (
-    own.status !== "done" ||
-    obtains.some(({ status }) => status !== "done") ||
-    opts.dryRun
-  ) {
-    return done;
-  }
+  if (own.status !== "done" || opts.dryRun) return done;
+  // The `obtain` nodes of a turn do not stop each other, so one can rotate
+  // while another is blocked or fails. A blocked one rotated nothing, so
+  // the consumer keeps its version of that producer's credentials, which is
+  // still live. A failed one rotated nothing either, unless its producer
+  // has several credentials and a rotation after the first failed. That
+  // case leaves the consumer with a revoked value until the next deploy.
   const versions: Record<string, string> = {};
   let rotated = false;
-  for (const outcome of obtains) {
-    const { obtained } = outcome as Extract<ApplyOutcome, { status: "done" }>;
-    Object.assign(versions, obtained?.versions);
-    rotated ||= Boolean(obtained?.rotated);
+  for (const { node: other, outcome } of earlier) {
+    if (!node.obtains!.includes(other.id) || outcome.status !== "done") {
+      continue;
+    }
+    Object.assign(versions, outcome.obtained?.versions);
+    rotated ||= Boolean(outcome.obtained?.rotated);
   }
   if (!node.taken && !rotated) return done;
   // The versions are in the keys, so that an `obtain` node that rotates

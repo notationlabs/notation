@@ -529,6 +529,43 @@ describe("credentials of producers that share a consumer", () => {
     expect(result.error).toBeUndefined();
     expect(result.mismatches).toEqual([]);
   });
+
+  it("refreshes an earlier consumer with the key that a turn rotated, when another producer of the turn rotates nothing", async () => {
+    // The update of `a` fails, so p1's obtain node in b's turn may not
+    // rotate and is blocked. p2's obtain node in that turn rotates, which
+    // revokes the key that `d` holds, so `d` must still be refreshed.
+    const old: CodeResource[] = [
+      { id: "p1", type: "P", deps: [] },
+      { id: "p2", type: "P", deps: [] },
+      { id: "d", type: "T", deps: [takes("p2")] },
+      { id: "a", type: "T", deps: [takes("p1")] },
+      { id: "b", type: "T", deps: [takes("p1"), takes("p2")] },
+    ];
+    const next = old.map((resource) =>
+      resource.id === "a"
+        ? { ...resource, deps: [...resource.deps, n("p2")] }
+        : resource,
+    );
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    const paths = { b: "/new/" };
+    try {
+      await runtime.deploy("old", world.declare(old, {}));
+      world.calls.length = 0;
+      world.failing.add("update a");
+      await expect(
+        runtime.nextProcess("next", world.declare(next, paths)),
+      ).rejects.toThrow();
+
+      expect(world.calls).toContain("rotate p2");
+      expect(world.calls).not.toContain("rotate p1");
+      expect(
+        world.mismatches(next, paths).filter((line) => line.startsWith("d ")),
+      ).toEqual([]);
+    } finally {
+      runtime.close();
+    }
+  });
 });
 
 describe("deletes that deploy cannot order", () => {
