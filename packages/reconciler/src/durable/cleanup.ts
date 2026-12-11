@@ -7,7 +7,12 @@ import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
 import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import { assertOrphanDeleteAllowed } from "../plan";
 import { workflowRegistry } from "../resource-registry";
-import { settle, throwIfFailed, type NodeOutcome } from "./graph";
+import {
+  DEFAULT_CONCURRENCY,
+  settle,
+  throwIfFailed,
+  type NodeOutcome,
+} from "./graph";
 import {
   deleteResource,
   deleteRetiredOf,
@@ -17,12 +22,6 @@ import {
 import { scopeStep } from "./step";
 import type { DurableWorkflowOptions } from "./types";
 import type { DurableStep } from "./sdk";
-
-/**
- * The number of nodes of a graph that may have a provider call or a state
- * write in flight at once, when the options set no limit.
- */
-export const DEFAULT_CONCURRENCY = 10;
 
 /**
  * Runs the deletes of `graph` as a `step.dag`, each after the deletes it

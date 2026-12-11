@@ -28,8 +28,12 @@ import {
 } from "../cycles";
 import { keepsResource } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
-import { DEFAULT_CONCURRENCY } from "./cleanup";
-import { mustPropagate, throwIfFailed, type NodeOutcome } from "./graph";
+import {
+  DEFAULT_CONCURRENCY,
+  mustPropagate,
+  throwIfFailed,
+  type NodeOutcome,
+} from "./graph";
 import {
   applyDecided,
   decideResource,
@@ -441,7 +445,7 @@ async function* obtainNode(
   return yield* settle(
     (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
       const markers =
-        decided?.kind === "action"
+        decided.kind === "action"
           ? decided.received.filter(
               ({ $credential }) => $credential.resource === producer.id,
             )

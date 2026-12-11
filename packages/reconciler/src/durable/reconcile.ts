@@ -1013,7 +1013,7 @@ async function* createAfterDelete(
  * retired instances, and its type lists the type of what it depends on in
  * `blocksDeleteOf`.
  */
-export function findBlockingRecords(
+function findBlockingRecords(
   id: string,
   records: StateNode[],
   resources: BaseResource[],

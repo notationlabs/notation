@@ -17,6 +17,12 @@ import {
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { InfrastructureError, WorkflowCancelledError } from "./sdk";
 
+/**
+ * The number of nodes of a graph that may have a provider call or a state
+ * write in flight at once, when the options set no limit.
+ */
+export const DEFAULT_CONCURRENCY = 10;
+
 export type NodeOutcome =
   | { status: "done" }
   | { status: "failed"; error: unknown }

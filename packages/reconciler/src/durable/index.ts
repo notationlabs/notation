@@ -155,7 +155,7 @@
 import "./errors";
 export { deploy } from "./deploy";
 export { destroy } from "./destroy";
-export { DEFAULT_CONCURRENCY } from "./cleanup";
+export { DEFAULT_CONCURRENCY } from "./graph";
 export { ResourcesFailedError, type FailedResource } from "./graph";
 export {
   DEPLOYMENT_HOLD_LEASE_DURATION,
