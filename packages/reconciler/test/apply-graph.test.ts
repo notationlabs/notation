@@ -686,16 +686,16 @@ describe("buildApplyGraph", () => {
     }
   });
 
-  it("follows the edges of a retired instance, and the edges in state of a record that code moved", () => {
+  it("follows the edges of a retired instance, and applies a record that code moved away before the delete", () => {
     const graph = graphOf(real, repointed, {
       ...stateOf(apiCode),
       int1: { type: "Integration", edges: ["api", "fn"] },
     });
 
-    // In code, r1 uses int2, but its record still uses int1.
-    expect(cascadeOf(graph, "int1")).toEqual([
-      { id: "r1", retiredOnly: false },
-    ]);
+    // In code, r1 uses int2, but its record still uses int1. r1 is applied
+    // before int1's delete, which moves it away.
+    expect(cascadeOf(graph, "int1")).toEqual([{ id: "r1", retiredOnly: true }]);
+    expect(waitsFor(graph, "replace-delete:int1", "apply:r1")).toBe(true);
     const retired = graphOf(real, bucketCode, {
       bucket: { type: "Bucket", edges: [] },
       domain: { type: "Domain", edges: [], retired: [["bucket"]] },

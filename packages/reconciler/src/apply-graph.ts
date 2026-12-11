@@ -6,7 +6,13 @@
  */
 import type { BaseResource } from "@notation/resource";
 import type { StateNode } from "@notation/state";
-import { isCycle, remainingDependencies, type DeployUnit } from "./cycles";
+import {
+  ResourceCycleError,
+  isCycle,
+  listIds,
+  remainingDependencies,
+  type DeployUnit,
+} from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
 import { collectDependents } from "./dependency-graph";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
@@ -155,6 +161,14 @@ export function applyNodeId(
  * `Y:decide`, it has its edges in code by then, so the node deletes only its
  * retired instances, after `D:apply`. Otherwise `D:decide` comes after it.
  *
+ * A record D in code whose edge in state to Y is stale, as D does not reach
+ * Y in code, can be treated either way. It is applied before Y's delete
+ * ("apply before"), which moves it away from Y, unless that puts a node of
+ * the pair on a loop. Then D is deleted and created again ("delete before").
+ * Neither treatment alone gives a graph without a loop for every state. A
+ * placeholder is always deleted before, as its `apply` node does not update
+ * it.
+ *
  * For each producer P of `credentials`, each consumer C has a turn in P's
  * chain: from `C:decide` to `C:apply`, if `C:decide` waits for P, and for a
  * placeholder, from `C:full-decide` to `C:full`. In a topological order of
@@ -181,16 +195,68 @@ export function applyNodeId(
  * The nodes of each resource other than its decide, replace-delete, apply
  * and full nodes write its record, and are chained: its `del-for`, its
  * `obtain` and its `refresh` nodes. Each chain follows a topological order
- * of the graph as it is before the chain is added. Throws if the graph has a
- * cycle.
+ * of the graph as it is before the chain is added.
+ *
+ * Throws `ResourceCycleError`, naming the resources, when the graph has a
+ * loop that no "delete before" removes.
  */
-export function buildApplyGraph(opts: {
+export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
+  const deleteBefore = new Set<string>();
+  for (;;) {
+    const { nodes, applyBefore, loop } = constructApplyGraph(
+      opts,
+      deleteBefore,
+    );
+    if (!loop) {
+      return { nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!) };
+    }
+    const pairs = loop.flatMap((id) => applyBefore.get(id) ?? []);
+    if (pairs.length === 0) throw loopError(nodes, loop);
+    for (const pair of pairs) deleteBefore.add(pair);
+  }
+}
+
+type ApplyGraphOptions = {
   units: DeployUnit[];
   records: StateNode[];
   registry: ResourceRegistry;
   /** The consumers of the credentials of each producer in code. */
   credentials?: CredentialConsumers[];
-}): ApplyGraph {
+};
+
+/**
+ * The error for a loop in the apply graph. A loop goes through a delete,
+ * since the nodes of code alone are ordered by the deploy units.
+ */
+function loopError(
+  nodes: Map<string, ApplyGraphNode>,
+  loop: string[],
+): ResourceCycleError {
+  const ids = unique(loop.map((id) => nodes.get(id)!.resourceId));
+  const replaced = unique(
+    loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
+  ).filter((id) => !ids.includes(id));
+  return new ResourceCycleError(
+    `Deploy cannot order the nodes of ${listIds(ids.map((id) => ({ id })))}${replaced.length > 0 ? ` and the replace of ${listIds(replaced.map((id) => ({ id })))}` : ""}: ` +
+      `their records in state block deletes that a delete-first replace may need, in an order that conflicts with the order of the code. ` +
+      `Nothing was changed. Deploy a version of the code in which these resources keep the dependencies that their records have, then deploy this version.`,
+  );
+}
+
+/**
+ * Builds the graph of `buildApplyGraph`, with "delete before" for the pairs
+ * of a dependent and a replaced resource in `deleteBefore`. Returns the
+ * graph, the pair of each `del-for` node that is "apply before", and the
+ * nodes of a loop if the graph has one.
+ */
+function constructApplyGraph(
+  opts: ApplyGraphOptions,
+  deleteBefore: ReadonlySet<string>,
+): {
+  nodes: Map<string, ApplyGraphNode>;
+  applyBefore: Map<string, string>;
+  loop?: string[];
+} {
   const { units, records, registry } = opts;
   const resources = units.flatMap((unit) => unit.members);
   const resourceById = new Map(resources.map((r) => [r.id, r]));
@@ -277,11 +343,33 @@ export function buildApplyGraph(opts: {
       [...recordedEdges(node, resourceById), ...retiredEdges(node)],
     ]),
   );
+  const reachesInCode = reachability(resources);
+  // The pair of each `del-for` node that is "apply before".
+  const applyBefore = new Map<string, string>();
   // The records that block a delete are deleted first only by the graph, so
   // only a record can start a cascade or be in one.
   for (const replaced of resources) {
     if (!recordById.has(replaced.id)) continue;
     const applied = appliedBefore(nodes, applyNodeId("decide", replaced.id));
+    // The dependents with a stale edge to the replaced resource that are
+    // applied before its delete.
+    const movedAway = new Set(
+      records
+        .map(({ id }) => id)
+        .filter((id) => {
+          const resource = resourceById.get(id);
+          return (
+            resource !== undefined &&
+            !applied.has(id) &&
+            !isPlaceholder(resource) &&
+            !deleteBefore.has(pairKey(id, replaced.id)) &&
+            stateEdges.get(id)!.includes(replaced.id) &&
+            blocksDelete(id, replaced.id) &&
+            !reachesInCode.get(id)!.has(replaced.id)
+          );
+        }),
+    );
+    for (const id of movedAway) applied.add(id);
     const edgesAt = (id: string): string[] => {
       const edges = stateEdges.get(id) ?? [];
       const resource = resourceById.get(id);
@@ -328,6 +416,7 @@ export function buildApplyGraph(opts: {
         { replaced: replaced.id, ...(retiredOnly ? { retiredOnly } : {}) },
       );
       waitFor(nodes, replaceDelete, after(node.id, "sequence"));
+      if (movedAway.has(id)) applyBefore.set(node.id, pairKey(id, replaced.id));
       const resource = resourceById.get(id);
       if (retiredOnly || !resource) continue;
       waitFor(nodes, applyNodeId("decide", id), after(node.id, "ordering"));
@@ -340,6 +429,10 @@ export function buildApplyGraph(opts: {
       }
     }
   }
+
+  // The credential chains and the record chains follow a topological order.
+  const cascadeLoop = findLoop(nodes);
+  if (cascadeLoop) return { nodes, applyBefore, loop: cascadeLoop };
 
   addCredentialNodes(nodes, opts.credentials ?? [], {
     resourceById,
@@ -358,19 +451,66 @@ export function buildApplyGraph(opts: {
     ]);
   }
   chain(nodes, [...writersOf.values()]);
-
-  const order = topologicalOrder(nodes);
-  if (order.length < nodes.size) {
-    const placed = new Set(order);
-    const unplaced = [...nodes.keys()].filter((id) => !placed.has(id));
-    throw new Error(
-      `The apply graph has a cycle among these nodes and the nodes after them: ${unplaced.join(", ")}. This is a bug in the reconciler.`,
-    );
-  }
-  return { nodes: order.map((id) => nodes.get(id)!) };
+  return { nodes, applyBefore, loop: findLoop(nodes) };
 }
 
 const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
+
+const pairKey = (dependent: string, replaced: string) =>
+  JSON.stringify([dependent, replaced]);
+
+/**
+ * The IDs of the resources that each resource reaches through its
+ * dependencies in code, by its ID.
+ */
+function reachability(resources: BaseResource[]): Map<string, Set<string>> {
+  const reached = new Map<string, Set<string>>();
+  for (const resource of resources) {
+    const seen = new Set<string>();
+    const pending = [resource];
+    while (pending.length > 0) {
+      for (const dependency of pending.pop()!.getDependencies()) {
+        if (seen.has(dependency.id)) continue;
+        seen.add(dependency.id);
+        pending.push(dependency);
+      }
+    }
+    reached.set(resource.id, seen);
+  }
+  return reached;
+}
+
+/** The IDs of the nodes of a loop, in the order of its edges, if any. */
+function findLoop(nodes: Map<string, ApplyGraphNode>): string[] | undefined {
+  // 1 while a node is on the path of the search, 2 once it is done.
+  const state = new Map<string, 1 | 2>();
+  for (const start of nodes.keys()) {
+    if (state.has(start)) continue;
+    // Without recursion, as a graph can be deep. Each entry is a node and
+    // the index of the next edge to follow from it.
+    const path: [string, number][] = [[start, 0]];
+    state.set(start, 1);
+    while (path.length > 0) {
+      const top = path.at(-1)!;
+      const edges = nodes.get(top[0])!.after;
+      if (top[1] === edges.length) {
+        state.set(top[0], 2);
+        path.pop();
+        continue;
+      }
+      const next = edges[top[1]++]!.id;
+      if (state.get(next) === 1) {
+        const ids = path.map(([id]) => id);
+        return ids.slice(ids.indexOf(next));
+      }
+      if (!state.has(next)) {
+        state.set(next, 1);
+        path.push([next, 0]);
+      }
+    }
+  }
+  return undefined;
+}
 
 /**
  * Returns a function that adds a node to `nodes`, with the ID that

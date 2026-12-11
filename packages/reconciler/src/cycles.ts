@@ -341,7 +341,7 @@ export async function assertCycleDeployable(
 }
 
 /** The IDs of `resources`, as "a, b and c". */
-export function listIds(resources: BaseResource[]): string {
+export function listIds(resources: { id: string }[]): string {
   const ids = resources.map(({ id }) => id);
   if (ids.length <= 1) return ids.join("");
   return `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;

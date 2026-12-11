@@ -873,7 +873,7 @@ describe("createPlan", () => {
       });
     });
 
-    it("by the edges in state, for a dependent that moves to another resource", async () => {
+    it("not for a dependent that moves to another resource, which it updates", async () => {
       const state = new MemoryStateBackend({
         orders: record("orders", Bus.type, { name: "orders" }, []),
         shop: record("shop", Bus.type, { name: "shop" }, []),
@@ -895,11 +895,9 @@ describe("createPlan", () => {
         driftDetection: false,
       });
 
-      expect(plan.nodes[2]).toMatchObject({
-        id: "rule",
-        decision: "replace",
-        replacedDependency: "orders",
-      });
+      // Deploy moves the rule to shop before it deletes orders.
+      expect(plan.nodes[2]).toMatchObject({ id: "rule", decision: "update" });
+      expect(plan.nodes[2]).not.toHaveProperty("replacedDependency");
     });
 
     it("once, for a dependent of several replaced resources", async () => {
@@ -2402,7 +2400,7 @@ describe("createPlan with a generated physical name", () => {
       expect(plan.nodes[1]).toMatchObject({ replaceOrder: "delete-first" });
     });
 
-    it("plans the delete of a dependent whose retired instance blocks a delete-first replace", async () => {
+    it("plans the delete of only the retired instance of a dependent that blocks a delete-first replace, when the dependent moved away in code", async () => {
       const orders = new Fixed("orders", {
         config: { name, path: "/new/" } as any,
       });
@@ -2436,14 +2434,10 @@ describe("createPlan with a generated physical name", () => {
         driftDetection: false,
       });
 
-      expect(plan.nodes[3]).toMatchObject({
-        id: "rule",
-        decision: "replace",
-        replacedDependency: "orders",
-        replaceOrder: "delete-first",
-      });
+      // The rule uses other in code, so deploy applies it before the delete
+      // of orders and deletes only its retired instance.
       expect(plan.nodes.map(({ id, decision }) => `${decision} ${id}`)).toEqual(
-        ["replace orders", "noop other", "delete-retired rule", "replace rule"],
+        ["replace orders", "noop other", "noop rule", "delete-retired rule"],
       );
     });
   });
