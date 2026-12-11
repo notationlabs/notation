@@ -11,4 +11,4 @@ A dependency cycle is applied once: the placeholder is created or replaced witho
 
 A resource that moves away, in code, from a resource that the same deploy replaces delete-first is deleted and created again, where before it was updated.
 
-The step keys of deploy have changed, so a deploy that was interrupted before an upgrade does not resume after it. Run it again.
+The step keys of deploy have changed, so don't resume a deploy that was interrupted before the upgrade. Start a new one.
