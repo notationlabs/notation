@@ -156,9 +156,10 @@ export type DecideOptions = {
    */
   cascade?: readonly StateNode[];
   /**
-   * Set when deploy has decided the resource before, in the second node of
-   * a placeholder or in a refresh. A `--replace` and a `--credential` of
-   * the resource then act no more.
+   * Set when deploy has acted on a decision of the resource before: in the
+   * second node of a placeholder that the first node did not keep, or in a
+   * refresh. A `--replace` and a `--credential` of the resource then act no
+   * more.
    */
   repeat?: boolean;
   /**

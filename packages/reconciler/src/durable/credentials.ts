@@ -59,8 +59,9 @@ export async function* mintNeededCredentials(
   resource: BaseResource,
   dependsOn: string[],
   /**
-   * Set when deploy has decided the resource before, as the second node of a
-   * placeholder does. Each flag sets the value once.
+   * Set when deploy has applied the flags of the resource before, as the
+   * second node of a placeholder that its first node did not keep has. Each
+   * flag sets the value once.
    */
   repeat: boolean,
 ): AsyncGenerator<any, RecordedSession, any> {

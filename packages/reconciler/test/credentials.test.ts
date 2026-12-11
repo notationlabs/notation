@@ -1643,6 +1643,89 @@ describe("--credential", () => {
     );
     runtime.close();
   });
+
+  // The token takes a contribution that reads the name of `secret:m`, which
+  // reads the token's ID, so the token is the placeholder of their cycle.
+  // Its first node keeps it, and decides nothing that would apply the flag.
+  it("gives the value to a placeholder's consumers, when its first node keeps it", async () => {
+    const provider = createProvider();
+    const Token = resource<any>({
+      type: "test/credentials/LinkedToken",
+      provider: "test",
+    })
+      .defineSchema({
+        scope: {
+          propertyType: "param",
+          presence: "required",
+          immutable: true,
+          value: v.string(),
+        },
+        links: {
+          propertyType: "param",
+          presence: "optional",
+          value: v.array(v.string()),
+          collect: (items: string[][]) => items.flat(),
+        },
+        id: {
+          propertyType: "computed",
+          presence: "required",
+          primaryKey: true,
+          value: v.string(),
+        },
+        Value: { propertyType: "credential", value: v.string() },
+      } as any)
+      .defineOperations({
+        create: async () => {
+          provider.calls.push("create token-0");
+          provider.tokens.set("token-0", "token-value-1");
+          return { id: "token-0", Value: "token-value-1" };
+        },
+        update: async (key: any) => {
+          provider.calls.push(`update ${key.id}`);
+        },
+        delete: async (key: any) => {
+          provider.calls.push(`delete ${key.id}`);
+        },
+      } as any);
+    const { Secret } = defineResources(provider, { rotate: false });
+    const declared = ({ cycle = true } = {}) => {
+      const token = new Token("token", { config: { scope: "read" } });
+      const member = new Secret("secret:m", {
+        config: { name: "m", Value: "plain", label: token.outputRef("id") },
+      } as any);
+      if (cycle) {
+        token.contribute({ links: [member.outputRef("name")] } as any);
+      }
+      const secret = new Secret("secret:a", {
+        config: { name: "a", Value: (token.credentials as any).Value },
+      });
+      return [token, member, secret];
+    };
+    const runtime = createRuntime();
+    // The value is held only in the process that created the token, so the
+    // cycle is formed in a later deploy.
+    await runtime.deploy("first", declared({ cycle: false }));
+    await runtime.nextProcess("second", declared());
+    expect(provider.secrets.get("a")).toBe("token-value-1");
+    provider.calls.length = 0;
+
+    const resources = declared();
+    await runtime.nextProcess("third", resources, {
+      replace: [],
+      credential: [
+        {
+          id: "token",
+          name: "Value",
+          instanceHash: await tokenHash(runtime, resources[0]!),
+          variable: "TEST_TOKEN_VALUE",
+        },
+      ],
+    });
+
+    expect(provider.calls).toEqual(["update a"]);
+    expect(provider.secrets.get("a")).toBe("passed-value");
+    runtime.close();
+  });
 });
 
 describe("credentialVariable", () => {

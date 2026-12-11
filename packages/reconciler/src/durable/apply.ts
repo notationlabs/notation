@@ -563,12 +563,14 @@ async function* fullDecideNode(
   const kept = first.decided?.kind === "kept" ? first.decided : undefined;
   if (opts.dryRun && !kept) return done;
   return yield* settle(async function* () {
-    // Drift detection ran in the first phase.
+    // Drift detection ran in the first phase. A first phase that kept the
+    // placeholder returned before it applied a `--credential`, so this node
+    // applies it. A `--replace` would not have kept it.
     const decided = yield* decideResource(
       step,
       resource,
       { ...opts, driftDetection: false },
-      { cycle, driftRead: kept?.driftRead, repeat: true },
+      { cycle, driftRead: kept?.driftRead, repeat: !kept },
     );
     if (decided.kind === "action" && !keepsResource(decided.action.decision)) {
       throw recreateError(cycle, resource, decided);
