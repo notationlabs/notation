@@ -9,10 +9,12 @@
  * what deploy replaces. The scenarios with credentials add producers of a
  * key that a rotate revokes, and consumers that take it.
  *
- * `APPLY_GRAPH_RANDOM` and `APPLY_GRAPH_RANDOM_FAILURES` set the number of
- * scenarios of each kind, `APPLY_GRAPH_RANDOM_SEED` the first seed, and
- * `APPLY_GRAPH_RANDOM_REPORT` a file to which each test appends its counts
- * and its refusals.
+ * `APPLY_GRAPH_RANDOM`, `APPLY_GRAPH_RANDOM_FAILURES` and
+ * `APPLY_GRAPH_RANDOM_GRAPHS` set the number of scenarios of each kind,
+ * `APPLY_GRAPH_RANDOM_SEED` the first seed, `APPLY_GRAPH_RANDOM_MUTATE` the
+ * share of resources that the next code changes, and
+ * `APPLY_GRAPH_RANDOM_REPORT` a file to which each test appends its counts,
+ * with the number of distinct scenarios, and its refusals.
  */
 import { appendFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
@@ -61,9 +63,19 @@ const SEED = Number(process.env.APPLY_GRAPH_RANDOM_SEED ?? 0);
 // 0.25. More changes reach the states that need a fallback more often.
 const MUTATE = Number(process.env.APPLY_GRAPH_RANDOM_MUTATE ?? 0.5);
 
+/**
+ * mulberry32. It multiplies with `Math.imul`, in 32-bit integers: a product
+ * in floating point passes 2^53 and loses bits, and the sequence then falls
+ * into the same short cycle whatever the seed.
+ */
 function rng(seed: number) {
-  let x = seed + 1;
-  return () => (x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+  let x = seed >>> 0;
+  return () => {
+    x = (x + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(x ^ (x >>> 15), x | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
 }
 
 /** Whether `from` reaches `to` through the dependencies of `code`. */
@@ -430,10 +442,13 @@ function report(label: string, counts: Record<string, number>) {
 function tally() {
   const counts = new Map<string, number>();
   const refusals: { scenario: Scenario; outcome: Outcome }[] = [];
+  const distinct = new Set<string>();
   return {
     counts,
     refusals,
+    distinct,
     add(scenario: Scenario, outcome: Outcome) {
+      distinct.add(JSON.stringify(scenario));
       const key =
         outcome.kind === "skipped"
           ? "old version refused"
@@ -452,7 +467,10 @@ function tally() {
       const path = process.env.APPLY_GRAPH_RANDOM_REPORT;
       if (!path) return;
       const lines = [
-        JSON.stringify({ label, counts: Object.fromEntries(counts) }),
+        JSON.stringify({
+          label,
+          counts: { ...Object.fromEntries(counts), distinct: distinct.size },
+        }),
         ...refusals.map((refusal) => JSON.stringify(refusal)),
       ];
       appendFileSync(path, `${lines.join("\n")}\n`);
@@ -531,8 +549,10 @@ function buildRandomGraphs(opts: {
   let built = 0;
   let chained = 0;
   const refused: string[] = [];
+  const distinct = new Set<string>();
   for (let index = 0; index < GRAPH_COUNT; index++) {
     const scenario = randomScenario(r, opts);
+    distinct.add(JSON.stringify(scenario));
     const world = defineWorld(scenario.types);
     let units: DeployUnit[];
     const resources = world.declare(scenario.next, {});
@@ -585,10 +605,26 @@ function buildRandomGraphs(opts: {
     }
     built++;
   }
-  return { built, chained, refused };
+  return { built, chained, refused, distinct: distinct.size };
 }
 
 describe("apply graph, random scenarios", () => {
+  // A generator that repeats, or ignores its seed, covers far fewer
+  // scenarios than the counts below suggest.
+  it("draws a different scenario each time, and different ones for each seed", () => {
+    const distinct = new Set<string>();
+    for (const seed of [0, 1, 2]) {
+      const r = rng(seed);
+      for (let index = 0; index < 20_000; index++) {
+        distinct.add(
+          JSON.stringify(randomScenario(r, { cycle: true, mutate: 0.5 })),
+        );
+      }
+    }
+
+    expect(distinct.size).toBeGreaterThan(0.99 * 60_000);
+  });
+
   // Without a deploy, so that it covers many more states: the records are
   // those that a deploy of the old code writes.
   it.each([
@@ -599,7 +635,15 @@ describe("apply graph, random scenarios", () => {
   ])(
     "builds a graph without a loop and refuses no state, $name, with $mutate of the resources changed",
     (opts) => {
-      const { built, refused } = buildRandomGraphs({ ...opts, retired: false });
+      const { built, refused, distinct } = buildRandomGraphs({
+        ...opts,
+        retired: false,
+      });
+      report(`graphs, cycle: ${opts.cycle}, mutate: ${opts.mutate}`, {
+        built,
+        refused: refused.length,
+        distinct,
+      });
 
       expect(refused).toEqual([]);
       expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
@@ -617,7 +661,7 @@ describe("apply graph, random scenarios", () => {
   ])(
     "builds a graph without a loop with the credential chains, and decides the deletes as without them, $name",
     (opts) => {
-      const { built, chained, refused } = buildRandomGraphs({
+      const { built, chained, refused, distinct } = buildRandomGraphs({
         ...opts,
         retired: false,
         credentials: true,
@@ -626,6 +670,7 @@ describe("apply graph, random scenarios", () => {
         built,
         chained,
         refused: refused.length,
+        distinct,
       });
 
       expect(refused).toEqual([]);
@@ -643,7 +688,15 @@ describe("apply graph, random scenarios", () => {
   ])(
     "builds a graph without a loop, or refuses with the resources named, when records keep retired instances, $name",
     (opts) => {
-      const { built, refused } = buildRandomGraphs({ ...opts, retired: true });
+      const { built, refused, distinct } = buildRandomGraphs({
+        ...opts,
+        retired: true,
+      });
+      report(`graphs with retired instances, cycle: ${opts.cycle}`, {
+        built,
+        refused: refused.length,
+        distinct,
+      });
 
       for (const message of refused) {
         expect(message).toMatch(/^Deploy cannot order the changes to /);
