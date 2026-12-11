@@ -327,13 +327,12 @@ export function buildApplyGraph(opts: {
     }
   }
 
-  addCredentialNodes(
-    nodes,
-    opts.credentials ?? [],
+  addCredentialNodes(nodes, opts.credentials ?? [], {
     resourceById,
     decidesAfter,
     lastNode,
-  );
+    sameUnit: (a, b) => unitOf.get(a) === unitOf.get(b),
+  });
 
   // The nodes that write a record outside its own sequence, one at a time.
   const writersOf = new Map<string, string[]>();
@@ -365,9 +364,17 @@ export function buildApplyGraph(opts: {
 function addCredentialNodes(
   nodes: Map<string, ApplyGraphNode>,
   credentials: CredentialConsumers[],
-  resourceById: Map<string, BaseResource>,
-  decidesAfter: Map<string, Set<string>>,
-  lastNode: (resource: BaseResource) => string,
+  {
+    resourceById,
+    decidesAfter,
+    lastNode,
+    sameUnit,
+  }: {
+    resourceById: Map<string, BaseResource>;
+    decidesAfter: Map<string, Set<string>>;
+    lastNode: (resource: BaseResource) => string;
+    sameUnit: (a: BaseResource, b: BaseResource) => boolean;
+  },
 ): void {
   const add = (node: Omit<ApplyGraphNode, "id">) => {
     const id = applyNodeId(
@@ -390,6 +397,17 @@ function addCredentialNodes(
   const rank = new Map(
     (topologicalOrder(nodes) ?? []).map((id, index) => [id, index]),
   );
+  // The nodes that act on each resource's decision.
+  const actsOn = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    const decided =
+      node.kind === "del-for"
+        ? node.replaced!
+        : node.kind === "replace-delete" || node.kind === "apply"
+          ? node.resourceId
+          : undefined;
+    if (decided) actsOn.set(decided, [...(actsOn.get(decided) ?? []), node.id]);
+  }
 
   for (const { producer, consumers, rotates } of credentials) {
     if (!resourceById.has(producer)) continue;
@@ -401,13 +419,17 @@ function addCredentialNodes(
           rank.get(applyNodeId("decide", b))!,
       );
     const last = (id: string) => lastNode(resourceById.get(id)!);
+    // Whether the last node of an earlier consumer waits for `later`, a node
+    // of a later consumer. Only a placeholder's full node can, as it waits
+    // for the other members of its cycle: the chains of every producer
+    // follow one order.
+    const lastWaitsFor = (id: string, later: string) =>
+      last(id) !== applyNodeId("apply", id) && waitsFor(nodes, last(id), later);
     // The last node of an earlier consumer that a later consumer's decide
-    // can wait for. A placeholder's full node waits for the other members of
-    // its cycle, so a later member waits for its first node instead.
-    const linkOf = (id: string, decide: string) => {
-      const apply = applyNodeId("apply", id);
-      return waitsFor(nodes, last(id), decide) ? apply : last(id);
-    };
+    // can wait for: its first node, if its full node waits for the later
+    // consumer.
+    const linkOf = (id: string, decide: string) =>
+      lastWaitsFor(id, decide) ? applyNodeId("apply", id) : last(id);
     // The consumers that a rotation in a later `obtain` node refreshes.
     const refreshed: string[] = [];
     // The last refresh node of each consumer so far. A consumer's refresh
@@ -455,16 +477,11 @@ function addCredentialNodes(
           ...earlier.map((id) => after(linkOf(id, decide), "ordering")),
         ],
       });
-      // The nodes that act on the consumer's decision.
-      for (const node of nodes.values()) {
-        const acts =
-          (node.resourceId === consumer &&
-            (node.kind === "replace-delete" || node.kind === "apply")) ||
-          (node.kind === "del-for" && node.replaced === consumer);
-        if (acts) waitFor(node.id, after(obtain, "sequence"));
+      for (const id of actsOn.get(consumer) ?? []) {
+        waitFor(id, after(obtain, "sequence"));
       }
       for (const id of refreshed) {
-        addRefresh(id, consumer, waitsFor(nodes, last(id), obtain));
+        addRefresh(id, consumer, id === consumer || lastWaitsFor(id, obtain));
       }
     });
   }
@@ -472,19 +489,19 @@ function addCredentialNodes(
   // A consumer refreshes after the resources it depends on that are
   // refreshed after the same `obtain` node, so that it reads their outputs
   // as they are after their refresh. Members of a cycle depend on each
-  // other, and keep the first such edge.
+  // other, so the members of one are refreshed in any order.
   for (const node of nodes.values()) {
     if (node.kind !== "refresh") continue;
     const resource = resourceById.get(node.resourceId)!;
     for (const dependency of resource.getDependencies()) {
+      if (sameUnit(resource, dependency)) continue;
       const earlier = applyNodeId(
         "refresh",
         dependency.id,
         node.producer!,
         node.consumer!,
       );
-      if (!nodes.has(earlier) || waitsFor(nodes, earlier, node.id)) continue;
-      waitFor(node.id, after(earlier, "ordering"));
+      if (nodes.has(earlier)) waitFor(node.id, after(earlier, "ordering"));
     }
   }
 }
