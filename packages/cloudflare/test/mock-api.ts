@@ -32,3 +32,15 @@ export const fail = (
     { success: false, errors: [{ code, message }], result: null },
     { status },
   );
+
+/**
+ * Returns a page of a KV key list with the keys `names`, and `cursor` to the
+ * next page.
+ */
+export const keyList = (names: string[], cursor = ""): Response =>
+  Response.json({
+    success: true,
+    errors: [],
+    result: names.map((name) => ({ name })),
+    result_info: { count: names.length, cursor },
+  });

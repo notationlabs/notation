@@ -32,12 +32,12 @@ The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_AP
 
 The client waits and calls again after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
 
-| Error | When |
-| :--- | :--- |
-| `CloudflareError`, or its subclass for the kind of the blueprint error that the answer matched, such as `CloudflareNotFoundError` | Cloudflare answered with an error |
-| `CloudflareNetworkError` | the request failed before Cloudflare answered |
-| `CloudflareTimeoutError`, a `CloudflareNetworkError` | the request had no answer after 120 seconds |
-| `CloudflareCancelledError` | the caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
+| Error                                                                                                                             | When                                                                                                             |
+| :-------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| `CloudflareError`, or its subclass for the kind of the blueprint error that the answer matched, such as `CloudflareNotFoundError` | Cloudflare answered with an error                                                                                |
+| `CloudflareNetworkError`                                                                                                          | the request failed before Cloudflare answered                                                                    |
+| `CloudflareTimeoutError`, a `CloudflareNetworkError`                                                                              | the request had no answer after 120 seconds                                                                      |
+| `CloudflareCancelledError`                                                                                                        | the caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
 
 The message of each error is Cloudflare's message. The error's `metadata` holds the details of the call: `provider`, `call`, `method`, `path`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
@@ -87,50 +87,42 @@ Storing `AccountId` in state ensures updates and deletes target the owning accou
 
 For `worker()` declarations with `code.type === "file"`, `readEntryExports(file, source, "workerd")` (`packages/build/src/exports.ts`) parses the prebuilt file statically. It extracts exported value names (`names`, `stars`) and rejects exports incompatible with `workerd`. Bundle inputs read precomputed `code.exports` instead.
 
-### Secret uploads
+### Worker versions and secrets
 
-`putScript` (`packages/cloudflare/src/api/workers.ts`) uploads multipart `FormData` with `metadata` JSON and the main module `File` (`application/javascript+module`), setting `keep_bindings: ["secret_text"]` to preserve omitted secrets:
+`WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) calls the Blueprints `Workers` client (`packages/cloudflare/src/api/workers.ts`) and follows the blueprints `cloudflare/workers/worker`, `cloudflare/workers/version` and `cloudflare/workers/deployment`. `create` calls `createWorker` with the settings (`logpush`, `observability` and `tail_consumers`), then `createVersion` with `deploy=true`, which uploads the main module as `content_base64` and deploys the version to all traffic. An `already exists` answer from `createWorker` fails the create with a plain error, so deploy never takes over a Worker that it did not create. `update` calls `editWorker` with the settings first, so a refused setting leaves the code as it was, then deploys a new version. `read` combines `getWorker` with the version that the latest deployment serves (`listDeployments`, then `getVersion`).
 
-```ts [packages/cloudflare/src/api/workers.ts]
-const metadata = {
-  main_module: upload.mainModule,
-  compatibility_date: upload.compatibilityDate,
-  compatibility_flags: upload.compatibilityFlags,
-  bindings: upload.bindings,
-  keep_bindings: ["secret_text"],
-  ...(Object.keys(upload.exports).length > 0 ? { exports: upload.exports } : {}),
-  ...(upload.containers.length > 0 ? { containers: upload.containers } : {}),
-};
-```
+A version holds every binding of the Worker, so a binding that it leaves out, a secret too, is gone from it. `WorkerScript` handles secrets as follows:
 
-`WorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.ts`) synchronizes secrets incrementally:
+| Phase   | Behavior                                                                                                                                                                                                            |
+| :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Create  | The version sends every `Secrets` entry as a `secret_text` binding                                                                                                                                                  |
+| Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
+| Removal | A secret absent from `Secrets` is left out of the version, which removes it                                                                                                                                         |
+| Read    | `Secrets` holds only the entries whose name is a `secret_text` binding of the deployed version                                                                                                                      |
 
-| Phase | Behavior |
-| :--- | :--- |
-| Initial upload | `WorkerScript.create` sends all `Secrets` |
-| Incremental update | `WorkerScript.update` sends only changed `secret_text` bindings |
-| Removal | Secrets absent from `Secrets` and `Bindings` are deleted via `deleteScriptSecret` |
-| Propagation polling | `waitUntilSecretsListed` polls `GET .../secrets` every `250` ms up to `15_000` ms |
+During updates, the reconciler passes `undefined` for unchanged credential versions. A secret without a value that the deployed version lacks is left out of the version, so Cloudflare never refuses the `inherit` binding, and the next read shows it as drift.
 
-During incremental updates, the reconciler passes `undefined` for unchanged credential versions. `waitUntilSecretsListed` treats `WORKER_NOT_FOUND = 10007` as empty while a new script propagates.
-
-### Placeholder uploads
+### Placeholder versions
 
 Service bindings (`{ type: "service", name, service: bound.script.outputRef("ScriptName") }`) and `OutputRef`/`Derived` `plain_text` bindings (including a Worker's own `url` or mutual `url` bindings) attach via `script.contribute({ Bindings: [...] })` rather than direct `config`. Tail consumers attach the same way, via `script.contribute({ TailConsumers: [{ service: bound.script.outputRef("ScriptName") }] })`.
 
-Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Planner](./planner.md), [Durable Execution](./durable-execution.md)) resolves mutual binding cycles in three steps. It uploads one Worker first as a placeholder without peer-dependent `Bindings`, uploads the peer, and finally updates the placeholder with the resolved `ScriptName` or `Url`.
+Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Planner](./planner.md), [Durable Execution](./durable-execution.md)) resolves mutual binding cycles in three steps. It deploys one Worker first as a placeholder without peer-dependent `Bindings`, deploys the peer, and finally updates the placeholder with the resolved `ScriptName` or `Url`.
 
 ### Eventual consistency
 
-Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScriptSettings` treats HTTP `404` matching `/has no versions/i` as `{}` before checking `WORKER_NOT_FOUND = 10007`.
+After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
+
+Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
+
+`WorkerSubdomain` (`packages/cloudflare/src/resources/workers/worker-subdomain.ts`) sets the Worker's `subdomain` with `editWorker`: `{ enabled: true, previews_enabled: true }` on create, and `{ enabled: false }` on delete, which leaves preview URLs as they are. Its read takes `subdomain.enabled` from `getWorker`, and builds the URL from the account's subdomain (`getAccountSubdomain`).
 
 ### Dependent deletion
 
-`WorkerScript` sets `deleteTakesDependents: true`. When `deleteScript` fails with `isReferenced` (`10142` or `10064`), `deleteReferencedScript` queries `getScriptReferences` (`GET .../references` and `GET .../workers/tails/by-consumer/<scriptName>`). It verifies that no external Worker or Pages project references the script outside `deletion.dependents`, then retries `DELETE` with `?force=true`.
+`WorkerScript` sets `deleteTakesDependents: true`. When `deleteWorker` fails with a `refused` error (`10142`, `10064` or `100109`), `deleteReferencedScript` reads the references with `getScriptReferences` and `listTailProducers`. It verifies that no external Worker or Pages project references the script outside `deletion.dependents`, then retries `deleteWorker` with `force: true`.
 
 ### Gradual rollouts
 
-`WorkerScript.update` calls `assertNoRollout` (`GET .../deployments`) and aborts if two or more versions serve traffic (`percentage > 0`). Uploading a new script routes 100% of traffic to it and cancels the active rollout.
+`WorkerScript.update` calls `assertNoRollout` (`listDeployments`) and aborts if two or more versions serve traffic (`percentage > 0`). A version created with `deploy=true` takes 100% of traffic and so ends the active rollout. In a rollout, `read` reads the version that serves the most traffic.
 
 `WORKER_NAME_MAX_LENGTH = 54` (`workerNameRule` in `packages/cloudflare/src/id.ts`) reserves space for Cloudflare's 8-character preview prefix and hyphen inside a 63-character DNS label.
 
@@ -144,23 +136,23 @@ Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. `getScript
 
 `resolveBindings` and `hostOf` (`packages/cloudflare/src/workers/worker.ts`) assign namespace ownership to the single Worker that both binds the `$durableObject` and exports `className`. The host receives `{ type: "durable_object_namespace", name, class_name }` without `script_name`, while all other binding Workers receive `script_name: scriptOf(host).outputRef("ScriptName")`.
 
-`durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the upload `exports` map:
+`durableObjectExports` (`packages/cloudflare/src/resources/workers/worker-script.ts`) generates the version's `exports` map:
 
-| State | Export entry |
-| :--- | :--- |
-| Active hosted class | `{ type: "durable-object", storage: "sqlite" }` |
-| Renamed class | `{ type: "durable-object", state: "renamed", renamed_to }` |
-| Deleted class | `{ type: "durable-object", state: "deleted" }` |
-| Transferred out | Omitted when listed in `BoundDurableObjects` |
+| State               | Export entry                                               |
+| :------------------ | :--------------------------------------------------------- |
+| Active hosted class | `{ type: "durable-object", storage: "sqlite" }`            |
+| Renamed class       | `{ type: "durable-object", state: "renamed", renamed_to }` |
+| Deleted class       | `{ type: "durable-object", state: "deleted" }`             |
+| Transferred out     | Omitted when listed in `BoundDurableObjects`               |
 
 A class is marked renamed when its `id` stays the same under a new `className`. Transferred-out classes are omitted because the destination host's deploy already transferred them.
 
 `rejectNamespaceLoss` (`rejectChange`) blocks unsafe namespace changes:
 
-| Change | Rejection rule |
-| :--- | :--- |
-| Protected deletion | Blocks deleting any protected namespace |
-| Identity changes | Blocks changing `id` or reusing a previously hosted `className` |
+| Change             | Rejection rule                                                         |
+| :----------------- | :--------------------------------------------------------------------- |
+| Protected deletion | Blocks deleting any protected namespace                                |
+| Identity changes   | Blocks changing `id` or reusing a previously hosted `className`        |
 | Combined mutations | Blocks combining a host transfer with a rename or delete in one deploy |
 
 Namespace protection (`protect`) defaults to `true` and is tracked via `UnprotectedDurableObjects`.
@@ -169,19 +161,19 @@ Namespace protection (`protect`) defaults to `true` and is tracked via `Unprotec
 
 A transfer runs when a Worker hosts a namespace (`DurableObjectNamespaces`) previously hosted by another Worker in state (`DurableObjectTransferSources`). Before transferring, `findTransfers` runs three checks:
 
-| Check | Requirement |
-| :--- | :--- |
-| Destination exists | Destination Worker already exists |
-| Source recorded | Source Worker has a state record matching `workerNames(binder.id)` |
-| SQLite storage | Every namespace on the source Worker has `use_sqlite === true` |
+| Check              | Requirement                                                        |
+| :----------------- | :----------------------------------------------------------------- |
+| Destination exists | Destination Worker already exists                                  |
+| Source recorded    | Source Worker has a state record matching `workerNames(binder.id)` |
+| SQLite storage     | Every namespace on the source Worker has `use_sqlite === true`     |
 
-Checking the source state record prevents silent data loss, and `listAccountNamespaces` queries `GET .../workers/durable_objects/namespaces` (`per_page=1000`, up to `100` pages, excluding `dispatch_namespace` and `preview`) to verify SQLite storage.
+Checking the source state record prevents silent data loss, and `listAccountNamespaces` calls `listDurableObjectNamespaces` (`per_page=1000`, up to `100` pages, until a page is empty) to verify SQLite storage.
 
 `transferNamespaces` then executes Cloudflare's three-step transfer:
 
-1. **Expecting upload** – Calls `putScript` on the destination Worker with `{ type: "durable-object", storage: "sqlite", state: "expecting-transfer", transfer_from }` in `exports`. It filters out self-bindings (`script_name === undefined`) to incoming classes so Cloudflare does not reject bindings to unarrived namespaces.
-2. **Source patch** – Calls `patchScriptExports` (`PATCH .../settings` FormData `settings`) on each source Worker. Moved classes get `{ type: "durable-object", state: "transferred", transferred_to }`, while remaining classes keep `{ type: "durable-object", storage: "sqlite" }`.
-3. **Final upload** – Calls `putScript` on the destination Worker with all `bindings` restored and `{ type: "durable-object", storage: "sqlite" }` in `exports`.
+1. **Expecting version** – Deploys a version of the destination Worker with `{ type: "durable-object", storage: "sqlite", state: "expecting-transfer", transfer_from }` in `exports`. It filters out self-bindings (`script_name === undefined`) to incoming classes so Cloudflare does not reject bindings to unarrived namespaces.
+2. **Source patch** – Calls `editScriptSettings` (`PATCH .../settings` FormData `settings`) on each source Worker, which deploys a version of it without its code. Moved classes get `{ type: "durable-object", state: "transferred", transferred_to }`, while remaining classes keep `{ type: "durable-object", storage: "sqlite" }`.
+3. **Final version** – Deploys a version of the destination Worker with all `bindings` restored and `{ type: "durable-object", storage: "sqlite" }` in `exports`.
 
 ## KV
 
@@ -193,11 +185,11 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` coordinates eventual consistency across `create` and `update`:
 
-| Phase | Behavior |
-| :--- | :--- |
-| Pre-write check | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
-| Propagation retry | Retries code `10013` as `ResourceOperationPendingError` |
-| Read-after-write polling | Reads back `getKVValue` until `stored === text` |
+| Phase                    | Behavior                                                                          |
+| :----------------------- | :-------------------------------------------------------------------------------- |
+| Pre-write check          | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
+| Propagation retry        | Retries code `10013` as `ResourceOperationPendingError`                           |
+| Read-after-write polling | Reads back `getKVValue` until `stored === text`                                   |
 
 The pre-write check avoids overwriting an existing key, and `putKVValue` sends a `Blob` part in `FormData` so `\n` is not normalized to `\r\n`. Both propagation retries (`NAMESPACE_NOT_FOUND = 10013`) and `confirmWrite` (`WRITE_CHECK_INTERVAL_MS = 2_000`, spanning ~60 seconds across the engine's 30-attempt default) set `retryAfterMs: 2_000` and preserve `callbackContext: { Written: true }` so retries skip `PUT`.
 
@@ -240,7 +232,7 @@ When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers
 
 `ContainerApplication` (`packages/cloudflare/src/resources/containers/container-application.ts`) sets `blocksDeleteOf: [WorkerScript.type]` so replacing a hosting Worker deletes its container application first. `containerApplicationName` (`packages/cloudflare/src/id.ts`) formats names as `<app>-<stage>-<base>-<hash8>` (prefixed with `c-` if starting with a digit) because Cloudflare rejects `--` and leading digits or hyphens.
 
-- **`create`** – Polls `findScriptNamespace` (`retryAfterMs: 5_000` when absent). It retries `400` `"Durable Object namespace was not found"` and code `1607` (`NAMESPACE_NOT_CONTAINER_ENABLED`) with `ResourceOperationPendingError`, and rejects `1608` (`NAMESPACE_HAS_APPLICATION`). After creation, `waitUntilReadable` polls `getApplication` every `250` ms up to `15_000` ms without throwing so `ApplicationId` is always recorded.
+- **`create`** – Looks up the namespace with `findScriptNamespace`, and fails with a plain error naming the class and the Worker when Cloudflare lists none. It retries code `1606` (`DURABLE_OBJECT_NOT_FOUND`) with `ResourceOperationPendingError`, and fails with a plain error on `1608` (`DURABLE_OBJECT_ALREADY_HAS_APPLICATION`) and on the `1602` that reports a taken name, so deploy never takes an application over. The resource sets `readLagsCreate`, because Cloudflare can report a new application as not found for about a second.
 - **`update`** – Sends `PATCH` for `MaxInstances` and `POST .../rollouts` with `strategy: "rolling"`, `kind: "full_auto"`, `step_percentage: 25`, and `target_configuration: rolloutTarget(state.Configuration, patch.Configuration)` (`packages/cloudflare/src/api/containers.ts`). `rolloutTarget` explicitly populates cleared keys (`environment_variables: []`, `network: {}`, `instance_type: "lite"`, `vcpu: 0.0625`, `memory_mib: 256`, `disk: { size_mb: 2000 }`) because Cloudflare merges rollout targets with the active configuration.
 - **`rejectChange`** – `rejectNetworkModeChange` blocks switching between `"private"` and `"public"` unless `Name` changes to replace the application.
 
@@ -254,15 +246,17 @@ When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers
 
 ### Secret synchronization
 
-`findSecretByName` (`packages/cloudflare/src/api/secrets-store.ts`) paginates `GET /accounts/<account>/secrets_store/stores/<store>/secrets` (`per_page=100`, `order=name`, `direction=asc`, `search=<name>`). Because `search` performs substring matching against names and comments, it filters for exact `item.name === name && item.status !== "deleted"`.
+`SecretsStoreSecret` (`packages/cloudflare/src/resources/secrets-store/secrets-store-secret.ts`) calls Cloudflare through the Blueprints `SecretsStore` client and follows the blueprint `cloudflare/secrets-store/secret`. `findSecret` pages through `listSecrets` (`per_page=100`, `order=name`, `direction=asc`, `search=<name>`). Because `search` also matches part of a name or a comment, it keeps only `item.name === name && item.status !== "deleted"`. A `not found` answer, such as `store_not_found`, means there is no secret.
 
-`createSecret` sends `POST .../secrets` with `[{ name, value, scopes: ["workers"] }]`, while `setSecretValue` uses `PATCH .../secrets/<secretId>` with `{ value }` so scopes and comments are preserved. `writeSecret` checks `findSecretByName` first to choose between `PATCH` and `POST`. `SecretsStoreSecret.delete` looks up the current `SecretId` by name before calling `DELETE`, ignoring `store_not_found` and `secret_not_found` (`INVALID_REQUEST = 1001`).
+`writeSecret` looks the secret up by name. It sets the value of one that exists with `updateSecret` (`PATCH .../secrets/<secretId>` with `{ value }`, which keeps scopes and comment), and otherwise calls `createSecrets` with `[{ name, value, scopes: ["workers"] }]`. When the create answers `already exists`, another write made the secret after the lookup, so it finds the secret again and sets its value.
+
+Cloudflare answers each write with the secret `pending`, and makes it `active` within seconds. Until then, create and update throw a `ResourceOperationPendingError` whose callback context holds the `SecretId`. The next attempt only reads that secret with `getSecret`, and writes the value again if the secret is gone. `SecretsStoreSecret.delete` looks up the current `SecretId` by name before calling `deleteSecret`, and ignores `not found`.
 
 ## Account tokens
 
 ### Permission scope resolution
 
-`AccountToken.deriveParams` (`packages/cloudflare/src/resources/tokens/account-token.ts`) normalizes `Policies`, `Condition`, and second-precision UTC timestamps (`toSeconds`), then resolves each permission group name via `GET .../tokens/permission_groups?name=<name>` (`findPermissionGroups`, exact-name filtered).
+`AccountToken.deriveParams` (`packages/cloudflare/src/resources/tokens/account-token.ts`) normalizes `Policies`, `Condition`, and second-precision UTC timestamps (`toSeconds`), then resolves each permission group name via `GET .../tokens/permission_groups?name=<name>` (`tokens.listPermissionGroups`), whose `name` filter matches exactly and with case (blueprint `cloudflare/tokens/account-token` 2.3.0).
 
 To disambiguate groups that share a name across scopes, `groupId` extracts scopes from `policy.resources` keys by stripping each trailing `.segment`:
 
@@ -274,8 +268,10 @@ const scopes = Object.entries(resources)
   .map((key) => key.slice(0, key.lastIndexOf(".")));
 ```
 
-### Orphan token cleanup
+### Create with an unknown outcome
 
-Cloudflare returns a token's `Value` only on `createToken` and `rollToken`. If `create` fails with `ResourceCreationUnknownError`, any token created during that attempt has an unrecoverable value. `AccountToken.find` lists all tokens matching `params.Name` (`TOKENS_PAGE_SIZE = 50`) and deletes every orphan via `deleteToken`. It then throws `ResourceNotFoundError` so the reconciler executes `create` again.
+Cloudflare returns a token's `Value` only on `tokens.createAccountToken` and `tokens.rollAccountToken`, so a token that a create with an unknown outcome made can't be taken over. Cloudflare doesn't keep token names unique (blueprint `cloudflare/tokens/account-token` 2.3.0, `identity`), so a token found by its name may belong to someone else. `AccountToken` therefore has no `find`: the reconciler has no lookup, the create fails with `ResourceCreationUnknownError`, and the "creating" record makes the next deploy create the token again. `create` adds the token's name to the error and asks the user to delete the stray token. Notation deletes no token whose `TokenId` it didn't record.
 
-`AccountToken.rotate.Value` calls `rollToken` (`PUT .../tokens/<id>/value`). `read` returns `{}` for an absent `Condition` so externally removed IP filters show as drift. `update` sends `{}` for `condition` and `null` for `expires_on` and `not_before` to clear removed settings.
+`AccountToken.rotate.Value` calls `tokens.rollAccountToken` (`PUT .../tokens/<id>/value`). `read` returns `{}` for an absent `Condition` so externally removed IP filters show as drift. `update` sends the name and every other param, with `{}` for `condition` and `null` for `expires_on` and `not_before` to clear removed settings.
+
+`create` throws before calling Cloudflare for an `ExpiresOn` that has passed, since Cloudflare creates such a token already expired and then answers 404 to its read, and for a policy that maps a resource to an empty map, which Cloudflare answers with a 500 that doesn't say what to change. A 403 with code 9109 on any token call is rethrown with the permission that deploy's token needs, and the Cloudflare error as its `cause`.

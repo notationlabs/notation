@@ -1,16 +1,30 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-iam";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRoleInput,
+  DeleteRoleInput,
+  GetRoleOutput,
+  UpdateRoleInput,
+} from "@notation/blueprints-aws-iam";
 import { iamClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
 
 export type LambdaIamRoleSchema = AwsSchema<{
-  Key: sdk.DeleteRoleRequest;
-  CreateParams: sdk.CreateRoleRequest;
-  UpdateParams: sdk.UpdateRoleRequest;
+  Key: DeleteRoleInput;
+  CreateParams: Omit<CreateRoleInput, "PermissionsBoundary"> & {
+    PermissionsBoundary?: string | null;
+  };
+  UpdateParams: UpdateRoleInput &
+    Pick<CreateRoleInput, "AssumeRolePolicyDocument"> & {
+      PermissionsBoundary?: string | null;
+    };
   ReadResult: LambdaIamRoleReadResult;
 }>;
 
@@ -19,11 +33,11 @@ export type LambdaIamRoleSchema = AwsSchema<{
  * configured in, so a read can be compared with params.
  */
 type LambdaIamRoleReadResult = Omit<
-  sdk.Role,
+  Role,
   "AssumeRolePolicyDocument" | "PermissionsBoundary"
 > & {
   AssumeRolePolicyDocument?: string;
-  PermissionsBoundary?: string;
+  PermissionsBoundary: string | null;
 };
 
 const lambdaIamRole = resource<LambdaIamRoleSchema>({
@@ -49,7 +63,6 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "param",
     presence: "required",
     value: v.string(),
-    immutable: true,
   },
   CreateDate: {
     propertyType: "computed",
@@ -57,15 +70,26 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     value: v.date(),
     volatile: true,
   },
+  /**
+   * IAM can't remove a description, only set it to "". So a role without a
+   * description reads as "", and deploy clears a description that config
+   * leaves out by setting it to "".
+   */
   Description: {
     propertyType: "param",
     presence: "optional",
     value: v.string(),
+    default: "",
   },
+  /**
+   * Defaults to 3600, the value IAM gives a role created without it, so
+   * removing it from config sets the role back to 3600.
+   */
   MaxSessionDuration: {
     propertyType: "param",
     presence: "optional",
     value: v.number(),
+    default: 3600,
   },
   Path: {
     propertyType: "param",
@@ -73,11 +97,16 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     value: v.string(),
     immutable: true,
   },
+  /**
+   * The ARN of the role's permissions boundary. `null`, or no value, means
+   * that the role has none, and deploy removes a boundary that was added
+   * outside notation.
+   */
   PermissionsBoundary: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
-    immutable: true,
+    value: v.nullable(v.string()),
+    default: null,
   },
   RoleId: {
     propertyType: "computed",
@@ -94,41 +123,85 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
   },
 } as const);
 
+/**
+ * The execution role of a Lambda function. Deploy generates its name, and
+ * sets its trust policy to let Lambda assume it. Delete succeeds when the
+ * role is already gone.
+ *
+ * Follows the blueprint `aws/iam/role` at version 1.2.0.
+ */
 export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
-  create: awsCreate(
-    async (params) => {
-      const command = new sdk.CreateRoleCommand(params);
-      await iamClient().send(command);
-    },
-    {
-      alreadyExists: (error) =>
-        error instanceof sdk.EntityAlreadyExistsException,
-    },
-  ),
-  read: async (key) => {
+  create: async (params) => {
+    const { PermissionsBoundary, ...input } = params;
     try {
-      const command = new sdk.GetRoleCommand(key);
-      const { Role } = await iamClient().send(command);
-      return toReadResult(Role!);
+      await iamClient().createRole({
+        ...input,
+        PermissionsBoundary: PermissionsBoundary ?? undefined,
+      });
     } catch (error) {
-      if (error instanceof sdk.NoSuchEntityException) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+  read: async (key) => {
+    const iam = iamClient();
+    let output: GetRoleOutput;
+    try {
+      output = await iam.getRole(key);
+    } catch (error) {
+      const known = matchError(error, iam.getRole);
+      if (known?.kind === "not found") {
         throw new ResourceNotFoundError("Lambda IAM role was not found", {
           cause: error,
         });
       }
-      throw error;
+      throw mapToStandardError(error, { known });
+    }
+    return toReadResult(output.Role);
+  },
+  // Each call sets its own fields, so only the calls for the fields in the
+  // patch are made.
+  update: async (key, patch, params) => {
+    const iam = iamClient();
+    const { RoleName } = key;
+    try {
+      if ("Description" in patch || "MaxSessionDuration" in patch) {
+        await iam.updateRole({
+          RoleName,
+          Description: patch.Description,
+          MaxSessionDuration: patch.MaxSessionDuration,
+        });
+      }
+      if ("AssumeRolePolicyDocument" in patch) {
+        await iam.updateAssumeRolePolicy({
+          RoleName,
+          PolicyDocument: params.AssumeRolePolicyDocument,
+        });
+      }
+      if ("PermissionsBoundary" in patch) {
+        const { PermissionsBoundary } = params;
+        if (PermissionsBoundary == null) {
+          await deletePermissionsBoundary(RoleName);
+        } else {
+          await iam.putRolePermissionsBoundary({
+            RoleName,
+            PermissionsBoundary,
+          });
+        }
+      }
+    } catch (error) {
+      throw mapToStandardError(error);
     }
   },
-  update: async (key, params) => {
-    const command = new sdk.UpdateRoleCommand({ ...key, ...params });
-    await iamClient().send(command);
-  },
+  // The role's policies are separate resources that depend on the role, so
+  // deploy deletes them first, as DeleteRole requires.
   delete: async (key) => {
+    const iam = iamClient();
     try {
-      const command = new sdk.DeleteRoleCommand(key);
-      await iamClient().send(command);
+      await iam.deleteRole(key);
     } catch (error) {
-      if (!(error instanceof sdk.NoSuchEntityException)) throw error;
+      const known = matchError(error, iam.deleteRole);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
     }
   },
   deriveParams: () => ({
@@ -136,15 +209,35 @@ export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
   }),
 });
 
-function toReadResult(role: sdk.Role): LambdaIamRoleReadResult {
+type Role = GetRoleOutput["Role"];
+
+/**
+ * Deletes the role's permissions boundary. Succeeds when the role already has
+ * no boundary.
+ */
+async function deletePermissionsBoundary(RoleName: string): Promise<void> {
+  const iam = iamClient();
+  try {
+    await iam.deleteRolePermissionsBoundary({ RoleName });
+  } catch (error) {
+    const known = matchError(error, iam.deleteRolePermissionsBoundary);
+    if (known?.kind === "refused" && known.code === "NoSuchEntityException") {
+      return; // <- "Principal ... does not have scope": no boundary to delete
+    }
+    throw error;
+  }
+}
+
+function toReadResult(role: Role): LambdaIamRoleReadResult {
   const { AssumeRolePolicyDocument, PermissionsBoundary, ...rest } = role;
   return {
     ...rest,
+    Description: rest.Description ?? "",
     AssumeRolePolicyDocument:
       AssumeRolePolicyDocument === undefined
         ? undefined
         : decodePolicyDocument(AssumeRolePolicyDocument),
-    PermissionsBoundary: PermissionsBoundary?.PermissionsBoundaryArn,
+    PermissionsBoundary: PermissionsBoundary?.PermissionsBoundaryArn ?? null,
   };
 }
 

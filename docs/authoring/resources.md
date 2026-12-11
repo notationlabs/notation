@@ -117,6 +117,8 @@ async function createWithPolling(params: { name: string }, context?: ResourceOpe
 }
 ```
 
+In `create`, set `callbackContext` only once the provider call has applied. When the attempts run out, the reconciler treats a create whose last attempt carried a context as one that may have made the resource, and the next deploy looks it up.
+
 Use `ResourceNotFoundError`, `ResourceAlreadyExistsError`, and `ResourceCreationUnknownError` to signal missing resources, takeover collisions, and uncertain timeouts.
 
 ## Loss protection

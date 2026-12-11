@@ -1,11 +1,8 @@
 import * as v from "valibot";
+import { matchError } from "@notation/blueprints-core";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import {
-  getAccountSubdomain,
-  getScriptSubdomain,
-  isNotFound,
-  setScriptSubdomain,
-} from "src/api/workers";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workers } from "src/api/workers";
 import type { WorkerScriptInstance } from "./worker-script";
 
 export type WorkerSubdomainSchema = {
@@ -49,36 +46,80 @@ const workerSubdomainSchema = workerSubdomain.defineSchema({
   },
 } as const);
 
+type WorkerSubdomainKey = WorkerSubdomainSchema["Key"];
+
+const workerRequest = (key: WorkerSubdomainKey) => ({
+  account_id: key.AccountId,
+  worker_id: key.ScriptName,
+});
+
+/** Returns the account's workers.dev subdomain. */
+async function accountSubdomain(account: string): Promise<string> {
+  try {
+    const { subdomain } = await workers.getAccountSubdomain({
+      account_id: account,
+    });
+    return subdomain;
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+}
+
 /**
- * Serves a Worker at `https://<script>.<account subdomain>.workers.dev`. The
- * account needs a workers.dev subdomain.
+ * Serves a Worker at `https://<script>.<account subdomain>.workers.dev`, with
+ * preview URLs. The account needs a workers.dev subdomain.
+ *
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.4.0.
  */
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({
-    // Enabling is idempotent, so a failed create is safe to retry.
+    // Turning the subdomain on is idempotent, so a failed create is safe to
+    // retry. Preview URLs are turned on too.
     create: async (params) => {
-      await setScriptSubdomain(params.AccountId, params.ScriptName, true);
+      try {
+        await workers.editWorker({
+          ...workerRequest(params),
+          subdomain: { enabled: true, previews_enabled: true },
+        });
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
     },
 
     read: async (key) => {
-      const subdomain = await getScriptSubdomain(key.AccountId, key.ScriptName);
-      if (!subdomain?.enabled) {
+      let enabled = false;
+      try {
+        const worker = await workers.getWorker(workerRequest(key));
+        enabled = worker.subdomain.enabled;
+      } catch (error) {
+        const known = matchError(error, workers.getWorker);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!enabled) {
         throw new ResourceNotFoundError(
           "The Worker is not served on workers.dev",
         );
       }
-      const accountSubdomain = await getAccountSubdomain(key.AccountId);
+      const subdomain = await accountSubdomain(key.AccountId);
       return {
         ...key,
-        Url: `https://${key.ScriptName}.${accountSubdomain}.workers.dev`,
+        Url: `https://${key.ScriptName}.${subdomain}.workers.dev`,
       };
     },
 
+    // Leaves preview URLs as they are.
     delete: async (key) => {
       try {
-        await setScriptSubdomain(key.AccountId, key.ScriptName, false);
+        await workers.editWorker({
+          ...workerRequest(key),
+          subdomain: { enabled: false },
+        });
       } catch (error) {
-        if (!isNotFound(error)) throw error;
+        const known = matchError(error, workers.editWorker);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })

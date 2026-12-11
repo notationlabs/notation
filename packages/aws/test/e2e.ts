@@ -15,8 +15,8 @@ import { promisify } from "node:util";
 import * as eventBridge from "@aws-sdk/client-eventbridge";
 import * as iam from "@aws-sdk/client-iam";
 import * as lambda from "@aws-sdk/client-lambda";
-import * as sqs from "@aws-sdk/client-sqs";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
+import { SQS } from "@notation/blueprints-aws-sqs";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
 export const region = process.env.AWS_REGION;
@@ -56,7 +56,7 @@ export const clients = {
   iam: new iam.IAMClient({ region }),
   lambda: new lambda.LambdaClient({ region }),
   eventBridge: new eventBridge.EventBridgeClient({ region }),
-  sqs: new sqs.SQSClient({ region }),
+  sqs: new SQS({ region }),
   logs: new CloudWatchLogs({ region }),
 };
 
@@ -86,8 +86,10 @@ export type Project = {
 /**
  * Sets up a temp project for the tests of the enclosing `describe`, with a
  * `notation.config.ts` whose app is `runPrefix`. After the tests, destroys
- * the deployment, deletes each resource whose name starts with `runPrefix`,
- * and checks that the account has none left.
+ * the deployment, which deletes what its state records, and checks that the
+ * account has no resource left whose name starts with `runPrefix`. It fails
+ * and names any it finds, but doesn't delete them, as the account also
+ * contains resources that the tests didn't create.
  */
 export function useProject({ stage = "e2e" } = {}): Project {
   const scope = `${runPrefix}--${stage}--`;
@@ -148,22 +150,45 @@ export function useProject({ stage = "e2e" } = {}): Project {
 
   afterAll(async () => {
     if (missingVariables.length > 0) return;
-    try {
-      if (project.root) await project.notation("destroy");
-    } finally {
-      try {
-        // Catches what a failed deploy or destroy left behind.
-        await deleteResourcesWithPrefix(runPrefix);
-      } finally {
-        if (project.root) {
-          rmSync(project.root, { recursive: true, force: true });
-        }
-      }
-    }
-    expect(await resourcesWithPrefix(runPrefix)).toEqual(noResources);
+    await cleanUp(project, async () =>
+      describeResources(await resourcesWithPrefix(runPrefix)),
+    );
   });
 
   return project;
+}
+
+/**
+ * Destroys the project's deployment, then fails with the resources that
+ * `leftovers` lists, if any. Keeps the project's directory when anything
+ * fails, so that its state can be destroyed by hand.
+ */
+async function cleanUp(
+  project: Project,
+  leftovers: () => Promise<string[]>,
+): Promise<void> {
+  const failures: string[] = [];
+  let destroyError: unknown;
+  if (project.root) {
+    try {
+      await project.notation("destroy");
+    } catch (error) {
+      destroyError = error;
+      failures.push((error as Error).message);
+    }
+  }
+  const found = await leftovers();
+  if (found.length > 0) {
+    failures.push(
+      `The run left these resources in the account. The deployment's state doesn't record them, or destroy failed, so the tests don't delete them:\n  ${found.join("\n  ")}\nCheck that the run created them, and delete them by hand.`,
+    );
+  }
+  if (failures.length === 0) {
+    if (project.root) rmSync(project.root, { recursive: true, force: true });
+    return;
+  }
+  if (project.root) failures.push(`The project is kept in ${project.root}.`);
+  throw new Error(failures.join("\n\n"), { cause: destroyError });
 }
 
 export type AccountResources = {
@@ -210,56 +235,18 @@ export async function resourcesWithPrefix(
 }
 
 /**
- * Deletes each resource that `resourcesWithPrefix` lists. A rule's targets
- * are removed before the rule, the rules before their bus, and a role's
- * policies before the role, as AWS requires.
+ * Returns one line for each resource in `found`, such as
+ * `IAM role ne2e-...`.
  */
-export async function deleteResourcesWithPrefix(prefix: string): Promise<void> {
-  const found = await resourcesWithPrefix(prefix);
-  for (const { bus, name } of found.rules) {
-    const ids = (await ruleTargets(bus, name)).map((target) => target.Id!);
-    if (ids.length > 0) {
-      await clients.eventBridge.send(
-        new eventBridge.RemoveTargetsCommand({
-          EventBusName: bus,
-          Rule: name,
-          Ids: ids,
-        }),
-      );
-    }
-    await clients.eventBridge.send(
-      new eventBridge.DeleteRuleCommand({ EventBusName: bus, Name: name }),
-    );
-  }
-  for (const name of found.buses) {
-    await clients.eventBridge.send(
-      new eventBridge.DeleteEventBusCommand({ Name: name }),
-    );
-  }
-  for (const name of found.functions) {
-    await clients.lambda.send(
-      new lambda.DeleteFunctionCommand({ FunctionName: name }),
-    );
-  }
-  for (const name of found.roles) {
-    for (const policy of await inlinePolicyNames(name)) {
-      await clients.iam.send(
-        new iam.DeleteRolePolicyCommand({ RoleName: name, PolicyName: policy }),
-      );
-    }
-    for (const arn of await attachedPolicyArns(name)) {
-      await clients.iam.send(
-        new iam.DetachRolePolicyCommand({ RoleName: name, PolicyArn: arn }),
-      );
-    }
-    await clients.iam.send(new iam.DeleteRoleCommand({ RoleName: name }));
-  }
-  for (const url of found.queues) {
-    await clients.sqs.send(new sqs.DeleteQueueCommand({ QueueUrl: url }));
-  }
-  for (const name of found.logGroups) {
-    await clients.logs.deleteLogGroup({ logGroupName: name });
-  }
+export function describeResources(found: AccountResources): string[] {
+  return [
+    ...found.roles.map((name) => `IAM role ${name}`),
+    ...found.functions.map((name) => `Lambda function ${name}`),
+    ...found.buses.map((name) => `EventBridge bus ${name}`),
+    ...found.rules.map(({ bus, name }) => `EventBridge rule ${name} on ${bus}`),
+    ...found.queues.map((url) => `SQS queue ${url}`),
+    ...found.logGroups.map((name) => `CloudWatch log group ${name}`),
+  ];
 }
 
 export async function rolesWithPrefix(prefix: string): Promise<string[]> {
@@ -330,9 +317,10 @@ export async function queuesWithPrefix(prefix: string): Promise<string[]> {
   const urls: string[] = [];
   let NextToken: string | undefined;
   do {
-    const page = await clients.sqs.send(
-      new sqs.ListQueuesCommand({ QueueNamePrefix: prefix, NextToken }),
-    );
+    const page = await clients.sqs.listQueues({
+      QueueNamePrefix: prefix,
+      NextToken,
+    });
     urls.push(...(page.QueueUrls ?? []));
     NextToken = page.NextToken;
   } while (NextToken);

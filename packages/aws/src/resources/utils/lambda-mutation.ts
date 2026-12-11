@@ -1,53 +1,42 @@
-import * as sdk from "@aws-sdk/client-lambda";
+import { AwsError } from "@notation/blueprints-aws-lambda";
 import { ResourceOperationPendingError } from "@notation/resource";
 
-/**
- * Runs a Lambda API call. When the call fails because a new role has not
- * propagated through IAM yet, throws a pending error so the reconciler
- * retries.
- */
-export async function runLambdaMutation<T>(
-  mutation: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await mutation();
-  } catch (error) {
-    if (isIamPropagationFailure(error)) {
-      throw new ResourceOperationPendingError(
-        "Waiting for IAM role to propagate",
-        { retryAfterMs: 1_000, cause: error },
-      );
-    }
-    throw error;
-  }
-}
+// Lambda refuses a call with InvalidParameterValueException and one of these
+// messages while the function's role, or a policy just attached to it, has not
+// propagated through IAM. The function blueprint notes that a new role can't
+// be assumed for some seconds, and the IAM role-policy blueprint that a policy
+// can take a few seconds to apply. The function blueprint also proves that
+// CreateFunction's refusal of a dead-letter queue clears once the role's new
+// permissions apply. Its version 2.1.0 proves the same for the refusal of a
+// VPC by CreateFunction and UpdateFunctionConfiguration:
+// InvalidParameterValueException (400) "The provided execution role does not
+// have permissions to call CreateNetworkInterface on EC2", which cleared
+// after about 8 to 17 seconds for CreateFunction and about 15 for
+// UpdateFunctionConfiguration. The event-source-mapping blueprint proves the
+// same for CreateEventSourceMapping. Lambda gives the same messages for a
+// role that is wrong, so a call with a wrong role is retried until the
+// reconciler gives up.
+const IAM_PROPAGATION_MESSAGES = [
+  "The role defined for the function cannot be assumed by Lambda.",
+  "The provided execution role does not have permissions",
+  "The function execution role does not have permissions",
+];
 
 /**
- * Returns true for Lambda's refusal to create a function, a policy
- * statement or an event source mapping that already exists. Lambda reports
- * other conflicts, such as an update in progress, with the same exception,
- * so the message is checked too.
+ * Returns a pending error, so that the reconciler retries, when a Lambda call
+ * failed because IAM has not propagated the function's role or its policies
+ * yet. Returns undefined for any other error.
  */
-export function isLambdaAlreadyExists(error: unknown): boolean {
-  return (
-    error instanceof sdk.ResourceConflictException &&
-    /already exist/i.test(error.message)
-  );
-}
-
-function isIamPropagationFailure(
+export function iamPropagationError(
   error: unknown,
-): error is sdk.InvalidParameterValueException {
-  if (!(error instanceof sdk.InvalidParameterValueException)) return false;
-  return (
-    error.message.startsWith(
-      "The role defined for the function cannot be assumed by Lambda.",
-    ) ||
-    error.message.startsWith(
-      "The provided execution role does not have permissions",
-    ) ||
-    error.message.startsWith(
-      "The function execution role does not have permissions",
-    )
+): ResourceOperationPendingError | undefined {
+  const propagating =
+    error instanceof AwsError &&
+    error.code === "InvalidParameterValueException" &&
+    IAM_PROPAGATION_MESSAGES.some((start) => error.message.startsWith(start));
+  if (!propagating) return undefined;
+  return new ResourceOperationPendingError(
+    "Waiting for IAM role to propagate",
+    { retryAfterMs: 1_000, cause: error },
   );
 }

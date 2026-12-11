@@ -870,7 +870,9 @@ describe("recoverable creates", () => {
     events.length = 0;
     await runtime.run("deploy-2");
 
-    expect(calls).toEqual(["create:app", "create:app"]);
+    // The create starts from the "creating" record, so it reads the resource
+    // first, and takes it over without creating it again.
+    expect(calls).toEqual(["create:app"]);
     expect(remote.size).toBe(1);
     expect(await runtime.state.get("role")).toMatchObject({
       lastOperation: "create",
@@ -7401,7 +7403,9 @@ describe("generated physical names", () => {
     await runtime.abandon("deploy-1");
     await runtime.run("deploy-2");
 
-    expect(calls).toEqual([`create:${name}`, `create:${name}`]);
+    // The read before the create finds the resource, so it is not created
+    // again.
+    expect(calls).toEqual([`create:${name}`]);
     expect([...remote.keys()]).toEqual([name]);
     expect(await runtime.state.get("queue:orders")).toMatchObject({
       lastOperation: "create",
@@ -7781,11 +7785,7 @@ describe("generated physical names", () => {
     const [replacement] = [...remote.keys()];
     expect(replacement).toMatch(GENERATED);
     expect(replacement).not.toBe(name);
-    expect(calls).toEqual([
-      `create:${name}`,
-      `create:${replacement}`,
-      `delete:${name}`,
-    ]);
+    expect(calls).toEqual([`create:${replacement}`, `delete:${name}`]);
     expect(await runtime.state.get("queue:orders")).toMatchObject({
       lastOperation: "create",
       params: { name: replacement, path: "/" },

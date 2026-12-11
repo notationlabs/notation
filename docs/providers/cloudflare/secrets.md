@@ -123,28 +123,31 @@ import { secretsStore, tokens } from "@notation/cloudflare/resources";
 
 export const store = new secretsStore.SecretsStore("account-store");
 
-export const ordersDeployToken = new tokens.AccountToken("orders-deploy-token", {
-  config: {
-    Policies: [
-      {
-        effect: "allow",
-        permissionGroups: ["Workers Scripts Write"],
-        resources: {
-          [`com.cloudflare.api.account.${process.env.CLOUDFLARE_ACCOUNT_ID!}`]:
-            "*",
+export const ordersDeployToken = new tokens.AccountToken(
+  "orders-deploy-token",
+  {
+    config: {
+      Policies: [
+        {
+          effect: "allow",
+          permissionGroups: ["Workers Scripts Write"],
+          resources: {
+            [`com.cloudflare.api.account.${process.env.CLOUDFLARE_ACCOUNT_ID!}`]:
+              "*",
+          },
+        },
+      ],
+      Condition: {
+        requestIp: {
+          in: ["198.51.100.0/24"],
+          notIn: ["198.51.100.99/32"],
         },
       },
-    ],
-    Condition: {
-      requestIp: {
-        in: ["198.51.100.0/24"],
-        notIn: ["198.51.100.99/32"],
-      },
+      ExpiresOn: "2028-01-01T00:00:00Z",
+      NotBefore: "2026-01-01T00:00:00Z",
     },
-    ExpiresOn: "2028-01-01T00:00:00Z",
-    NotBefore: "2026-01-01T00:00:00Z",
   },
-});
+);
 
 export const ordersDeployTokenSecret = new secretsStore.SecretsStoreSecret(
   "orders-deploy-token-secret",
@@ -157,9 +160,11 @@ export const ordersDeployTokenSecret = new secretsStore.SecretsStoreSecret(
 
 Keep these operational behaviors in mind when using `AccountToken`:
 
-- **In-place policy updates** – Changing `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
+- **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
+- **Expiry in the past** – A create with an `ExpiresOn` that has passed fails before deploy calls Cloudflare, which would otherwise create the token already expired. An update to such a time fails with Cloudflare's error.
 - **Automatic rotation** – Cloudflare returns `Value` only on creation and rotation. When a new deploy process needs the value (for new consumers, recreated secrets, or a re-run after a crash), Notation rolls the token, invalidating the old value and updating every consumer.
+- **Unknown create outcome** – When Cloudflare doesn't answer a token create, such as after a network failure or a 5xx error, the deploy fails and names the token. The next deploy creates the token again. Notation never deletes a token it can't prove it created, and Cloudflare allows two tokens with the same name, so a token that the failed create made stays in the account with a lost value. Delete it in the dashboard: it has the token's name and isn't the `TokenId` that the deployment tracks.
 - **Manual replacement** – `notation deploy --credential` rejects `AccountToken` because `AccountToken` rotates automatically.
 
 To force a brand-new `TokenId` and generated `Name` on an `AccountToken`, preview and apply `--replace`:
@@ -182,10 +187,10 @@ Notation separates secret references from plain outputs so secret values never e
 
 `secretsStore.SecretsStore` (`cloudflare/secrets-store/SecretsStore`) from `@notation/cloudflare/resources` takes no `config` fields:
 
-| Property | Description |
-| :--- | :--- |
+| Property    | Description                                             |
+| :---------- | :------------------------------------------------------ |
 | `AccountId` | Derived immutable `string` from `CLOUDFLARE_ACCOUNT_ID` |
-| `StoreId` | Computed `string` adopted or created store ID |
+| `StoreId`   | Computed `string` adopted or created store ID           |
 
 Reference `StoreId` via `.outputRef("StoreId")`. Creation adopts an existing account store or creates `default_secrets_store`, and deletion is a no-op so shared stages stay unaffected.
 
@@ -193,28 +198,28 @@ Reference `StoreId` via `.outputRef("StoreId")`. Creation adopts an existing acc
 
 `secretsStore.SecretsStoreSecret` (`cloudflare/secrets-store/SecretsStoreSecret`) from `@notation/cloudflare/resources` requires `dependencies: { store }`:
 
-| Property | Description |
-| :--- | :--- |
-| `Value` | Required sensitive `CredentialRef<string>` secret value |
-| `Name` | Generated physical name `<app>--<stage>--<id>-<instance>` |
-| `SecretId` | Computed `string` store secret ID assigned by Cloudflare |
-| `StoreId` | Derived `string` store ID from `dependencies.store` |
-| `AccountId` | Derived `string` account ID from `dependencies.store` |
+| Property    | Description                                               |
+| :---------- | :-------------------------------------------------------- |
+| `Value`     | Required sensitive `CredentialRef<string>` secret value   |
+| `Name`      | Generated physical name `<app>--<stage>--<id>-<instance>` |
+| `SecretId`  | Computed `string` store secret ID assigned by Cloudflare  |
+| `StoreId`   | Derived `string` store ID from `dependencies.store`       |
+| `AccountId` | Derived `string` account ID from `dependencies.store`     |
 
-`Value` accepts a credential reference from `@notation/std/resources`, [Infisical](../infisical/sources.md), or `AccountToken`. `Name` is capped at 255 characters (see [Physical Names](../../core/physical-names.md)).
+`Value` accepts a credential reference from `@notation/std/resources`, [Infisical](../infisical/sources.md), or `AccountToken`, and must be 1 to 65,536 bytes in UTF-8. `Name` is capped at 255 characters (see [Physical Names](../../core/physical-names.md)) and may hold only ASCII letters, digits, `-`, `_`, `[`, `\`, `]`, `^` and `` ` ``, so an app or stage name with other characters fails validation before deploy calls Cloudflare.
 
-Secrets are created with `scopes: ["workers"]`. Deletion matches by physical `Name` and succeeds quietly if the secret or store is already gone.
+Secrets are created with `scopes: ["workers"]`. Cloudflare marks each write `pending` until it takes effect, and deploy waits for the secret to become `active` before it deploys the Workers that bind it. Deletion matches by physical `Name` and succeeds quietly if the secret or store is already gone.
 
 ### `AccountToken`
 
 `tokens.AccountToken` (`cloudflare/tokens/AccountToken`) from `@notation/cloudflare/resources` manages account-owned API tokens:
 
-| Property | Description |
-| :--- | :--- |
-| `Name` | Generated immutable physical name `<app>--<stage>--<id>-<instance>` |
-| `AccountId` | Derived immutable `string` from `CLOUDFLARE_ACCOUNT_ID` |
-| `TokenId` | Computed `OutputRef<string>` Cloudflare token ID |
-| `credentials.Value` | Sensitive `CredentialRef<string>` token secret passed to consumers |
+| Property            | Description                                                                                      |
+| :------------------ | :----------------------------------------------------------------------------------------------- |
+| `Name`              | Generated physical name `<app>--<stage>--<id>-<instance>`; a new name renames the token in place |
+| `AccountId`         | Derived immutable `string` from `CLOUDFLARE_ACCOUNT_ID`                                          |
+| `TokenId`           | Computed `OutputRef<string>` Cloudflare token ID                                                 |
+| `credentials.Value` | Sensitive `CredentialRef<string>` token secret passed to consumers                               |
 
 `Name` is capped at 120 characters (see [Physical Names](../../core/physical-names.md)).
 
@@ -222,24 +227,24 @@ Secrets are created with `scopes: ["workers"]`. Deletion matches by physical `Na
 
 `Policies` is a non-empty array of policy objects:
 
-| Property | Description |
-| :--- | :--- |
-| `effect` | Policy effect, `"allow"` or `"deny"` |
-| `permissionGroups` | Non-empty array of exact Cloudflare permission group names |
-| `resources` | Map of Cloudflare resource scopes to `"*"` or nested scopes |
+| Property           | Description                                                 |
+| :----------------- | :---------------------------------------------------------- |
+| `effect`           | Policy effect, `"allow"` or `"deny"`                        |
+| `permissionGroups` | Non-empty array of exact Cloudflare permission group names  |
+| `resources`        | Map of Cloudflare resource scopes to `"*"` or nested scopes |
 
-Use exact permission group names from the Cloudflare dashboard, such as `"Workers Scripts Write"` or `"Account Settings Read"`. Map scopes using `{ [`com.cloudflare.api.account.${accountId}`]: "*" }` for account scope or `{ [`com.cloudflare.api.account.${accountId}`]: { "com.cloudflare.api.account.zone.*": "*" } }` for zone scope.
+Use exact permission group names from the Cloudflare dashboard, such as `"Workers Scripts Write"` or `"Account Settings Read"`. Names match with case, so `"workers scripts write"` matches no group. Map scopes using `{ [`com.cloudflare.api.account.${accountId}`]: "*" }` for account scope or `{ [`com.cloudflare.api.account.${accountId}`]: { "com.cloudflare.api.account.zone.*": "*" } }` for zone scope.
 
 Notation uses `resources` to disambiguate permission group names that exist at multiple scopes (such as `"Logs Write"`). Split ambiguous multi-scope entries into separate objects in `Policies`.
 
 #### Conditions
 
-`Condition` accepts `{ requestIp?: { in?: string[]; notIn?: string[] } }` containing CIDR strings, `OutputRef<string>`, or `Derived<string>`. Ranges are sorted and normalized so list order never triggers updates.
+`Condition` accepts `{ requestIp?: { in?: string[]; notIn?: string[] } }` containing CIDR strings, `OutputRef<string>`, or `Derived<string>`. Ranges are sorted and normalized so list order never triggers updates. An empty `in` or `notIn` list doesn't restrict the token, so Notation treats it as no condition.
 
 #### Lifetimes
 
-`ExpiresOn` and `NotBefore` accept ISO 8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SSZ` or `.sssZ`), normalized to whole seconds.
+`ExpiresOn` and `NotBefore` accept ISO 8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SSZ` or `.sssZ`), normalized to whole seconds. A create needs an `ExpiresOn` in the future.
 
 #### Token drift
 
-External dashboard edits to `Policies` or `Condition.requestIp` appear as drift and reconcile on deploy. Removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.
+External dashboard edits to the name, `Policies` or `Condition.requestIp` appear as drift and reconcile on deploy. Removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.

@@ -1,43 +1,74 @@
 import {
+  isUnknownAfterApply,
   mergeContributions,
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type UnknownAfterApply,
 } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-lambda";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFunctionInput,
+  GetFunctionOutput,
+  UpdateFunctionConfigurationInput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/function";
 import * as v from "valibot";
 import { fromProjectRoot } from "@notation/core/paths";
 import crypto from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import { lambdaClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
 import {
-  isLambdaAlreadyExists,
-  runLambdaMutation,
-} from "src/resources/utils/lambda-mutation";
-import { AwsSchema } from "src/resources/utils/types";
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamPropagationError } from "src/resources/utils/lambda-mutation";
 import { nameBase } from "src/id";
 import { fs } from "@notation/std/resources";
 import type { BundleLike } from "@notation/build/resources";
 import { LambdaIamRoleInstance } from "./";
 
-export type LambdaFunctionSchema = AwsSchema<{
-  Key: Omit<sdk.GetFunctionRequest, "Qualifier">;
-  CreateParams: Omit<sdk.CreateFunctionRequest, "Code" | "Environment"> &
-    LambdaCodeParams &
-    LambdaEnvironmentParams;
-  UpdateParams: Omit<sdk.UpdateFunctionCodeRequest, "ZipFile"> &
-    Omit<sdk.UpdateFunctionConfigurationRequest, "Environment"> &
-    sdk.PutFunctionCodeSigningConfigRequest &
-    LambdaCodeParams &
-    LambdaEnvironmentParams;
-  ReadResult: Omit<
-    NonNullable<sdk.GetFunctionResponse["Configuration"]>,
-    "Environment"
-  > &
-    NonNullable<sdk.GetFunctionResponse["Code"]> &
-    LambdaEnvironmentParams;
-}>;
+/** The fields of CreateFunction that `LambdaFunction` configures. */
+type LambdaFunctionParams = Pick<
+  CreateFunctionInput,
+  | "FunctionName"
+  | "Role"
+  | "Runtime"
+  | "Handler"
+  | "Description"
+  | "Timeout"
+  | "MemorySize"
+  | "Publish"
+  | "VpcConfig"
+  | "PackageType"
+  | "DeadLetterConfig"
+  | "KMSKeyArn"
+  | "TracingConfig"
+  | "Tags"
+  | "Layers"
+  | "CodeSigningConfigArn"
+  | "ImageConfig"
+  | "Architectures"
+  | "EphemeralStorage"
+  | "SnapStart"
+  | "LoggingConfig"
+> & {
+  FileSystemConfigs?: { Arn: string; LocalMountPath: string }[];
+} & LambdaCodeParams &
+  LambdaEnvironmentParams;
+
+export type LambdaFunctionSchema = {
+  Key: { FunctionName: string };
+  CreateParams: LambdaFunctionParams;
+  UpdateParams: LambdaFunctionParams;
+  ReadResult: LambdaFunctionParams & {
+    FunctionArn: string;
+    RevisionId: string;
+    State: (typeof values.State)[number];
+    SigningJobArn?: string;
+    SigningProfileVersionArn?: string;
+  };
+};
 
 /**
  * `Variables` is collected, so several contributors, such as the variables
@@ -85,7 +116,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Architectures: {
     propertyType: "param",
     presence: "optional",
-    value: v.array(v.enum(sdk.Architecture)),
+    value: v.array(v.picklist(values.Architectures)),
   },
   CodeFilePath: {
     propertyType: "param",
@@ -102,11 +133,6 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
     propertyType: "param",
     presence: "optional",
     value: v.string(),
-  },
-  CodeSigningPolicy: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.picklist(["Warn", "Enforce"]),
   },
   DeadLetterConfig: {
     propertyType: "param",
@@ -155,11 +181,6 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
       WorkingDirectory: v.optional(v.string()),
     }),
   },
-  ImageUri: {
-    propertyType: "computed",
-    presence: "optional",
-    value: v.string(),
-  },
   KMSKeyArn: {
     propertyType: "param",
     presence: "optional",
@@ -174,9 +195,13 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
     propertyType: "param",
     presence: "optional",
     value: v.object({
-      LogFormat: v.optional(v.enum(sdk.LogFormat)),
-      ApplicationLogLevel: v.optional(v.enum(sdk.ApplicationLogLevel)),
-      SystemLogLevel: v.optional(v.enum(sdk.SystemLogLevel)),
+      LogFormat: v.optional(v.picklist(values["LoggingConfig.LogFormat"])),
+      ApplicationLogLevel: v.optional(
+        v.picklist(values["LoggingConfig.ApplicationLogLevel"]),
+      ),
+      SystemLogLevel: v.optional(
+        v.picklist(values["LoggingConfig.SystemLogLevel"]),
+      ),
       LogGroup: v.optional(v.string()),
     }),
   },
@@ -188,9 +213,10 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   PackageType: {
     propertyType: "param",
     presence: "optional",
-    value: v.enum(sdk.PackageType),
+    value: v.picklist(values.PackageType),
     immutable: true,
   },
+  /** Sent to CreateFunction only. Lambda has no call that reads it. */
   Publish: {
     propertyType: "param",
     presence: "optional",
@@ -210,12 +236,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Runtime: {
     propertyType: "param",
     presence: "optional",
-    value: v.enum(sdk.Runtime),
-  },
-  SigningConfigArn: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.string(),
+    value: v.picklist(values.Runtime),
   },
   SigningJobArn: {
     propertyType: "computed",
@@ -230,18 +251,19 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   SnapStart: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({ ApplyOn: v.optional(v.enum(sdk.SnapStartApplyOn)) }),
+    value: v.object({
+      ApplyOn: v.optional(v.picklist(values["SnapStart.ApplyOn"])),
+    }),
   },
   State: {
     propertyType: "computed",
     presence: "required",
-    value: v.enum(sdk.State),
+    value: v.picklist(values.State),
   },
   Tags: {
     propertyType: "param",
     presence: "optional",
     value: v.record(v.string(), v.string()),
-    immutable: true,
   },
   Timeout: {
     propertyType: "param",
@@ -251,7 +273,9 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   TracingConfig: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({ Mode: v.optional(v.enum(sdk.TracingMode)) }),
+    value: v.object({
+      Mode: v.optional(v.picklist(values["TracingConfig.Mode"])),
+    }),
   },
   VpcConfig: {
     propertyType: "param",
@@ -264,108 +288,164 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   },
 } as const);
 
+/**
+ * A Lambda function whose code is a zip archive. Its role and archive come
+ * from its dependencies. Read waits until the function is Active and no
+ * update is in progress, so a deploy finishes when invocations run the new
+ * code and configuration. Delete succeeds when the function is already gone.
+ *
+ * Follows the blueprint `aws/lambda/function` at version 2.1.0.
+ */
 export const LambdaFunction = lambdaFunctionSchema
   .defineOperations({
-    create: awsCreate(
-      async (params) => {
-        const { CodeFilePath, Environment, ...functionParams } = params;
-        const command = new sdk.CreateFunctionCommand({
+    // A role created just before can't be assumed for some seconds, and a
+    // VPC is refused until the role's ec2:CreateNetworkInterface applies, which
+    // the function blueprint at 2.1.0 records as about 8 to 17 seconds. So the
+    // create waits for IAM rather than fail. Read waits for the new function
+    // to leave Pending.
+    create: async (params) => {
+      const { CodeFilePath, Environment, ...functionParams } = params;
+      const code = await readCode(CodeFilePath, params.CodeSha256);
+      try {
+        await lambdaClient().createFunction({
           ...functionParams,
           Environment: encodeEnvironment(params.FunctionName, Environment),
-          Code: { ZipFile: await readCode(CodeFilePath, params.CodeSha256) },
+          Code: { ZipFile: code },
         });
-
-        await runLambdaMutation(() => lambdaClient().send(command));
-      },
-      { alreadyExists: isLambdaAlreadyExists },
-    ),
-
-    read: async (key) => {
-      try {
-        const command = new sdk.GetFunctionCommand(key);
-        const { Configuration } = await lambdaClient().send(command);
-
-        if (Configuration?.State !== "Active") {
-          throw new ResourceOperationPendingError(
-            "Waiting for Lambda to become active",
-            { retryAfterMs: 1_000 },
-          );
-        }
-        // While an update is in progress, invocations still run the
-        // previous code and configuration.
-        if (Configuration.LastUpdateStatus === "InProgress") {
-          throw new ResourceOperationPendingError(
-            "Waiting for Lambda to finish updating",
-            { retryAfterMs: 1_000 },
-          );
-        }
-        if (!Configuration.RevisionId) {
-          throw new ResourceOperationPendingError(
-            "Waiting for Lambda to be deployed",
-            { retryAfterMs: 1_000 },
-          );
-        }
-
-        // Response shapes carry computed fields the params don't have, which
-        // would read as drift; each param is returned as it is configured.
-        const { VpcId, ...vpcConfig } = Configuration.VpcConfig ?? {};
-        const { OptimizationStatus, ...snapStart } =
-          Configuration.SnapStart ?? {};
-
-        return {
-          ...Configuration,
-          Layers: Configuration.Layers?.map((layer) => layer.Arn),
-          VpcConfig: Configuration.VpcConfig ? vpcConfig : undefined,
-          SnapStart: Configuration.SnapStart ? snapStart : undefined,
-        };
       } catch (error) {
-        if (error instanceof sdk.ResourceNotFoundException) {
+        throw iamPropagationError(error) ?? mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key, _context, params) => {
+      const lambda = lambdaClient();
+      let output: GetFunctionOutput;
+      try {
+        output = await lambda.getFunction(key);
+      } catch (error) {
+        const known = matchError(error, lambda.getFunction);
+        if (known?.kind === "not found") {
           throw new ResourceNotFoundError("Lambda function was not found", {
             cause: error,
           });
         }
-        throw error;
+        throw mapToStandardError(error, { known });
       }
+      const { Configuration, Tags } = output;
+      assertSettled(Configuration);
+
+      let codeSigningConfigArn: string | undefined;
+      try {
+        const signing = await lambda.getFunctionCodeSigningConfig(key);
+        codeSigningConfigArn = signing.CodeSigningConfigArn;
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+
+      // GetFunction returns shapes with fields that the params don't have.
+      // Deploy would see those fields as drift, so each param is returned in
+      // the shape that it is configured in.
+      const { Environment, SnapStart, VpcConfig } = Configuration;
+      return {
+        FunctionName: Configuration.FunctionName,
+        FunctionArn: Configuration.FunctionArn,
+        RevisionId: Configuration.RevisionId,
+        State: Configuration.State,
+        CodeSha256: Configuration.CodeSha256,
+        Role: Configuration.Role,
+        Runtime: Configuration.Runtime,
+        Handler: Configuration.Handler,
+        Description: Configuration.Description,
+        Timeout: Configuration.Timeout,
+        MemorySize: Configuration.MemorySize,
+        PackageType: Configuration.PackageType,
+        Architectures: Configuration.Architectures,
+        DeadLetterConfig: Configuration.DeadLetterConfig,
+        Environment: Environment && { Variables: Environment.Variables },
+        EphemeralStorage: Configuration.EphemeralStorage,
+        FileSystemConfigs: Configuration.FileSystemConfigs?.map(
+          ({ Arn, LocalMountPath }) => ({ Arn, LocalMountPath }),
+        ),
+        ImageConfig: Configuration.ImageConfigResponse?.ImageConfig,
+        KMSKeyArn: Configuration.KMSKeyArn,
+        Layers: Configuration.Layers?.map((layer) => layer.Arn),
+        LoggingConfig: Configuration.LoggingConfig,
+        SigningJobArn: Configuration.SigningJobArn,
+        SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
+        SnapStart: { ApplyOn: SnapStart.ApplyOn },
+        TracingConfig: Configuration.TracingConfig,
+        VpcConfig: readVpcConfig(VpcConfig, params?.VpcConfig),
+        Tags,
+        CodeSigningConfigArn: codeSigningConfigArn,
+      };
     },
 
-    update: async (key, patch, params) => {
-      const { CodeFilePath, CodeSha256, Environment, ...rest } = patch;
-      const conf: Omit<sdk.UpdateFunctionConfigurationRequest, "FunctionName"> =
-        rest;
-      // An omitted Environment leaves the variables as they were.
-      // An Environment with no `Variables` might leave the old variables in
-      // place, so an empty object is sent to clear them.
-      if ("Environment" in patch) {
-        const encoded = encodeEnvironment(params.FunctionName, Environment);
-        conf.Environment = { Variables: encoded?.Variables ?? {} };
+    // Lambda refuses UpdateFunctionCode while the configuration update before
+    // it is in progress. The attempt then ends pending, and the next attempt
+    // skips the configuration, which the context records as sent.
+    update: async (key, patch, params, _state, context) => {
+      const { FunctionName } = key;
+      const lambda = lambdaClient();
+      const configuration = configurationChanges(patch, FunctionName);
+      const configurationSent = context?.ConfigurationSent === true;
+
+      try {
+        if ("Tags" in patch) await setTags(FunctionName, params.Tags ?? {});
+        if ("CodeSigningConfigArn" in patch) {
+          const { CodeSigningConfigArn } = params;
+          if (CodeSigningConfigArn) {
+            await lambda.putFunctionCodeSigningConfig({
+              FunctionName,
+              CodeSigningConfigArn,
+            });
+          } else {
+            await lambda.deleteFunctionCodeSigningConfig({ FunctionName });
+          }
+        }
+        if (configuration && !configurationSent) {
+          await lambda.updateFunctionConfiguration({
+            FunctionName,
+            ...configuration,
+          });
+        }
+      } catch (error) {
+        throw iamPropagationError(error) ?? mapToStandardError(error);
       }
 
-      // todo: work it out so that these commands be run together. currently errors on:
-      // ResourceConflictException: The operation cannot be performed at this time. An update is in progress for resource: arn...
-
-      if (Object.keys(conf).length > 0) {
-        const confCommand = new sdk.UpdateFunctionConfigurationCommand({
-          ...key,
-          ...conf,
+      // Lambda changes the architecture only with the code.
+      if (!("CodeSha256" in patch) && !("Architectures" in patch)) return;
+      const code = await readCode(params.CodeFilePath, params.CodeSha256);
+      try {
+        await lambda.updateFunctionCode({
+          FunctionName,
+          ZipFile: code,
+          // A function without Architectures in config is x86_64.
+          Architectures:
+            params.Architectures ??
+            ("Architectures" in patch ? ["x86_64"] : undefined),
         });
-        await runLambdaMutation(() => lambdaClient().send(confCommand));
-      }
-
-      if (CodeSha256) {
-        const codeCommand = new sdk.UpdateFunctionCodeCommand({
-          ...key,
-          ZipFile: await readCode(params.CodeFilePath, params.CodeSha256),
+      } catch (error) {
+        const mapped = mapToStandardError(error);
+        if (!configuration || !ResourceOperationPendingError.is(mapped)) {
+          throw mapped;
+        }
+        throw new ResourceOperationPendingError(mapped.message, {
+          retryAfterMs: mapped.retryAfterMs,
+          throttled: mapped.throttled,
+          callbackContext: { ConfigurationSent: true },
+          cause: error,
         });
-        await runLambdaMutation(() => lambdaClient().send(codeCommand));
       }
     },
 
     delete: async (key) => {
+      const lambda = lambdaClient();
       try {
-        const command = new sdk.DeleteFunctionCommand(key);
-        await runLambdaMutation(() => lambdaClient().send(command));
+        await lambda.deleteFunction(key);
       } catch (error) {
-        if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+        const known = matchError(error, lambda.deleteFunction);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   })
@@ -378,6 +458,143 @@ export const LambdaFunction = lambdaFunctionSchema
   }));
 
 export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;
+
+/**
+ * Throws a pending error while the function is being created or updated, so
+ * that the reconciler reads it again, and an error when the create or the
+ * last update failed.
+ */
+function assertSettled(configuration: GetFunctionOutput["Configuration"]) {
+  const { FunctionName, State, LastUpdateStatus } = configuration;
+  if (State === "Failed") {
+    throw new Error(
+      `Lambda function ${FunctionName} failed to create: ${configuration.StateReason}`,
+    );
+  }
+  // An idle function becomes `Inactive` when Lambda reclaims its resources.
+  // The function blueprint at 2.1.0 records that only `Pending` blocks
+  // UpdateFunctionConfiguration and UpdateFunctionCode, and that an update
+  // restores an `Inactive` function, so it counts as settled.
+  if (State !== "Active" && State !== "Inactive") {
+    throw new ResourceOperationPendingError(
+      "Waiting for Lambda to become active",
+      { retryAfterMs: 1_000 },
+    );
+  }
+  // While an update is in progress, invocations still run the previous code
+  // and configuration.
+  if (LastUpdateStatus === "InProgress") {
+    throw new ResourceOperationPendingError(
+      "Waiting for Lambda to finish updating",
+      { retryAfterMs: 1_000 },
+    );
+  }
+  if (LastUpdateStatus === "Failed") {
+    throw new Error(
+      `The last update of Lambda function ${FunctionName} failed: ${configuration.LastUpdateStatusReason}`,
+    );
+  }
+}
+
+type ConfigurationChanges = Omit<
+  UpdateFunctionConfigurationInput,
+  "FunctionName" | "RevisionId"
+>;
+
+/** The params that UpdateFunctionConfiguration changes. */
+const CONFIGURATION_PARAMS = [
+  "Role",
+  "Handler",
+  "Description",
+  "Timeout",
+  "MemorySize",
+  "VpcConfig",
+  "Environment",
+  "Runtime",
+  "DeadLetterConfig",
+  "KMSKeyArn",
+  "TracingConfig",
+  "Layers",
+  "FileSystemConfigs",
+  "ImageConfig",
+  "EphemeralStorage",
+  "SnapStart",
+  "LoggingConfig",
+] as const satisfies readonly (keyof ConfigurationChanges &
+  keyof LambdaFunctionParams)[];
+
+/**
+ * Returns the UpdateFunctionConfiguration fields of the patch, or undefined
+ * when the patch changes none of them.
+ */
+function configurationChanges(
+  patch: Partial<LambdaFunctionParams>,
+  functionName: string,
+): ConfigurationChanges | undefined {
+  const names = CONFIGURATION_PARAMS.filter((name) => name in patch);
+  if (names.length === 0) return undefined;
+  const changes: ConfigurationChanges = {};
+  for (const name of names) Object.assign(changes, { [name]: patch[name] });
+  // Lambda leaves the variables as they are when Environment has no
+  // `Variables`, so an empty object of variables is sent to clear them.
+  if ("Environment" in patch) {
+    const encoded = encodeEnvironment(functionName, patch.Environment);
+    changes.Environment = { Variables: encoded?.Variables ?? {} };
+  }
+  // Lambda leaves the VPC as it is when VpcConfig is left out. The function
+  // blueprint at 2.1.0 records empty lists as the request that removes it.
+  if ("VpcConfig" in patch && !patch.VpcConfig) {
+    changes.VpcConfig = { SubnetIds: [], SecurityGroupIds: [] };
+  }
+  return changes;
+}
+
+/**
+ * Returns the read VpcConfig in the shape that config gives it. The function
+ * blueprint at 2.1.0 records that a function whose VPC was removed reads
+ * empty lists, which is read as no VPC, and that a VPC function reads
+ * `Ipv6AllowedForDualStack` `false` when no request set it. That `false` is
+ * left out when `desired` doesn't set it, so deploy doesn't compare it with
+ * config.
+ */
+function readVpcConfig(
+  current: GetFunctionOutput["Configuration"]["VpcConfig"],
+  desired: LambdaFunctionParams["VpcConfig"] | UnknownAfterApply,
+): LambdaFunctionParams["VpcConfig"] {
+  if (!current) return undefined;
+  const { SubnetIds, SecurityGroupIds, Ipv6AllowedForDualStack } = current;
+  if (!SubnetIds?.length && !SecurityGroupIds?.length) return undefined;
+  const keepsIpv6 =
+    Ipv6AllowedForDualStack ||
+    isUnknownAfterApply(desired) ||
+    desired?.Ipv6AllowedForDualStack !== undefined;
+  return {
+    SubnetIds,
+    SecurityGroupIds,
+    ...(keepsIpv6 ? { Ipv6AllowedForDualStack } : {}),
+  };
+}
+
+/** Makes the function's tags equal to `tags`. */
+async function setTags(
+  functionName: string,
+  tags: Record<string, string>,
+): Promise<void> {
+  const lambda = lambdaClient();
+  const { Configuration, Tags: current = {} } = await lambda.getFunction({
+    FunctionName: functionName,
+  });
+  const Resource = Configuration.FunctionArn;
+  // UntagResource refuses an empty list of keys, and TagResource refuses an
+  // empty set of tags.
+  const removed = Object.keys(current).filter((name) => !(name in tags));
+  if (removed.length > 0) {
+    await lambda.untagResource({ Resource, TagKeys: removed });
+  }
+  if (Object.keys(tags).length > 0) {
+    await lambda.tagResource({ Resource, Tags: tags });
+  }
+}
 
 /**
  * Reads the archive to upload. A redelivery of the deploy reuses the params
@@ -407,7 +624,7 @@ export const LAMBDA_ENVIRONMENT_MAX_BYTES = 4096;
 function encodeEnvironment(
   functionName: string,
   environment: LambdaEnvironment | undefined,
-): sdk.Environment | undefined {
+): LambdaEnvironment | undefined {
   if (!environment) return undefined;
   const { Variables } = environment;
   if (Variables === undefined) return {};

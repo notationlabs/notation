@@ -131,6 +131,16 @@ describeE2e("R2Bucket", () => {
 
   it("fails to deploy a bucket whose name another bucket has, and leaves that bucket", async () => {
     const existing = await api("POST", "/r2/buckets", { name: taken });
+    if (existing.success) {
+      project.onCleanup(async () => {
+        const deleted = await api("DELETE", `/r2/buckets/${taken}`);
+        if (!deleted.success && deleted.status !== 404) {
+          throw new Error(
+            `Deleting the bucket ${taken} failed: ${JSON.stringify(deleted.errors)}`,
+          );
+        }
+      });
+    }
     expect(existing.errors).toEqual([]);
     const before = await getBucket(taken, "default");
 

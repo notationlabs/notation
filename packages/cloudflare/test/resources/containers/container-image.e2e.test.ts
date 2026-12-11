@@ -1,9 +1,8 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { api, describeE2e, poll, runPrefix, useProject } from "../../e2e";
 import {
   applicationsWithPrefix,
   BASE_IMAGE,
-  deleteApplicationsWithPrefix,
   deleteRepository,
   dockerIsRunning,
   REGISTRY,
@@ -75,14 +74,9 @@ const infraModule = `
 describeE2e("ContainerImage", () => {
   describe.skipIf(!dockerIsRunning())("with a running Docker daemon", () => {
     const project = useProject();
-
-    // Registered after useProject, so it runs before useProject's cleanup.
-    afterAll(async () => {
-      await deleteApplicationsWithPrefix(runPrefix);
-      await deleteRepository(repository);
-      expect(await applicationsWithPrefix(runPrefix)).toEqual([]);
-      expect(await repositoryTags(repository)).toEqual([]);
-    });
+    // Destroy deletes the application, but ContainerImage's delete leaves
+    // the images that deploy pushed.
+    project.onCleanup(() => deleteRepository(repository));
 
     let scriptName: string;
     let applicationId: string;

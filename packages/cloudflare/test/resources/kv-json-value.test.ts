@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KVJsonValue } from "src/resources/kv/kv-json-value";
-import { calls, fail, mockFetch, ok } from "../mock-api";
+import { calls, fail, keyList, mockFetch, ok } from "../mock-api";
 
 const NS =
   "https://api.cloudflare.com/client/v4/accounts/acc/storage/kv/namespaces/ns1";
@@ -30,6 +30,7 @@ describe("KVJsonValue", () => {
   it("writes the value as JSON with sorted keys, and finishes when a read returns that text", async () => {
     let written: string | undefined;
     mockFetch(async (call) => {
+      if (call.url.includes("/keys?")) return keyList([]);
       if (call.method === "PUT") {
         written = await ((call.body as FormData).get("value") as Blob).text();
         return ok({});
@@ -43,14 +44,14 @@ describe("KVJsonValue", () => {
 
     expect(written).toBe(sorted);
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      `GET ${NS}/values/flags`,
+      `GET ${NS}/keys?prefix=flags`,
       `PUT ${NS}/values/flags`,
       `GET ${NS}/values/flags`,
     ]);
   });
 
   it("names KVJsonValue when the key already exists", async () => {
-    mockFetch(() => text("{}"));
+    mockFetch(() => keyList(["flags"]));
 
     await expect(kvJsonValue.create({ ...key, Value: value })).rejects.toThrow(
       `already has the key "flags". Give this KVJsonValue another key`,

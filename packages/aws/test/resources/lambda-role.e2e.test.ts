@@ -8,14 +8,13 @@ import {
   functionsWithPrefix,
   inlinePolicyNames,
   logGroupsWithPrefix,
-  roleExists,
   roleNameOf,
   rolesWithPrefix,
   useProject,
 } from "../e2e";
 
-// The trust policy that the provider sets, with a Sid added. The trust policy
-// is immutable in the role's schema, so drift in it replaces the role.
+// The trust policy that the provider sets, with its Sid changed. Deploy
+// updates drift in the trust policy in place.
 const driftedTrustPolicy = JSON.stringify({
   Version: "2012-10-17",
   Statement: [
@@ -31,7 +30,7 @@ const driftedTrustPolicy = JSON.stringify({
 describeE2e("LambdaIamRole", () => {
   const project = useProject();
   let functionName: string;
-  let oldRole: string;
+  let roleName: string;
 
   async function functionRole(): Promise<string> {
     const config = await clients.lambda.send(
@@ -69,26 +68,31 @@ describeE2e("LambdaIamRole", () => {
     const functions = await functionsWithPrefix(project.scope);
     expect(functions).toHaveLength(1);
     functionName = functions[0]!;
-    oldRole = await functionRole();
-    expect(await rolesWithPrefix(project.scope)).toEqual([oldRole]);
-    await expectRoleWithPolicies(oldRole);
+    roleName = await functionRole();
+    expect(await rolesWithPrefix(project.scope)).toEqual([roleName]);
+    await expectRoleWithPolicies(roleName);
   });
 
-  it("replaces the role when its trust policy drifts, moves the function and the policy to the new role, and deletes the old role", async () => {
+  it("sets the trust policy back in place when it drifts, and keeps the role, the function and the policy", async () => {
     await clients.iam.send(
       new iam.UpdateAssumeRolePolicyCommand({
-        RoleName: oldRole,
+        RoleName: roleName,
         PolicyDocument: driftedTrustPolicy,
       }),
     );
     await project.notation("deploy");
 
-    const newRole = await functionRole();
-    expect(newRole).not.toBe(oldRole);
+    expect(await functionRole()).toBe(roleName);
     expect(await functionsWithPrefix(project.scope)).toEqual([functionName]);
-    expect(await rolesWithPrefix(project.scope)).toEqual([newRole]);
-    await expectRoleWithPolicies(newRole);
-    expect(await roleExists(oldRole)).toBe(false);
+    expect(await rolesWithPrefix(project.scope)).toEqual([roleName]);
+    await expectRoleWithPolicies(roleName);
+    const { Role } = await clients.iam.send(
+      new iam.GetRoleCommand({ RoleName: roleName }),
+    );
+    const trustPolicy = JSON.parse(
+      decodeURIComponent(Role!.AssumeRolePolicyDocument!),
+    );
+    expect(trustPolicy.Statement[0].Sid).toBe("AllowAssumeRole");
   });
 
   it("destroys the function, its role and its log group", async () => {

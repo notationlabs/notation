@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, it } from "vitest";
-import { getKVValue } from "src/api/kv";
+import { kv } from "src/api/kv";
 import {
   accountId,
   describeE2e,
@@ -120,9 +120,12 @@ describeE2e("kvJson()", () => {
 
     const namespaces = await kvNamespacesWithPrefix(runPrefix);
     expect(namespaces.map((namespace) => namespace.title)).toEqual([title]);
-    expect(await getKVValue(accountId, namespaces[0]!.id, "flags")).toBe(
-      JSON.stringify(expected),
-    );
+    const { body } = await kv.getValue({
+      account_id: accountId,
+      namespace_id: namespaces[0]!.id,
+      key_name: "flags",
+    });
+    expect(new TextDecoder().decode(body)).toBe(JSON.stringify(expected));
 
     const [workerName] = await project.workerNames();
     const fetched = await poll(project.url(workerName!), {

@@ -1,12 +1,8 @@
+import type { ListDurableObjectNamespacesOutput } from "@notation/blueprints-cloudflare/workers";
 import { cloudflare } from "./client";
 
-type DurableObjectNamespace = {
-  id: string;
-  class?: string;
-  script?: string;
-  preview?: unknown;
-  dispatch_namespace?: string;
-};
+type DurableObjectNamespace =
+  ListDurableObjectNamespacesOutput["result"][number];
 
 const PAGE_SIZE = 1_000;
 
@@ -16,8 +12,8 @@ const MAX_PAGES = 100;
 /**
  * Returns the ID of the Durable Object namespace for the class `className`
  * that the Worker `scriptName` hosts, or `undefined` if Cloudflare lists none.
- * It skips the namespaces of previews and of Workers for Platforms dispatch
- * namespaces, which can have the same script and class.
+ * It skips the namespaces of previews, which have the same script and class.
+ * Blueprint `cloudflare/workers/version` 2.1.0 marks them by `preview`.
  */
 export async function findScriptNamespace(
   account: string,
@@ -37,8 +33,7 @@ export async function findScriptNamespace(
       (namespace) =>
         namespace.script === scriptName &&
         namespace.class === className &&
-        namespace.preview === undefined &&
-        namespace.dispatch_namespace === undefined,
+        namespace.preview === undefined,
     );
     if (namespace) return namespace.id;
   }

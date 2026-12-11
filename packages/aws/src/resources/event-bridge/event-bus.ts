@@ -1,14 +1,21 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import * as sdk from "@aws-sdk/client-eventbridge";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEventBusInput,
+  DescribeEventBusOutput,
+} from "@notation/blueprints-aws-eventbridge";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
-import { awsCreate } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 
 export type EventBusSchema = AwsSchema<{
   Key: { Name: string };
-  CreateParams: { Name: string };
+  CreateParams: Pick<CreateEventBusInput, "Name">;
   ReadResult: { Name: string; Arn: string };
 }>;
 
@@ -23,7 +30,8 @@ const eventBusSchema = eventBus.defineSchema({
     presence: "required",
     primaryKey: true,
     value: v.string(),
-    // [/.\-_A-Za-z0-9]
+    // [.\-_A-Za-z0-9], unique per account and Region. A custom bus's name
+    // has no `/`, doesn't begin with `aws.` and isn't `default`.
     physicalName: { maxLength: 256, base: nameBase },
   },
   Arn: {
@@ -33,29 +41,29 @@ const eventBusSchema = eventBus.defineSchema({
   },
 } as const);
 
-/** A custom event bus. */
+/**
+ * A custom event bus. Deploy takes over a bus of the same name that already
+ * exists. Delete succeeds when the bus is already gone.
+ *
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.0.1.
+ */
 export const EventBus = eventBusSchema.defineOperations({
-  create: awsCreate(
-    async (params) => {
-      await eventBridgeClient().send(
-        new sdk.CreateEventBusCommand({ Name: params.Name }),
-      );
-    },
-    {
-      alreadyExists: (error) =>
-        error instanceof sdk.ResourceAlreadyExistsException,
-    },
-  ),
+  create: async (params) => {
+    try {
+      await eventBridgeClient().createEventBus({ Name: params.Name });
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+  },
 
   read: async (key) => describeEventBus(key.Name),
 
+  // DeleteEventBus succeeds when the bus is already gone.
   delete: async (key) => {
     try {
-      await eventBridgeClient().send(
-        new sdk.DeleteEventBusCommand({ Name: key.Name }),
-      );
+      await eventBridgeClient().deleteEventBus({ Name: key.Name });
     } catch (error) {
-      if (!(error instanceof sdk.ResourceNotFoundException)) throw error;
+      throw mapToStandardError(error);
     }
   },
 });
@@ -84,6 +92,8 @@ const defaultEventBusSchema = defaultEventBus.defineSchema({
 /**
  * The account's default event bus, which AWS makes. Notation reads it, so
  * that other resources can use its ARN, and never changes or deletes it.
+ *
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.0.1.
  */
 export const DefaultEventBus = defaultEventBusSchema.defineOperations({
   create: async (params) => {
@@ -98,17 +108,18 @@ export type DefaultEventBusInstance = InstanceType<typeof DefaultEventBus>;
 async function describeEventBus(
   Name: string,
 ): Promise<{ Name: string; Arn: string }> {
+  const eventBridge = eventBridgeClient();
+  let output: DescribeEventBusOutput;
   try {
-    const result = await eventBridgeClient().send(
-      new sdk.DescribeEventBusCommand({ Name }),
-    );
-    return { Name: result.Name!, Arn: result.Arn! };
+    output = await eventBridge.describeEventBus({ Name });
   } catch (error) {
-    if (error instanceof sdk.ResourceNotFoundException) {
+    const known = matchError(error, eventBridge.describeEventBus);
+    if (known?.kind === "not found") {
       throw new ResourceNotFoundError("EventBridge event bus was not found", {
         cause: error,
       });
     }
-    throw error;
+    throw mapToStandardError(error, { known });
   }
+  return { Name: output.Name!, Arn: output.Arn! };
 }

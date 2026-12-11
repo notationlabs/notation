@@ -3,18 +3,24 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-lambda";
+import {
+  AwsAlreadyExistsError,
+  AwsInvalidInputError,
+  AwsUnavailableError,
+} from "@notation/blueprints-aws-lambda";
 import { createPlan, decideDriftAction } from "@notation/reconciler";
 import { MemoryStateBackend } from "@notation/state";
 import { fs } from "@notation/std/resources";
-import { lambdaClient } from "src/resources/utils/aws-clients";
+import { lambdaError, mockLambda } from "./utils/lambda-client";
 import {
   LambdaFunction,
+  type LambdaEnvironment,
   type LambdaFunctionInstance,
 } from "src/resources/lambda/lambda";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import {
   ResourceAlreadyExistsError,
+  ResourceNotFoundError,
   ResourceOperationPendingError,
   type DurableObject,
 } from "@notation/resource";
@@ -23,24 +29,36 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("reads VPC and SnapStart config in the shape they are configured in", async () => {
-  const response: sdk.GetFunctionResponse = {
+/**
+ * Returns a GetFunction response for an Active function with no update in
+ * progress.
+ */
+function settled(configuration: Record<string, unknown> = {}) {
+  return {
     Configuration: {
       FunctionName: "app",
+      FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
       State: "Active",
+      LastUpdateStatus: "Successful",
       RevisionId: "rev-1",
-      VpcConfig: {
-        SubnetIds: ["subnet-1"],
-        SecurityGroupIds: ["sg-1"],
-        VpcId: "vpc-1",
-        Ipv6AllowedForDualStack: false,
-      },
-      SnapStart: { ApplyOn: "PublishedVersions", OptimizationStatus: "On" },
+      SnapStart: { ApplyOn: "None", OptimizationStatus: "Off" },
+      ...configuration,
     },
   };
-  vi.spyOn(lambdaClient(), "send").mockImplementation(async (command) => {
-    if (command instanceof sdk.GetFunctionCommand) return response;
-    throw new Error("unexpected command");
+}
+
+it("reads VPC and SnapStart config in the shape they are configured in", async () => {
+  mockLambda({
+    getFunction: () =>
+      settled({
+        VpcConfig: {
+          SubnetIds: ["subnet-1"],
+          SecurityGroupIds: ["sg-1"],
+          VpcId: "vpc-1",
+          Ipv6AllowedForDualStack: false,
+        },
+        SnapStart: { ApplyOn: "PublishedVersions", OptimizationStatus: "On" },
+      }),
   });
 
   const lambda = new LambdaFunction("app", {
@@ -55,24 +73,84 @@ it("reads VPC and SnapStart config in the shape they are configured in", async (
   expect(result.VpcConfig).toEqual({
     SubnetIds: ["subnet-1"],
     SecurityGroupIds: ["sg-1"],
-    Ipv6AllowedForDualStack: false,
   });
   expect(result.SnapStart).toEqual({ ApplyOn: "PublishedVersions" });
 });
 
-it("waits while an update of the function is in progress", async () => {
-  vi.spyOn(lambdaClient(), "send").mockImplementation(async (command) => {
-    if (command instanceof sdk.GetFunctionCommand) {
-      return {
-        Configuration: {
-          FunctionName: "app",
-          State: "Active",
-          LastUpdateStatus: "InProgress",
-          RevisionId: "rev-1",
+it("reads Ipv6AllowedForDualStack false only when config sets it", async () => {
+  mockLambda({
+    getFunction: () =>
+      settled({
+        VpcConfig: {
+          SubnetIds: ["subnet-1"],
+          SecurityGroupIds: ["sg-1"],
+          VpcId: "vpc-1",
+          Ipv6AllowedForDualStack: false,
         },
-      };
-    }
-    throw new Error("unexpected command");
+      }),
+  });
+
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+  const result = (await lambda.read!(
+    { FunctionName: "app" },
+    {} as any,
+    {
+      VpcConfig: {
+        SubnetIds: ["subnet-1"],
+        SecurityGroupIds: ["sg-1"],
+        Ipv6AllowedForDualStack: false,
+      },
+    } as any,
+  )) as Record<string, unknown>;
+
+  expect(result.VpcConfig).toEqual({
+    SubnetIds: ["subnet-1"],
+    SecurityGroupIds: ["sg-1"],
+    Ipv6AllowedForDualStack: false,
+  });
+});
+
+it("reads no VPC when the VpcConfig that Lambda returns after a removal has empty lists", async () => {
+  mockLambda({
+    getFunction: () =>
+      settled({
+        VpcConfig: {
+          SubnetIds: [],
+          SecurityGroupIds: [],
+          VpcId: "",
+          Ipv6AllowedForDualStack: false,
+        },
+      }),
+  });
+
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+  const result = (await lambda.read!(
+    { FunctionName: "app" },
+    {} as any,
+  )) as Record<string, unknown>;
+
+  expect(result.VpcConfig).toBeUndefined();
+});
+
+it("reads each layer's ARN, its tags and its code signing configuration", async () => {
+  const layer = "arn:aws:lambda:eu-west-2:123456789012:layer:deps:1";
+  const signing =
+    "arn:aws:lambda:eu-west-2:123456789012:code-signing-config:csc-1";
+  mockLambda({
+    getFunction: () => ({
+      ...settled({ Layers: [{ Arn: layer, CodeSize: 10 }] }),
+      Tags: { team: "web" },
+    }),
+    getFunctionCodeSigningConfig: () => ({
+      FunctionName: "app",
+      CodeSigningConfigArn: signing,
+    }),
   });
 
   const lambda = new LambdaFunction("app", {
@@ -82,7 +160,94 @@ it("waits while an update of the function is in progress", async () => {
 
   await expect(
     lambda.read!({ FunctionName: "app" }, {} as any),
-  ).rejects.toBeInstanceOf(ResourceOperationPendingError);
+  ).resolves.toMatchObject({
+    Layers: [layer],
+    Tags: { team: "web" },
+    CodeSigningConfigArn: signing,
+  });
+});
+
+describe("Lambda read while the function changes", () => {
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+
+  it.each([
+    ["is being created", { State: "Pending" }],
+    ["is being updated", { LastUpdateStatus: "InProgress" }],
+  ])("waits while the function %s", async (_, configuration) => {
+    mockLambda({ getFunction: () => settled(configuration) });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
+  });
+
+  it("reads the configuration of a function that is Inactive after being idle", async () => {
+    mockLambda({
+      getFunction: () =>
+        settled({
+          State: "Inactive",
+          StateReasonCode: "Idle",
+          Description: "orders",
+        }),
+    });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).resolves.toMatchObject({ Description: "orders" });
+  });
+
+  it("fails when the function failed to create", async () => {
+    mockLambda({
+      getFunction: () =>
+        settled({ State: "Failed", StateReason: "Subnet out of IPs" }),
+    });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).rejects.toThrow(
+      "Lambda function app failed to create: Subnet out of IPs",
+    );
+  });
+
+  it("fails when the last update failed", async () => {
+    mockLambda({
+      getFunction: () =>
+        settled({
+          LastUpdateStatus: "Failed",
+          LastUpdateStatusReason: "KMS key is disabled",
+        }),
+    });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).rejects.toThrow(
+      "The last update of Lambda function app failed: KMS key is disabled",
+    );
+  });
+
+  it("reads a function that is gone as not found", async () => {
+    mockLambda({
+      getFunction: () => {
+        throw lambdaError(
+          AwsInvalidInputError,
+          "GetFunction",
+          {
+            code: "ResourceNotFoundException",
+            message: "Function not found",
+            status: 404,
+          },
+          { kind: "not found", code: "ResourceNotFoundException" },
+        );
+      },
+    });
+
+    await expect(
+      lambda.read!({ FunctionName: "app" }, {} as any),
+    ).rejects.toSatisfy(ResourceNotFoundError.is);
+  });
 });
 
 describe("Lambda config values", () => {
@@ -111,10 +276,8 @@ describe("Lambda config values", () => {
     expect(declare({ Runtime: "nodejs99.x" })).toThrow(/Runtime/);
   });
 
-  it("rejects a code signing policy other than Warn or Enforce", () => {
-    expect(declare({ CodeSigningPolicy: "Audit" })).toThrow(
-      /CodeSigningPolicy/,
-    );
+  it("rejects an architecture that Lambda does not have", () => {
+    expect(declare({ Architectures: ["arm32"] })).toThrow(/Architectures/);
   });
 
   it("accepts valid config", () => {
@@ -158,19 +321,13 @@ describe("Lambda code", () => {
   }
 
   function mockGetFunction(CodeSha256: string) {
-    const response: sdk.GetFunctionResponse = {
-      Configuration: {
-        FunctionName: "app",
-        State: "Active",
-        RevisionId: "rev-1",
-        PackageType: "Zip",
-        Role: "arn:aws:iam::123456789012:role/app",
-        CodeSha256,
-      },
-    };
-    vi.spyOn(lambdaClient(), "send").mockImplementation(async (command) => {
-      if (command instanceof sdk.GetFunctionCommand) return response;
-      throw new Error("unexpected command");
+    mockLambda({
+      getFunction: () =>
+        settled({
+          PackageType: "Zip",
+          Role: "arn:aws:iam::123456789012:role/app",
+          CodeSha256,
+        }),
     });
   }
 
@@ -232,46 +389,69 @@ describe("Lambda code", () => {
 
   it("uploads the archive without passing CodeFilePath to AWS", async () => {
     const lambda = await createLambda();
-    const send = vi
-      .spyOn(lambdaClient(), "send")
-      .mockImplementation(async () => ({}));
+    const calls = mockLambda();
 
     await lambda.create(await lambda.getParams());
 
-    const command = send.mock.calls[0]![0] as sdk.CreateFunctionCommand;
-    expect(command).toBeInstanceOf(sdk.CreateFunctionCommand);
-    expect(command.input).not.toHaveProperty("CodeFilePath");
-    expect(Buffer.from(command.input.Code!.ZipFile!).toString()).toBe(
-      "zip bytes",
-    );
+    expect(calls.map(({ method }) => method)).toEqual(["createFunction"]);
+    const { input } = calls[0]!;
+    expect(input).not.toHaveProperty("CodeFilePath");
+    expect(Buffer.from(input.Code.ZipFile).toString()).toBe("zip bytes");
   });
 
   it("sends the contributed variables on create", async () => {
     const lambda = await createLambda();
     lambda.contribute({ Environment: { Variables: { ORDERS: "arn:orders" } } });
-    const send = vi
-      .spyOn(lambdaClient(), "send")
-      .mockImplementation(async () => ({}));
+    const calls = mockLambda();
 
     await lambda.create(await lambda.getParams());
 
-    const command = send.mock.calls[0]![0] as sdk.CreateFunctionCommand;
-    expect(command.input.Environment).toEqual({
+    expect(calls[0]!.input.Environment).toEqual({
       Variables: { ORDERS: "arn:orders" },
     });
   });
 
   it("reports a function that already exists as ResourceAlreadyExistsError", async () => {
     const lambda = await createLambda();
-    vi.spyOn(lambdaClient(), "send").mockImplementation(async () => {
-      throw new sdk.ResourceConflictException({
-        message: "Function already exist: app",
-        $metadata: {},
-      });
+    mockLambda({
+      createFunction: () => {
+        throw lambdaError(
+          AwsAlreadyExistsError,
+          "CreateFunction",
+          {
+            code: "ResourceConflictException",
+            message: "Function already exist: app",
+            status: 409,
+          },
+          { kind: "already exists", code: "ResourceConflictException" },
+        );
+      },
     });
 
     await expect(lambda.create(await lambda.getParams())).rejects.toSatisfy(
       ResourceAlreadyExistsError.is,
+    );
+  });
+
+  it("waits for IAM when Lambda can't assume a role created just before", async () => {
+    const lambda = await createLambda();
+    mockLambda({
+      createFunction: () => {
+        throw lambdaError(
+          AwsInvalidInputError,
+          "CreateFunction",
+          {
+            code: "InvalidParameterValueException",
+            message:
+              "The role defined for the function cannot be assumed by Lambda.",
+          },
+          { kind: "invalid input", code: "InvalidParameterValueException" },
+        );
+      },
+    });
+
+    await expect(lambda.create(await lambda.getParams())).rejects.toSatisfy(
+      ResourceOperationPendingError.is,
     );
   });
 
@@ -280,19 +460,158 @@ describe("Lambda code", () => {
     const params = await lambda.getParams();
     await writeFile(filePath, "changed bytes");
     const changedSha256 = await sha256Base64(filePath);
-    const send = vi.spyOn(lambdaClient(), "send");
+    const calls = mockLambda();
 
     await expect(lambda.create(params)).rejects.toThrow(
       `Lambda code at ${filePath} has SHA-256 ${changedSha256}, but this deploy expects ${params.CodeSha256}`,
     );
-    expect(send).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  const state = (lambda: LambdaFunctionInstance, params: any) =>
+    lambda.toState({
+      ...params,
+      FunctionArn: "arn:aws:lambda:eu-west-2:123456789012:function:app",
+      RevisionId: "rev-1",
+      State: "Active",
+    });
+
+  it("updates the code with the configured architecture", async () => {
+    const lambda = await createLambda();
+    const params = { ...(await lambda.getParams()), FunctionName: "app" };
+    const calls = mockLambda();
+
+    await lambda.update!(
+      { FunctionName: "app" },
+      { Architectures: ["arm64"] } as any,
+      { ...params, Architectures: ["arm64"] },
+      state(lambda, params),
+    );
+
+    expect(calls.map(({ method }) => method)).toEqual(["updateFunctionCode"]);
+    expect(calls[0]!.input).toMatchObject({
+      FunctionName: "app",
+      Architectures: ["arm64"],
+    });
+    expect(Buffer.from(calls[0]!.input.ZipFile).toString()).toBe("zip bytes");
+  });
+
+  it("updates the code after the configuration, and skips the configuration on the attempt after a conflict", async () => {
+    const lambda = await createLambda();
+    const params = { ...(await lambda.getParams()), FunctionName: "app" };
+    const patch = { Timeout: 30, CodeSha256: params.CodeSha256 } as any;
+    const conflict = lambdaError(
+      AwsUnavailableError,
+      "UpdateFunctionCode",
+      {
+        code: "ResourceConflictException",
+        message:
+          "The operation cannot be performed at this time. An update is in progress for resource: arn",
+        status: 409,
+      },
+      { kind: "retry", code: "ResourceConflictException" },
+    );
+    let calls = mockLambda({
+      updateFunctionCode: () => {
+        throw conflict;
+      },
+    });
+
+    const pending = await lambda.update!(
+      { FunctionName: "app" },
+      patch,
+      params,
+      state(lambda, params),
+    ).catch((error: unknown) => error);
+
+    expect(calls.map(({ method }) => method)).toEqual([
+      "updateFunctionConfiguration",
+      "updateFunctionCode",
+    ]);
+    expect(pending).toSatisfy(ResourceOperationPendingError.is);
+    const { callbackContext } = pending as ResourceOperationPendingError;
+
+    vi.restoreAllMocks();
+    calls = mockLambda();
+    await lambda.update!(
+      { FunctionName: "app" },
+      patch,
+      params,
+      state(lambda, params),
+      callbackContext,
+    );
+
+    expect(calls.map(({ method }) => method)).toEqual(["updateFunctionCode"]);
+  });
+
+  it("makes the function's tags equal to the configured tags", async () => {
+    const lambda = await createLambda();
+    const params = { ...(await lambda.getParams()), FunctionName: "app" };
+    const calls = mockLambda({
+      getFunction: () => ({ ...settled(), Tags: { team: "a", old: "x" } }),
+    });
+
+    await lambda.update!(
+      { FunctionName: "app" },
+      { Tags: { team: "b" } } as any,
+      { ...params, Tags: { team: "b" } },
+      state(lambda, params),
+    );
+
+    const Resource = "arn:aws:lambda:eu-west-2:123456789012:function:app";
+    expect(calls.filter(({ method }) => method !== "getFunction")).toEqual([
+      { method: "untagResource", input: { Resource, TagKeys: ["old"] } },
+      { method: "tagResource", input: { Resource, Tags: { team: "b" } } },
+    ]);
+  });
+
+  it("removes the code signing configuration that config removed", async () => {
+    const lambda = await createLambda();
+    const params = { ...(await lambda.getParams()), FunctionName: "app" };
+    const calls = mockLambda();
+
+    await lambda.update!(
+      { FunctionName: "app" },
+      { CodeSigningConfigArn: undefined } as any,
+      params,
+      state(lambda, params),
+    );
+
+    expect(calls).toEqual([
+      {
+        method: "deleteFunctionCodeSigningConfig",
+        input: { FunctionName: "app" },
+      },
+    ]);
+  });
+
+  it("deletes a function that is already gone without an error", async () => {
+    const lambda = await createLambda();
+    mockLambda({
+      deleteFunction: () => {
+        throw lambdaError(
+          AwsInvalidInputError,
+          "DeleteFunction",
+          {
+            code: "ResourceNotFoundException",
+            message: "Function not found",
+            status: 404,
+          },
+          { kind: "not found", code: "ResourceNotFoundException" },
+        );
+      },
+    });
+
+    await expect(
+      lambda.delete({ FunctionName: "app" }, {} as any),
+    ).resolves.toBeUndefined();
   });
 
   it("does not update the code when the archive changed after params were computed", async () => {
     const lambda = await createLambda();
     const params = await lambda.getParams();
     await writeFile(filePath, "changed bytes");
-    const send = vi.spyOn(lambdaClient(), "send");
+    const calls = mockLambda();
 
     await expect(
       lambda.update!(
@@ -307,7 +626,7 @@ describe("Lambda code", () => {
         }),
       ),
     ).rejects.toThrow("start a new deploy");
-    expect(send).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 });
 
@@ -317,7 +636,7 @@ async function sha256Base64(filePath: string) {
 }
 
 describe("Lambda environment", () => {
-  function createLambda(Environment?: sdk.Environment) {
+  function createLambda(Environment?: LambdaEnvironment) {
     const lambda = new LambdaFunction("app", {
       config: { Environment },
       dependencies: {} as any,
@@ -353,9 +672,7 @@ describe("Lambda environment", () => {
   });
 
   it("clears the variables when the environment is removed", async () => {
-    const send = vi
-      .spyOn(lambdaClient(), "send")
-      .mockImplementation(async () => ({}));
+    const calls = mockLambda();
 
     await createLambda().update!(
       { FunctionName: "app" },
@@ -364,15 +681,27 @@ describe("Lambda environment", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateFunctionConfigurationCommand;
-    expect(command.input.Environment).toEqual({ Variables: {} });
+    expect(calls[0]!.input.Environment).toEqual({ Variables: {} });
+  });
+
+  it("sends empty lists to remove the function from its VPC when VpcConfig is removed", async () => {
+    const calls = mockLambda();
+
+    await createLambda().update!(
+      { FunctionName: "app" },
+      { VpcConfig: undefined } as any,
+      {} as any,
+      {} as any,
+    );
+
+    expect(calls[0]!.input.VpcConfig).toEqual({
+      SubnetIds: [],
+      SecurityGroupIds: [],
+    });
   });
 
   it("sends the variables on update", async () => {
-    const send = vi
-      .spyOn(lambdaClient(), "send")
-      .mockImplementation(async () => ({}));
+    const calls = mockLambda();
 
     await createLambda().update!(
       { FunctionName: "app" },
@@ -381,22 +710,13 @@ describe("Lambda environment", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateFunctionConfigurationCommand;
-    expect(command.input.Environment).toEqual({
+    expect(calls[0]!.input.Environment).toEqual({
       Variables: { STAGE: "prod" },
     });
   });
 
   function mockRead(Variables: Record<string, string>) {
-    vi.spyOn(lambdaClient(), "send").mockImplementation(async () => ({
-      Configuration: {
-        FunctionName: "app",
-        State: "Active",
-        RevisionId: "rev-1",
-        Environment: { Variables },
-      },
-    }));
+    mockLambda({ getFunction: () => settled({ Environment: { Variables } }) });
   }
 
   it("reads the variables as AWS reports them", async () => {
@@ -437,7 +757,7 @@ describe("Lambda environment", () => {
   });
 
   it("rejects variables over Lambda's 4 KB limit", async () => {
-    const send = vi.spyOn(lambdaClient(), "send");
+    const calls = mockLambda();
     const Variables: Record<string, string> = {};
     for (let i = 0; i < 100; i++) {
       Variables[`QUEUE_${i}`] = `arn:aws:sqs:eu-west-2:123456789012:queue-${i}`;
@@ -453,13 +773,11 @@ describe("Lambda environment", () => {
     ).rejects.toThrow(
       /Lambda function app: the environment variables are \d+ bytes, over Lambda's limit of 4096 bytes\. Bind fewer or shorter values in the declaration's env\./,
     );
-    expect(send).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
   it("clears the variables when an update sets an empty environment", async () => {
-    const send = vi
-      .spyOn(lambdaClient(), "send")
-      .mockImplementation(async () => ({}));
+    const calls = mockLambda();
 
     await createLambda().update!(
       { FunctionName: "app" },
@@ -468,8 +786,6 @@ describe("Lambda environment", () => {
       {} as any,
     );
 
-    const command = send.mock
-      .calls[0]![0] as sdk.UpdateFunctionConfigurationCommand;
-    expect(command.input.Environment).toEqual({ Variables: {} });
+    expect(calls[0]!.input.Environment).toEqual({ Variables: {} });
   });
 });

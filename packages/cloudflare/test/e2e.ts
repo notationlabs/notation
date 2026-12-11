@@ -62,22 +62,34 @@ export type Project = {
   workerNames(): Promise<string[]>;
   /** The workers.dev URL of the Worker named `name`. */
   url(name: string): string;
+  /**
+   * Registers `cleanup` to delete something that the test created outside
+   * the deployment, by the ID or name that the test got when it created it.
+   * The cleanups run after the deployment is destroyed, the last registered
+   * first, and before the check for leftovers. A failed cleanup doesn't stop
+   * the remaining cleanups.
+   */
+  onCleanup(cleanup: () => Promise<void>): void;
 };
 
 /**
  * Sets up a temp project for the tests of the enclosing `describe`, with a
  * `notation.config.ts` whose app is `runPrefix`. After the tests, destroys
- * the deployment, deletes each Worker, R2 bucket and KV namespace that starts
- * with `runPrefix`, and checks that the account has none left.
+ * the deployment, which deletes what its state records, runs the cleanups
+ * that the tests registered, and checks that the account has no Worker, R2
+ * bucket, KV namespace or container application left whose name starts with
+ * `runPrefix`. It fails and names any it finds, but doesn't delete them, as
+ * the account also contains resources that the tests didn't create.
  */
 export function useProject({
   stage = "e2e",
-  // Also deletes and checks the account tokens and Secrets Store secrets
-  // that start with `runPrefix`. Listing them needs the token permissions
-  // that only the token tests need.
+  // Also checks the account tokens and Secrets Store secrets that start with
+  // `runPrefix`. Listing them needs the token permissions that only the
+  // token tests need.
   accountTokens = false,
 } = {}): Project {
   const scope = `${runPrefix}--${stage}--`;
+  const cleanups: (() => Promise<void>)[] = [];
   const project: Project = {
     root: "",
     scope,
@@ -118,6 +130,9 @@ export function useProject({
     },
     workerNames: () => scriptsWithPrefix(scope),
     url: (name) => `https://${name}.${project.subdomain}.workers.dev`,
+    onCleanup: (cleanup) => {
+      cleanups.push(cleanup);
+    },
   };
 
   beforeAll(async () => {
@@ -141,32 +156,84 @@ export function useProject({
   });
 
   afterAll(async () => {
-    try {
-      if (project.root) await project.notation("destroy");
-    } finally {
-      // Catches what a failed deploy or destroy left behind, and what a test
-      // created through the API. Cloudflare refuses to delete a Worker while
-      // a container application uses its namespace.
-      await deleteContainerApplicationsWithPrefix(runPrefix);
-      await deleteScriptsWithPrefix(runPrefix);
-      await deleteBucketsWithPrefix(runPrefix);
-      await deleteKvNamespacesWithPrefix(runPrefix);
-      if (accountTokens) await deleteTokensAndSecretsWithPrefix(runPrefix);
+    const failures: string[] = [];
+    let firstError: unknown;
+    const attempt = async (step: () => Promise<void>) => {
+      try {
+        await step();
+      } catch (error) {
+        firstError ??= error;
+        failures.push((error as Error).message);
+      }
+    };
+    if (project.root) {
+      await attempt(async () => {
+        await project.notation("destroy");
+      });
+    }
+    for (const cleanup of [...cleanups].reverse()) await attempt(cleanup);
+
+    const found = await leftovers({ accountTokens });
+    if (found.length > 0) {
+      failures.push(
+        `The run left these resources in the account. The deployment's state doesn't record them, or destroy failed, so the tests don't delete them:\n  ${found.join("\n  ")}\nCheck that the run created them, and delete them by hand.`,
+      );
+    }
+    if (failures.length === 0) {
       if (project.root) rmSync(project.root, { recursive: true, force: true });
+      return;
     }
-    expect(await scriptsWithPrefix(runPrefix)).toEqual([]);
-    // The list can show a deleted Worker's namespaces for a short while.
-    expect(await untilEmpty(() => namespacesWithPrefix(runPrefix))).toEqual([]);
-    expect(await bucketsWithPrefix(runPrefix)).toEqual([]);
-    expect(await kvNamespacesWithPrefix(runPrefix)).toEqual([]);
-    expect(await containerApplicationsWithPrefix(runPrefix)).toEqual([]);
-    if (accountTokens) {
-      expect(await tokensWithPrefix(runPrefix)).toEqual([]);
-      expect(await secretsWithPrefix(runPrefix)).toEqual([]);
-    }
+    // The project keeps the deployment's state, so that it can be destroyed
+    // by hand.
+    if (project.root) failures.push(`The project is kept in ${project.root}.`);
+    throw new Error(failures.join("\n\n"), { cause: firstError });
   });
 
   return project;
+}
+
+/**
+ * Returns a line for each resource whose name starts with `runPrefix`, such
+ * as `Worker ne2e-...`. It only lists resources, so it never touches a
+ * resource that the tests didn't create.
+ */
+async function leftovers({
+  accountTokens,
+}: {
+  accountTokens: boolean;
+}): Promise<string[]> {
+  const found = [
+    // The lists can show a deleted Worker, and its namespaces, for a short
+    // while.
+    ...(await untilEmpty(() => scriptsWithPrefix(runPrefix))).map(
+      (name) => `Worker ${name}`,
+    ),
+    ...(await untilEmpty(() => namespacesWithPrefix(runPrefix))).map(
+      (namespace) =>
+        `Durable Object namespace ${namespace.class} of ${namespace.script}`,
+    ),
+    ...(await bucketsWithPrefix(runPrefix)).map(
+      (bucket) => `R2 bucket ${bucket.name} (${bucket.jurisdiction})`,
+    ),
+    ...(await kvNamespacesWithPrefix(runPrefix)).map(
+      (namespace) => `KV namespace ${namespace.title} (${namespace.id})`,
+    ),
+    ...(await containerApplicationsWithPrefix(runPrefix)).map(
+      (application) =>
+        `Container application ${application.name} (${application.id})`,
+    ),
+  ];
+  if (accountTokens) {
+    found.push(
+      ...(await tokensWithPrefix(runPrefix)).map(
+        (token) => `Account token ${token.name} (${token.id})`,
+      ),
+      ...(await secretsWithPrefix(runPrefix)).map(
+        (secret) => `Secrets Store secret ${secret.name} (${secret.id})`,
+      ),
+    );
+  }
+  return found;
 }
 
 /**
@@ -316,23 +383,9 @@ export async function bucketsWithPrefix(
   return found.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function deleteBucketsWithPrefix(prefix: string): Promise<void> {
-  for (const bucket of await bucketsWithPrefix(prefix)) {
-    await api("DELETE", `/r2/buckets/${bucket.name}`, undefined, {
-      "cf-r2-jurisdiction": bucket.jurisdiction,
-    });
-  }
-}
-
-async function deleteScriptsWithPrefix(prefix: string): Promise<void> {
-  for (const name of await scriptsWithPrefix(prefix)) {
-    await api("DELETE", `/workers/scripts/${name}?force=true`);
-  }
-}
-
 export type AccountTokenSummary = {
   id: string;
-  name: string;
+  name: string | null;
   status: string;
   modified_on: string;
   policies: {
@@ -363,7 +416,9 @@ export async function tokensWithPrefix(
       );
     }
     const tokens = response.result ?? [];
-    found.push(...tokens.filter((token) => token.name.startsWith(prefix)));
+    found.push(
+      ...tokens.filter((token) => token.name?.startsWith(prefix) ?? false),
+    );
     if (tokens.length < 50) return found;
   }
 }
@@ -411,16 +466,6 @@ export async function secretsWithPrefix(
   }
 }
 
-async function deleteTokensAndSecretsWithPrefix(prefix: string) {
-  for (const token of await tokensWithPrefix(prefix)) {
-    await api("DELETE", `/tokens/${token.id}`);
-  }
-  const store = await storeId();
-  for (const secret of await secretsWithPrefix(prefix)) {
-    await api("DELETE", `/secrets_store/stores/${store}/secrets/${secret.id}`);
-  }
-}
-
 export type KvNamespace = { id: string; title: string };
 
 /** The account's KV namespaces whose title starts with `prefix`. */
@@ -446,12 +491,6 @@ export async function kvNamespacesWithPrefix(
     }
   }
   return found;
-}
-
-async function deleteKvNamespacesWithPrefix(prefix: string): Promise<void> {
-  for (const namespace of await kvNamespacesWithPrefix(prefix)) {
-    await api("DELETE", `/storage/kv/namespaces/${namespace.id}`);
-  }
 }
 
 export type ContainerApplication = {
@@ -486,14 +525,6 @@ export async function containerApplicationsWithPrefix(
   return (response.result ?? []).filter((application) =>
     application.name.startsWith(prefix),
   );
-}
-
-async function deleteContainerApplicationsWithPrefix(
-  prefix: string,
-): Promise<void> {
-  for (const application of await containerApplicationsWithPrefix(prefix)) {
-    await api("DELETE", `/containers/applications/${application.id}`);
-  }
 }
 
 /** The IDs of the Worker's versions, the latest first. */

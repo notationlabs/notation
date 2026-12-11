@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as sdk from "@aws-sdk/client-sqs";
+import {
+  AwsError,
+  AwsNetworkError,
+  type ErrorEntry,
+} from "@notation/blueprints-aws-sqs";
 import {
   ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   validateValues,
   ValueValidationError,
 } from "@notation/resource";
@@ -18,20 +24,72 @@ const sourceArn = "arn:aws:sqs:eu-west-2:123456789012:orders";
 
 const queue = new Queue("orders-queue");
 
-const queueDoesNotExist = () =>
-  new sdk.QueueDoesNotExist({ message: "missing", $metadata: {} });
+const methods = [
+  "createQueue",
+  "getQueueUrl",
+  "getQueueAttributes",
+  "setQueueAttributes",
+  "deleteQueue",
+] as const;
 
-function mockSend(respond: (command: unknown) => unknown) {
-  return vi
-    .spyOn(sqsClient(), "send")
-    .mockImplementation(async (command) => respond(command));
+type Method = (typeof methods)[number];
+
+/**
+ * Replaces the methods of the SQS client. A method answers with what its
+ * function in `answers` returns or throws, or with `{}`. Returns the calls
+ * that were made, in order.
+ */
+function mockClient(
+  answers: Partial<Record<Method, (input: any) => unknown>> = {},
+) {
+  const sqs = sqsClient();
+  const calls: { method: Method; input: any }[] = [];
+  for (const method of methods) {
+    vi.spyOn(sqs as Record<Method, any>, method).mockImplementation(
+      async (input: unknown) => {
+        calls.push({ method, input });
+        return answers[method] ? answers[method](input) : {};
+      },
+    );
+  }
+  return calls;
 }
+
+/**
+ * Makes the error that the client's method for `call` throws for an answer
+ * that matched `matched`, as the client would.
+ */
+function awsError(
+  call: string,
+  details: { code: string; message: string; status?: number },
+  matched?: ErrorEntry,
+): AwsError {
+  return new AwsError({
+    service: "sqs",
+    call,
+    status: 400,
+    ...details,
+    matched,
+  });
+}
+
+const queueDoesNotExist = (call: string) =>
+  awsError(
+    call,
+    {
+      code: "QueueDoesNotExist",
+      message: "The specified queue does not exist.",
+    },
+    { kind: "not found", code: "QueueDoesNotExist" },
+  );
 
 /** Answers the calls of a create of a queue that does not exist yet. */
-function respondToCreate(command: unknown) {
-  if (command instanceof sdk.GetQueueUrlCommand) throw queueDoesNotExist();
-  return { QueueUrl: url };
-}
+const createAnswers = {
+  getQueueUrl: () => {
+    throw queueDoesNotExist("GetQueueUrl");
+  },
+  createQueue: () => ({ QueueUrl: url }),
+};
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -39,7 +97,7 @@ afterEach(() => {
 
 describe("SQS queue", () => {
   it("creates the queue with its attributes as strings", async () => {
-    const send = mockSend(respondToCreate);
+    const calls = mockClient(createAnswers);
 
     const key = await queue.create({
       QueueName: "orders",
@@ -48,15 +106,14 @@ describe("SQS queue", () => {
     });
 
     expect(key).toEqual({ QueueUrl: url });
-    const command = send.mock.calls[1]![0] as sdk.CreateQueueCommand;
-    expect(command.input).toEqual({
+    expect(calls[1]!.input).toEqual({
       QueueName: "orders",
       Attributes: { VisibilityTimeout: "60" },
     });
   });
 
   it("creates the redrive policy as JSON and the FIFO attributes as strings", async () => {
-    const send = mockSend(respondToCreate);
+    const calls = mockClient(createAnswers);
 
     await queue.create({
       QueueName: "orders.fifo",
@@ -67,8 +124,7 @@ describe("SQS queue", () => {
       RedrivePolicy: { deadLetterTargetArn: dlqArn, maxReceiveCount: 3 },
     });
 
-    const command = send.mock.calls[1]![0] as sdk.CreateQueueCommand;
-    expect(command.input.Attributes).toEqual({
+    expect(calls[1]!.input.Attributes).toEqual({
       FifoQueue: "true",
       ContentBasedDeduplication: "true",
       DeduplicationScope: "messageGroup",
@@ -81,7 +137,7 @@ describe("SQS queue", () => {
   });
 
   it("creates the queue without the empty redrive policies", async () => {
-    const send = mockSend(respondToCreate);
+    const calls = mockClient(createAnswers);
 
     await queue.create({
       QueueName: "orders",
@@ -90,12 +146,11 @@ describe("SQS queue", () => {
       RedriveAllowPolicy: "",
     });
 
-    const command = send.mock.calls[1]![0] as sdk.CreateQueueCommand;
-    expect(command.input.Attributes).toEqual({ VisibilityTimeout: "60" });
+    expect(calls[1]!.input.Attributes).toEqual({ VisibilityTimeout: "60" });
   });
 
   it("creates the redrive allow policy as JSON", async () => {
-    const send = mockSend(respondToCreate);
+    const calls = mockClient(createAnswers);
 
     await queue.create({
       QueueName: "orders-dlq",
@@ -105,8 +160,7 @@ describe("SQS queue", () => {
       },
     });
 
-    const command = send.mock.calls[1]![0] as sdk.CreateQueueCommand;
-    expect(command.input.Attributes).toEqual({
+    expect(calls[1]!.input.Attributes).toEqual({
       RedriveAllowPolicy: JSON.stringify({
         redrivePermission: "byQueue",
         sourceQueueArns: [sourceArn],
@@ -115,20 +169,34 @@ describe("SQS queue", () => {
   });
 
   it("reports a queue that exists already as ResourceAlreadyExistsError", async () => {
-    const send = mockSend(() => ({ QueueUrl: url }));
+    const calls = mockClient({ getQueueUrl: () => ({ QueueUrl: url }) });
 
     const created = queue.create({ QueueName: "orders" });
     await expect(created).rejects.toThrow(
       "An SQS queue named orders already exists",
     );
     await expect(created).rejects.toSatisfy(ResourceAlreadyExistsError.is);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(calls.map(({ method }) => method)).toEqual(["getQueueUrl"]);
   });
 
   it("reports a queue whose attributes differ from an existing one as ResourceAlreadyExistsError", async () => {
-    mockSend((command) => {
-      if (command instanceof sdk.GetQueueUrlCommand) throw queueDoesNotExist();
-      throw new sdk.QueueNameExists({ message: "exists", $metadata: {} });
+    mockClient({
+      ...createAnswers,
+      createQueue: () => {
+        throw awsError(
+          "CreateQueue",
+          {
+            code: "QueueNameExists",
+            message:
+              "A queue already exists with the same name and a different value for attribute VisibilityTimeout",
+          },
+          {
+            kind: "already exists",
+            code: "QueueNameExists",
+            callMayHaveApplied: false,
+          },
+        );
+      },
     });
 
     await expect(queue.create({ QueueName: "orders" })).rejects.toSatisfy(
@@ -136,19 +204,221 @@ describe("SQS queue", () => {
     );
   });
 
+  it("waits to reuse the name of a recently deleted queue", async () => {
+    mockClient({
+      ...createAnswers,
+      createQueue: () => {
+        throw awsError(
+          "CreateQueue",
+          {
+            code: "QueueDeletedRecently",
+            message:
+              "You must wait 60 seconds after deleting a queue before you can create another with the same name.",
+          },
+          {
+            kind: "retry",
+            code: "QueueDeletedRecently",
+            callMayHaveApplied: false,
+          },
+        );
+      },
+    });
+
+    const created = queue.create({ QueueName: "orders" });
+    await expect(created).rejects.toSatisfy(ResourceOperationPendingError.is);
+    await expect(created).rejects.toThrow(
+      "Waiting to reuse the name of a recently deleted queue",
+    );
+  });
+
+  it("reports a create that AWS didn't answer as of unknown outcome", async () => {
+    mockClient({
+      ...createAnswers,
+      createQueue: () => {
+        throw new AwsNetworkError({
+          service: "sqs",
+          call: "CreateQueue",
+          message: "socket hang up",
+        });
+      },
+    });
+
+    await expect(queue.create({ QueueName: "orders" })).rejects.toSatisfy(
+      ResourceCreationUnknownError.is,
+    );
+  });
+
+  it("fails a create when the queue's name can't be looked up", async () => {
+    const error = awsError(
+      "GetQueueUrl",
+      {
+        code: "QueueDoesNotExist",
+        message:
+          "The specified queue does not exist or you do not have access to it.",
+      },
+      { kind: "permission", code: "QueueDoesNotExist" },
+    );
+    const calls = mockClient({
+      getQueueUrl: () => {
+        throw error;
+      },
+    });
+
+    await expect(queue.create({ QueueName: "orders" })).rejects.toBe(error);
+    expect(calls.map(({ method }) => method)).toEqual(["getQueueUrl"]);
+  });
+
+  it("refuses a standard queue whose name ends in .fifo before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(queue.create({ QueueName: "orders.fifo" })).rejects.toThrow(
+      "The SQS queue name \"orders.fifo\" ends in .fifo, which only a FIFO queue's name can. Set FifoQueue to true, or give the queue a name that doesn't end in .fifo.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a FIFO queue whose name doesn't end in .fifo before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(
+      queue.create({ QueueName: "orders", FifoQueue: true }),
+    ).rejects.toThrow(
+      "The SQS queue name \"orders\" doesn't end in .fifo, which a FIFO queue's name must.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses ContentBasedDeduplication on a standard queue before any call", async () => {
+    const calls = mockClient(createAnswers);
+
+    await expect(
+      queue.create({ QueueName: "orders", ContentBasedDeduplication: false }),
+    ).rejects.toThrow(
+      "ContentBasedDeduplication applies only to a FIFO queue. Set FifoQueue to true, or leave ContentBasedDeduplication out.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses ContentBasedDeduplication on a standard queue in an update", async () => {
+    const calls = mockClient();
+
+    await expect(
+      queue.update!(
+        { QueueUrl: url },
+        { ContentBasedDeduplication: true } as any,
+        { QueueName: "orders", ContentBasedDeduplication: true },
+        {} as any,
+      ),
+    ).rejects.toThrow(
+      "ContentBasedDeduplication applies only to a FIFO queue.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  // SQS's own messages for these say what to change, so they reach the user
+  // unchanged.
+  it.each([
+    {
+      case: "FifoThroughputLimit perMessageGroupId without DeduplicationScope messageGroup",
+      params: {
+        QueueName: "orders.fifo",
+        FifoQueue: true,
+        FifoThroughputLimit: "perMessageGroupId",
+      },
+      code: "InvalidAttributeValue",
+      message:
+        "Invalid value for the parameter FifoThroughputLimit. Reason: To set FifoThroughputLimit to perMessageGroupId, the DeduplicationScope must be messageGroup.",
+    },
+    {
+      case: "DeduplicationScope on a standard queue",
+      params: { QueueName: "orders", DeduplicationScope: "queue" },
+      code: "InvalidAttributeName",
+      message:
+        "You can specify the DeduplicationScope only when FifoQueue is set to true.",
+    },
+    {
+      case: "FifoThroughputLimit on a standard queue",
+      params: { QueueName: "orders", FifoThroughputLimit: "perQueue" },
+      code: "InvalidAttributeName",
+      message:
+        "You can specify the FifoThroughputLimit only when FifoQueue is set to true.",
+    },
+    {
+      case: "a dead-letter queue of the other type",
+      params: {
+        QueueName: "orders",
+        RedrivePolicy: {
+          deadLetterTargetArn: `${dlqArn}.fifo`,
+          maxReceiveCount: 3,
+        },
+      },
+      code: "InvalidParameterValue",
+      message:
+        "Value {redrive_policy} for parameter RedrivePolicy is invalid. Reason: Dead-letter queue must be same type of queue as the source..",
+    },
+  ] as const)(
+    "passes on SQS's refusal of $case",
+    async ({ params, code, message }) => {
+      const error = awsError(
+        "CreateQueue",
+        { code, message },
+        { kind: "invalid input", code },
+      );
+      mockClient({
+        ...createAnswers,
+        createQueue: () => {
+          throw error;
+        },
+      });
+
+      await expect(queue.create(params as any)).rejects.toBe(error);
+    },
+  );
+
+  it("passes on SQS's refusal of a DeduplicationScope that FifoThroughputLimit needs", async () => {
+    const error = awsError(
+      "SetQueueAttributes",
+      {
+        code: "InvalidAttributeValue",
+        message:
+          "Invalid value for the parameter FifoThroughputLimit. Reason: To set FifoThroughputLimit to perMessageGroupId, the DeduplicationScope must be messageGroup.",
+      },
+      { kind: "invalid input", code: "InvalidAttributeValue" },
+    );
+    mockClient({
+      setQueueAttributes: () => {
+        throw error;
+      },
+    });
+
+    await expect(
+      queue.update!(
+        { QueueUrl: `${url}.fifo` },
+        { DeduplicationScope: "queue" } as any,
+        {
+          QueueName: "orders.fifo",
+          FifoQueue: true,
+          DeduplicationScope: "queue",
+          FifoThroughputLimit: "perMessageGroupId",
+        },
+        {} as any,
+      ),
+    ).rejects.toBe(error);
+  });
+
   it("finds the URL of the queue that has the name", async () => {
-    const send = mockSend(() => ({ QueueUrl: url }));
+    const calls = mockClient({ getQueueUrl: () => ({ QueueUrl: url }) });
 
     await expect(queue.find!({ QueueName: "orders" })).resolves.toEqual({
       QueueUrl: url,
     });
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([
+      { method: "getQueueUrl", input: { QueueName: "orders" } },
+    ]);
   });
 
   it("reports a missing queue as not found by find", async () => {
-    mockSend(() => {
-      throw queueDoesNotExist();
-    });
+    mockClient(createAnswers);
 
     await expect(queue.find!({ QueueName: "orders" })).rejects.toSatisfy(
       ResourceNotFoundError.is,
@@ -156,16 +426,18 @@ describe("SQS queue", () => {
   });
 
   it("reads the attributes as numbers", async () => {
-    mockSend(() => ({
-      Attributes: {
-        QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders",
-        VisibilityTimeout: "30",
-        MessageRetentionPeriod: "345600",
-        DelaySeconds: "0",
-        ReceiveMessageWaitTimeSeconds: "0",
-        MaximumMessageSize: "1048576",
-      },
-    }));
+    mockClient({
+      getQueueAttributes: () => ({
+        Attributes: {
+          QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders",
+          VisibilityTimeout: "30",
+          MessageRetentionPeriod: "345600",
+          DelaySeconds: "0",
+          ReceiveMessageWaitTimeSeconds: "0",
+          MaximumMessageSize: "1048576",
+        },
+      }),
+    });
 
     const result = await queue.read!({ QueueUrl: url });
 
@@ -196,16 +468,18 @@ describe("SQS queue", () => {
         RedrivePolicy: { deadLetterTargetArn: dlqArn, maxReceiveCount: 3 },
       },
     });
-    mockSend(() => ({
-      Attributes: {
-        QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders",
-        VisibilityTimeout: "30",
-        MessageRetentionPeriod: "345600",
-        DelaySeconds: "0",
-        ReceiveMessageWaitTimeSeconds: "0",
-        MaximumMessageSize: "1048576",
-      },
-    }));
+    mockClient({
+      getQueueAttributes: () => ({
+        Attributes: {
+          QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders",
+          VisibilityTimeout: "30",
+          MessageRetentionPeriod: "345600",
+          DelaySeconds: "0",
+          ReceiveMessageWaitTimeSeconds: "0",
+          MaximumMessageSize: "1048576",
+        },
+      }),
+    });
 
     const output = await withDlq.read!({ QueueUrl: url }, {} as any);
     const action = decideDriftAction({
@@ -223,21 +497,23 @@ describe("SQS queue", () => {
   });
 
   it("reads the redrive policy and the FIFO attributes", async () => {
-    mockSend(() => ({
-      Attributes: {
-        QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders.fifo",
-        FifoQueue: "true",
-        VisibilityTimeout: "30",
-        MessageRetentionPeriod: "345600",
-        DelaySeconds: "0",
-        ReceiveMessageWaitTimeSeconds: "0",
-        MaximumMessageSize: "1048576",
-        RedrivePolicy: `{"deadLetterTargetArn":"${dlqArn}","maxReceiveCount":"3"}`,
-        ContentBasedDeduplication: "false",
-        DeduplicationScope: "queue",
-        FifoThroughputLimit: "perQueue",
-      },
-    }));
+    mockClient({
+      getQueueAttributes: () => ({
+        Attributes: {
+          QueueArn: "arn:aws:sqs:eu-west-2:123456789012:orders.fifo",
+          FifoQueue: "true",
+          VisibilityTimeout: "30",
+          MessageRetentionPeriod: "345600",
+          DelaySeconds: "0",
+          ReceiveMessageWaitTimeSeconds: "0",
+          MaximumMessageSize: "1048576",
+          RedrivePolicy: `{"deadLetterTargetArn":"${dlqArn}","maxReceiveCount":3}`,
+          ContentBasedDeduplication: "false",
+          DeduplicationScope: "queue",
+          FifoThroughputLimit: "perQueue",
+        },
+      }),
+    });
 
     const result = await queue.read!({ QueueUrl: url });
 
@@ -262,12 +538,14 @@ describe("SQS queue", () => {
       ReceiveMessageWaitTimeSeconds: "0",
       MaximumMessageSize: "1048576",
     };
-    mockSend(() => ({
-      Attributes: {
-        ...attributes,
-        RedriveAllowPolicy: `{"redrivePermission":"byQueue","sourceQueueArns":["${sourceArn}"]}`,
-      },
-    }));
+    mockClient({
+      getQueueAttributes: () => ({
+        Attributes: {
+          ...attributes,
+          RedriveAllowPolicy: `{"redrivePermission":"byQueue","sourceQueueArns":["${sourceArn}"]}`,
+        },
+      }),
+    });
 
     const byQueue = await queue.read!({ QueueUrl: url });
 
@@ -282,12 +560,14 @@ describe("SQS queue", () => {
     });
 
     vi.restoreAllMocks();
-    mockSend(() => ({
-      Attributes: {
-        ...attributes,
-        RedriveAllowPolicy: `{"redrivePermission":"denyAll"}`,
-      },
-    }));
+    mockClient({
+      getQueueAttributes: () => ({
+        Attributes: {
+          ...attributes,
+          RedriveAllowPolicy: `{"redrivePermission":"denyAll"}`,
+        },
+      }),
+    });
 
     const denyAll = await queue.read!({ QueueUrl: url });
 
@@ -306,7 +586,7 @@ describe("SQS queue", () => {
   });
 
   it("resets a removed attribute to the API's default", async () => {
-    const send = mockSend(() => ({}));
+    const calls = mockClient();
 
     await queue.update!(
       { QueueUrl: url },
@@ -315,15 +595,15 @@ describe("SQS queue", () => {
       {} as any,
     );
 
-    const command = send.mock.calls[0]![0] as sdk.SetQueueAttributesCommand;
-    expect(command.input).toEqual({
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
       QueueUrl: url,
       Attributes: { VisibilityTimeout: "30", DelaySeconds: "5" },
     });
   });
 
   it("removes removed redrive policies, and resets the FIFO attributes", async () => {
-    const send = mockSend(() => ({}));
+    const calls = mockClient();
 
     await queue.update!(
       { QueueUrl: url },
@@ -339,8 +619,7 @@ describe("SQS queue", () => {
       {} as any,
     );
 
-    const command = send.mock.calls[0]![0] as sdk.SetQueueAttributesCommand;
-    expect(command.input.Attributes).toEqual({
+    expect(calls[0]!.input.Attributes).toEqual({
       RedrivePolicy: "",
       RedriveAllowPolicy: "",
       MaximumMessageSize: "1048576",
@@ -375,13 +654,69 @@ describe("SQS queue", () => {
     ).toThrow(ValueValidationError);
   });
 
+  it("makes no call for an update without attributes", async () => {
+    const calls = mockClient();
+
+    await queue.update!(
+      { QueueUrl: url },
+      {} as any,
+      { QueueName: "orders" },
+      {} as any,
+    );
+
+    expect(calls).toEqual([]);
+  });
+
   it("reports a missing queue as not found", async () => {
-    mockSend(() => {
-      throw queueDoesNotExist();
+    mockClient({
+      getQueueAttributes: () => {
+        throw queueDoesNotExist("GetQueueAttributes");
+      },
     });
 
     await expect(queue.read!({ QueueUrl: url })).rejects.toSatisfy(
       ResourceNotFoundError.is,
+    );
+  });
+
+  it("retries a read that SQS throttled", async () => {
+    mockClient({
+      getQueueAttributes: () => {
+        throw awsError(
+          "GetQueueAttributes",
+          { code: "RequestThrottled", message: "Rate exceeded", status: 403 },
+          { kind: "retry", code: "RequestThrottled" },
+        );
+      },
+    });
+
+    await expect(queue.read!({ QueueUrl: url })).rejects.toSatisfy(
+      ResourceOperationPendingError.is,
+    );
+  });
+
+  it("deletes a queue that is gone without an error", async () => {
+    mockClient({
+      deleteQueue: () => {
+        throw queueDoesNotExist("DeleteQueue");
+      },
+    });
+
+    await expect(
+      queue.delete({ QueueUrl: url }, {} as any),
+    ).resolves.toBeUndefined();
+  });
+
+  it("does not treat a not-found error of another call as a deleted queue", async () => {
+    const error = queueDoesNotExist("GetQueueAttributes");
+    mockClient({
+      deleteQueue: () => {
+        throw error;
+      },
+    });
+
+    await expect(queue.delete({ QueueUrl: url }, {} as any)).rejects.toBe(
+      error,
     );
   });
 });
