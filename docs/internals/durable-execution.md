@@ -31,7 +31,18 @@ Take an R2 bucket `bucket` with a lifecycle rule `rule` that uses it. The rule's
 
 So `decide:rule` sees the rule's record after the cascade has run. If the cascade deleted it, the rule decides a create.
 
-**A cascade is fixed when the graph is built.** For each resource Y with a record, `buildApplyGraph` follows the edges of the records, those of their retired instances and, for records applied before Y decides, their edges in code, through every record whose class blocks the delete of the next. Each record D it reaches gets a node `del-for:D:Y`, after `decide:Y` and after the `del-for` nodes of the records that block D. `replace-delete:Y` waits for all of them. When D is applied before Y decides, its live instance already has its edges in code, so the node deletes only D's retired instances. The `del-for` nodes of one record are chained, so they never run at once.
+**A cascade is fixed when the graph is built.** For each resource Y with a record, `buildApplyGraph` follows the edges of the records, those of their retired instances and, for records applied before Y decides, their edges in code, through every record whose class blocks the delete of the next. Each record D it reaches gets a node `del-for:D:Y`, after `decide:Y` and after the `del-for` nodes of the records that block D. `replace-delete:Y` waits for all of them. When D is applied before Y decides, its live instance already has its edges in code, so the node deletes only D's retired instances. Only the edges in state of other records can block that delete, because a record that is applied points at D's live instance. The `del-for` nodes of one record are chained, so they never run at once.
+
+**A dependent that code moves away from Y.** D has a stale edge to Y when its record, or a retired instance of it, depends on Y and D does not reach Y in code. Such a D in code can be handled in either of two ways:
+
+- **Apply before.** `del-for:D:Y` deletes only D's retired instances, and waits for `apply:D`, or for `full:D` when D is a placeholder. That node moves D away from Y, so `replace-delete:Y` runs after D no longer uses Y. D is updated.
+- **Delete before.** `del-for:D:Y` deletes D, and `decide:D` waits for it. D is created again after the replace.
+
+Neither way gives a graph without a loop for every state. For example, take a record `r` that uses `y2`, and `y2` that uses `y1`, where every type blocks the delete of its own type, and code in which `y1` uses `r`. Deleting `r` before `y2` puts `decide:r` after `decide:y2`, which comes after the cascade of `y1`, which waits for `apply:r`.
+
+`buildApplyGraph` first builds the graph with every pair as "apply before". If the graph has a loop, it switches the first pair on the loop to "delete before" and builds again, until no loop is left. The graph is built from records that a step has recorded, so every delivery picks the same pairs.
+
+If a loop is left that has no "apply before" pair on it, deploy and plan fail with `ResourceCycleError` before any change, and the message names the resources on the loop. The random tests in `apply-graph-random.test.ts` reach this only in states where a record keeps a retired instance, which is left when the cleanup of an earlier deploy did not run. In the common case, a record's retired instance uses a record that blocks the delete of the record's live instance. Deleting the record would need its retired instance deleted before the other record, and its live instance after it, but the graph deletes both in the same node.
 
 Edges come in three kinds, which differ in what a failure of the earlier node does:
 

@@ -230,9 +230,9 @@ type ApplyGraphOptions = {
 
 /**
  * The error for a loop in the apply graph that no fallback removes. The
- * random tests find one only where a retired instance that an earlier
- * deploy did not delete blocks the delete of a record that blocks its own,
- * or a record whose code no longer has it.
+ * random tests find one only in states where a record keeps a retired
+ * instance that an earlier deploy did not delete. See "Apply Graph" in
+ * `docs/internals/durable-execution.md`.
  */
 function loopError(
   nodes: Map<string, ApplyGraphNode>,
