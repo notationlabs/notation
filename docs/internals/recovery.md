@@ -149,7 +149,7 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 1. **Generate new names** – Calls `generateNamesStep` (`replace:create:physical-names`).
 2. **Retire prior instance** – Captures `retiredAt` in `replace:create:retired-at` and appends `retiredInstance(session.node, shared.dependsOn, retiredAt)` to `session.node.retired ?? []`.
 3. **Create beside old resource** – Calls `createResourceOperation` with `retired` so `"creating"` and `"create"` writes carry the retired list atomically. In `dryRun`, emits a `delete` `dry-run` event with `reason: "retired"`.
-4. **Post-takeover handling** – Calls `reconcileTakenOver` if `tookOver` is true, leaving retired instances for `sweepOrphans` at the end of `deploy`.
+4. **Post-takeover handling** – Calls `reconcileTakenOver` if `tookOver` is true, leaving retired instances for the cleanup graph at the end of `deploy`.
 
 ### Retired Instance Cleanup
 
@@ -183,7 +183,7 @@ When a `noop` resource has all required outputs and `!opts.dryRun`, `applyAction
 
 ## Destroy Traversal
 
-`destroy` (`packages/reconciler/src/durable/destroy.ts`) acquires the deployment hold, lists state once under `notation:orphans:list`, and deletes every registered record in reverse dependency order.
+`destroy` (`packages/reconciler/src/durable/destroy.ts`) acquires the deployment hold, lists state once under `notation:orphans:list`, and deletes every registered record, each after the records that depend on it.
 
 ### Edge Merging
 
@@ -212,3 +212,5 @@ It builds `dependentsById` while skipping intra-unit edges (`unitOfId(dependent)
 
 - **Declared resources** – Deleted under `notation:destroy:<encodedId>`.
 - **Orphans** – Instantiated from state via `instantiateRecord` and deleted under `notation:orphans:<encodedId>`.
+
+The walk gives the delete order. `destroy` then runs the deletes as the [cleanup graph](./durable-execution.md#cleanup-graph), with the members of each deploy unit chained. A delete that fails blocks only the deletes of the records it depends on. Every other delete runs, and `destroy` then reports every failure and every blocked record together.

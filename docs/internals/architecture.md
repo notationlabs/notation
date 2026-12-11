@@ -94,7 +94,7 @@ Planning runs `createPlan` directly inside `withRuntime`. In contrast, `deployAp
 1. **Admission** – `NodeDurableRuntime.run` admits `opts.executionId` before starting `ExecutionDispatcher` (filtered strictly to `[opts.executionId]`). The runtime adds `deploymentId` to the params. The workflow checks that this `deploymentId` is the deployment of the router's state backend.
 2. **Pre-hold validation (`notation:validate`)** – `durable.deploy` checks `--replace` and `--credential` hashes. It validates statically known params before acquiring any lock.
 3. **Deployment hold (`withDeploymentHold`)** – Acquires the per-deployment lease, checks it before each step inside the hold, and re-checks overrides (`notation:overrides`). Snapshots recorded outputs (`notation:recorded-outputs`) so `StateRef` lookups see a consistent baseline, then calls each source class's `prefetch` in the `notation:prefetch` step. The step runs in each delivery until it has once succeeded. A delivery that replays it calls `prefetch` at the first `read` or `loadCredential` that runs.
-4. **Topological reconciliation** – `orderDeployUnits(resources)` orders strongly connected components and dependency edges. Each unit runs `reconcileResource` or `reconcileCycle`, followed by `sweepOrphans`.
+4. **Topological reconciliation** – `orderDeployUnits(resources)` orders strongly connected components and dependency edges. Each unit runs `reconcileResource` or `reconcileCycle`. The cleanup graph, which deletes orphans and retired instances, runs after every unit has succeeded.
 
 ## Single-copy invariants
 

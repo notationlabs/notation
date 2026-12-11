@@ -13,7 +13,43 @@ Before acquiring the deployment hold, `deploy` runs two checks:
 - **Dependency presence** – `assertDependenciesPresent(opts.resources)` verifies that every dependency is in the deployment or already has an output.
 - **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Later deliveries of the execution replay the step, so they skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
 
-Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), walks `orderDeployUnits(opts.resources)` (`reconcileCycle` or `reconcileResource`), and finishes with `sweepOrphans`.
+Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), walks `orderDeployUnits(opts.resources)` (`reconcileCycle` or `reconcileResource`), and finishes with the [cleanup graph](#cleanup-graph). A failure in the walk throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
+
+### Cleanup Graph
+
+Deploy's cleanup and `destroy` delete records through the same code. Each caller makes a delete order, and `buildDeleteGraph` (`packages/reconciler/src/delete-graph.ts`) turns that order into a graph. `runDeleteGraph` (`packages/reconciler/src/durable/cleanup.ts`) runs the graph as a `step.dag` under the key `notation:cleanup`.
+
+The callers make their delete orders as they did when they deleted one record at a time:
+
+| Caller | Records and edges | Order |
+| :--- | :--- | :--- |
+| `cleanup` (deploy) | Orphans with their own edges and the edges of their retired instances. Records in code that list retired instances, with only the edges of those instances | `sweepSteps`. Records in a loop of edges, and the records that depend on them, come first in storage order |
+| `destroy` | Every record, with the edges in code, the edges in the record and the edges of retired instances | The walk described in [Recovery](./recovery.md#destroy-traversal) |
+
+In the graph, each delete waits for these deletes:
+
+- **The deletes of its dependents** – A record that has an edge to it and comes earlier in the order. An edge that points back in the order belongs to a loop that the order has already broken, and is left out. So every edge points forward in the order, and the graph has no cycle.
+- **The previous delete of its chain** – The deploy cleanup chains the records that it cannot order. `destroy` chains the members of each deploy unit. The members of a chain are deleted one at a time, in the order.
+
+A failure travels along these edges differently:
+
+| Edge | When the earlier delete failed or was blocked |
+| :--- | :--- |
+| The earlier record depends on this one | This record is blocked, and is not deleted |
+| Chain only | This delete runs |
+
+A node catches the failure of its own delete and returns it as an outcome, so `step.dag` never takes its fail-fast path for it. These errors still propagate and stop the run (`mustPropagate` in `packages/reconciler/src/durable/graph.ts`):
+
+- `InfrastructureError`, so that the execution is delivered again.
+- `DeploymentHoldLostError`. Nodes that have not started run no step, and a running node starts no new step.
+- `WorkflowCancelledError`.
+- `VersionConflict`, the failed write of a state record.
+
+After the graph, `throwIfFailed` reports the outcomes. If a single delete failed and none was blocked, it throws the error of that delete unchanged. Otherwise it throws a `ResourcesFailedError` that lists every failed record with its message, and every blocked record with the deletes it waited for. The error keeps only messages, so the durable runtime can record it whatever the nodes' errors hold.
+
+`step.dag` passes `opts.concurrency` (default `DEFAULT_CONCURRENCY`, 10) as its limit of nodes with a live step. Each node's steps keep the keys they had before the graph, such as `notation:orphans:<id>:*`. The outcomes are kept in a map that each node writes only its own entry of, and that is read after `step.dag` returns. Node values are not recorded, so a later delivery rebuilds them by replaying the nodes.
+
+`instantiateRecord` runs one at a time across nodes, because `collectResourceGraph` allows only one active collection.
 
 ### Durable Stores
 
@@ -41,6 +77,7 @@ Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation
 - **`SchemaStructureError`**
 - **`ResourceTypeChangedError`**
 - **`ResourceCycleError`**
+- **`ResourcesFailedError`**
 
 ## Step Key Taxonomy
 
@@ -67,9 +104,10 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:deploy:<id>:placeholder:*` | Cycle first-pass placeholder scope |
 | `notation:deploy:<id>:settle:<n>:*` | Cycle settle pass `<n>` scope |
 | `notation:destroy:<id>:*` | Declared resource destroy scope |
-| `notation:orphans:list` | State list read for sweep or destroy |
+| `notation:cleanup` | `step.dag` of the deletes of deploy's cleanup or of destroy |
+| `notation:orphans:list` | State list read for deploy's cleanup or destroy |
 | `notation:orphans:<id>:*` | Orphan delete scope |
-| `notation:retired:<id>:*` | Retired instance sweep scope for code records |
+| `notation:retired:<id>:*` | Retired instance cleanup scope for code records |
 
 ### Operation Step Keys
 
