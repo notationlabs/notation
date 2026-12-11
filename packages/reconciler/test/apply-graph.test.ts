@@ -280,6 +280,49 @@ describe("apply graph", () => {
   });
 });
 
+describe("plan and deploy", () => {
+  it("replace the same resources when a producer's credential can rotate", async () => {
+    // c2 moves away from c1 in code, and blocks c1's delete in state. Deploy
+    // updates c2 before it replaces c1, and plan must say so.
+    const types = { P: { blocks: [], producer: true }, C: { blocks: ["C"] } };
+    const secret = (id: string) => ({ ...n(id), credential: true });
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy(
+      "old",
+      world.declare(
+        [
+          { id: "p", type: "P", deps: [] },
+          { id: "c1", type: "C", deps: [secret("p")] },
+          { id: "c2", type: "C", deps: [secret("p"), n("c1")] },
+        ],
+        {},
+      ),
+    );
+    const next: CodeResource[] = [
+      { id: "p", type: "P", deps: [] },
+      { id: "c1", type: "C", deps: [secret("p")] },
+      { id: "c2", type: "C", deps: [secret("p")] },
+    ];
+    const plan = await createPlan({
+      resources: world.declare(next, { c1: "/new/" }),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    world.calls.length = 0;
+    await runtime.nextProcess("next", world.declare(next, { c1: "/new/" }));
+
+    expect(plan.nodes.find((node) => node.id === "c2")).not.toHaveProperty(
+      "replacedDependency",
+    );
+    expect(world.calls).not.toContain("delete c2");
+    expect(world.mismatches(next, { c1: "/new/" })).toEqual([]);
+    runtime.close();
+  });
+});
+
 describe("deletes that deploy cannot order", () => {
   it("refuses, before any change, records that block each other's delete through a retired instance that an earlier deploy left", async () => {
     const types = {
@@ -825,6 +868,32 @@ describe("buildApplyGraph", () => {
       id: "obtain:fn:int1",
       kind: "sequence",
     });
+  });
+
+  it("orders a producer's consumers so that the chain makes no loop that the graph without it does not have", () => {
+    // In state, c2 uses c1. In code, c2 moves away from c1, so it is applied
+    // before c1's delete. c1's turn first would put c2's decide after c1's
+    // apply, which waits for c2's apply.
+    const types = { P: { blocks: [] }, C: { blocks: ["C"] } };
+    const code: CodeResource[] = [
+      { id: "p", type: "P", deps: [] },
+      { id: "c1", type: "C", deps: [n("p")] },
+      { id: "c2", type: "C", deps: [n("p")] },
+    ];
+    const state = {
+      p: { type: "P", edges: [] },
+      c1: { type: "C", edges: ["p"] },
+      c2: { type: "C", edges: ["p", "c1"] },
+    };
+    const graph = graphOf(types, code, state, [
+      { producer: "p", consumers: ["c1", "c2"], rotates: true },
+    ]);
+
+    expect(cascadeOf(graph, "c1")).toEqual(
+      cascadeOf(graphOf(types, code, state), "c1"),
+    );
+    expect(cascadeOf(graph, "c1")).toEqual([{ id: "c2", retiredOnly: true }]);
+    expect(waitsFor(graph, "decide:c1", "apply:c2")).toBe(true);
   });
 
   describe("in a cycle", () => {

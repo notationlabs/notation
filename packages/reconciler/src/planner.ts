@@ -27,6 +27,7 @@ import {
 import {
   assertNoHiddenCredential,
   assertNoReplaceOnlyCredential,
+  credentialConsumers,
   findCredentialConsumers,
   setRecordedOutput,
   takesCredential,
@@ -201,6 +202,7 @@ export async function createPlan({
     units,
     records: stateNodes,
     registry: classes,
+    credentials: credentialConsumers(resources),
   });
   // The resources that deploy deletes before a replaced resource, by ID, with
   // the ID of the replaced resource.

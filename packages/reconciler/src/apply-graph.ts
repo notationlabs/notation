@@ -603,9 +603,6 @@ function addCredentialNodes(
   },
 ): void {
   const add = addTo(nodes);
-  // One order for every producer, so that the chains of a consumer of two
-  // producers agree.
-  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
   // The nodes that act on each decide node's decision.
   const actsOn = new Map<string, string[]>();
   for (const node of nodes.values()) {
@@ -624,7 +621,7 @@ function addCredentialNodes(
     if (!resourceById.has(producer)) continue;
     // The turns of the consumers: the decide node that starts each, and
     // the node that ends it.
-    const turns = [...new Set(consumers)]
+    const consumerTurns = [...new Set(consumers)]
       .filter((id) => id !== producer && resourceById.has(id))
       .flatMap((consumer) => {
         const turns: {
@@ -652,8 +649,8 @@ function addCredentialNodes(
           });
         }
         return turns;
-      })
-      .sort((a, b) => rank.get(a.start)! - rank.get(b.start)!);
+      });
+    const turns = chainOrder(nodes, consumerTurns);
     // The end of the last turn of each consumer so far. A consumer whose
     // last turn is behind it is refreshed after each later `obtain` node.
     const ended = new Map<string, string>();
@@ -722,6 +719,61 @@ function addCredentialNodes(
       }
     }
   }
+}
+
+/**
+ * The turns of a producer's chain in a topological order of the graph as it
+ * is before the chain is added. Each turn waits for the end of the turn
+ * before it, so a turn goes after every turn whose start its end waits
+ * for, and a chain in this order makes no loop. Otherwise turns go in the
+ * order of their starts. A turn can only go first if the turns
+ * whose starts its end waits for wait for its own end, which is a loop that
+ * the chain must make, and that the fallback to "delete before" removes.
+ */
+function chainOrder<T extends { start: string; end: string }>(
+  nodes: Map<string, ApplyGraphNode>,
+  turns: T[],
+): T[] {
+  if (turns.length < 2) return turns;
+  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
+  const dependents = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    for (const { id } of node.after) {
+      dependents.set(id, [...(dependents.get(id) ?? []), node.id]);
+    }
+  }
+  // The nodes that wait for the start of each turn, through any edges.
+  const waitsForStart = new Map<string, Set<string>>();
+  for (const { start } of turns) {
+    if (waitsForStart.has(start)) continue;
+    const seen = new Set<string>();
+    const pending = [start];
+    while (pending.length > 0) {
+      for (const id of dependents.get(pending.pop()!) ?? []) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pending.push(id);
+      }
+    }
+    waitsForStart.set(start, seen);
+  }
+  const left = [...turns].sort(
+    (a, b) => rank.get(a.start)! - rank.get(b.start)!,
+  );
+  const ordered: T[] = [];
+  while (left.length > 0) {
+    const next =
+      left.find(
+        (turn) =>
+          !left.some(
+            (other) =>
+              other !== turn && waitsForStart.get(other.start)!.has(turn.end),
+          ),
+      ) ?? left[0]!;
+    ordered.push(next);
+    left.splice(left.indexOf(next), 1);
+  }
+  return ordered;
 }
 
 /**

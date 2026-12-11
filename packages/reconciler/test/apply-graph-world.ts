@@ -1,7 +1,7 @@
 /**
  * A fake cloud for the tests of the apply graph, which refuses a delete
  * while a resource that blocks it still uses it, and a create or update that
- * uses a resource that does not exist.
+ * uses a resource that does not exist or a key that a rotate revoked.
  */
 import * as v from "valibot";
 import {
@@ -19,14 +19,20 @@ export type TypeInfo = {
   blocks: string[];
   /** A generated name, which makes a replace create-first. */
   createFirst?: boolean;
+  /**
+   * Whether the type issues a credential, `Key`, which create returns and
+   * a rotate replaces. A rotate revokes the key before it.
+   */
+  producer?: boolean;
 };
 
 /**
  * A dependency of a resource. A `key` dependency's name is an immutable
  * param, so that a new name replaces the dependent. Any other is a param
- * that an update changes.
+ * that an update changes. With `credential`, the resource also takes the
+ * `Key` of the dependency, a producer, in a param that an update changes.
  */
-export type Dep = { id: string; key: boolean };
+export type Dep = { id: string; key: boolean; credential?: boolean };
 export type CodeResource = { id: string; type: string; deps: Dep[] };
 export type Scenario = {
   types: Record<string, TypeInfo>;
@@ -42,6 +48,8 @@ type Live = {
   path: string;
   keys: string[];
   links: string[];
+  /** The keys of producers that the resource holds. */
+  secrets: string[];
 };
 
 export type Op = "create" | "update" | "delete";
@@ -52,6 +60,21 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   const calls: string[] = [];
   /** Each fails once, the first time its resource reaches it. */
   const failing = new Set<string>();
+  /** The live key of each producer, by its name. */
+  const issued = new Map<string, string>();
+  let count = 0;
+  const issue = (name: string) => {
+    count += 1;
+    const key = `${name}#${count}`;
+    issued.set(name, key);
+    return key;
+  };
+  const assertLive = (name: string, secrets: string[]) => {
+    const revoked = secrets.find(
+      (key) => issued.get(key.slice(0, key.lastIndexOf("#"))) !== key,
+    );
+    if (revoked) throw new Error(`${name} uses ${revoked}, which is revoked`);
+  };
   const typeOf = (name: string) => `test/apply-graph/${name}` as ResourceType;
   const blocks = (user: Live, name: string) =>
     types[user.type]!.blocks.includes(live.get(name)!.type) &&
@@ -105,11 +128,22 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             value: v.array(v.string()),
             collect: (items: string[][]) => items.flat(),
           },
+          secrets: {
+            presence: "optional",
+            propertyType: "param",
+            sensitive: true,
+            value: v.array(v.string()),
+            collect: (items: string[][]) => items.flat(),
+          },
+          ...(info.producer
+            ? { Key: { propertyType: "credential", value: v.string() } }
+            : {}),
         } as any)
         .defineOperations({
           create: async (params: any) => {
             fail("create", params.rid);
             assertExist(params.name, [...params.keys, ...params.links]);
+            assertLive(params.name, params.secrets ?? []);
             if (live.has(params.name)) {
               throw new Error(`${params.name} already exists`);
             }
@@ -119,9 +153,24 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               path: params.path,
               keys: params.keys,
               links: params.links,
+              secrets: params.secrets ?? [],
             });
             calls.push(`create ${params.rid}`);
+            return info.producer ? { Key: issue(params.name) } : undefined;
           },
+          ...(info.producer
+            ? {
+                rotate: {
+                  Key: async (key: any) => {
+                    if (!live.has(key.name)) {
+                      throw new Error(`${key.name} does not exist`);
+                    }
+                    calls.push(`rotate ${live.get(key.name)!.rid}`);
+                    return issue(key.name);
+                  },
+                },
+              }
+            : {}),
           read: async (key: any) => {
             const found = live.get(key.name);
             if (!found)
@@ -134,11 +183,16 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               links: found.links,
             } as any;
           },
-          update: async (key: any, _patch: any, params: any) => {
+          update: async (key: any, patch: any, params: any) => {
             fail("update", params.rid);
             const found = live.get(key.name);
             if (!found) throw new Error(`${key.name} does not exist`);
             assertExist(key.name, params.links);
+            // Only the patch holds the values of the credentials it changes.
+            if (patch.secrets !== undefined) {
+              assertLive(key.name, patch.secrets);
+              found.secrets = patch.secrets;
+            }
             found.links = params.links;
             calls.push(`update ${params.rid}`);
           },
@@ -154,6 +208,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               throw new Error(`${found.rid} is in use by ${user[1].rid}`);
             }
             live.delete(key.name);
+            issued.delete(key.name);
             calls.push(`delete ${found.rid}`);
           },
         });
@@ -169,6 +224,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   function declare(code: CodeResource[], paths: Record<string, string>) {
     const byId = new Map<string, BaseResource>();
     const ref = (dep: Dep) => byId.get(dep.id)!.outputRef("name");
+    const secret = (dep: Dep) => (byId.get(dep.id)!.credentials as any).Key;
     for (const { id, type, deps } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
@@ -180,6 +236,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
           path: paths[id] ?? "/",
           keys: declared.filter((dep) => dep.key).map(ref),
           links: declared.filter((dep) => !dep.key).map(ref),
+          secrets: declared.filter((dep) => dep.credential).map(secret),
         },
       });
       for (const dep of declared) instance.dependOn(byId.get(dep.id)!);
@@ -190,7 +247,10 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         (dep) => code.findIndex((resource) => resource.id === dep.id) > index,
       );
       if (forward.length > 0) {
-        byId.get(id)!.contribute({ links: forward.map(ref) } as any);
+        byId.get(id)!.contribute({
+          links: forward.map(ref),
+          secrets: forward.filter((dep) => dep.credential).map(secret),
+        } as any);
       }
     }
     return [...byId.values()];
@@ -198,8 +258,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
 
   /**
    * The ways in which the cloud does not match `code`: a resource that is
-   * missing, uses other resources than its dependencies, or has the wrong
-   * path, and a resource that no code declares.
+   * missing, uses other resources than its dependencies, holds other keys
+   * than the live keys of the producers it takes them from, or has the
+   * wrong path, and a resource that no code declares.
    */
   function mismatches(code: CodeResource[], paths: Record<string, string>) {
     const problems: string[] = [];
@@ -218,6 +279,14 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       const expected = deps.map((dep) => nameOf(dep.id)).sort();
       if (JSON.stringify(uses) !== JSON.stringify(expected)) {
         problems.push(`${id} uses ${uses}, not ${expected}`);
+      }
+      const held = [...found.secrets].sort();
+      const current = deps
+        .filter((dep) => dep.credential)
+        .map((dep) => issued.get(nameOf(dep.id)!))
+        .sort();
+      if (JSON.stringify(held) !== JSON.stringify(current)) {
+        problems.push(`${id} holds ${held}, not ${current}`);
       }
     }
     const ids = new Set(code.map(({ id }) => id));

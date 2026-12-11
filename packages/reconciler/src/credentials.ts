@@ -18,6 +18,7 @@ import {
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { recordSecretValue, sortedJson } from "@notation/utils";
+import type { CredentialConsumers } from "./apply-graph";
 
 // The values of credentials, by version. They are kept here only, for the
 // life of the process, so a deploy in a new process starts with none. A
@@ -592,4 +593,29 @@ export function findCredentialConsumers(
     (candidate) =>
       candidate !== producer && takesCredential(candidate, producer),
   );
+}
+
+/**
+ * The resources in code that take a credential of each resource in code.
+ * Only a producer with a `rotate` operation can change a version that a
+ * consumer has taken, so only its consumers are refreshed.
+ */
+export function credentialConsumers(
+  resources: BaseResource[],
+): CredentialConsumers[] {
+  return resources.flatMap((producer) => {
+    const consumers = findCredentialConsumers(producer, resources);
+    if (consumers.length === 0) return [];
+    return [
+      {
+        producer: producer.id,
+        consumers: consumers.map(({ id }) => id),
+        rotates:
+          !isCredentialSource(producer) &&
+          credentialNames(producer.schema).some((name) =>
+            Boolean(producer.rotate?.[name]),
+          ),
+      },
+    ];
+  });
 }

@@ -4,8 +4,6 @@
  */
 import { createHash } from "node:crypto";
 import {
-  credentialNames,
-  isCredentialSource,
   type BaseResource,
   type DurableObject,
   type ResourceClass,
@@ -17,10 +15,9 @@ import {
   buildApplyGraph,
   type ApplyGraph,
   type ApplyGraphNode,
-  type CredentialConsumers,
 } from "../apply-graph";
 import {
-  findCredentialConsumers,
+  credentialConsumers,
   getCredentialVersions,
   setRecordedOutput,
 } from "../credentials";
@@ -642,28 +639,5 @@ async function* deleteForNode(
       replacedDependency: node.replaced,
     });
     return { status: "done", deleted };
-  });
-}
-
-/**
- * The resources in code that take a credential of each resource in code.
- * Only a producer with a `rotate` operation can change a version that a
- * consumer has taken, so only its consumers are refreshed.
- */
-function credentialConsumers(resources: BaseResource[]): CredentialConsumers[] {
-  return resources.flatMap((producer) => {
-    const consumers = findCredentialConsumers(producer, resources);
-    if (consumers.length === 0) return [];
-    return [
-      {
-        producer: producer.id,
-        consumers: consumers.map(({ id }) => id),
-        rotates:
-          !isCredentialSource(producer) &&
-          credentialNames(producer.schema).some((name) =>
-            Boolean(producer.rotate?.[name]),
-          ),
-      },
-    ];
   });
 }
