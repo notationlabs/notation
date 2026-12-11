@@ -24,6 +24,7 @@ import {
   type Scenario,
   type TypeInfo,
 } from "./apply-graph-world";
+import { createRuntime } from "./credentials-runtime";
 
 // The types that ship today: which types block the delete of which, and
 // which are replaced create-first.
@@ -275,6 +276,79 @@ describe("apply graph", () => {
     });
     expect(world.calls).toEqual(["delete r1", "delete int1"]);
     expect(await runtime.state.get("r1")).toBeUndefined();
+    runtime.close();
+  });
+});
+
+describe("deletes that deploy cannot order", () => {
+  it("refuses, before any change, records that block each other's delete through a retired instance that an earlier deploy left", async () => {
+    const types = {
+      Y: { blocks: [] },
+      D: { blocks: ["Y", "E"], createFirst: true },
+      E: { blocks: ["D"] },
+      Z: { blocks: [] },
+    };
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy(
+      "v0",
+      world.declare(
+        [
+          { id: "y", type: "Y", deps: [] },
+          { id: "e", type: "E", deps: [] },
+          { id: "d", type: "D", deps: [k("e"), k("y")] },
+        ],
+        {},
+      ),
+    );
+    // d is replaced create-first, and e moves to the replacement. z fails,
+    // so the cleanup does not run, and d keeps its retired instance, which
+    // uses e and y.
+    world.failing.add("create z");
+    await expect(
+      runtime.deploy(
+        "v1",
+        world.declare(
+          [
+            { id: "y", type: "Y", deps: [] },
+            { id: "d", type: "D", deps: [] },
+            { id: "e", type: "E", deps: [n("d")] },
+            { id: "z", type: "Z", deps: [] },
+          ],
+          {},
+        ),
+      ),
+    ).rejects.toThrow("create z failed");
+    await runtime.abandon("v1");
+    world.calls.length = 0;
+
+    // Replacing y deletes d's retired instance and e first. e uses d, and
+    // d's retired instance uses e.
+    const next = () =>
+      world.declare(
+        [
+          { id: "y", type: "Y", deps: [] },
+          { id: "d", type: "D", deps: [] },
+        ],
+        { y: "/new/" },
+      );
+    const message =
+      "Deploy cannot order the changes to d and e for a delete-first replace of y";
+    const planned = createPlan({
+      resources: next(),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    await expect(planned).rejects.toThrow(message);
+    const error = await runtime
+      .deploy("v2", next())
+      .catch((error: unknown) => error);
+
+    expect(error).toMatchObject({ name: "ResourceCycleError" });
+    expect((error as Error).message).toContain(message);
+    expect(world.calls).toEqual([]);
     runtime.close();
   });
 });
