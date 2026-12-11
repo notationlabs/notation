@@ -10050,6 +10050,113 @@ describe("apply graph", () => {
     runtime.close();
   });
 
+  it("creates a resource that a cascade deleted against the record of a dependency that did not run, after a redelivery", async () => {
+    const calls: string[] = [];
+    const blocksType =
+      "test/durable/graph-exception-replay-bus" as ResourceType;
+    const schema = {
+      name: {
+        presence: "required",
+        propertyType: "param",
+        primaryKey: true,
+        value: v.string(),
+      },
+      path: {
+        presence: "required",
+        propertyType: "param",
+        immutable: true,
+        value: v.string(),
+      },
+      parent: {
+        presence: "optional",
+        propertyType: "param",
+        value: v.string(),
+      },
+      peer: {
+        presence: "optional",
+        propertyType: "param",
+        value: v.string(),
+      },
+    } as any;
+    let failDelete = false;
+    const ops = {
+      create: async (params: any) => {
+        if (params.name === "broken") throw new Error("create broken refused");
+        calls.push(`create ${params.name}`);
+      },
+      delete: async (key: any) => {
+        if (failDelete && key.name === "bus") {
+          throw new Error("delete bus refused");
+        }
+        calls.push(`delete ${key.name}`);
+      },
+    };
+    const Bus = resource({ type: blocksType, provider: "test" })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const Rule = resource({
+      type: "test/durable/graph-exception-replay-rule" as ResourceType,
+      provider: "test",
+      blocksDeleteOf: [blocksType],
+    })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const declare = (path: string, broken: boolean) => {
+      const bus: BaseResource = new Bus("bus", {
+        config: { name: "bus", path } as any,
+      });
+      const peer: BaseResource = new Bus("peer", {
+        config: { name: "peer", path: "/" } as any,
+      });
+      const rule: BaseResource = new Rule("rule", {
+        config: {
+          name: "rule",
+          path: "/",
+          parent: bus.outputRef("name"),
+          peer: peer.outputRef("name"),
+        } as any,
+      });
+      rule.dependOn(bus);
+      rule.dependOn(peer);
+      if (!broken) return [bus, peer, rule];
+      // The peer waits for a resource whose create fails, so no node of
+      // the peer runs.
+      const failing: BaseResource = new Bus("broken", {
+        config: { name: "broken", path: "/" } as any,
+      });
+      peer.dependOn(failing);
+      return [failing, bus, peer, rule];
+    };
+    const resources = declare("/", false);
+    // Deploy 1 runs no `dependency-records` step.
+    const runtime = createRuntime(resources, "graph-exception-replay", {
+      crashAfterStep: "notation:deploy:rule:dependency-records",
+    });
+    await runtime.run("deploy-1");
+    calls.length = 0;
+
+    // The bus is replaced delete-first, so the rule is deleted first, and
+    // the delete of the bus fails. The process stops once the rule has read
+    // the records of its dependencies, so the redelivery replays validate,
+    // which loaded the output of the peer on the first delivery.
+    resources.splice(0, resources.length, ...declare("/new/", true));
+    failDelete = true;
+    await expect(runtime.run("deploy-2")).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(calls).toEqual(["delete rule"]);
+    // The redelivery runs in a new process, where no resource has output.
+    for (const resource of resources) resource.setOutput(null as any);
+    await runtime.abandon("deploy-2");
+    await expect(runtime.run("deploy-2")).rejects.toThrow("delete bus refused");
+
+    expect(calls).toEqual(["delete rule", "create rule"]);
+    expect(await runtime.state.get("rule")).toMatchObject({
+      params: { parent: "bus", peer: "peer" },
+    });
+    runtime.close();
+  });
+
   it("fails the replace of a resource that it took over when records block its delete, and replaces it on the next deploy", async () => {
     const remote = new Map<string, { path: string; parent?: string }>();
     const calls: string[] = [];

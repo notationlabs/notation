@@ -7,6 +7,7 @@ import {
   credentialNames,
   isCredentialSource,
   type BaseResource,
+  type DurableObject,
   type ResourceClass,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
@@ -18,7 +19,11 @@ import {
   type ApplyGraphNode,
   type CredentialConsumers,
 } from "../apply-graph";
-import { findCredentialConsumers, getCredentialVersions } from "../credentials";
+import {
+  findCredentialConsumers,
+  getCredentialVersions,
+  setRecordedOutput,
+} from "../credentials";
 import {
   ResourceCycleError,
   isCycle,
@@ -327,16 +332,32 @@ async function* decideNode(
         outcome.deleted,
     );
     if (!deletedHere) return { status: "blocked", after: failed };
-    const missing = yield* step.run("dependency-records", async () => {
-      const ids = [...new Set(dependencies.map(({ node }) => node.resourceId))];
-      const missing: string[] = [];
-      for (const id of ids) {
-        const record = await opts.state.get(id);
-        if (!record || isCreatingRecord(record)) missing.push(id);
-      }
-      return missing;
-    });
+    const { missing, outputs } = yield* step.run(
+      "dependency-records",
+      async () => {
+        const ids = [
+          ...new Set(dependencies.map(({ node }) => node.resourceId)),
+        ];
+        const missing: string[] = [];
+        const outputs: Record<string, DurableObject> = {};
+        for (const id of ids) {
+          const record = await opts.state.get(id);
+          if (!record || isCreatingRecord(record)) missing.push(id);
+          else if (failed.includes(id)) outputs[id] = record.output;
+        }
+        return { missing, outputs };
+      },
+    );
     if (missing.length > 0) return { status: "blocked", after: missing };
+    // The decide node of a dependency that did not finish set no output, so
+    // the params read the output in its record. The output that validate
+    // loaded is older, and a redelivery replays validate without loading it.
+    for (const [id, output] of Object.entries(outputs)) {
+      setRecordedOutput(
+        opts.resources.find((other) => other.id === id)!,
+        output,
+      );
+    }
   }
   return yield* settle(async function* () {
     const decided = yield* decideResource(step, resource, opts, options);
