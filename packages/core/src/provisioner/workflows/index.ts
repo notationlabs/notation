@@ -17,6 +17,10 @@ export {
   type Overrides,
   type ReplaceTarget,
 } from "@notation/reconciler";
+export {
+  ResourcesFailedError,
+  type FailedResource,
+} from "@notation/reconciler/durable";
 export * from "./workflow.deploy";
 export * from "./workflow.destroy";
 export * from "./workflow.plan";

@@ -6,7 +6,14 @@
  * whole run.
  */
 import { VersionConflict } from "@notation/state";
+import type { Overrides } from "../overrides";
 import { SourcePrefetchError } from "../prefetch";
+import { findReportedError, type ReportedOperation } from "../reported-error";
+import {
+  UnobtainableCredentialError,
+  uniqueCredentials,
+  type UnobtainableCredential,
+} from "../unobtainable-credential";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { InfrastructureError, WorkflowCancelledError } from "./sdk";
 
@@ -53,31 +60,57 @@ export async function* settle(
   }
 }
 
+/** A resource whose node failed, in a `ResourcesFailedError`. */
+export type FailedResource = {
+  resourceId: string;
+  /** The `name` of the node's error, such as `CredentialsProviderError`. */
+  name: string;
+  message: string;
+  /**
+   * The operation whose error event printed the error, if one did. The CLI
+   * then names the operation instead of printing the message again.
+   */
+  reportedOperation?: ReportedOperation;
+};
+
 /**
  * Thrown at the end of a deploy or destroy in which a node failed, unless
  * a single node failed and no node was blocked. Then the error of that node
  * is thrown as it is.
  *
- * It keeps only messages, so that the durable runtime can record it whatever
- * the errors of the nodes hold.
+ * It keeps only strings and plain data, so that the durable runtime can
+ * record it whatever the errors of the nodes hold.
  */
 export class ResourcesFailedError extends Error {
-  readonly failed: { resourceId: string; message: string }[];
+  readonly _tag = "ResourcesFailedError" as const;
+  readonly workflow: "deploy" | "destroy";
+  readonly failed: FailedResource[];
   readonly blocked: { resourceId: string; after: string[] }[];
+  /** Says why a blocked resource was left as it is. */
+  readonly blockedReason: string;
+  /**
+   * The credentials of each `UnobtainableCredentialError` among the
+   * failures, each once, so that the CLI can print one deploy command for
+   * all of them.
+   */
+  readonly credentials?: UnobtainableCredential[];
+  /** The overrides of those errors, for that command. */
+  readonly overrides?: Overrides;
 
   constructor(params: {
     workflow: "deploy" | "destroy";
-    failed: ResourcesFailedError["failed"];
+    failed: FailedResource[];
     blocked: ResourcesFailedError["blocked"];
-    /** Says why a blocked resource was left as it is. */
     blockedReason: string;
+    credentials?: UnobtainableCredential[];
+    overrides?: Overrides;
   }) {
     const lines = [`The ${params.workflow} failed.`];
     if (params.failed.length > 0) {
       lines.push(
         "These resources failed:",
-        ...params.failed.map(
-          ({ resourceId, message }) => `  ${resourceId}: ${message}`,
+        ...params.failed.map(({ resourceId, message }) =>
+          indentFollowing(`  ${resourceId}: ${message}`),
         ),
       );
     }
@@ -92,9 +125,29 @@ export class ResourcesFailedError extends Error {
     }
     super(lines.join("\n"));
     this.name = "ResourcesFailedError";
+    this.workflow = params.workflow;
     this.failed = params.failed;
     this.blocked = params.blocked;
+    this.blockedReason = params.blockedReason;
+    if (params.credentials) this.credentials = params.credentials;
+    if (params.overrides) this.overrides = params.overrides;
   }
+
+  static is(error: unknown): error is ResourcesFailedError {
+    return (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { _tag?: unknown })._tag === "ResourcesFailedError"
+    );
+  }
+}
+
+/**
+ * Indents every line of `text` after the first by four spaces, so that a
+ * message of several lines stays under the line that names its resource.
+ */
+function indentFollowing(text: string): string {
+  return text.replaceAll("\n", "\n    ");
 }
 
 /**
@@ -118,13 +171,30 @@ export function throwIfFailed(
   }
   if (failed.length === 1 && blocked.length === 0) throw failed[0]!.error;
   if (failed.length === 0 && blocked.length === 0) return;
+  const unobtainable = failed
+    .map(({ error }) => error)
+    .filter(UnobtainableCredentialError.is);
+  const overrides = unobtainable.find((error) => error.overrides)?.overrides;
   throw new ResourcesFailedError({
     workflow,
-    failed: failed.map(({ resourceId, error }) => ({
-      resourceId,
-      message: error instanceof Error ? error.message : String(error),
-    })),
+    failed: failed.map(({ resourceId, error }) => {
+      const reported = findReportedError(error)?.reportedOperation;
+      return {
+        resourceId,
+        name: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : String(error),
+        ...(reported ? { reportedOperation: reported } : {}),
+      };
+    }),
     blocked,
     blockedReason,
+    ...(unobtainable.length > 0
+      ? {
+          credentials: uniqueCredentials(
+            unobtainable.flatMap((error) => error.credentials),
+          ),
+        }
+      : {}),
+    ...(overrides ? { overrides } : {}),
   });
 }
