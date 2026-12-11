@@ -646,6 +646,9 @@ async function* applyAction(
         ...shared,
         patch: action.patch,
         recordedParams: shared.recordedParams ?? session.node?.params ?? {},
+        ...(action.decision === "drift-update"
+          ? { observedOutput: action.observed }
+          : {}),
         persist: session.persist,
       });
       return;

@@ -5811,6 +5811,32 @@ describe("value validation at deploy", () => {
     runtime.close();
   });
 
+  // The remote was created again outside notation, under the same name, so
+  // its immutable output differs from the record before the update.
+  it("compares a drift update's immutable outputs with what the drift read found", async () => {
+    let remote: Record<string, unknown> = {};
+    const update = vi.fn(async () => undefined);
+    const Fn = defineUpdatableFn(() => remote, update, { immutableArn: true });
+    const resources: BaseResource[] = [
+      new Fn("fn", { config: { name: "fn", memory: 128 } }),
+    ];
+    const runtime = createRuntime(resources, "drift-immutable-output", {
+      driftDetection: true,
+    });
+    remote = { name: "fn", memory: 128, arn: "arn:fn" };
+    await runtime.run("drift-immutable-output-1");
+
+    remote = { name: "fn", memory: 512, arn: "arn:fn:2" };
+    await runtime.run("drift-immutable-output-2");
+
+    expect(update).toHaveBeenCalledOnce();
+    expect(await runtime.state.get("fn")).toMatchObject({
+      lastOperation: "update",
+      output: { arn: "arn:fn:2" },
+    });
+    runtime.close();
+  });
+
   it("records the resource, then fails, when create returns a param", async () => {
     const Role = defineRole({
       create: async () => ({ name: "role", arn: "arn:role" }) as any,

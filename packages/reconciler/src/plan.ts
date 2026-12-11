@@ -147,6 +147,12 @@ export type ResourceAction =
        * does not hold.
        */
       remote: Record<string, unknown>;
+      /**
+       * The whole output of the read, which the update's check of immutable
+       * outputs compares with in place of the record: a remote created again
+       * outside notation can hold other values than the record.
+       */
+      observed: Record<string, unknown>;
     }
   | {
       decision: "replace";
@@ -328,7 +334,18 @@ export function decideDriftAction(opts: {
     return { decision: "drift-replace", patch, diff, replaceFields };
   }
   if (Object.keys(patch).length > 0) {
-    return { decision: "drift-update", patch, diff, remote };
+    return {
+      decision: "drift-update",
+      patch,
+      diff,
+      remote,
+      // A field that failed its validator falls back to the record.
+      observed: Object.fromEntries(
+        Object.entries(driftRead.output).filter(
+          ([name]) => !driftRead.invalidFields.includes(name),
+        ),
+      ),
+    };
   }
 
   return { decision: "noop" };

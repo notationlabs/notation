@@ -173,6 +173,12 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    * its place otherwise.
    */
   recordedParams: Record<string, unknown>;
+  /**
+   * Set for a drift update: the output that the drift read found, which
+   * holds the remote's outputs before the update where they differ from the
+   * record.
+   */
+  observedOutput?: Record<string, unknown>;
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;
