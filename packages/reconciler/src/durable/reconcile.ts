@@ -383,7 +383,6 @@ export async function* decideResource(
       opts,
       session,
       resource,
-      dependsOn,
       Boolean(options.repeat),
     );
   }
