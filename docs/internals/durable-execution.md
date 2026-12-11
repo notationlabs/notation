@@ -43,7 +43,7 @@ Edges come in three kinds, which differ in what a failure of the earlier node do
 
 A blocked `del-for` node does not count against its record, so a deploy whose replace never decided delete-first reports nothing for the rule.
 
-**Placeholders.** A cycle's placeholder P gets a fourth node, `full:P`. P's own three nodes run under `notation:deploy:<id>:placeholder`. They use params without the contributions of the other members, and act only to create P, to replace it, or to recreate it after drift. Otherwise `apply:P` keeps P as it is and passes the drift read on. `full:P` waits for the `apply` of every other member, decides again with full params and that drift read, and updates P. If it would create or replace P, it throws `ResourceCycleError`, because the members already use P's outputs.
+**Placeholders.** A cycle's placeholder P gets two more nodes, `full-decide:P` and `full:P`, for its second phase. P's first three nodes run under `notation:deploy:<id>:placeholder`. They use params without the contributions of the other members, and act only to create P, to replace it, or to recreate it after drift. Otherwise `apply:P` keeps P as it is and passes the drift read on. `full-decide:P` waits for the `apply` of every other member, and decides again with full params and that drift read. If it would create or replace P, it fails with `ResourceCycleError`, because the members already use P's outputs. Between the two nodes, the `obtain` nodes of P's producers act on that decision (see Credentials below). `full:P` then updates P. Both nodes of the second phase run under `notation:deploy:<id>:full`.
 
 **Credentials.** Take an API token `token` whose `Value` credential is taken by two Worker secrets, `a` and `b`, and suppose `b` is replaced. The replacement receives the value of `Value`, which a new process does not hold, so the token must rotate it. Rotation revokes the old value, so `a`, which took the old value, must be updated after the rotation.
 
@@ -67,7 +67,9 @@ These rules shape the edges:
 - **The consumers of one producer run one at a time.** `decide:b` waits for `apply:a`, in a topological order of the graph without these edges. `decide:b` reads the token's version from memory, which `obtain:token:a` can change, and two `obtain` nodes would otherwise write the token's record at once. The chain is per producer, not per credential, for the second reason.
 - **No rotation after a failure.** `obtain:token:b` waits for the last node of every earlier consumer. If one of them failed or was blocked, the node rotates nothing, and `b` is blocked if it needs a rotation, because a rotation would revoke the value that the failed consumer still uses. A consumer that needs no rotation runs as usual.
 - **Every consumer checks its own record once.** `refresh:a:token:a` follows `a`'s own `obtain` node, and reads `a`'s record even when nothing rotated. After a redelivery, `apply:a` can replay its operation from the journal with an older version than the token now has, and the record holds the version that the operation sent. This refresh then updates `a` in the same deploy.
-- **A consumer's refresh nodes run in the order of the `obtain` nodes**, so that none takes the record back to an older version. A placeholder's `full` node waits for the other members of its cycle, so it already takes the version that their `obtain` nodes leave. The placeholder then gets no refresh for those nodes, except the last.
+- **A consumer's refresh nodes run in the order of the `obtain` nodes**, so that none takes the record back to an older version.
+- **A placeholder has a turn in the chain for each phase.** Its first turn runs from `decide:P` to `apply:P`, and only when its params without contributions take the producer's credential. Its second turn runs from `full-decide:P` through `obtain:token:P:full` to `full:P`. The second phase can receive a credential that the first did not. Examples are a credential that only a contribution from another member sets, or a value that the drift read of the first node found the remote lost. `full:P` takes the version that the `obtain` nodes before its second turn left, so P is refreshed only after its second turn, and after the `obtain` nodes that follow it.
+- **Two placeholders of a cycle that take each other's credentials update one after the other.** An `obtain` node of one writes the record that the full nodes of the other read and write. So `full-decide` of the later placeholder, in the order of the cycle's placeholders, waits for `full` of the earlier one.
 - **The nodes outside a resource's own sequence that write its record are chained**: its `del-for`, `obtain` and `refresh` nodes.
 
 A refresh node's step keys hold a hash of the versions that it updates to, so an `obtain` node that rotates again in a later delivery refreshes the consumers again. A refresh decides with drift detection off and with the consumer's other credentials at the versions in its record. A producer without `rotate`, such as a source, gets `obtain` nodes and no `refresh` nodes.
@@ -166,7 +168,7 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:apply:list` | State list read for the cascades of the apply graph |
 | `notation:deploy:<id>:*` | The `decide`, `replace-delete` and `apply` nodes of a resource |
 | `notation:deploy:<id>:placeholder:*` | Those nodes, for a cycle's placeholder |
-| `notation:deploy:<id>:full:*` | The `full` node of a placeholder |
+| `notation:deploy:<id>:full:*` | The `full-decide` and `full` nodes of a placeholder |
 | `notation:deploy:<id>:replace:dependents:<dependent id>:*` | The `del-for` node of a record that blocks the delete of `<id>` |
 | `notation:destroy:<id>:*` | Declared resource destroy scope |
 | `notation:cleanup` | `step.dag` of the deletes of deploy's cleanup or of destroy |
@@ -204,9 +206,9 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:replace:create:retired-at` | Timestamp when create-first replace retires old instance |
 | `*:credentials:needed` | Check of producer credentials needing minting |
 | `*:credential:<name>:rotate` | Proactive credential rotation |
-| `notation:deploy:<id>:obtain:<consumer id>:*` | The `obtain` node of producer `<id>` for a consumer |
+| `notation:deploy:<id>:obtain:<consumer id>[:full]:*` | The `obtain` node of producer `<id>` for a consumer, or with `:full` for the second phase of a placeholder |
 | `*:credential:<id>:<name>:<n>:rotate` | Attempt `<n>` of an `obtain` node to rotate a credential and hold its value |
-| `notation:deploy:<id>:refresh:<producer id>:<consumer id>:<versions>:*` | A `refresh` node of `<id>`, with a hash of the versions it updates to |
+| `notation:deploy:<id>:refresh:<producer id>:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` node of `<consumer id>`, with a hash of the versions it updates to |
 | `*:recorded-versions` | The credential versions in a consumer's record, read by a `refresh` node |
 | `*:credential-passed:<name>:passed` | `--credential` env value validation and version |
 | `*:source-read:read` | Credential source read and warnings |
@@ -227,10 +229,10 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:retired:<n>` | Removal of retired instance `<n>` from `retired[]` |
 | `state:persist:<id>:credential:<version>` | Recorded new credential version marker |
 | `state:delete:<id>` | Conditional store deletion |
-| `state:<write>:<id>[:<stage>]:full` | Write by a placeholder's `full` node |
+| `state:<write>:<id>[:<stage>]:full` | Write by a placeholder's `full-decide` or `full` node |
 | `state:<write>:<id>[:<stage>]:after-takeover` | Write following a takeover |
-| `state:persist:<id>:credential:<version>:obtain:<consumer id>` | Write of a rotated version by an `obtain` node |
-| `state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>:<versions>` | Write by a `refresh` node |
+| `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
+| `state:<write>:<id>[:<stage>]:refresh:<producer id>:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 
 Failed create restoration (`state:persist:<id>:restored`) writes `null` when no prior record existed, and `:after-takeover` suffixes nest per takeover.
@@ -284,7 +286,7 @@ Nested `scope()` calls prepend prefixes and inherit `stateKey` unless overridden
 
 ## Cycles
 
-A cycle has a fixed shape in the apply graph: the placeholder's three nodes, the other members' nodes, and the placeholder's `full` node (see [Apply Graph](#apply-graph)). Deploy runs the cycle once, with no further passes, so it refuses before any change the cycles that this shape cannot apply. `assertCycleDeployable` (`packages/reconciler/src/cycles.ts`) runs in `notation:validate`, and the planner runs it too. It throws `ResourceCycleError` for:
+A cycle has a fixed shape in the apply graph: the placeholder's first three nodes, the other members' nodes, and the placeholder's `full-decide` and `full` nodes (see [Apply Graph](#apply-graph)). Deploy runs the cycle once, with no further passes, so it refuses before any change the cycles that this shape cannot apply. `assertCycleDeployable` (`packages/reconciler/src/cycles.ts`) runs in `notation:validate`, and the planner runs it too. It throws `ResourceCycleError` for:
 
 | Cycle | Why the shape cannot apply it |
 | :--- | :--- |

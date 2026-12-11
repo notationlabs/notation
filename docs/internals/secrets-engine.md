@@ -55,7 +55,7 @@ A consumer's `decide` node lists in `received` the credentials that its operatio
 
 The consumer's `apply` node sets each received credential to the version that the `obtain` node returned. The consumers that took the old value are updated by their `refresh` nodes. See [Durable Execution](./durable-execution.md#apply-graph) for the nodes and their order.
 
-A placeholder's `full` node decides again, and can receive a credential that its first node did not, such as one that only a contribution sets. No `obtain` node acts on that decision, so the `full` node treats a rotatable credential that deploy does not hold like a non-rotatable one, and defers the `not-held` error.
+A placeholder's second phase decides again in its `full-decide` node, and can receive a credential that its first phase did not. Examples are a credential that only a contribution sets, or a value that the drift read of the first phase found the remote lost. The `obtain` node of each producer then acts on that decision as it does for any consumer, and the `full` node takes the versions it returned.
 
 ## Source Prefetching
 

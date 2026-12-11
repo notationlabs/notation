@@ -144,9 +144,8 @@ export async function* mintNeededCredentials(
  *
  * - `rotate`: rotates it.
  * - `refuse`: rotates nothing, and returns `"refused"`.
- * - `defer`: treats it as a credential without `rotate`.
  */
-export type OnRotate = "rotate" | "refuse" | "defer";
+export type OnRotate = "rotate" | "refuse";
 
 /**
  * Makes sure that deploy holds the value of each credential in `markers`,
@@ -194,7 +193,7 @@ export async function* obtainCredentials(
       yield* loadSourceCredential(base, opts, producer);
       continue;
     }
-    if (!producer.rotate?.[name] || onRotate === "defer") {
+    if (!producer.rotate?.[name]) {
       // The operation throws this error when it reveals the credential. An
       // operation replayed from the journal reveals nothing, so a redelivery
       // does not fail for a value that it no longer needs.

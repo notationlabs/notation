@@ -583,6 +583,15 @@ describe("buildApplyGraph", () => {
     graph.nodes.find((node) => node.id === id)?.after;
   const position = (graph: ReturnType<typeof graphOf>, id: string) =>
     graph.nodes.findIndex((node) => node.id === id);
+  /** Whether node `id` waits for node `earlier`, through any edges. */
+  const waitsFor = (
+    graph: ReturnType<typeof graphOf>,
+    id: string,
+    earlier: string,
+  ): boolean =>
+    (afterOf(graph, id) ?? []).some(
+      (edge) => edge.id === earlier || waitsFor(graph, edge.id, earlier),
+    );
 
   it("gives each resource a decide, replace-delete and apply node, in a topological order", () => {
     const graph = graphOf(real, bucketCode, {});
@@ -840,7 +849,7 @@ describe("buildApplyGraph", () => {
       M: { blocks: [] },
     };
 
-    it("chains a later member of the cycle after the first node of a placeholder, not after its full node", () => {
+    it("gives a placeholder a turn for each phase, and chains a later member after its first phase", () => {
       const code: CodeResource[] = [
         { id: "x", type: "X", deps: [] },
         { id: "p", type: "P", deps: [n("m"), n("x")] },
@@ -850,30 +859,46 @@ describe("buildApplyGraph", () => {
         { producer: "x", consumers: ["p", "m"], rotates: true },
       ]);
 
-      // The full node of `p` waits for `m`.
       expect(afterOf(graph, "obtain:x:m")).toEqual([
         { id: "decide:m", kind: "sequence" },
         { id: "apply:p", kind: "ordering" },
         { id: "obtain:x:p", kind: "ordering" },
       ]);
+      // The second phase of `p` decides, then `x` obtains for that decision,
+      // then `p` is updated.
+      expect(afterOf(graph, "full-decide:p")).toContainEqual({
+        id: "apply:m",
+        kind: "dependency",
+      });
+      expect(afterOf(graph, "obtain:x:p:full")).toEqual([
+        { id: "full-decide:p", kind: "sequence" },
+        { id: "apply:p", kind: "ordering" },
+        { id: "apply:m", kind: "ordering" },
+        { id: "obtain:x:m", kind: "ordering" },
+      ]);
+      expect(afterOf(graph, "full:p")).toEqual([
+        { id: "full-decide:p", kind: "sequence" },
+        { id: "obtain:x:p:full", kind: "sequence" },
+      ]);
       // The full node of `p` takes the version that `x:obtain@m` left, so
-      // `p` is refreshed after that node only, and checks its record there.
+      // `p` is refreshed only after its own last turn, and `m` after it too.
       expect(ids(graph, "refresh").sort()).toEqual([
         "refresh:m:x:m",
-        "refresh:p:x:m",
+        "refresh:m:x:p:full",
+        "refresh:p:x:p:full",
       ]);
-      expect(graph.nodes.find(({ id }) => id === "refresh:p:x:m")).toEqual(
+      expect(graph.nodes.find(({ id }) => id === "refresh:p:x:p:full")).toEqual(
         expect.objectContaining({
           taken: true,
-          after: expect.arrayContaining([
+          after: [
             { id: "full:p", kind: "sequence" },
-            { id: "obtain:x:m", kind: "sequence" },
-          ]),
+            { id: "obtain:x:p:full", kind: "sequence" },
+          ],
         }),
       );
     });
 
-    it("gives no obtain node to a placeholder that takes the credential of a member of its cycle only through a contribution, and refreshes it after later ones", () => {
+    it("gives a placeholder that takes the credential of a member of its cycle only through a contribution an obtain node for its second phase only", () => {
       const code: CodeResource[] = [
         { id: "p", type: "P", deps: [n("m")] },
         { id: "m", type: "M", deps: [n("p")] },
@@ -883,7 +908,7 @@ describe("buildApplyGraph", () => {
         { producer: "m", consumers: ["p", "c"], rotates: true },
       ]);
 
-      expect(ids(graph, "obtain")).toEqual(["obtain:m:c"]);
+      expect(ids(graph, "obtain")).toEqual(["obtain:m:p:full", "obtain:m:c"]);
       expect(afterOf(graph, "decide:c")).toContainEqual({
         id: "full:p",
         kind: "ordering",
@@ -891,8 +916,58 @@ describe("buildApplyGraph", () => {
       expect(ids(graph, "refresh").sort()).toEqual([
         "refresh:c:m:c",
         "refresh:p:m:c",
+        "refresh:p:m:p:full",
       ]);
     });
+
+    // `p1` and `p2` both take a contribution from `m`, so both are
+    // placeholders.
+    const twoPlaceholders: CodeResource[] = [
+      { id: "p1", type: "P", deps: [n("m")] },
+      { id: "p2", type: "P", deps: [n("m")] },
+      { id: "m", type: "M", deps: [n("p1"), n("p2")] },
+    ];
+
+    it.each([
+      { name: "the first takes the second's", takes: [["p2", "p1"]] },
+      { name: "the second takes the first's", takes: [["p1", "p2"]] },
+      {
+        name: "each takes the other's",
+        takes: [
+          ["p1", "p2"],
+          ["p2", "p1"],
+        ],
+      },
+    ])(
+      "runs the second phases of two placeholders one after the other when $name credential",
+      ({ takes }) => {
+        const graph = graphOf(
+          types,
+          twoPlaceholders,
+          {},
+          takes.map(([producer, consumer]) => ({
+            producer: producer!,
+            consumers: [consumer!],
+            rotates: true,
+          })),
+        );
+
+        expect(afterOf(graph, "full-decide:p2")).toContainEqual({
+          id: "full:p1",
+          kind: "ordering",
+        });
+        for (const [producer, consumer] of takes) {
+          const obtain = `obtain:${producer}:${consumer}:full`;
+          // The obtain node writes the producer's record, which the full
+          // nodes of the producer read and write, so it runs before or
+          // after them.
+          expect(
+            waitsFor(graph, `full-decide:${producer}`, obtain) ||
+              waitsFor(graph, obtain, `full:${producer}`),
+          ).toBe(true);
+        }
+      },
+    );
   });
 
   it("gives each node a unique ID", () => {
