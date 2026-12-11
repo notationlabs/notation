@@ -19,6 +19,8 @@ type Live = {
   /** The live value of each credential of the token. */
   values: Map<Credential, string>;
   secrets: Map<string, string>;
+  /** The values that each secret holds in `keys`. */
+  keys: Map<string, string[]>;
   /** The revision of each secret, which each create and update moves on. */
   revisions: Map<string, number>;
   /** The secret that each binding uses. */
@@ -39,6 +41,7 @@ function createLive(): Live {
   return {
     values: new Map(),
     secrets: new Map(),
+    keys: new Map(),
     revisions: new Map(),
     bindings: new Map(),
     readers: new Map(),
@@ -119,6 +122,13 @@ function define(live: Live) {
         value: v.array(v.string()),
         collect: (items: string[][]) => items.flat(),
       },
+      keys: {
+        propertyType: "param",
+        presence: "optional",
+        sensitive: true,
+        value: v.array(v.string()),
+        collect: (items: string[][]) => items.flat(),
+      },
       revision: {
         propertyType: "computed",
         presence: "optional",
@@ -133,6 +143,7 @@ function define(live: Live) {
         throw new Error(`refused ${params.name}`);
       }
       live.secrets.set(params.name, params.Value);
+      if (params.keys) live.keys.set(params.name, params.keys);
       live.revisions.set(params.name, 1);
     },
     // Returns the marker in params for a value the remote has, and an empty
@@ -157,6 +168,7 @@ function define(live: Live) {
         live.secrets.set(key.name, patch.Value);
         live.lost.delete(key.name);
       }
+      if (patch.keys !== undefined) live.keys.set(key.name, patch.keys);
       live.revisions.set(key.name, live.revisions.get(key.name)! + 1);
     },
     delete: async (key: any) => {
@@ -587,15 +599,29 @@ describe("a consumer replaced through a cascade", () => {
 describe("a cycle whose members take a credential", () => {
   // `p` takes a contribution from `m`, which reads `p`'s name, so `p` is the
   // placeholder. Both take the token's value.
-  const declared = (types: Types, { m = "m", c = "c" } = {}) => {
-    const { all, secrets } = declare(types, [
+  // With `keys`, `m`'s contribution also gives `p` that credential of the
+  // token, which `p` then takes only through the contribution. `c` takes
+  // `cTakes`.
+  const declared = (
+    types: Types,
+    {
+      m = "m",
+      c = "c",
+      keys,
+      cTakes = "Value",
+    }: { m?: string; c?: string; keys?: Credential; cTakes?: Credential } = {},
+  ) => {
+    const { token, all, secrets } = declare(types, [
       { id: "p" },
       { id: "m", name: m },
-      { id: "c", name: c },
+      { id: "c", name: c, credential: cTakes },
     ]);
     const [p, member] = secrets;
     member!.dependOn(p!);
-    p!.contribute({ links: [member!.outputRef("name")] } as any);
+    p!.contribute({
+      links: [member!.outputRef("name")],
+      ...(keys ? { keys: [(token.credentials as any)[keys]] } : {}),
+    } as any);
     return all;
   };
 
@@ -627,6 +653,112 @@ describe("a cycle whose members take a credential", () => {
     expect(stale(live, { p: "Value", m2: "Value", c: "Value" })).toEqual([]);
     live.calls.length = 0;
     await runtime.nextProcess("third", declared(types, { m: "m2" }));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("mints a credential that the placeholder now takes only through a contribution, in the token's own node", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", declared(types, { cTakes: "Other" }));
+    live.calls.length = 0;
+
+    const next = () => declared(types, { keys: "Other", cTakes: "Other" });
+    await runtime.nextProcess("second", next());
+
+    expect(count(live, "rotate Other")).toBe(1);
+    expect(live.keys.get("p")).toEqual([live.values.get("Other")]);
+    expect(stale(live, { p: "Value", m: "Value", c: "Other" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", next());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // The token's own node mints the value before the crash. The redelivery
+  // takes its version from the journal, without the value, and only the
+  // full node of `p` receives it.
+  it("rotates, in a redelivery, for a credential that the placeholder takes only through a contribution", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:token:credential:Other:rotate",
+    });
+    await runtime.deploy("first", declared(types));
+    const next = () => declared(types, { keys: "Other" });
+    await expect(runtime.nextProcess("second", next())).rejects.toThrow(
+      "simulated process crash",
+    );
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", next());
+
+    expect(count(live, "rotate Other")).toBe(2);
+    expect(live.keys.get("p")).toEqual([live.values.get("Other")]);
+    expect(stale(live, { p: "Value", m: "Value", c: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", next());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("rotates for a drift update of the placeholder that receives a value the remote lost, and updates the other consumers", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({ driftDetection: true });
+    await runtime.deploy("first", declared(types));
+    live.lost.add("p");
+    live.calls.length = 0;
+
+    await runtime.nextProcess("second", declared(types));
+
+    expect(count(live, "rotate Value")).toBe(1);
+    expect(live.lost.has("p")).toBe(false);
+    expect(stale(live, { p: "Value", m: "Value", c: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared(types));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+});
+
+describe("a cycle whose placeholder takes a credential of a member", () => {
+  // `token` depends on `p`, and `p` takes `token`'s `Other` through a
+  // contribution, so the two form a cycle whose placeholder is `p`. `p`'s
+  // `Value` comes from a token outside the cycle.
+  const declared = (types: Types, { cycle = true } = {}) => {
+    const outside = new types.Token("outside", { config: { scope: "read" } });
+    const p = new types.Secret("secret:p", {
+      config: { name: "p", Value: (outside.credentials as any).Value },
+    });
+    const token = new types.Token("token", { config: { scope: "read" } });
+    token.dependOn(p);
+    if (cycle) {
+      p.contribute({ keys: [(token.credentials as any).Other] } as any);
+    }
+    return [outside, p, token];
+  };
+
+  it("rotates, in a redelivery, for the update of the placeholder", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep: "notation:deploy:token:credential:Other:rotate",
+    });
+    await runtime.deploy("first", declared(types, { cycle: false }));
+    await expect(
+      runtime.nextProcess("second", declared(types)),
+    ).rejects.toThrow("simulated process crash");
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared(types));
+
+    expect(count(live, "rotate Other")).toBe(2);
+    // The last value of `Other` that the fake issued is `token`'s.
+    expect(live.keys.get("p")).toEqual([live.values.get("Other")]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared(types));
     expect(live.calls).toEqual([]);
     runtime.close();
   });

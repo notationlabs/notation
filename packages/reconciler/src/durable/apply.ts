@@ -146,29 +146,33 @@ export async function* apply(
         });
       case "replace-delete":
         return replaceDeleteNode(own, opts, earlier);
-      case "obtain":
+      case "obtain": {
+        const key = `obtain:${encodeURIComponent(node.consumer!)}${node.full ? ":full" : ""}`;
         return obtainNode(
           scopeStep(
             step,
-            `notation:deploy:${encodeURIComponent(node.resourceId)}:obtain:${encodeURIComponent(node.consumer!)}`,
-            `obtain:${encodeURIComponent(node.consumer!)}`,
+            `notation:deploy:${encodeURIComponent(node.resourceId)}:${key}`,
+            key,
           ),
           opts,
           resource!,
           earlier,
         );
+      }
       case "refresh":
         return refreshNode(step, opts, node, resource!, earlier, cycle);
       case "apply":
         return applyNode(own, opts, earlier);
-      case "full":
-        return fullNode(
+      case "full-decide":
+        return fullDecideNode(
           scope(":full", "full"),
           opts,
           resource!,
           cycle!,
           earlier,
         );
+      case "full":
+        return fullNode(scope(":full", "full"), opts, earlier);
       case "del-for":
         return deleteForNode(
           scopeStep(
@@ -385,7 +389,7 @@ async function* applyNode(
   const versions: Record<string, string> = {};
   for (const { node, outcome } of earlier) {
     if (node.kind !== "obtain" || outcome.status !== "done") continue;
-    Object.assign(versions, outcome.obtained!.versions);
+    Object.assign(versions, outcome.obtained?.versions);
   }
   return yield* settle(
     (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
@@ -425,9 +429,12 @@ async function* obtainNode(
   producer: BaseResource,
   earlier: Earlier,
 ): AsyncGenerator<any, ApplyOutcome, any> {
-  const decide = earlier.find(({ node }) => node.kind === "decide")!.outcome;
+  const decide = earlier.find(({ kind }) => kind === "sequence")!.outcome;
   if (decide.status !== "done") return blockedLike(decide);
   const { decided } = decide;
+  // A dry run's full-decide node decides nothing for a placeholder that it
+  // would create.
+  if (!decided) return done;
   const failedBefore = unfinished(
     earlier.filter(({ kind }) => kind === "ordering"),
   );
@@ -442,7 +449,7 @@ async function* obtainNode(
       const result = yield* obtainCredentials(
         step,
         opts,
-        decided!.resource,
+        decided.resource,
         markers,
         failedBefore.length > 0 ? "refuse" : "rotate",
       );
@@ -495,7 +502,10 @@ async function* refreshNode(
     .update(sortedJson.encode(versions))
     .digest("hex")
     .slice(0, 16);
-  const ids = [node.producer!, node.consumer!].map(encodeURIComponent);
+  const ids = [
+    ...[node.producer!, node.consumer!].map(encodeURIComponent),
+    ...(node.full ? ["full"] : []),
+  ];
   const scoped = scopeStep(
     step,
     `notation:deploy:${encodeURIComponent(node.resourceId)}:refresh:${ids.join(":")}:${tag}`,
@@ -510,12 +520,13 @@ async function* refreshNode(
 }
 
 /**
- * The second node of a placeholder: updates it with its full params, once
- * the other members of its cycle are applied. A dry run that created or
- * replaced the placeholder in the first node stops there, as it created
- * nothing to update.
+ * The decide node of a placeholder's second phase: decides again with its
+ * full params, once the other members of its cycle are applied. It decides
+ * only an update, as the members already use the placeholder's outputs. A
+ * dry run that created or replaced the placeholder in the first phase
+ * decides nothing, as it created nothing to update.
  */
-async function* fullNode(
+async function* fullDecideNode(
   step: DurableStepRunner,
   opts: DeployContext,
   resource: BaseResource,
@@ -534,7 +545,7 @@ async function* fullNode(
   if (opts.dryRun && !kept) return done;
   return yield* settle(
     (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
-      // Drift detection ran in the first node.
+      // Drift detection ran in the first phase.
       const decided = yield* decideResource(
         step,
         resource,
@@ -547,28 +558,47 @@ async function* fullNode(
       ) {
         throw recreateError(cycle, resource, decided);
       }
-      // The `obtain` nodes act on the first node's decision. A credential
-      // that this decision alone receives, and that deploy does not hold,
-      // fails the update when it reveals the value, as one without `rotate`
-      // does: a rotation here would change another resource.
-      if (decided.kind === "action") {
-        yield* obtainCredentials(
-          step,
-          opts,
-          resource,
-          decided.received,
-          "defer",
-        );
-      }
-      yield* applyDecided(step, opts, decided);
+      return { status: "done", decided };
+    })(),
+  );
+}
+
+/**
+ * The full node of a placeholder: updates it as its full-decide node
+ * decided, with the versions that the `obtain` nodes of its producers left.
+ */
+async function* fullNode(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  earlier: Earlier,
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const decide = earlier.find(
+    ({ node }) => node.kind === "full-decide",
+  )!.outcome;
+  if (decide.status !== "done") return blockedLike(decide);
+  const notObtained = obtainBlocked(earlier);
+  if (notObtained) return notObtained;
+  if (!decide.decided) return done;
+  const versions: Record<string, string> = {};
+  for (const { node, outcome } of earlier) {
+    if (node.kind !== "obtain" || outcome.status !== "done") continue;
+    Object.assign(versions, outcome.obtained?.versions);
+  }
+  return yield* settle(
+    (async function* (): AsyncGenerator<any, ApplyOutcome, any> {
+      yield* applyDecided(
+        step,
+        opts,
+        withObtainedVersions(decide.decided!, versions),
+      );
       return done;
     })(),
   );
 }
 
 /**
- * The error for a placeholder whose second node would create or replace it,
- * after its first node decided to keep it, or created it.
+ * The error for a placeholder whose second phase would create or replace
+ * it, after its first phase decided to keep it, or created it.
  */
 function recreateError(
   cycle: DeployUnit,
