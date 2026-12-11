@@ -377,9 +377,9 @@ async function* takeOver(
   // A read cannot report a credential's value. A marker in the read is the
   // marker of the params that the read received, so it shows only that the
   // field exists. Unless deploy sent a create, such a field counts as
-  // unread. The update after the takeover then sends the value. A field that
-  // only a replace changes is recorded with the desired value, as every
-  // unread field of that kind is, so that the resource is not replaced.
+  // unread. The update after the takeover then sends the value. No field that
+  // only a replace changes takes a credential, as plan refuses one, so the
+  // update can send every such field.
   const read = Object.fromEntries(
     Object.entries(trustedValues(resource, remote ?? {}, invalidFields)).filter(
       ([, value]) => sent || findCredentialMarkers(value).length === 0,

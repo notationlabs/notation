@@ -443,8 +443,9 @@ export function getCredentialVersions(
  * rotated credential and is not in the patch would be recorded with a
  * version that the remote never received, while it keeps the revoked value.
  *
- * A field that only a replace changes is left out, as an update cannot send
- * it.
+ * No field that only a replace changes takes a credential, as plan refuses
+ * one (see `assertNoReplaceOnlyCredential`), so every field here can be sent
+ * in an update.
  */
 export function withRotatedFields(
   patch: Record<string, unknown>,
@@ -455,7 +456,7 @@ export function withRotatedFields(
   const added = { ...patch };
   const comparable = toComparableParams(resource.schema, params);
   for (const [name, value] of Object.entries(comparable)) {
-    if (name in added || forcesReplacement(resource.schema[name]!)) continue;
+    if (name in added) continue;
     if (getChangedCredentials(value, recorded?.[name]).length > 0) {
       added[name] = value;
     }
