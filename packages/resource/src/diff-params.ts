@@ -200,6 +200,17 @@ export function forcesReplacement(item: SchemaItem): boolean {
   );
 }
 
+/**
+ * Whether the item is a computed output that only a replace changes: one
+ * that is `immutable` or `primaryKey`.
+ */
+export function isImmutableOutput(item: SchemaItem): boolean {
+  return (
+    item.propertyType === "computed" &&
+    Boolean(item.immutable || item.primaryKey)
+  );
+}
+
 /** The top-level keys whose values differ between `before` and `after`, sorted. */
 export function changedKeys(
   before: Record<string, unknown>,

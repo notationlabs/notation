@@ -1,4 +1,5 @@
 import {
+  assertImmutableOutputs,
   assertRequiredOutputs,
   deployLookup,
   resolveOutputRefs,
@@ -91,6 +92,15 @@ export async function* updateResourceOperation(
       },
       async function* () {
         assertRequiredOutputs(params.resource, params.resource.output);
+      },
+      async function* () {
+        if (!params.persistedOutput) return;
+        assertImmutableOutputs(
+          params.resource,
+          params.persistedOutput,
+          params.resource.output,
+          "An update changed them, and state records the new values. The schema must not make this claim for an output that an update can change, as a resource that reads the output through ~state then reads a stale value",
+        );
       },
     ]);
 
