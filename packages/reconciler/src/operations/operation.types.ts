@@ -113,6 +113,8 @@ export type PersistStage =
   | "taken-over"
   | "restored"
   | `retired:${number}`
+  // Destroy deleted the current instance, and a retired one takes its place.
+  | "promoted"
   // Records a credential's new version.
   | `credential:${string}`;
 

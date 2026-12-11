@@ -1,6 +1,7 @@
 import { orderDeployUnits } from "../cycles";
-import { keep, sweepSteps, sweptRecords } from "../orphan-sweep";
-import { buildDeleteGraph } from "../delete-graph";
+import { createBlocksDelete } from "../delete-cascade";
+import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
+import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
 import { getDependencyIds } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
@@ -111,30 +112,28 @@ export async function* destroy(
         [...unit.members].reverse().map((member) => member.id),
       ),
     ];
-    // An orphan is a unit of its own.
-    const unitOfId = (id: string) => unitOf.get(id) ?? id;
-    const dependentsById = new Map<string, string[]>();
-    for (const dependent of order) {
-      for (const id of new Set(edgesById.get(dependent))) {
-        if (unitOfId(dependent) === unitOfId(id)) continue;
-        dependentsById.set(id, [...(dependentsById.get(id) ?? []), dependent]);
-      }
-    }
-
-    const deleted: string[] = [];
-    const done = new Set<string>();
-    const visit = (id: string) => {
-      if (done.has(id) || kept.has(id)) return;
-      done.add(id);
-      for (const dependent of dependentsById.get(id) ?? []) visit(dependent);
-      deleted.push(id);
-    };
-    for (const id of order) visit(id);
+    const { ordered: deleted } = orderDeletes(
+      order.filter((id) => !kept.has(id)),
+      edgesById,
+      createBlocksDelete(persisted, registry),
+      new Map(
+        persisted.map((node) => [
+          node.id,
+          [
+            ...(node.dependsOn ?? []),
+            ...(node.retired ?? []).flatMap((instance) => instance.dependsOn),
+          ],
+        ]),
+      ),
+    );
 
     const outcomes = yield* runDeleteGraph(
       step,
       opts,
-      buildDeleteGraph(deleted, edgesById, (id) => unitOf.get(id)),
+      unblockLoops(
+        buildDeleteGraph(deleted, edgesById, (id) => unitOf.get(id)),
+        edgesById,
+      ),
       async function* (id) {
         const resource = resourceById.get(id);
         if (resource) {
@@ -161,4 +160,67 @@ export async function* destroy(
       "a resource that depends on them was not deleted",
     );
   });
+}
+
+/**
+ * Makes the waits between records of the same loop of edges ordering-only.
+ * State cannot tell which instance of a record a dependent uses, so a loop
+ * of records can hide an order of instances. A delete in the loop that the
+ * provider refuses then does not stop the others, and each destroy deletes
+ * the instances that no other resource uses.
+ */
+function unblockLoops(
+  graph: DeleteGraphNode[],
+  edgesById: ReadonlyMap<string, readonly string[]>,
+): DeleteGraphNode[] {
+  const loopOf = stronglyConnected(
+    graph.map(({ id }) => id),
+    edgesById,
+  );
+  return graph.map(({ id, after }) => ({
+    id,
+    after: after.map((earlier) => ({
+      ...earlier,
+      blocks: earlier.blocks && loopOf.get(earlier.id) !== loopOf.get(id),
+    })),
+  }));
+}
+
+/** Tarjan's algorithm. Maps each ID to the index of its component. */
+function stronglyConnected(
+  ids: string[],
+  edgesById: ReadonlyMap<string, readonly string[]>,
+): Map<string, number> {
+  const present = new Set(ids);
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const component = new Map<string, number>();
+  let counter = 0;
+  const visit = (id: string) => {
+    index.set(id, counter);
+    low.set(id, counter++);
+    stack.push(id);
+    onStack.add(id);
+    for (const next of edgesById.get(id) ?? []) {
+      if (!present.has(next)) continue;
+      if (!index.has(next)) {
+        visit(next);
+        low.set(id, Math.min(low.get(id)!, low.get(next)!));
+      } else if (onStack.has(next)) {
+        low.set(id, Math.min(low.get(id)!, index.get(next)!));
+      }
+    }
+    if (low.get(id) === index.get(id)) {
+      let member: string;
+      do {
+        member = stack.pop()!;
+        onStack.delete(member);
+        component.set(member, index.get(id)!);
+      } while (member !== id);
+    }
+  };
+  for (const id of ids) if (!index.has(id)) visit(id);
+  return component;
 }

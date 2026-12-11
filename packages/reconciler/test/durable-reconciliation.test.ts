@@ -8875,7 +8875,7 @@ describe("create-first replacement", () => {
     runtime.close();
   });
 
-  it("fails destroy when the provider refuses to delete a retired resource, and keeps it retired", async () => {
+  it("fails destroy when the provider refuses to delete a retired resource, deletes the current one, and keeps the retired one as the record", async () => {
     const world = defineNamedWorld();
     const resources = declareBus(world, "/");
     const runtime = createRuntime(resources, "cbd-destroy-refused");
@@ -8892,7 +8892,10 @@ describe("create-first replacement", () => {
     await expect(runtime.destroy("destroy-1")).rejects.toThrow(
       "Cannot delete a retired instance of bus: bus#1 is still in use. The instance and its record stay in state, and the next destroy tries to delete them again.",
     );
-    expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
+    const record = await runtime.state.get("bus");
+    expect(world.label(record!.params.name as string)).toBe("bus#1");
+    expect(await retiredNames(runtime, world, "bus")).toEqual([]);
+    expect(world.calls).toContain("delete bus#2");
     runtime.close();
   });
 

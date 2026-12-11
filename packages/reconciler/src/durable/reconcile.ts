@@ -1158,19 +1158,48 @@ export async function* deleteResource(
       : instantiateRecord(Resource, session.node);
   resource.setOutput(session.node.output);
 
-  yield* deleteRetiredInstances(step, opts, session, Resource, workflow);
+  const refused = yield* deleteRetiredInstances(
+    step,
+    opts,
+    session,
+    Resource,
+    workflow,
+  );
   const emit = durableEmitter(step, opts.emit);
+  const { node } = session;
+  // State cannot tell which instance of a record a dependent uses, so destroy
+  // can reach a record whose retired instance is still in use while its
+  // current one is not. Deleting the current instance anyway lets the next
+  // destroy make progress. The oldest retired instance that is left becomes
+  // the record's current instance.
+  const [promoted, ...rest] = refused?.remaining ?? [];
   yield* deleteResourceOperation(step, {
     resource,
     deletion: yield* readDeletion(step, opts, resource),
     dryRun: opts.dryRun,
     emit: (event) => emit({ ...event, ...cause }),
     maxOperationAttempts: opts.maxOperationAttempts,
-    remove: session.remove,
-    creatingParams: isCreatingRecord(session.node)
-      ? session.node.params
-      : undefined,
+    remove: promoted
+      ? () =>
+          session.persist(
+            {
+              ...toPersistedState(
+                {
+                  ...node,
+                  config: promoted.config,
+                  params: promoted.params,
+                  output: promoted.output,
+                },
+                promoted.dependsOn,
+              ),
+              retired: rest,
+            },
+            "promoted",
+          )
+      : session.remove,
+    creatingParams: isCreatingRecord(node) ? node.params : undefined,
   });
+  if (refused) throw refused.error;
   // In a dry run, the record stays.
   return !opts.dryRun;
 }
@@ -1264,7 +1293,11 @@ async function* deleteRetiredInstances(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   Resource: ResourceClass<any, any, any>,
   workflow: "deploy" | "destroy",
-): AsyncGenerator<any, void, any> {
+): AsyncGenerator<
+  any,
+  { error: Error; remaining: RetiredInstance[] } | undefined,
+  any
+> {
   const { node } = session;
   const instances = node.retired ?? [];
   for (const [index, instance] of instances.entries()) {
@@ -1306,9 +1339,15 @@ async function* deleteRetiredInstances(
       ) {
         throw error;
       }
-      throw retiredDeleteError(opts, node.id, error, workflow);
+      const refusal = retiredDeleteError(opts, node.id, error, workflow);
+      // Destroy goes on to the current instance. See `deleteResource`.
+      if (workflow === "destroy") {
+        return { error: refusal, remaining: instances.slice(index) };
+      }
+      throw refusal;
     }
   }
+  return undefined;
 }
 
 function retiredDeleteError(
