@@ -2,18 +2,9 @@
  * Tests of the apply graph. The scenarios come from the models that the
  * graph was designed with: the shapes of the API Gateway and R2 types that
  * ship today, and generic shapes that no shipped type forms yet. Each runs
- * through a durable deploy against a fake cloud that refuses a delete while
- * a resource that blocks it still uses it, and a create or update that uses
- * a resource that does not exist.
+ * through a durable deploy against the fake cloud of `apply-graph-world`.
  */
-import * as v from "valibot";
-import {
-  resource,
-  ResourceNotFoundError,
-  type BaseResource,
-  type ResourceType,
-} from "@notation/resource";
-import type { StateNode } from "@notation/state";
+import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { describe, expect, it } from "vitest";
 import {
   applyNodeId,
@@ -22,255 +13,17 @@ import {
 } from "../src/apply-graph";
 import { orderDeployUnits } from "../src/cycles";
 import { createPlan } from "../src/planner";
+import type { ResourceRegistry } from "../src/resource-registry";
 import {
-  createResourceRegistry,
-  type ResourceRegistry,
-} from "../src/resource-registry";
-import { createRuntime } from "./credentials-runtime";
-
-type TypeInfo = {
-  /** The types whose delete this type blocks. */
-  blocks: string[];
-  /** A generated name, which makes a replace create-first. */
-  createFirst?: boolean;
-};
-
-/**
- * A dependency of a resource. A `key` dependency's name is an immutable
- * param, so that a new name replaces the dependent. Any other is a param
- * that an update changes.
- */
-type Dep = { id: string; key: boolean };
-type CodeResource = { id: string; type: string; deps: Dep[] };
-type Scenario = {
-  types: Record<string, TypeInfo>;
-  old: CodeResource[];
-  next: CodeResource[];
-  /** The resources that the next code replaces, by a change of path. */
-  forced: string[];
-};
-
-type Live = {
-  rid: string;
-  type: string;
-  path: string;
-  keys: string[];
-  links: string[];
-};
-
-type Op = "create" | "update" | "delete";
-
-/** A fake cloud for the types of a scenario, keyed by physical name. */
-function defineWorld(types: Record<string, TypeInfo>) {
-  const live = new Map<string, Live>();
-  const calls: string[] = [];
-  /** Each fails once, the first time its resource reaches it. */
-  const failing = new Set<string>();
-  const typeOf = (name: string) => `test/apply-graph/${name}` as ResourceType;
-  const blocks = (user: Live, name: string) =>
-    types[user.type]!.blocks.includes(live.get(name)!.type) &&
-    [...user.keys, ...user.links].includes(name);
-  const fail = (op: Op, rid: string) => {
-    if (failing.delete(`${op} ${rid}`)) {
-      throw new Error(`${op} ${rid} failed`);
-    }
-  };
-  const assertExist = (name: string, names: string[]) => {
-    const missing = names.find((used) => !live.has(used));
-    if (missing)
-      throw new Error(`${name} uses ${missing}, which does not exist`);
-  };
-
-  const classes = Object.fromEntries(
-    Object.entries(types).map(([name, info]) => {
-      const Class = resource({
-        type: typeOf(name),
-        provider: "test",
-        blocksDeleteOf: info.blocks.map(typeOf),
-      })
-        .defineSchema({
-          name: {
-            presence: "required",
-            propertyType: "param",
-            primaryKey: true,
-            value: v.string(),
-            ...(info.createFirst ? { physicalName: { maxLength: 64 } } : {}),
-          },
-          rid: {
-            presence: "required",
-            propertyType: "param",
-            value: v.string(),
-          },
-          path: {
-            presence: "required",
-            propertyType: "param",
-            immutable: true,
-            value: v.string(),
-          },
-          keys: {
-            presence: "optional",
-            propertyType: "param",
-            immutable: true,
-            value: v.array(v.string()),
-          },
-          links: {
-            presence: "optional",
-            propertyType: "param",
-            value: v.array(v.string()),
-            collect: (items: string[][]) => items.flat(),
-          },
-        } as any)
-        .defineOperations({
-          create: async (params: any) => {
-            fail("create", params.rid);
-            assertExist(params.name, [...params.keys, ...params.links]);
-            if (live.has(params.name)) {
-              throw new Error(`${params.name} already exists`);
-            }
-            live.set(params.name, {
-              rid: params.rid,
-              type: name,
-              path: params.path,
-              keys: params.keys,
-              links: params.links,
-            });
-            calls.push(`create ${params.rid}`);
-          },
-          read: async (key: any) => {
-            const found = live.get(key.name);
-            if (!found)
-              throw new ResourceNotFoundError(`${key.name} not found`);
-            return {
-              name: key.name,
-              rid: found.rid,
-              path: found.path,
-              keys: found.keys,
-              links: found.links,
-            } as any;
-          },
-          update: async (key: any, _patch: any, params: any) => {
-            fail("update", params.rid);
-            const found = live.get(key.name);
-            if (!found) throw new Error(`${key.name} does not exist`);
-            assertExist(key.name, params.links);
-            found.links = params.links;
-            calls.push(`update ${params.rid}`);
-          },
-          delete: async (key: any) => {
-            const found = live.get(key.name);
-            if (!found)
-              throw new ResourceNotFoundError(`${key.name} not found`);
-            fail("delete", found.rid);
-            const user = [...live.entries()].find(
-              ([other, item]) => other !== key.name && blocks(item, key.name),
-            );
-            if (user) {
-              throw new Error(`${found.rid} is in use by ${user[1].rid}`);
-            }
-            live.delete(key.name);
-            calls.push(`delete ${found.rid}`);
-          },
-        });
-      return [name, Class];
-    }),
-  );
-  const registry = createResourceRegistry(Object.values(classes) as any);
-
-  /**
-   * Declares the resources of `code`, in its order. A dependency on a
-   * resource that comes later is a contribution, which makes a cycle.
-   */
-  function declare(code: CodeResource[], paths: Record<string, string>) {
-    const byId = new Map<string, BaseResource>();
-    const ref = (dep: Dep) => byId.get(dep.id)!.outputRef("name");
-    for (const { id, type, deps } of code) {
-      const info = types[type]!;
-      const declared = deps.filter((dep) => byId.has(dep.id));
-      const Class = classes[type] as any;
-      const instance: BaseResource = new Class(id, {
-        config: {
-          ...(info.createFirst ? {} : { name: id }),
-          rid: id,
-          path: paths[id] ?? "/",
-          keys: declared.filter((dep) => dep.key).map(ref),
-          links: declared.filter((dep) => !dep.key).map(ref),
-        },
-      });
-      for (const dep of declared) instance.dependOn(byId.get(dep.id)!);
-      byId.set(id, instance);
-    }
-    for (const [index, { id, deps }] of code.entries()) {
-      const forward = deps.filter(
-        (dep) => code.findIndex((resource) => resource.id === dep.id) > index,
-      );
-      if (forward.length > 0) {
-        byId.get(id)!.contribute({ links: forward.map(ref) } as any);
-      }
-    }
-    return [...byId.values()];
-  }
-
-  /**
-   * The ways in which the cloud does not match `code`: a resource that is
-   * missing, uses other resources than its dependencies, or has the wrong
-   * path, and a resource that no code declares.
-   */
-  function mismatches(code: CodeResource[], paths: Record<string, string>) {
-    const problems: string[] = [];
-    const nameOf = (rid: string) =>
-      [...live.entries()].find(([, item]) => item.rid === rid)?.[0];
-    for (const { id, deps } of code) {
-      const name = nameOf(id);
-      const found = name && live.get(name);
-      if (!found) {
-        problems.push(`${id} is missing`);
-        continue;
-      }
-      if (found.path !== (paths[id] ?? "/"))
-        problems.push(`${id} has an old path`);
-      const uses = [...found.keys, ...found.links].sort();
-      const expected = deps.map((dep) => nameOf(dep.id)).sort();
-      if (JSON.stringify(uses) !== JSON.stringify(expected)) {
-        problems.push(`${id} uses ${uses}, not ${expected}`);
-      }
-    }
-    const ids = new Set(code.map(({ id }) => id));
-    const counts = new Map<string, number>();
-    for (const { rid } of live.values()) {
-      counts.set(rid, (counts.get(rid) ?? 0) + 1);
-      if (!ids.has(rid)) problems.push(`${rid} is left over`);
-    }
-    for (const [rid, count] of counts) {
-      if (count > 1) problems.push(`${rid} has ${count} instances`);
-    }
-    return problems;
-  }
-
-  return { live, calls, failing, registry, declare, mismatches };
-}
-
-/** Runs the old code, then the next code, and returns the world. */
-async function deployScenario(
-  scenario: Scenario,
-  failure?: { op: Op; rid: string },
-) {
-  const world = defineWorld(scenario.types);
-  const runtime = createRuntime({ registry: world.registry });
-  const paths = Object.fromEntries(scenario.forced.map((id) => [id, "/new/"]));
-  await runtime.deploy("old", world.declare(scenario.old, {}));
-  expect(world.mismatches(scenario.old, {})).toEqual([]);
-  world.calls.length = 0;
-  if (failure) world.failing.add(`${failure.op} ${failure.rid}`);
-  const next = () => world.declare(scenario.next, paths);
-  const error = await runtime
-    .deploy("next", next())
-    .then(() => undefined)
-    .catch((error: unknown) => error);
-  return { world, runtime, paths, next, error };
-}
-
-const k = (id: string): Dep => ({ id, key: true });
-const n = (id: string): Dep => ({ id, key: false });
+  defineWorld,
+  deployScenario,
+  k,
+  n,
+  type CodeResource,
+  type Op,
+  type Scenario,
+  type TypeInfo,
+} from "./apply-graph-world";
 
 // The types that ship today: which types block the delete of which, and
 // which are replaced create-first.
@@ -407,6 +160,36 @@ const scenarios: Record<string, Scenario> = {
       M: { blocks: [], createFirst: true },
     },
   ),
+  "three resources whose edges reverse in code, all replaced, where deleting a dependent first would make a loop":
+    {
+      types: { A: { blocks: ["A"] } },
+      old: [
+        { id: "y1", type: "A", deps: [] },
+        { id: "y2", type: "A", deps: [n("y1")] },
+        { id: "r", type: "A", deps: [n("y2")] },
+      ],
+      next: [
+        { id: "r", type: "A", deps: [] },
+        { id: "y1", type: "A", deps: [n("r")] },
+        { id: "y2", type: "A", deps: [] },
+      ],
+      forced: ["r", "y1", "y2"],
+    },
+  "a dependent moved away from a replaced resource, where applying it first would make a loop":
+    {
+      types: { Y: { blocks: [] }, D: { blocks: ["Y"] }, E: { blocks: ["D"] } },
+      old: [
+        { id: "y", type: "Y", deps: [] },
+        { id: "d", type: "D", deps: [n("y")] },
+        { id: "e", type: "E", deps: [n("d")] },
+      ],
+      next: [
+        { id: "y", type: "Y", deps: [] },
+        { id: "d", type: "D", deps: [] },
+        { id: "e", type: "E", deps: [n("y")] },
+      ],
+      forced: ["y", "d"],
+    },
   "a chain of three, each blocking the one before, with the first two replaced":
     same(
       [
@@ -459,6 +242,22 @@ describe("apply graph", () => {
         runtime.close();
       },
     );
+  });
+
+  it("updates a dependent that code moves away from a resource replaced delete-first, before the delete, and does not delete it", async () => {
+    const { world, runtime, error } = await deployScenario({
+      types: real,
+      old: apiCode,
+      next: repointed,
+      forced: ["int1"],
+    });
+
+    expect(error).toBeUndefined();
+    expect(world.calls).not.toContain("delete r1");
+    expect(world.calls.indexOf("update r1")).toBeLessThan(
+      world.calls.indexOf("delete int1"),
+    );
+    runtime.close();
   });
 
   it("deletes only the records that block the delete-first replace, and only what fails depends on stays as it is", async () => {
@@ -727,6 +526,104 @@ describe("buildApplyGraph", () => {
     expect(position(graph, "apply:d")).toBeLessThan(
       position(graph, "del-for:d:y"),
     );
+  });
+
+  it("applies a dependent with a stale edge before the delete, where deleting it first would make a loop", () => {
+    // The state that a review found: r uses y2 and y2 uses y1 in state, and
+    // in code y1 uses r. Deleting r first for y2 puts r's decide after
+    // y2's, and y2's after y1's, which comes after r's apply.
+    const graph = graphOf(
+      { A: { blocks: ["A"] } },
+      [
+        { id: "r", type: "A", deps: [] },
+        { id: "y1", type: "A", deps: [n("r")] },
+        { id: "y2", type: "A", deps: [] },
+      ],
+      {
+        r: { type: "A", edges: ["y2"] },
+        y1: { type: "A", edges: [] },
+        y2: { type: "A", edges: ["y1"] },
+      },
+    );
+
+    expect(cascadeOf(graph, "y2")).toEqual([{ id: "r", retiredOnly: true }]);
+    expect(waitsFor(graph, "replace-delete:y2", "apply:r")).toBe(true);
+    expect(waitsFor(graph, "decide:r", "del-for:r:y2")).toBe(false);
+    expect(cascadeOf(graph, "y1")).toEqual([
+      { id: "r", retiredOnly: true },
+      { id: "y2", retiredOnly: true },
+    ]);
+  });
+
+  it("deletes a dependent with a stale edge first when applying it first would make a loop", () => {
+    // In state, e uses d and d uses y. In code, e uses y. Applying d before
+    // y's delete and e before d's would need y applied before y's delete.
+    const types = {
+      Y: { blocks: [] },
+      D: { blocks: ["Y"] },
+      E: { blocks: ["D"] },
+    };
+    const graph = graphOf(
+      types,
+      [
+        { id: "y", type: "Y", deps: [] },
+        { id: "d", type: "D", deps: [] },
+        { id: "e", type: "E", deps: [n("y")] },
+      ],
+      {
+        y: { type: "Y", edges: [] },
+        d: { type: "D", edges: ["y"] },
+        e: { type: "E", edges: ["d"] },
+      },
+    );
+
+    // d falls back to delete before, and e stays apply before for d.
+    expect(cascadeOf(graph, "y")).toEqual([
+      { id: "d", retiredOnly: false },
+      { id: "e", retiredOnly: false },
+    ]);
+    expect(cascadeOf(graph, "d")).toEqual([{ id: "e", retiredOnly: true }]);
+    expect(waitsFor(graph, "replace-delete:d", "apply:e")).toBe(true);
+  });
+
+  it("refuses, before any change, records that block each other's delete through a retired instance", async () => {
+    // d's retired instance uses e, and e uses d. A replace of y must delete
+    // both first, and neither can go first.
+    const types = {
+      Y: { blocks: [] },
+      D: { blocks: ["Y", "E"], createFirst: true },
+      E: { blocks: ["D"] },
+    };
+    const code: CodeResource[] = [
+      { id: "y", type: "Y", deps: [] },
+      { id: "d", type: "D", deps: [] },
+    ];
+    const state = {
+      y: { type: "Y", edges: [] },
+      d: { type: "D", edges: [], retired: [["e", "y"]] },
+      e: { type: "E", edges: ["d"] },
+    };
+    const message =
+      "Deploy cannot order the changes to d and e for a delete-first replace of y";
+
+    expect(() => graphOf(types, code, state)).toThrow(message);
+    const world = defineWorld(types);
+    await expect(
+      createPlan({
+        resources: world.declare(code, { y: "/new/" }),
+        state: new MemoryStateBackend(
+          Object.fromEntries(
+            Object.entries(state).map(([id, { type, edges, retired }]) => [
+              id,
+              record(id, type, edges, retired),
+            ]),
+          ),
+        ),
+        app: "shop",
+        stage: "prod",
+        registry: world.registry,
+      }),
+    ).rejects.toThrow(message);
   });
 
   it("deletes each record of a chain after the records that block it", () => {

@@ -1,0 +1,259 @@
+/**
+ * A fake cloud for the tests of the apply graph, which refuses a delete
+ * while a resource that blocks it still uses it, and a create or update that
+ * uses a resource that does not exist.
+ */
+import * as v from "valibot";
+import {
+  resource,
+  ResourceNotFoundError,
+  type BaseResource,
+  type ResourceType,
+} from "@notation/resource";
+import { expect } from "vitest";
+import { createResourceRegistry } from "../src/resource-registry";
+import { createRuntime } from "./credentials-runtime";
+
+export type TypeInfo = {
+  /** The types whose delete this type blocks. */
+  blocks: string[];
+  /** A generated name, which makes a replace create-first. */
+  createFirst?: boolean;
+};
+
+/**
+ * A dependency of a resource. A `key` dependency's name is an immutable
+ * param, so that a new name replaces the dependent. Any other is a param
+ * that an update changes.
+ */
+export type Dep = { id: string; key: boolean };
+export type CodeResource = { id: string; type: string; deps: Dep[] };
+export type Scenario = {
+  types: Record<string, TypeInfo>;
+  old: CodeResource[];
+  next: CodeResource[];
+  /** The resources that the next code replaces, by a change of path. */
+  forced: string[];
+};
+
+type Live = {
+  rid: string;
+  type: string;
+  path: string;
+  keys: string[];
+  links: string[];
+};
+
+export type Op = "create" | "update" | "delete";
+
+/** A fake cloud for the types of a scenario, keyed by physical name. */
+export function defineWorld(types: Record<string, TypeInfo>) {
+  const live = new Map<string, Live>();
+  const calls: string[] = [];
+  /** Each fails once, the first time its resource reaches it. */
+  const failing = new Set<string>();
+  const typeOf = (name: string) => `test/apply-graph/${name}` as ResourceType;
+  const blocks = (user: Live, name: string) =>
+    types[user.type]!.blocks.includes(live.get(name)!.type) &&
+    [...user.keys, ...user.links].includes(name);
+  const fail = (op: Op, rid: string) => {
+    if (failing.delete(`${op} ${rid}`)) {
+      throw new Error(`${op} ${rid} failed`);
+    }
+  };
+  const assertExist = (name: string, names: string[]) => {
+    const missing = names.find((used) => !live.has(used));
+    if (missing)
+      throw new Error(`${name} uses ${missing}, which does not exist`);
+  };
+
+  const classes = Object.fromEntries(
+    Object.entries(types).map(([name, info]) => {
+      const Class = resource({
+        type: typeOf(name),
+        provider: "test",
+        blocksDeleteOf: info.blocks.map(typeOf),
+      })
+        .defineSchema({
+          name: {
+            presence: "required",
+            propertyType: "param",
+            primaryKey: true,
+            value: v.string(),
+            ...(info.createFirst ? { physicalName: { maxLength: 64 } } : {}),
+          },
+          rid: {
+            presence: "required",
+            propertyType: "param",
+            value: v.string(),
+          },
+          path: {
+            presence: "required",
+            propertyType: "param",
+            immutable: true,
+            value: v.string(),
+          },
+          keys: {
+            presence: "optional",
+            propertyType: "param",
+            immutable: true,
+            value: v.array(v.string()),
+          },
+          links: {
+            presence: "optional",
+            propertyType: "param",
+            value: v.array(v.string()),
+            collect: (items: string[][]) => items.flat(),
+          },
+        } as any)
+        .defineOperations({
+          create: async (params: any) => {
+            fail("create", params.rid);
+            assertExist(params.name, [...params.keys, ...params.links]);
+            if (live.has(params.name)) {
+              throw new Error(`${params.name} already exists`);
+            }
+            live.set(params.name, {
+              rid: params.rid,
+              type: name,
+              path: params.path,
+              keys: params.keys,
+              links: params.links,
+            });
+            calls.push(`create ${params.rid}`);
+          },
+          read: async (key: any) => {
+            const found = live.get(key.name);
+            if (!found)
+              throw new ResourceNotFoundError(`${key.name} not found`);
+            return {
+              name: key.name,
+              rid: found.rid,
+              path: found.path,
+              keys: found.keys,
+              links: found.links,
+            } as any;
+          },
+          update: async (key: any, _patch: any, params: any) => {
+            fail("update", params.rid);
+            const found = live.get(key.name);
+            if (!found) throw new Error(`${key.name} does not exist`);
+            assertExist(key.name, params.links);
+            found.links = params.links;
+            calls.push(`update ${params.rid}`);
+          },
+          delete: async (key: any) => {
+            const found = live.get(key.name);
+            if (!found)
+              throw new ResourceNotFoundError(`${key.name} not found`);
+            fail("delete", found.rid);
+            const user = [...live.entries()].find(
+              ([other, item]) => other !== key.name && blocks(item, key.name),
+            );
+            if (user) {
+              throw new Error(`${found.rid} is in use by ${user[1].rid}`);
+            }
+            live.delete(key.name);
+            calls.push(`delete ${found.rid}`);
+          },
+        });
+      return [name, Class];
+    }),
+  );
+  const registry = createResourceRegistry(Object.values(classes) as any);
+
+  /**
+   * Declares the resources of `code`, in its order. A dependency on a
+   * resource that comes later is a contribution, which makes a cycle.
+   */
+  function declare(code: CodeResource[], paths: Record<string, string>) {
+    const byId = new Map<string, BaseResource>();
+    const ref = (dep: Dep) => byId.get(dep.id)!.outputRef("name");
+    for (const { id, type, deps } of code) {
+      const info = types[type]!;
+      const declared = deps.filter((dep) => byId.has(dep.id));
+      const Class = classes[type] as any;
+      const instance: BaseResource = new Class(id, {
+        config: {
+          ...(info.createFirst ? {} : { name: id }),
+          rid: id,
+          path: paths[id] ?? "/",
+          keys: declared.filter((dep) => dep.key).map(ref),
+          links: declared.filter((dep) => !dep.key).map(ref),
+        },
+      });
+      for (const dep of declared) instance.dependOn(byId.get(dep.id)!);
+      byId.set(id, instance);
+    }
+    for (const [index, { id, deps }] of code.entries()) {
+      const forward = deps.filter(
+        (dep) => code.findIndex((resource) => resource.id === dep.id) > index,
+      );
+      if (forward.length > 0) {
+        byId.get(id)!.contribute({ links: forward.map(ref) } as any);
+      }
+    }
+    return [...byId.values()];
+  }
+
+  /**
+   * The ways in which the cloud does not match `code`: a resource that is
+   * missing, uses other resources than its dependencies, or has the wrong
+   * path, and a resource that no code declares.
+   */
+  function mismatches(code: CodeResource[], paths: Record<string, string>) {
+    const problems: string[] = [];
+    const nameOf = (rid: string) =>
+      [...live.entries()].find(([, item]) => item.rid === rid)?.[0];
+    for (const { id, deps } of code) {
+      const name = nameOf(id);
+      const found = name && live.get(name);
+      if (!found) {
+        problems.push(`${id} is missing`);
+        continue;
+      }
+      if (found.path !== (paths[id] ?? "/"))
+        problems.push(`${id} has an old path`);
+      const uses = [...found.keys, ...found.links].sort();
+      const expected = deps.map((dep) => nameOf(dep.id)).sort();
+      if (JSON.stringify(uses) !== JSON.stringify(expected)) {
+        problems.push(`${id} uses ${uses}, not ${expected}`);
+      }
+    }
+    const ids = new Set(code.map(({ id }) => id));
+    const counts = new Map<string, number>();
+    for (const { rid } of live.values()) {
+      counts.set(rid, (counts.get(rid) ?? 0) + 1);
+      if (!ids.has(rid)) problems.push(`${rid} is left over`);
+    }
+    for (const [rid, count] of counts) {
+      if (count > 1) problems.push(`${rid} has ${count} instances`);
+    }
+    return problems;
+  }
+
+  return { live, calls, failing, registry, declare, mismatches };
+}
+
+/** Runs the old code, then the next code, and returns the world. */
+export async function deployScenario(
+  scenario: Scenario,
+  failure?: { op: Op; rid: string },
+) {
+  const world = defineWorld(scenario.types);
+  const runtime = createRuntime({ registry: world.registry });
+  const paths = Object.fromEntries(scenario.forced.map((id) => [id, "/new/"]));
+  await runtime.deploy("old", world.declare(scenario.old, {}));
+  expect(world.mismatches(scenario.old, {})).toEqual([]);
+  world.calls.length = 0;
+  if (failure) world.failing.add(`${failure.op} ${failure.rid}`);
+  const next = () => world.declare(scenario.next, paths);
+  const error = await runtime
+    .deploy("next", next())
+    .then(() => undefined)
+    .catch((error: unknown) => error);
+  return { world, runtime, paths, next, error };
+}
+
+export const k = (id: string): Dep => ({ id, key: true });
+export const n = (id: string): Dep => ({ id, key: false });

@@ -159,15 +159,17 @@ export function applyNodeId(
  * `Y:decide` and after the nodes `E:del-for-Y` of the records E that block
  * D, and `Y:replace-delete` comes after it. When D is applied before
  * `Y:decide`, it has its edges in code by then, so the node deletes only its
- * retired instances, after `D:apply`. Otherwise `D:decide` comes after it.
+ * retired instances, after `D:apply`, and only the edges in state of other
+ * records can block that delete. Otherwise `D:decide` comes after it.
  *
- * A record D in code whose edge in state to Y is stale, as D does not reach
- * Y in code, can be treated either way. It is applied before Y's delete
- * ("apply before"), which moves it away from Y, unless that puts a node of
- * the pair on a loop. Then D is deleted and created again ("delete before").
- * Neither treatment alone gives a graph without a loop for every state. A
- * placeholder is always deleted before, as its `apply` node does not update
- * it.
+ * D has a stale edge to Y when its edges in state include Y and D does not
+ * reach Y in code. Such a D in code is either applied before Y's delete
+ * ("apply before"): `D:del-for-Y` deletes only its retired instances, after
+ * `D:apply`, or `D:full` for a placeholder, which moves D away from Y. Or
+ * it is deleted and created again ("delete before"). Neither alone gives a
+ * graph without a loop for every state. Each pair is "apply before" unless
+ * its `del-for` node is on a loop, and then it falls back to "delete
+ * before", one pair at a time until no loop is left.
  *
  * For each producer P of `credentials`, each consumer C has a turn in P's
  * chain: from `C:decide` to `C:apply`, if `C:decide` waits for P, and for a
@@ -197,8 +199,8 @@ export function applyNodeId(
  * `obtain` and its `refresh` nodes. Each chain follows a topological order
  * of the graph as it is before the chain is added.
  *
- * Throws `ResourceCycleError`, naming the resources, when the graph has a
- * loop that no "delete before" removes.
+ * Throws `ResourceCycleError`, naming the resources, when a loop is left
+ * that has no "apply before" pair on it.
  */
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
   const deleteBefore = new Set<string>();
@@ -212,7 +214,9 @@ export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
     }
     const pairs = loop.flatMap((id) => applyBefore.get(id) ?? []);
     if (pairs.length === 0) throw loopError(nodes, loop);
-    for (const pair of pairs) deleteBefore.add(pair);
+    // One pair at a time: falling back for one can remove the loop, and
+    // falling back for all can make another.
+    deleteBefore.add(pairs.sort()[0]!);
   }
 }
 
@@ -225,21 +229,22 @@ type ApplyGraphOptions = {
 };
 
 /**
- * The error for a loop in the apply graph. A loop goes through a delete,
- * since the nodes of code alone are ordered by the deploy units.
+ * The error for a loop in the apply graph that no fallback removes. The
+ * random tests find one only where a retired instance that an earlier
+ * deploy did not delete blocks the delete of a record that blocks its own,
+ * or a record whose code no longer has it.
  */
 function loopError(
   nodes: Map<string, ApplyGraphNode>,
   loop: string[],
 ): ResourceCycleError {
+  const list = (ids: string[]) => listIds(ids.map((id) => ({ id })));
   const ids = unique(loop.map((id) => nodes.get(id)!.resourceId));
-  const replaced = unique(
-    loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
-  ).filter((id) => !ids.includes(id));
+  const replaced = unique(loop.flatMap((id) => nodes.get(id)!.replaced ?? []));
   return new ResourceCycleError(
-    `Deploy cannot order the nodes of ${listIds(ids.map((id) => ({ id })))}${replaced.length > 0 ? ` and the replace of ${listIds(replaced.map((id) => ({ id })))}` : ""}: ` +
-      `their records in state block deletes that a delete-first replace may need, in an order that conflicts with the order of the code. ` +
-      `Nothing was changed. Deploy a version of the code in which these resources keep the dependencies that their records have, then deploy this version.`,
+    `Deploy cannot order the changes to ${list(ids)}${replaced.length > 0 ? ` for a delete-first replace of ${list(replaced)}` : ""}: ` +
+      `by their records in state, which include their retired instances, they block each other's deletes in a loop. Nothing was changed. ` +
+      `If a retired instance is left from an earlier deploy, deploy the previous version of the code to delete it, then deploy this version.`,
   );
 }
 
@@ -361,7 +366,6 @@ function constructApplyGraph(
           return (
             resource !== undefined &&
             !applied.has(id) &&
-            !isPlaceholder(resource) &&
             !deleteBefore.has(pairKey(id, replaced.id)) &&
             stateEdges.get(id)!.includes(replaced.id) &&
             blocksDelete(id, replaced.id) &&
@@ -380,13 +384,15 @@ function constructApplyGraph(
         : edges;
     };
     const edgesById = new Map(records.map(({ id }) => [id, edgesAt(id)]));
+    // Only the retired instances of a record applied before the delete are
+    // deleted, and a record in code points at the live instance once it is
+    // applied. So only edges in state can block that delete.
     const blocks = (dependent: string, dependency: string) =>
-      edgesById.get(dependent)!.includes(dependency) &&
-      blocksDelete(dependent, dependency);
+      (applied.has(dependency) ? stateEdges : edgesById)
+        .get(dependent)!
+        .includes(dependency) && blocksDelete(dependent, dependency);
 
-    const found = new Set(
-      collectDependents(replaced.id, edgesById, blocksDelete),
-    );
+    const found = new Set(collectDependents(replaced.id, edgesById, blocks));
     const cascade = records
       .filter(({ id }) => found.has(id))
       .map(({ id }) => ({
@@ -411,7 +417,19 @@ function constructApplyGraph(
                 "sequence",
               ),
             ),
-          ...(retiredOnly ? [after(applyNodeId("apply", id), "sequence")] : []),
+          ...(retiredOnly
+            ? [
+                after(
+                  applyNodeId(
+                    movedAway.has(id) && isPlaceholder(resourceById.get(id)!)
+                      ? "full"
+                      : "apply",
+                    id,
+                  ),
+                  "sequence",
+                ),
+              ]
+            : []),
         ],
         { replaced: replaced.id, ...(retiredOnly ? { retiredOnly } : {}) },
       );
