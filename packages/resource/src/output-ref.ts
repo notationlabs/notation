@@ -1,7 +1,11 @@
 import type { BaseResource } from "./resource";
 import type { Schema } from "./resource.schema";
 import type { DurableObject } from "./durable-value";
-import { UNKNOWN_AFTER_APPLY, isUnknownAfterApply } from "./diff-params";
+import {
+  UNKNOWN_AFTER_APPLY,
+  isImmutableOutput,
+  isUnknownAfterApply,
+} from "./diff-params";
 import { captureCallSiteLazily } from "./contributions";
 import { isOwnPhysicalName } from "./physical-name";
 import { isCredentialMarker } from "./credential";
@@ -307,29 +311,31 @@ export type RecordedOutputs = { [id: string]: DurableObject | null };
 /**
  * Makes a `~state` ref. Throws unless only a replace changes the output: a
  * param that is `immutable`, `primaryKey` or `secondaryKey`, or that has
- * `physicalName`. An output that an update changes would be read one
- * deploy late, with no error. Also throws for a `hidden` param, which the
- * state record does not hold, so the ref would always resolve to undefined.
+ * `physicalName`, or a computed output that is `immutable` or `primaryKey`.
+ * An output that an update changes would be read one deploy late, with no
+ * error. Also throws for a `hidden` item, which the state record does not
+ * hold, so the ref would always resolve to undefined.
  */
 export function stateOutputRef<T = unknown>(
   resource: BaseResource,
   key: string,
 ): StateRef<T> {
   const item = resource.schema[key];
-  if (item?.propertyType === "param" && item.hidden) {
+  if (item?.hidden) {
     throw new Error(
-      `Cannot read ${key} of ${resource.id} from state: it is a hidden param, which the state record does not hold`,
+      `Cannot read ${key} of ${resource.id} from state: it is a hidden ${item.propertyType === "param" ? "param" : "output"}, which the state record does not hold`,
     );
   }
   const readable =
-    item?.propertyType === "param" &&
-    (item.immutable ||
-      item.primaryKey ||
-      item.secondaryKey ||
-      item.physicalName);
+    (item?.propertyType === "param" &&
+      (item.immutable ||
+        item.primaryKey ||
+        item.secondaryKey ||
+        item.physicalName)) ||
+    (item !== undefined && isImmutableOutput(item));
   if (!readable) {
     throw new Error(
-      `Cannot read ${key} of ${resource.id} from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName`,
+      `Cannot read ${key} of ${resource.id} from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey`,
     );
   }
   return new OutputRef<T>(resource, [key], "state");

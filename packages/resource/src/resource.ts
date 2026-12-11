@@ -586,8 +586,9 @@ export abstract class Resource<
    * in a contribution: `getDependencies` throws when config holds one.
    *
    * `outputRef` can read only a param that is `immutable`, `primaryKey` or
-   * `secondaryKey`, or that has `physicalName`, and that is not `hidden`.
-   * It throws for any other key, though the type accepts every output.
+   * `secondaryKey`, or that has `physicalName`, or a computed output that is
+   * `immutable` or `primaryKey`, and that is not `hidden`. It throws for any
+   * other key, though the type accepts every output.
    */
   get "~state"(): {
     outputRef<K extends keyof T["output"] & string>(

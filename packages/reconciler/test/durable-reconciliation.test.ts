@@ -5513,6 +5513,7 @@ describe("value validation at deploy", () => {
   function defineUpdatableFn(
     read: () => Record<string, unknown>,
     update: (key: any, patch: any) => Promise<void>,
+    { immutableArn = false } = {},
   ) {
     return resource<{
       Key: { name: string };
@@ -5537,6 +5538,7 @@ describe("value validation at deploy", () => {
           propertyType: "computed",
           presence: "required",
           value: v.string(),
+          ...(immutableArn ? { immutable: true as const } : {}),
         },
       })
       .defineOperations({
@@ -5775,6 +5777,32 @@ describe("value validation at deploy", () => {
       lastOperation: "update",
       params: { memory: 256 },
       output: { memory: "256", arn: "arn:fn" },
+    });
+    runtime.close();
+  });
+
+  it("records the update, then fails, when the update changes an immutable output", async () => {
+    let remote: Record<string, unknown> = {};
+    const update = vi.fn(async () => undefined);
+    const Fn = defineUpdatableFn(() => remote, update, { immutableArn: true });
+    const resources: BaseResource[] = [
+      new Fn("fn", { config: { name: "fn", memory: 128 } }),
+    ];
+    const runtime = createRuntime(resources, "immutable-output");
+    remote = { name: "fn", memory: 128, arn: "arn:fn" };
+    await runtime.run("immutable-output-1");
+
+    resources[0] = new Fn("fn", { config: { name: "fn", memory: 256 } });
+    remote = { name: "fn", memory: 256, arn: "arn:fn:2" };
+    const error = await runtime.run("immutable-output-2").catch((e) => e);
+
+    expect(SchemaStructureError.is(error)).toBe(true);
+    expect(error.fields).toEqual(["arn"]);
+    expect(update).toHaveBeenCalledOnce();
+    expect(await runtime.state.get("fn")).toMatchObject({
+      lastOperation: "update",
+      params: { memory: 256 },
+      output: { memory: 256, arn: "arn:fn:2" },
     });
     runtime.close();
   });

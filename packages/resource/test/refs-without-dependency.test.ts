@@ -22,7 +22,7 @@ const Worker = resource<{
     Bindings?: Statement[];
   };
   UpdateParams: { Label?: string; Sources?: string[]; Bindings?: Statement[] };
-  ReadResult: { Id: string; Etag: string };
+  ReadResult: { Id: string; Etag: string; Arn: string; Token: string };
 }>({ type: "test/refs/worker", provider: "test" })
   .defineSchema({
     Name: {
@@ -66,9 +66,22 @@ const Worker = resource<{
       primaryKey: true,
     },
     Etag: { propertyType: "computed", value: string(), presence: "required" },
+    Arn: {
+      propertyType: "computed",
+      value: string(),
+      presence: "required",
+      immutable: true,
+    },
+    Token: {
+      propertyType: "computed",
+      value: string(),
+      presence: "required",
+      immutable: true,
+      hidden: true,
+    },
   })
   .defineOperations({
-    create: async () => ({ Id: "1", Etag: "1" }),
+    create: async () => ({ Id: "1", Etag: "1", Arn: "a", Token: "t" }),
     update: async () => undefined,
     delete: async () => undefined,
   });
@@ -92,14 +105,18 @@ describe("~state refs", () => {
   it("throws for an output that an update can change", () => {
     const binder = new Worker("binder", { config: { Path: "/" } });
     expect(() => binder["~state"].outputRef("Label")).toThrow(
-      "Cannot read Label of binder from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName",
+      "Cannot read Label of binder from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey",
     );
     expect(() => binder["~state"].outputRef("Etag")).toThrow(
       "Cannot read Etag of binder from state",
     );
-    expect(() => binder["~state"].outputRef("Id")).toThrow(
-      "Cannot read Id of binder from state",
-    );
+  });
+
+  it("reads a computed output that is immutable or primaryKey", () => {
+    const binder = new Worker("binder", { config: { Path: "/" } });
+    binder["~state"].outputRef("Arn");
+    binder["~state"].outputRef("Id");
+    expect(binder.isStateRefTarget()).toBe(true);
   });
 
   it("throws for a hidden param, which the state record does not hold", () => {
@@ -108,6 +125,13 @@ describe("~state refs", () => {
       "Cannot read Secret of binder from state: it is a hidden param, which the state record does not hold",
     );
     expect(binder.isStateRefTarget()).toBe(false);
+  });
+
+  it("throws for a hidden output, which the state record does not hold", () => {
+    const binder = new Worker("binder", { config: { Path: "/" } });
+    expect(() => binder["~state"].outputRef("Token")).toThrow(
+      "Cannot read Token of binder from state: it is a hidden output, which the state record does not hold",
+    );
   });
 
   it("adds no dependency, and resolves from the recorded outputs, to undefined for one with no record", async () => {

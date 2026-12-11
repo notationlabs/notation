@@ -13,6 +13,7 @@ import {
   createResourceOperation,
   deleteResourceOperation,
   readResourceOperation,
+  updateResourceOperation,
   type OperationEvent,
   type OperationLifecycleEvent,
   type StepRunner,
@@ -718,6 +719,109 @@ describe("operation workflows", () => {
       expect(persist).toHaveBeenLastCalledWith(
         expect.objectContaining({ lastOperation: "creating" }),
         "restored",
+      );
+    });
+  });
+
+  describe("an update of a resource with immutable outputs", () => {
+    /**
+     * Defines a resource whose computed key `id` and computed `arn` only a
+     * replace changes, and whose `etag` changes on every update. `remote`
+     * is what read returns.
+     */
+    function defineVersioned(remote: {
+      id: string;
+      arn: string;
+      etag: string;
+    }) {
+      return resource<{
+        Key: { id: string };
+        CreateParams: { size: string };
+        UpdateParams: { size: string };
+        ReadResult: { id: string; arn: string; etag: string };
+      }>({ type: "test/service/versioned", provider: "test" })
+        .defineSchema({
+          id: {
+            propertyType: "computed",
+            presence: "required",
+            primaryKey: true,
+            value: v.string(),
+          },
+          size: {
+            propertyType: "param",
+            presence: "required",
+            value: v.string(),
+          },
+          arn: {
+            propertyType: "computed",
+            presence: "required",
+            immutable: true,
+            value: v.string(),
+          },
+          etag: {
+            propertyType: "computed",
+            presence: "required",
+            value: v.string(),
+          },
+        })
+        .defineOperations({
+          create: async () => ({ id: remote.id }),
+          read: async () => ({ ...remote }),
+          update: async () => undefined,
+          delete: async () => undefined,
+        });
+    }
+
+    const recorded = { id: "1", size: "small", arn: "arn:1", etag: "e1" };
+
+    async function update(remote: { id: string; arn: string; etag: string }) {
+      const Versioned = defineVersioned(remote);
+      const instance = new Versioned("versioned", { config: { size: "big" } });
+      instance.setOutput(recorded);
+      const persist = vi.fn(async function* () {});
+      const run = runOperation(
+        updateResourceOperation(createStepRunnerDouble(), {
+          resource: instance,
+          resourceParams: await instance.getParams(),
+          persistedOutput: recorded,
+          patch: { size: "big" },
+          recordedParams: { size: "small" },
+          dependsOn: [],
+          persist,
+          emit: collectLifecycle([]),
+        }),
+      );
+      return { run, persist };
+    }
+
+    it("succeeds when only an output that is not immutable changed", async () => {
+      const { run, persist } = await update({
+        id: "1",
+        arn: "arn:1",
+        etag: "e2",
+      });
+      await run;
+      expect(persist).toHaveBeenCalledWith(
+        expect.objectContaining({
+          output: { id: "1", size: "big", arn: "arn:1", etag: "e2" },
+        }),
+      );
+    });
+
+    it("records the outputs that the update returned, and then fails naming each immutable output that changed", async () => {
+      const { run, persist } = await update({
+        id: "2",
+        arn: "arn:2",
+        etag: "e2",
+      });
+      await expect(run).rejects.toThrow(
+        /^versioned \(test\/service\/versioned\).*: these outputs changed, though the schema says that only a replace changes them: arn, id\. An update changed them/,
+      );
+      expect(persist).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lastOperation: "update",
+          output: { id: "2", size: "big", arn: "arn:2", etag: "e2" },
+        }),
       );
     });
   });

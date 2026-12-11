@@ -156,6 +156,7 @@ export type SchemaItem<T = any> = {
       propertyType: "computed";
       presence: "required" | "optional";
       primaryKey?: true;
+      immutable?: true;
     }
   | {
       propertyType: "credential";
@@ -172,7 +173,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | Modifier | Description |
 | :--- | :--- |
 | `presence` | Marks `"param"` or `"computed"` items `"required"` or `"optional"` |
-| `immutable` | Forces replacement on `"param"` changes instead of `update` |
+| `immutable` | Forces replacement on `"param"` changes instead of `update`. On a `"computed"` output, declares that only a replace changes it, so `~state` can read it |
 | `primaryKey` | Includes a `"param"` or `"computed"` property in `CompoundKey` |
 | `secondaryKey` | Includes an additional `"param"` in `CompoundKey` |
 | `physicalName` | Generates a scoped name and omits the param from `ConfigParams` |
@@ -183,7 +184,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | `sensitive` | Masks validator error messages with `"Invalid sensitive value"` while keeping the field path |
 | `volatile` | Persists a field in state records while excluding it from param diffing |
 
-Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. Properties with `propertyType: "credential"` are always treated as `sensitive`.
+Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. A `"computed"` output that is `immutable` or `primaryKey` must not change in an update. Deploy compares it with the recorded value after each update, records the new value when it differs, and then fails with a `SchemaStructureError` that names the output. Properties with `propertyType: "credential"` are always treated as `sensitive`.
 
 ### `default` and `null`
 

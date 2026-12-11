@@ -87,6 +87,7 @@ const lambdaEventSourceMappingSchema = lambdaEventSourceMapping.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   FunctionName: {
     propertyType: "param",

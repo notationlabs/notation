@@ -120,6 +120,7 @@ const queueSchema = queue.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   QueueName: {
     propertyType: "param",
