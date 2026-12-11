@@ -149,7 +149,7 @@ export async function* destroy(
         const node = recordById.get(id)!;
         yield* deleteResource(
           scope.scope(encodeURIComponent(id)),
-          await instantiateRecord(resolveRecordClass(registry, node)!, node),
+          instantiateRecord(resolveRecordClass(registry, node)!, node),
           opts,
           "destroy",
         );

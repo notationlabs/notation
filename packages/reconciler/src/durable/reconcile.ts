@@ -6,7 +6,7 @@
 import {
   SchemaStructureError,
   assertRequiredOutputs,
-  collectResourceGraph,
+  declareDetached,
   fillPhysicalNames,
   findCredentialMarkers,
   isCredentialSource,
@@ -1144,7 +1144,7 @@ export async function* deleteResource(
   const resource =
     session.node.type === declared.type
       ? declared
-      : await instantiateRecord(Resource, session.node);
+      : instantiateRecord(Resource, session.node);
   resource.setOutput(session.node.output);
 
   yield* deleteRetiredInstances(step, opts, session, Resource, workflow);
@@ -1258,7 +1258,7 @@ async function* deleteRetiredInstances(
   const instances = node.retired ?? [];
   for (const [index, instance] of instances.entries()) {
     const scoped = step.scope(`retired:${index}`);
-    const retired = await instantiateRecord(Resource, { ...node, ...instance });
+    const retired = instantiateRecord(Resource, { ...node, ...instance });
     const emit = durableEmitter(scoped, opts.emit);
     const deletion = yield* readRetiredDeletion(scoped, opts, retired);
     let writing = false;
@@ -1376,28 +1376,12 @@ export async function* warnUnregistered(
 export function instantiateRecord(
   Resource: NonNullable<ReturnType<typeof resolveResourceClass>>,
   node: StateNode,
-): Promise<BaseResource> {
-  // `collectResourceGraph` allows only one collection at a time, and the
-  // nodes of a graph run at the same time.
-  const instance = instantiating.then(() => instantiate(Resource, node));
-  instantiating = instance.catch(() => {});
-  return instance;
-}
-
-let instantiating: Promise<unknown> = Promise.resolve();
-
-async function instantiate(
-  Resource: NonNullable<ReturnType<typeof resolveResourceClass>>,
-  node: StateNode,
-): Promise<BaseResource> {
+): BaseResource {
   // The recorded config was checked when it was declared, and may not pass
-  // a validator that has changed since.
-  let resource!: BaseResource;
-  await collectResourceGraph(
-    () => {
-      resource = new Resource(node.id, { config: node.config });
-    },
-    { declarationChecks: false },
+  // a validator that has changed since, so `declareDetached` turns the
+  // checks off.
+  const resource = declareDetached(
+    () => new Resource(node.id, { config: node.config }) as BaseResource,
   );
   resource.setOutput(node.output);
   return resource;

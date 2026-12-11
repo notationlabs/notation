@@ -128,17 +128,6 @@ export async function* apply(
       (cascades.get(replaced!) ?? new Set()).add(resourceId),
     );
   }
-  // Made before the graph runs, as `instantiateRecord` must not run while
-  // another node computes params. See `instantiateRecord`.
-  const deleted = new Map<string, BaseResource>();
-  for (const id of new Set([...cascades.values()].flatMap((ids) => [...ids]))) {
-    const record = recordById.get(id)!;
-    deleted.set(
-      id,
-      await instantiateRecord(resolveRecordClass(registry, record)!, record),
-    );
-  }
-
   const run = (node: ApplyGraphNode, results: ApplyOutcome[]) => {
     const earlier = node.after.map((edge, index) => ({
       ...edge,
@@ -205,7 +194,6 @@ export async function* apply(
           opts,
           node,
           earlier,
-          deleted.get(node.resourceId),
           recordById.get(node.resourceId)!,
         );
     }
@@ -598,7 +586,6 @@ async function* deleteForNode(
   opts: DeployContext,
   node: ApplyGraphNode,
   earlier: Earlier,
-  instance: BaseResource | undefined,
   record: StateNode,
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const decide = earlier.find(
@@ -613,11 +600,11 @@ async function* deleteForNode(
   );
   if (blockers.length > 0) return { status: "blocked", after: blockers };
   return yield* settle(async function* () {
+    const Resource = resolveRecordClass(
+      workflowRegistry(opts),
+      record,
+    ) as ResourceClass<any, any, any>;
     if (node.retiredOnly) {
-      const Resource = resolveRecordClass(
-        workflowRegistry(opts),
-        record,
-      ) as ResourceClass<any, any, any>;
       yield* deleteRetiredOf(
         step,
         opts,
@@ -626,7 +613,8 @@ async function* deleteForNode(
       );
       return done;
     }
-    const deleted = yield* deleteResource(step, instance!, opts, "deploy", {
+    const instance = instantiateRecord(Resource, record);
+    const deleted = yield* deleteResource(step, instance, opts, "deploy", {
       reason: "dependency-replaced",
       replacedDependency: node.replaced,
     });

@@ -13,6 +13,7 @@ export * from "./credential-source";
 export * from "./standard-errors";
 export {
   collectResourceGraph,
+  declareDetached,
   evaluationEnded,
   getActiveResourceCollection,
   onEvaluationEnd,

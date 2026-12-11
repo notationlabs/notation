@@ -152,7 +152,7 @@ export async function* cleanup(
       assertOrphanDeleteAllowed(registry, node);
       yield* deleteResource(
         scope.scope(encodeURIComponent(id)),
-        await instantiateRecord(Resource!, node),
+        instantiateRecord(Resource!, node),
         opts,
         "deploy",
       );
