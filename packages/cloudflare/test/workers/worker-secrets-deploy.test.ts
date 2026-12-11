@@ -702,9 +702,9 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
     // A create would fail with 10040, as the Worker exists.
     expect(onlyWorker()).toBe(name);
     // The update after the takeover deploys a new version. The read reports
-    // the secrets that the deployed version has, so the new version inherits
-    // their values.
-    expect(log).toEqual([`upload ${name}`]);
+    // which secrets the deployed version has, but not their values, so the
+    // new version sends every secret.
+    expect(log).toEqual([`upload ${name} with ADMIN,API_KEY`]);
     expect(deployedSecrets(name)).toEqual(
       new Map([
         ["API_KEY", "sk_live"],
@@ -723,5 +723,22 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
       lastOperation: "update",
     });
     expect((await decisions())["worker:api"]).toBe("noop");
+  });
+});
+
+describe("a takeover after a secret's source value changed", () => {
+  it("deploys the new value", async () => {
+    const refused = () => fail(403, 10000, "Authentication error");
+    lagging.set("v1", [refused, refused]);
+    await expect(deploy("first")).rejects.toThrow("Authentication error");
+    const name = onlyWorker();
+    setValue("API_KEY", "sk_rotated");
+
+    await deploy("second");
+
+    expect(deployedSecrets(name).get("API_KEY")).toBe("sk_rotated");
+    log = [];
+    await deploy("third");
+    expect(log).toEqual([]);
   });
 });

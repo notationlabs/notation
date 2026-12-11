@@ -1031,6 +1031,96 @@ describe("a redelivery after the operation of a resource that takes a credential
   });
 });
 
+/**
+ * The token, `a` that takes its credential, and `b` of `FoundSecret`, which
+ * takes it too.
+ */
+function declareFound(
+  types: ReturnType<typeof defineResources>,
+  FoundSecret: ReturnType<typeof defineFoundSecret>,
+  secrets: string[],
+): BaseResource[] {
+  const [token, ...rest] = declare(types, { secrets });
+  return [
+    token!,
+    ...rest,
+    new FoundSecret("secret:b", {
+      config: { name: "b", Value: (token as any).credentials.Value },
+    }),
+  ];
+}
+
+describe("a redelivery after a crash inside the create of a resource that takes a credential", () => {
+  // The provider stored `b`, and the process stopped before the effect
+  // recorded the result, so the effect is pending.
+  it("fails with EFFECT_REQUEST_MISMATCH, clears the creating record, and the next deploy takes `b` over and updates it", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const FoundSecret = defineFoundSecret(provider);
+    const runtime = createRuntime({
+      crashBeforeSettle: "notation:create:second:secret%3Ab:0",
+    });
+    const declared = () => declareFound(types, FoundSecret, ["a"]);
+    await runtime.deploy("first", declare(types, { secrets: ["a"] }));
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(provider.secrets.get("b")).toBe("token-value-2");
+    expect(isCreatingRecord((await runtime.state.get("secret:b"))!)).toBe(true);
+
+    // The redelivery holds no value, so it rotates again. The effect's input
+    // holds the new version, and the pending effect holds the old one.
+    await runtime.abandon("second");
+    await expect(
+      runtime.nextProcess("second", declared()),
+    ).rejects.toMatchObject({ code: "EFFECT_REQUEST_MISMATCH" });
+    // A mismatch is not an unknown outcome, so the create restored the
+    // record it started from, which was none.
+    expect(await runtime.state.get("secret:b")).toBeUndefined();
+
+    // `b` is new again. `find` finds it, and the read reports only the
+    // marker it received, so the update after the takeover sends the value.
+    provider.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(provider.calls).toEqual(["rotate token-0", "update a", "update b"]);
+    expect(staleSecrets(provider)).toEqual([]);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(
+      await recordedVersion(runtime, "token", "output"),
+    );
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("fourth", declared());
+    expect(provider.calls).toEqual([]);
+    runtime.close();
+  });
+});
+
+describe("a takeover of a resource that takes a credential, where deploy sent no create", () => {
+  // `read` reports the marker of the params it received, which does not show
+  // the value that `b` holds. The same applies to the read of an unfinished
+  // create and to "already exists".
+  it("updates the resource with the value after the takeover", async () => {
+    const provider = createProvider();
+    const types = defineResources(provider, { rotate: true });
+    const FoundSecret = defineFoundSecret(provider);
+    const runtime = createRuntime();
+    provider.secrets.set("b", "an-old-value");
+
+    await runtime.deploy("first", declareFound(types, FoundSecret, []));
+
+    expect(provider.calls).toEqual(["create token-0", "update b"]);
+    expect(staleSecrets(provider)).toEqual([]);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(
+      await recordedVersion(runtime, "token", "output"),
+    );
+
+    provider.calls.length = 0;
+    await runtime.nextProcess("second", declareFound(types, FoundSecret, []));
+    expect(provider.calls).toEqual([]);
+    runtime.close();
+  });
+});
+
 describe("the state that an operation receives", () => {
   it("has no marker for a credential that the resource takes", async () => {
     const provider = createProvider();

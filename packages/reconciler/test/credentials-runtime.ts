@@ -1,6 +1,7 @@
 import {
   REDELIVERY_DELAY_BASE,
   WorkflowRunner,
+  type EffectClient,
   type HeapClient,
   type Runtime,
 } from "@notation/durable/runtime";
@@ -47,6 +48,40 @@ class CrashAfterWriteHeap implements HeapClient {
 }
 
 /**
+ * Fails the settle of one effect once, as a process does that stops after
+ * the provider call of the effect and before its result is recorded. The
+ * effect stays pending.
+ */
+class CrashBeforeSettleEffects implements EffectClient {
+  #crashed = false;
+
+  constructor(
+    private readonly inner: EffectClient,
+    private readonly crashBeforeSettle: string,
+  ) {}
+
+  begin(params: Parameters<EffectClient["begin"]>[0]) {
+    return this.inner.begin(params);
+  }
+
+  async settle(params: Parameters<EffectClient["settle"]>[0]) {
+    if (!this.#crashed && params.effectId === this.crashBeforeSettle) {
+      this.#crashed = true;
+      throw new Error("simulated process crash");
+    }
+    return this.inner.settle(params);
+  }
+
+  watch(params: Parameters<EffectClient["watch"]>[0]) {
+    return this.inner.watch(params);
+  }
+
+  getEffect(effectId: string) {
+    return this.inner.getEffect(effectId);
+  }
+}
+
+/**
  * A durable runtime in memory, for tests of credentials. Each deploy runs as
  * the deploy of the app `shop` to the stage `prod`.
  */
@@ -54,6 +89,8 @@ export function createRuntime(
   options: {
     /** The key of the step, or a pattern that matches it. */
     crashAfterStep?: string | RegExp;
+    /** The ID of an effect whose settle fails once. */
+    crashBeforeSettle?: string;
     driftDetection?: boolean;
     registry?: ResourceRegistry;
   } = {},
@@ -66,7 +103,12 @@ export function createRuntime(
   const runtime: Runtime = {
     clock: sqliteRuntime.clock,
     executions: sqliteRuntime.executions,
-    effects: sqliteRuntime.effects,
+    effects: options.crashBeforeSettle
+      ? new CrashBeforeSettleEffects(
+          sqliteRuntime.effects,
+          options.crashBeforeSettle,
+        )
+      : sqliteRuntime.effects,
     heap: options.crashAfterStep
       ? new CrashAfterWriteHeap(sqliteRuntime.heap, options.crashAfterStep)
       : sqliteRuntime.heap,
