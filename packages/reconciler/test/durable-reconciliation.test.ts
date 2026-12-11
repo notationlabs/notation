@@ -6675,6 +6675,14 @@ describe("dependency cycles", () => {
       "b reads a.version, an output of a, which is in a cycle with it.",
     );
     expect(calls).toEqual([]);
+    await expect(
+      createPlan({
+        resources: [a, b],
+        state: runtime.state,
+        app: "shop",
+        stage: "prod",
+      }),
+    ).rejects.toThrow("b reads a.version");
     runtime.close();
   });
 
@@ -9702,6 +9710,490 @@ describe("requested replace", () => {
   });
 });
 
+describe("apply graph", () => {
+  const LEASE = 10 * REDELIVERY_DELAY_BASE;
+
+  /**
+   * A type whose create logs `start` and `end` calls, and waits for `gate`
+   * when one is set.
+   */
+  function defineGated(type: string) {
+    const calls: string[] = [];
+    let gate: Promise<void> | undefined;
+    let onStart: (name: string) => void = () => {};
+    const Resource = resource({ type: type as ResourceType, provider: "test" })
+      .defineSchema({
+        name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          value: v.string(),
+        },
+      } as any)
+      .defineOperations({
+        create: async (params: any) => {
+          calls.push(`start ${params.name}`);
+          onStart(params.name);
+          await gate;
+          calls.push(`end ${params.name}`);
+        },
+        delete: async () => undefined,
+      });
+    const declare = (name: string, ...after: BaseResource[]) => {
+      const instance: BaseResource = new Resource(name, {
+        config: { name } as any,
+      });
+      for (const dependency of after) instance.dependOn(dependency);
+      return instance;
+    };
+    return {
+      calls,
+      declare,
+      /** Holds each create until `release` is called. */
+      hold() {
+        let release!: () => void;
+        gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return () => {
+          gate = undefined;
+          release();
+        };
+      },
+      /** Calls `listener` with the name of each create that starts. */
+      onStart(listener: (name: string) => void) {
+        onStart = listener;
+      },
+    };
+  }
+
+  /** Resolves once `count` creates have started. */
+  function started(world: ReturnType<typeof defineGated>, count: number) {
+    return new Promise<void>((resolve) => {
+      let seen = 0;
+      world.onStart(() => {
+        seen += 1;
+        if (seen === count) resolve();
+      });
+    });
+  }
+
+  it("runs independent resources at once, and a dependent once both are applied", async () => {
+    const world = defineGated("test/durable/graph-parallel");
+    const a = world.declare("a");
+    const b = world.declare("b");
+    const c = world.declare("c", a, b);
+    const runtime = createRuntime([a, b, c], "graph-parallel");
+
+    const release = world.hold();
+    const both = started(world, 2);
+    const run = runtime.run("deploy-1");
+    await both;
+    release();
+    await run;
+
+    expect(world.calls.slice(0, 2).sort()).toEqual(["start a", "start b"]);
+    expect(world.calls.slice(2, 4).sort()).toEqual(["end a", "end b"]);
+    expect(world.calls.slice(4)).toEqual(["start c", "end c"]);
+    runtime.close();
+  });
+
+  it("changes one resource at a time with a concurrency of 1", async () => {
+    const world = defineGated("test/durable/graph-serial");
+    const resources = ["a", "b", "c"].map((name) => world.declare(name));
+    const runtime = createRuntime(resources, "graph-serial", {
+      concurrency: 1,
+    });
+
+    await runtime.run("deploy-1");
+
+    expect(world.calls).toEqual([
+      "start a",
+      "end a",
+      "start b",
+      "end b",
+      "start c",
+      "end c",
+    ]);
+    runtime.close();
+  });
+
+  it("replays two nodes that finished in the same delivery, and runs the rest once, after a crash", async () => {
+    const world = defineGated("test/durable/graph-replay-both");
+    const a = world.declare("a");
+    const b = world.declare("b");
+    const c = world.declare("c", a, b);
+    const d = world.declare("d", c);
+    const runtime = createRuntime([a, b, c, d], "graph-replay-both", {
+      crashAfterStep: "notation:deploy:c:create:remote:effect:0",
+    });
+
+    // a and b finish in the same delivery, then c, and the process dies.
+    const release = world.hold();
+    const both = started(world, 2);
+    const run = runtime.run("deploy-1");
+    await both;
+    release();
+    await expect(run).rejects.toThrow("simulated process crash");
+    await runtime.abandon("deploy-1");
+    await runtime.run("deploy-1");
+
+    for (const name of ["a", "b", "c", "d"]) {
+      expect(world.calls.filter((call) => call === `start ${name}`)).toEqual([
+        `start ${name}`,
+      ]);
+      expect(await runtime.state.get(name)).toMatchObject({
+        lastOperation: "create",
+      });
+    }
+    expect(world.calls.slice(-2)).toEqual(["start d", "end d"]);
+    runtime.close();
+  });
+
+  it("resumes in the middle of the graph after a redelivery, and repeats no operation", async () => {
+    const world = defineGated("test/durable/graph-replay-middle");
+    const a = world.declare("a");
+    const b = world.declare("b", a);
+    const c = world.declare("c", b);
+    const other = world.declare("other");
+    const late = world.declare("late", other);
+    const runtime = createRuntime([a, b, c, other, late], "graph-replay-middle", {
+      crashAfterStep: "notation:deploy:b:create:remote:effect:0",
+    });
+
+    await expect(runtime.run("deploy-1")).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(await runtime.state.get("c")).toBeUndefined();
+    await runtime.abandon("deploy-1");
+    await runtime.run("deploy-1");
+
+    for (const name of ["a", "b", "c", "other", "late"]) {
+      expect(world.calls.filter((call) => call === `start ${name}`)).toEqual([
+        `start ${name}`,
+      ]);
+      expect(await runtime.state.get(name)).toMatchObject({
+        lastOperation: "create",
+      });
+    }
+    runtime.close();
+  });
+
+  it("stops when the hold is lost while several nodes run, and no node starts another operation or writes its record", async () => {
+    const world = defineGated("test/durable/graph-hold-lost");
+    const a = world.declare("a");
+    const b = world.declare("b");
+    const c = world.declare("c");
+    const after = world.declare("after", a, b, c);
+    const runtime = createRuntime([a, b, c, after], "graph-hold-lost", {
+      leaseDuration: LEASE,
+    });
+
+    // Another execution takes the hold while the three creates run.
+    const release = world.hold();
+    const all = started(world, 3);
+    const run = runtime.run("asleep");
+    await all;
+    runtime.advance(LEASE * 2);
+    await runtime.storeClient
+      .store(durable.deploymentHoldStore, "graph-hold-lost")
+      .update(() => ({
+        holder: { executionId: "other", expiresAt: Date.now() + 60_000 },
+      }));
+    release();
+
+    await expect(run).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(world.calls.filter((call) => call.startsWith("start")).sort()).toEqual(
+      ["start a", "start b", "start c"],
+    );
+    // The creates that were in flight finish, and their records hold what
+    // they made, as the one operation in flight does in a deploy that runs
+    // one at a time. The node that found the hold lost wrote nothing.
+    for (const name of ["a", "b", "c"]) {
+      expect(await runtime.state.get(name)).toMatchObject({
+        lastOperation: "create",
+      });
+    }
+    expect(await runtime.state.get("after")).toBeUndefined();
+    expect(await readHolder(runtime, "graph-hold-lost")).toBe("other");
+    runtime.close();
+  });
+
+  it("creates a resource that a cascade deleted when its dependency is still as it was", async () => {
+    const live = new Map<string, any>();
+    const calls: string[] = [];
+    const blocksType = "test/durable/graph-exception-bus" as ResourceType;
+    const schema = {
+      name: {
+        presence: "required",
+        propertyType: "param",
+        primaryKey: true,
+        value: v.string(),
+      },
+      path: {
+        presence: "required",
+        propertyType: "param",
+        immutable: true,
+        value: v.string(),
+      },
+      parent: { presence: "optional", propertyType: "param", value: v.string() },
+    } as any;
+    let failDelete = false;
+    const ops = {
+      create: async (params: any) => {
+        live.set(params.name, params);
+        calls.push(`create ${params.name}`);
+      },
+      delete: async (key: any) => {
+        if (failDelete && key.name === "bus") {
+          throw new Error("delete bus refused");
+        }
+        live.delete(key.name);
+        calls.push(`delete ${key.name}`);
+      },
+    };
+    const Bus = resource({ type: blocksType, provider: "test" })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const Rule = resource({
+      type: "test/durable/graph-exception-rule" as ResourceType,
+      provider: "test",
+      blocksDeleteOf: [blocksType],
+    })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const declare = (path: string) => {
+      const bus: BaseResource = new Bus("bus", {
+        config: { name: "bus", path } as any,
+      });
+      const rule: BaseResource = new Rule("rule", {
+        config: { name: "rule", path: "/", parent: bus.outputRef("name") } as any,
+      });
+      rule.dependOn(bus);
+      return [bus, rule];
+    };
+    const resources = declare("/");
+    const runtime = createRuntime(resources, "graph-exception");
+    await runtime.run("deploy-1");
+    calls.length = 0;
+
+    // The bus is replaced delete-first, so the rule is deleted first. Then
+    // the delete of the bus fails, so the bus keeps its record, and the rule
+    // is created again on it.
+    resources.splice(0, 2, ...declare("/new/"));
+    failDelete = true;
+    await expect(runtime.run("deploy-2")).rejects.toThrow("delete bus refused");
+
+    expect(calls).toEqual(["delete rule", "create rule"]);
+    expect(await runtime.state.get("rule")).toMatchObject({
+      params: { parent: "bus" },
+    });
+    runtime.close();
+  });
+
+  it("fails the replace of a resource that it took over when records block its delete, and replaces it on the next deploy", async () => {
+    const remote = new Map<string, { path: string; parent?: string }>();
+    const calls: string[] = [];
+    const busType = "test/durable/graph-takeover-bus" as ResourceType;
+    const schema = {
+      name: {
+        presence: "required",
+        propertyType: "param",
+        primaryKey: true,
+        value: v.string(),
+      },
+      path: {
+        presence: "required",
+        propertyType: "param",
+        immutable: true,
+        value: v.string(),
+      },
+      parent: { presence: "optional", propertyType: "param", value: v.string() },
+    } as any;
+    const ops = {
+      create: async (params: any) => {
+        calls.push(`create ${params.name}`);
+        if (remote.has(params.name)) {
+          throw new ResourceAlreadyExistsError(`${params.name} already exists`);
+        }
+        remote.set(params.name, { path: params.path, parent: params.parent });
+      },
+      read: async (key: any) => {
+        const found = remote.get(key.name);
+        if (!found) throw new ResourceNotFoundError(`${key.name} not found`);
+        return { name: key.name, ...found } as any;
+      },
+      delete: async (key: any) => {
+        calls.push(`delete ${key.name}`);
+        remote.delete(key.name);
+      },
+    };
+    const Bus = resource({ type: busType, provider: "test" })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const Rule = resource({
+      type: "test/durable/graph-takeover-rule" as ResourceType,
+      provider: "test",
+      blocksDeleteOf: [busType],
+    })
+      .defineSchema(schema)
+      .defineOperations(ops as any);
+    const bus: BaseResource = new Bus("bus", {
+      config: { name: "bus", path: "/" } as any,
+    });
+    const rule: BaseResource = new Rule("rule", {
+      config: { name: "rule", path: "/", parent: bus.outputRef("name") } as any,
+    });
+    rule.dependOn(bus);
+    const runtime = createRuntime([bus, rule], "graph-takeover");
+    await runtime.run("deploy-1");
+    calls.length = 0;
+
+    // The bus has no record and another path, so its create takes it over
+    // and then replaces it, after the rule could have been deleted first.
+    await runtime.storeClient.deleteStore({
+      definition: durable.resourceStateStore,
+      id: runtime.state.storeId("bus"),
+    });
+    remote.get("bus")!.path = "/elsewhere/";
+    await expect(runtime.run("deploy-2")).rejects.toThrow(
+      "Cannot replace bus in this deploy: it is replaced by deleting it first, and rule block that delete.",
+    );
+    expect(calls).toEqual(["create bus"]);
+    expect(await runtime.state.get("bus")).toMatchObject({
+      params: { path: "/elsewhere/" },
+    });
+
+    calls.length = 0;
+    await runtime.run("deploy-3");
+    expect(calls).toEqual([
+      "delete rule",
+      "delete bus",
+      "create bus",
+      "create rule",
+    ]);
+    runtime.close();
+  });
+});
+
+describe("investigation: cascade through a retired instance whose edge code reversed", () => {
+  it("creates both resources when D's edge to Y is reversed and both are replaced", async () => {
+    const live = new Map<string, any>();
+    const calls: string[] = [];
+    const ops = (blocks: boolean) => ({
+      create: async (params: any) => {
+        if (params.parent && !live.has(params.parent)) {
+          throw new Error(
+            `create ${params.name}: ${params.parent} does not exist`,
+          );
+        }
+        live.set(params.name, { ...params, blocks });
+        calls.push(`create ${params.name}`);
+      },
+      read: async (key: any) => {
+        const found = live.get(key.name);
+        if (!found) throw new ResourceNotFoundError(`${key.name} not found`);
+        const { blocks: _, ...params } = found;
+        return params;
+      },
+      update: async (_key: any, _patch: any, params: any) => {
+        live.set(params.name, { ...params, blocks });
+        calls.push(`update ${params.name}`);
+      },
+      delete: async (key: any) => {
+        const users = [...live.values()].filter(
+          (u) => u.blocks && u.parent === key.name,
+        );
+        if (users.length) {
+          throw new Error(
+            `${key.name} is in use by ${users.map((u) => u.name)}`,
+          );
+        }
+        live.delete(key.name);
+        calls.push(`delete ${key.name}`);
+      },
+    });
+    const schema = (generated: boolean) =>
+      ({
+        name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          value: v.string(),
+          ...(generated ? { physicalName: { maxLength: 64 } } : {}),
+        },
+        path: {
+          presence: "required",
+          propertyType: "param",
+          immutable: true,
+          value: v.string(),
+        },
+        parent: {
+          presence: "optional",
+          propertyType: "param",
+          value: v.string(),
+        },
+      }) as any;
+    const yType = "test/investigate/y" as ResourceType;
+    const dType = "test/investigate/d" as ResourceType;
+    // Y is replaced delete-first; D create-first, and D blocks Y's delete.
+    const Y = resource({ type: yType, provider: "test" })
+      .defineSchema(schema(false))
+      .defineOperations(ops(false) as any);
+    const D = resource({ type: dType, provider: "test", blocksDeleteOf: [yType] })
+      .defineSchema(schema(true))
+      .defineOperations(ops(true) as any);
+    const withParent = (C: any) =>
+      C.requireDependencies().deriveParams(({ deps }: any) => ({
+        parent: deps.parent.output.name,
+      }));
+    const YOnD = withParent(
+      resource({ type: yType, provider: "test" })
+        .defineSchema(schema(false))
+        .defineOperations(ops(false) as any),
+    );
+    const DOnY = withParent(
+      resource({ type: dType, provider: "test", blocksDeleteOf: [yType] })
+        .defineSchema(schema(true))
+        .defineOperations(ops(true) as any),
+    );
+
+    const y1 = new Y("y", { config: { name: "y", path: "/" } as any });
+    const d1 = new DOnY("d", {
+      config: { path: "/" } as any,
+      dependencies: { parent: y1 },
+    });
+    const resources: BaseResource[] = [y1, d1];
+    const runtime = createRuntime(resources, "investigate-reversal");
+    await runtime.run("deploy-1");
+
+    // The code reverses the edge, and a change to `path` replaces both.
+    const d2 = new D("d", { config: { path: "/new" } as any });
+    const y2 = new YOnD("y", {
+      config: { name: "y", path: "/new" } as any,
+      dependencies: { parent: d2 },
+    });
+    resources.splice(0, resources.length, d2, y2);
+    calls.length = 0;
+    await expect(runtime.run("deploy-2")).resolves.toBeDefined();
+
+    // d's replacement is created first, then its retired instance, which
+    // uses y, is deleted before y is replaced.
+    expect(calls).toEqual([
+      expect.stringMatching(/^create shop--prod--d-/),
+      expect.stringMatching(/^delete shop--prod--d-/),
+      "delete y",
+      "create y",
+    ]);
+    calls.length = 0;
+    await runtime.run("deploy-3");
+    expect(calls).toEqual([]);
+    runtime.close();
+  });
+});
+
 function createRuntime(
   resources: BaseResource[],
   deploymentId: string,
@@ -9722,6 +10214,8 @@ function createRuntime(
     leaseDuration?: number;
     /** How often each execution's lease is renewed. */
     renewInterval?: number;
+    /** The concurrency limit of deploy's and destroy's graphs. */
+    concurrency?: number;
   } = {},
 ) {
   const database = createSqliteDb({ path: ":memory:" });
@@ -9778,6 +10272,7 @@ function createRuntime(
       stage: "prod",
       // Read at execution time, as is `dryRun`.
       overrides: options.overrides,
+      concurrency: options.concurrency,
     });
   });
   const destroy = workflow(async function* (step, event) {
@@ -9789,6 +10284,7 @@ function createRuntime(
       registry: options.registry,
       emit: options.emit,
       maxOperationAttempts: options.maxOperationAttempts,
+      concurrency: options.concurrency,
     });
   });
   const router = createWorkflowRouter({ deploy, destroy });
