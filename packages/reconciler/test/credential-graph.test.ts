@@ -505,6 +505,72 @@ describe("the refresh nodes of a consumer", () => {
     runtime.close();
   });
 
+  // The operation of `c` is not in the journal, so it sends the version
+  // that the redelivery's `obtain` nodes leave, which differs from the one
+  // that `a` sent in the first delivery.
+  it("update, in a redelivery, a replacement whose create came from the journal, before a later consumer's first operation", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep:
+        /^notation:deploy:secret%3Aa:replace:create:.*remote:effect:0$/,
+    });
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+    const declared = () =>
+      declare(types, [
+        { id: "a", name: "a2" },
+        { id: "b" },
+        { id: "c", name: "c2" },
+      ]).all;
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(live.secrets.has("c2")).toBe(false);
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(count(live, "rotate Value")).toBe(2);
+    expect(count(live, "create c2")).toBe(1);
+    expect(stale(live, { a2: "Value", b: "Value", c2: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("update the consumers, in a redelivery, after the obtain node of a consumer rotates again before its first operation", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime({
+      crashAfterStep: /^notation:deploy:token:obtain:secret%3Ac:.*:rotate$/,
+    });
+    await runtime.deploy(
+      "first",
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c" }]).all,
+    );
+    const declared = () =>
+      declare(types, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]).all;
+    await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
+      "simulated process crash",
+    );
+    expect(live.secrets.has("c2")).toBe(false);
+
+    await runtime.abandon("second");
+    await runtime.nextProcess("second", declared());
+
+    expect(count(live, "rotate Value")).toBe(2);
+    expect(count(live, "create c2")).toBe(1);
+    expect(stale(live, { a: "Value", b: "Value", c2: "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", declared());
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
   it("update the consumers before a drift update that receives a value the remote lost", async () => {
     const live = createLive();
     const types = define(live);
