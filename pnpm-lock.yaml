@@ -400,6 +400,9 @@ importers:
       '@notation/cli':
         specifier: workspace:*
         version: link:../cli
+      '@notation/durable':
+        specifier: link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
+        version: link:../../../durable-step-dag/packages/durable
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
