@@ -445,28 +445,21 @@ export async function createPlan({
 
   // As deploy does when it reaches a resource that it creates again, and
   // that takes a credential whose value it does not hold. See
-  // `obtainCredentials`. `lists` hold the nodes planned so far.
+  // `obtainCredentials`. `nodeById` holds the nodes planned so far.
   //
   // The params of `node` hold a marker only for a credential that gets no
   // new value earlier in the deploy. Plan holds no value, as deploy holds
   // none for a credential made in an earlier deploy.
-  const planLateRotations = async (node: PlanNode, lists: PlanNode[][]) => {
+  const planLateRotations = async (
+    node: PlanNode,
+    nodeById: Map<string, PlanNode>,
+  ) => {
     if (keepsResource(node.decision)) return;
-    const find = (id: string) => {
-      for (const list of lists) {
-        const index = list.findIndex(
-          (other) => other.id === id && other.decision !== "delete-retired",
-        );
-        if (index >= 0) return { list, index };
-      }
-      return undefined;
-    };
     for (const { $credential } of findCredentialMarkers(node.params)) {
       const { resource: id, name } = $credential;
       const producer = resourceById.get(id);
-      const at = find(id);
-      if (!producer || !at) continue;
-      const producerNode = at.list[at.index]!;
+      const producerNode = nodeById.get(id);
+      if (!producer || !producerNode) continue;
       if (isCredentialSource(producer)) continue;
       if (producerNode.rotates?.includes(name)) continue;
       const rotates = rotatesForCreate({
@@ -486,8 +479,7 @@ export async function createPlan({
       // credential. The first plan of each read it for drift.
       for (const [siblingId, sibling] of planned) {
         if (!takesCredential(sibling.resource, producer, name)) continue;
-        const siblingAt = find(siblingId);
-        const first = siblingAt?.list[siblingAt.index];
+        const first = nodeById.get(siblingId);
         if (!first || !keepsResource(first.decision)) continue;
         const again = await planResource(
           sibling.resource,
@@ -496,7 +488,8 @@ export async function createPlan({
         );
         // A resource with drift keeps its node, and its diff gains the
         // credential.
-        siblingAt!.list[siblingAt!.index] =
+        nodeById.set(
+          siblingId,
           first.decision === "drift-update" && first.diff && again.diff
             ? {
                 ...first,
@@ -507,7 +500,8 @@ export async function createPlan({
                   updated: { ...first.diff.updated, ...again.diff.updated },
                 },
               }
-            : again;
+            : again,
+        );
       }
     }
   };
@@ -526,10 +520,7 @@ export async function createPlan({
     const cycle = isCycle(unit) ? unit : undefined;
     const node = await planResource(resource, cycle);
     nodeById.set(resource.id, node);
-    // `planLateRotations` replaces the nodes that it plans again in place.
-    const lists = [...nodeById.values()].map((planned) => [planned]);
-    await planLateRotations(node, lists);
-    for (const [updated] of lists) nodeById.set(updated!.id, updated!);
+    await planLateRotations(node, nodeById);
     planned.set(resource.id, { resource, cycle });
   }
   for (const unit of units) {
