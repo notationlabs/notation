@@ -35,6 +35,6 @@
     "vitest": "^4.1.12"
   },
   "devDependencies": {
-    "glob": "^14.0.4"
+    "glob": "^14.0.6"
   }
 }
