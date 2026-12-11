@@ -2108,6 +2108,37 @@ describe("durable values", () => {
     runtime.close();
   });
 
+  // A failed node with a dependent would report the error as the
+  // resource's failure, in a ResourcesFailedError, if its node caught it.
+  it("stops the deploy for a value that is not durable, rather than failing its resource", async () => {
+    const BytesResource = resource<{
+      Key: {};
+      CreateParams: {};
+      UpdateParams: {};
+      ReadResult: { Payload: string };
+    }>({ type: "test/durable/bytes", provider: "test" })
+      .defineSchema({
+        Payload: {
+          propertyType: "computed",
+          presence: "required",
+          value: v.string(),
+        },
+      })
+      .defineOperations({
+        create: async () => undefined,
+        read: async () => ({ Payload: Buffer.from("bytes") }) as any,
+        delete: async () => undefined,
+      });
+    const bytes = new BytesResource("bytes");
+    const after = new BytesResource("after", { dependencies: { bytes } });
+    const runtime = createRuntime([bytes, after], "bytes-dependent");
+
+    await expect(runtime.run("bytes-dependent-execution")).rejects.toMatchObject(
+      { name: "WorkflowValueError", code: "INVALID_STEP_VALUE" },
+    );
+    runtime.close();
+  });
+
   it("passes a date in a callback context to the next attempt", async () => {
     const contexts: unknown[] = [];
     const PendingResource = resource({

@@ -15,7 +15,12 @@ import {
   type UnobtainableCredential,
 } from "../unobtainable-credential";
 import { DeploymentHoldLostError } from "./deployment-hold";
-import { InfrastructureError, WorkflowCancelledError } from "./sdk";
+import {
+  InfrastructureError,
+  WorkflowCancelledError,
+  WorkflowEffectError,
+  WorkflowValueError,
+} from "./sdk";
 
 /**
  * The number of nodes of a graph that may have a provider call or a state
@@ -39,6 +44,11 @@ export type NodeOutcome =
  * - A `VersionConflict`, the failed write of a state record.
  * - A `SourcePrefetchError`, which a deploy fetches once for all its
  *   sources, so that every node that reads a source would fail with it.
+ * - An error that the durable runtime records for a step that the reconciler
+ *   got wrong: a `WorkflowValueError`, for a value that is not durable or
+ *   that fails its schema, and a `WorkflowEffectError` for an effect request
+ *   that is invalid or differs from the recorded one. An effect whose
+ *   outcome stays unknown fails only its resource.
  */
 export function mustPropagate(error: unknown): boolean {
   return (
@@ -46,7 +56,10 @@ export function mustPropagate(error: unknown): boolean {
     DeploymentHoldLostError.is(error) ||
     error instanceof WorkflowCancelledError ||
     error instanceof VersionConflict ||
-    SourcePrefetchError.is(error)
+    SourcePrefetchError.is(error) ||
+    error instanceof WorkflowValueError ||
+    (error instanceof WorkflowEffectError &&
+      error.code !== "EFFECT_OUTCOME_UNKNOWN")
   );
 }
 
