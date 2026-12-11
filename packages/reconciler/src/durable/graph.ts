@@ -6,6 +6,7 @@
  * whole run.
  */
 import { VersionConflict } from "@notation/state";
+import { SourcePrefetchError } from "../prefetch";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { InfrastructureError, WorkflowCancelledError } from "./sdk";
 
@@ -23,13 +24,16 @@ export type NodeOutcome =
  * - A `DeploymentHoldLostError`, so that no node starts another operation.
  * - A `WorkflowCancelledError`.
  * - A `VersionConflict`, the failed write of a state record.
+ * - A `SourcePrefetchError`, which a deploy fetches once for all its
+ *   sources, so that every node that reads a source would fail with it.
  */
 export function mustPropagate(error: unknown): boolean {
   return (
     InfrastructureError.is(error) ||
     DeploymentHoldLostError.is(error) ||
     error instanceof WorkflowCancelledError ||
-    error instanceof VersionConflict
+    error instanceof VersionConflict ||
+    SourcePrefetchError.is(error)
   );
 }
 

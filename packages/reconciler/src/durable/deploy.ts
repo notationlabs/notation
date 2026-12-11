@@ -6,7 +6,7 @@ import {
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { findCredentialConsumers } from "../credentials";
-import { isCycle, orderDeployUnits } from "../cycles";
+import { assertCycleDeployable, orderDeployUnits } from "../cycles";
 import { assertDependenciesPresent } from "../dependency-graph";
 import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import {
@@ -25,11 +25,9 @@ import {
   throwIfUnobtainable,
   type UnobtainableCredential,
 } from "../unobtainable-credential";
-import { reconcileCycle } from "./cycle";
 import { withDeploymentHold } from "./deployment-hold";
 import { cleanup } from "./cleanup";
-import { reconcileResource } from "./reconcile";
-import { scopeStep } from "./step";
+import { apply } from "./apply";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -93,35 +91,13 @@ export async function* deploy(
       getPrefetched,
       reconciled: new Set(),
     };
+    // Throws when a resource failed or was blocked, so that the cleanup runs
+    // only after every resource in code has been applied, and a dependent
+    // that a failed apply did not move keeps the retired instance that it
+    // still uses.
     yield* apply(step, deployOpts);
-    // Runs only after every resource in code has been applied, so that a
-    // dependent that a failed apply did not move keeps the retired instance
-    // that it still uses.
     yield* cleanup(step, deployOpts);
   });
-}
-
-/**
- * Creates, updates and replaces the resources in code, in dependency order,
- * so a resource only runs once its dependencies have converged. Throws at
- * the first failure.
- */
-async function* apply(
-  step: DurableStep,
-  opts: DeployContext,
-): AsyncGenerator<any, void, any> {
-  for (const unit of orderDeployUnits(opts.resources)) {
-    if (isCycle(unit)) {
-      yield* reconcileCycle(step, unit, opts);
-      continue;
-    }
-    const [resource] = unit.members;
-    yield* reconcileResource(
-      scopeStep(step, `notation:deploy:${encodeURIComponent(resource!.id)}`),
-      resource!,
-      opts,
-    );
-  }
 }
 
 async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
@@ -148,6 +124,8 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * Neither is known yet, so the check would fail deploys that succeed. Plan
  * still checks before any change.
  *
+ * Each cycle is checked as `assertCycleDeployable` describes.
+ *
  * A credential without `rotate` that deploy needs and cannot get is checked
  * here as plan checks it, from the decisions without drift. As in plan, the
  * error lists every such credential.
@@ -162,7 +140,9 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const renewed = new Map<string, readonly string[]>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
-    for (const resource of await loadUnit(unit, opts.state)) {
+    const members = await loadUnit(unit, opts.state);
+    await assertCycleDeployable(unit, recordedOutputs);
+    for (const resource of members) {
       const { stateNode, params } = await planKnownParams(
         resource,
         opts.state,

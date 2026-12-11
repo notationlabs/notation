@@ -16,12 +16,14 @@ import {
   type StateBackend,
   type StateNode,
 } from "@notation/state";
+import { buildApplyGraph } from "./apply-graph";
+import { assertDependenciesPresent } from "./dependency-graph";
 import {
-  assertDependenciesPresent,
-  collectDependents,
-} from "./dependency-graph";
-import { isCycle, orderDeployUnits, type DeployUnit } from "./cycles";
-import { createBlocksDelete } from "./delete-cascade";
+  assertCycleDeployable,
+  isCycle,
+  orderDeployUnits,
+  type DeployUnit,
+} from "./cycles";
 import {
   assertNoHiddenCredential,
   findCredentialConsumers,
@@ -182,7 +184,19 @@ export async function createPlan({
   );
   const stateById = new Map(stateNodes.map((node) => [node.id, node]));
   const classes = workflowRegistry({ resources, registry });
-  const blocksDelete = createBlocksDelete(stateNodes, classes);
+  const units = orderDeployUnits(resources);
+  // As deploy checks them before it changes anything, with each unit's
+  // dependencies loaded first.
+  for (const unit of units) {
+    for (const member of await loadUnit(unit, state)) {
+      if (!isCycle(unit)) await loadOutput(member, state);
+    }
+    await assertCycleDeployable(unit, recordedOutputs);
+  }
+  // Deploy's apply graph, for the records that each delete-first replace
+  // deletes first, and for an order in which each resource is planned after
+  // every node that deploy runs before its decision.
+  const graph = buildApplyGraph({ units, records: stateNodes, registry: classes });
   // The resources that deploy deletes before a replaced resource, by ID, with
   // the ID of the replaced resource.
   const cascaded = new Map<string, string>();
@@ -309,19 +323,14 @@ export async function createPlan({
     // known.
     if (!replaced) assertOutputsRecoverable(resource, stateNode);
 
-    // A create-first replace deletes no dependent in advance.
+    // A create-first replace deletes no dependent in advance. A record that
+    // deploy applies before it decides the replace loses only its retired
+    // instances, which the plan shows with the other retired instances.
     if (replaceFields && order === "delete-first") {
-      const cascadeEdges = new Map(
-        [...edgesById].map(([id, edges]) => [
-          id,
-          [...edges, ...(retiredEdgesById.get(id) ?? [])],
-        ]),
-      );
-      for (const id of collectDependents(
-        resource.id,
-        cascadeEdges,
-        blocksDelete,
-      )) {
+      for (const { id, retiredOnly } of graph.cascades.get(resource.id) ??
+        []) {
+        // The first replace that reaches a record deletes it.
+        if (retiredOnly || cascaded.has(id)) continue;
         cascaded.set(id, resource.id);
         edgesById.delete(id);
         retiredEdgesById.delete(id);
@@ -498,35 +507,51 @@ export async function createPlan({
     }
   };
 
+  // Planned in the order of deploy's decide nodes, so that a resource that
+  // a replace deletes first is planned after the replace.
+  const unitOf = new Map<BaseResource, DeployUnit>();
+  for (const unit of units) {
+    for (const member of unit.members) unitOf.set(member, unit);
+  }
+  const nodeById = new Map<string, PlanNode>();
+  for (const graphNode of graph.nodes) {
+    if (graphNode.kind !== "decide") continue;
+    const resource = resourceById.get(graphNode.resourceId)!;
+    const unit = unitOf.get(resource)!;
+    const cycle = isCycle(unit) ? unit : undefined;
+    const node = await planResource(resource, cycle);
+    nodeById.set(resource.id, node);
+    // `planLateRotations` replaces the nodes that it plans again in place.
+    const lists = [...nodeById.values()].map((planned) => [planned]);
+    await planLateRotations(node, lists);
+    for (const [updated] of lists) nodeById.set(updated!.id, updated!);
+    planned.set(resource.id, { resource, cycle });
+  }
+  for (const unit of units) {
+    if (!isCycle(unit)) continue;
+    // A placeholder took the output of a member from state. Deploy updates
+    // it with the unknown output of a member that it replaces, once that
+    // member is created, so it is planned again. The first plan read it for
+    // drift, so the second plan doesn't, and a placeholder with drift keeps
+    // its first node.
+    const isReplaced = (node: PlanNode) =>
+      node.decision === "replace" || node.decision === "drift-replace";
+    if (!unit.members.some((member) => isReplaced(nodeById.get(member.id)!))) {
+      continue;
+    }
+    for (const placeholder of unit.placeholders) {
+      const node = nodeById.get(placeholder.id)!;
+      if (node.decision !== "noop" && node.decision !== "update") continue;
+      nodeById.set(placeholder.id, await planResource(placeholder, unit, false));
+    }
+  }
+
   // The records whose retired instances deploy deletes with the record, in a
   // delete-first replace or a cascade, and not at the end of the deploy.
   const deletedWithRecord = new Set<string>();
-  for (const unit of orderDeployUnits(resources)) {
-    const cycle = isCycle(unit) ? unit : undefined;
-    const members = await loadUnit(unit, state);
-    const unitNodes: PlanNode[] = [];
-    for (const resource of members) {
-      const node = await planResource(resource, cycle);
-      unitNodes.push(node);
-      await planLateRotations(node, [unitNodes, nodes]);
-      planned.set(resource.id, { resource, cycle });
-    }
-    if (cycle) {
-      // A member planned before a replaced member took the output of the old
-      // resource from state. Deploy updates it with the unknown output of the
-      // replacement once it is created, so it is planned again. The first
-      // plan read it for drift, so the second plan doesn't, and a member with
-      // drift keeps its first node.
-      const isReplaced = (node: PlanNode) =>
-        node.decision === "replace" || node.decision === "drift-replace";
-      const last = unitNodes.findLastIndex(isReplaced);
-      for (let index = 0; index < last; index += 1) {
-        const node = unitNodes[index]!;
-        if (node.decision !== "noop" && node.decision !== "update") continue;
-        unitNodes[index] = await planResource(members[index]!, cycle, false);
-      }
-    }
-    for (const node of unitNodes) {
+  for (const unit of units) {
+    for (const member of unit.members) {
+      const node = nodeById.get(member.id)!;
       if (node.replaceOrder === "delete-first") {
         deletedWithRecord.add(node.id);
         nodes.push(...retiredNodes(stateById.get(node.id)));

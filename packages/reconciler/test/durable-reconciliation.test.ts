@@ -2728,11 +2728,14 @@ describe("deployment hold lease", () => {
       await holdOf(runtime, "lease-lost").update(() => ({ holder: holder() }));
     });
     const { Resource } = defineCounted("test/durable/lease-lost", create);
-    const runtime = createRuntime(
-      [new Resource("first"), new Resource("second")],
-      "lease-lost",
-      { leaseDuration: LEASE },
-    );
+    // The second depends on the first, so that its create is the next
+    // operation.
+    const first = new Resource("first");
+    const second = new Resource("second");
+    second.dependOn(first);
+    const runtime = createRuntime([first, second], "lease-lost", {
+      leaseDuration: LEASE,
+    });
 
     await expect(runtime.run("asleep")).rejects.toMatchObject({
       name: "DeploymentHoldLostError",
@@ -4763,8 +4766,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     expect(decisions(events)).toEqual({
       bus: "replace",
@@ -4816,8 +4819,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     runtime.close();
   });
@@ -4837,8 +4840,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     runtime.close();
   });
@@ -4868,8 +4871,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
       "create:target",
     ]);
     runtime.close();
@@ -4893,8 +4896,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule-2",
       "update:fn",
+      "create:rule-2",
       "update:permission",
     ]);
     runtime.close();
@@ -4921,11 +4924,11 @@ describe("replacement with dependents", () => {
     expect(world.calls).toEqual([
       "delete:rule",
       "delete:orders",
-      "create:orders-2",
       "delete:other",
+      "create:orders-2",
       "create:other-2",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     runtime.close();
   });
@@ -4959,8 +4962,8 @@ describe("replacement with dependents", () => {
     expect(world.calls.slice(2)).toEqual([
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     expect(await runtime.state.get("old-rule")).toBeUndefined();
     runtime.close();
@@ -4984,9 +4987,10 @@ describe("replacement with dependents", () => {
       "orders can't be deleted since it is in use",
     );
 
-    expect(world.calls).toEqual(["delete:rule"]);
-    expect(await runtime.state.get("rule")).toBeUndefined();
-    for (const id of ["bus", "permission", "stray"]) {
+    // The rule was deleted for a replace of the bus that did not happen, so
+    // it is created again on the bus as it is.
+    expect(world.calls).toEqual(["delete:rule", "create:rule"]);
+    for (const id of ["bus", "rule", "permission", "stray"]) {
       expect(await runtime.state.get(id)).toBeDefined();
     }
     runtime.close();
@@ -5074,8 +5078,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     runtime.close();
   });
@@ -5105,8 +5109,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
     ]);
     expect(Object.fromEntries(world.live)).toEqual({
       shop: { parent: undefined, blocks: false },
@@ -5149,8 +5153,8 @@ describe("replacement with dependents", () => {
       "delete:rule",
       "delete:orders",
       "create:shop",
-      "create:rule",
       "update:fn",
+      "create:rule",
       "create:target",
     ]);
     runtime.close();
@@ -5955,9 +5959,13 @@ describe("value validation at deploy", () => {
     });
     const runtime = createRuntime([role, fn], "dependent-outputs");
     const error = await runtime.run("dependent-outputs-1").catch((e) => e);
+    // The role fails, and the function, which needs it, is left as it is.
     expect(error).toMatchObject({
-      name: "SchemaStructureError",
-      fields: ["arn"],
+      name: "ResourcesFailedError",
+      failed: [
+        { resourceId: "role", message: expect.stringContaining("arn") },
+      ],
+      blocked: [{ resourceId: "fn", after: ["role"] }],
     });
     expect(await runtime.state.get("role")).toMatchObject({ id: "role" });
     expect(createFn).not.toHaveBeenCalled();
@@ -6653,8 +6661,8 @@ describe("dependency cycles", () => {
     runtime.close();
   });
 
-  it("fails when an output that a member takes changes on every update", async () => {
-    const { worker, bind } = defineWorkers({ versioned: true });
+  it("fails before any change when a member takes an output of the placeholder that an update changes", async () => {
+    const { worker, bind, calls } = defineWorkers({ versioned: true });
     const a = worker("a");
     const b = worker("b");
     bind(a, b, "version");
@@ -6662,10 +6670,11 @@ describe("dependency cycles", () => {
     const runtime = createRuntime([a, b], "cycle-unsettled");
 
     const run = runtime.run("cycle-unsettled-1");
+    await expect(run).rejects.toThrow(ResourceCycleError);
     await expect(run).rejects.toThrow(
-      "The cycle of a and b did not settle after 3 passes.",
+      "b reads a.version, an output of a, which is in a cycle with it.",
     );
-    await expect(run).rejects.toThrow("a.version");
+    expect(calls).toEqual([]);
     runtime.close();
   });
 
@@ -6705,12 +6714,13 @@ describe("dependency cycles", () => {
     resources.splice(0, 2, nextA, nextB);
     await runtime.run("cycle-rename-both-2");
 
+    // The placeholder a is replaced first, without its contributions.
     expect(calls).toEqual([
-      "delete b",
-      "create b2 [a]",
       "delete a",
-      "create a2 [b2]",
-      "update b2 [a2]",
+      "create a2 []",
+      "delete b",
+      "create b2 [a2]",
+      "update a2 [b2]",
     ]);
     expect(remote).toEqual(
       new Map([
@@ -6923,11 +6933,12 @@ describe("dependency cycles", () => {
     runtime.close();
   });
 
-  it("names the replacement when a member that it deleted would be created again", async () => {
-    const { worker, bind } = defineWorkers({ blocksDelete: true });
+  it("refuses a cycle whose members block each other's delete before any change", async () => {
+    const { worker, bind, calls } = defineWorkers({ blocksDelete: true });
     const resources = [worker("a")];
     const runtime = createRuntime(resources, "cycle-cascade");
     await runtime.run("cycle-cascade-1");
+    calls.length = 0;
 
     const a = worker("a", "a2");
     const b = worker("b");
@@ -6937,48 +6948,28 @@ describe("dependency cycles", () => {
     const run = runtime.run("cycle-cascade-2");
     await expect(run).rejects.toThrow(ResourceCycleError);
     await expect(run).rejects.toThrow(
-      "b would be created again while its cycle with a settles. This deploy created it, and its record was deleted again, when deploy replaced a and deleted the resources that block that delete.",
+      "The resources a and b depend on each other, and each blocks the delete of the one it depends on.",
     );
+    expect(calls).toEqual([]);
     runtime.close();
   });
 
-  it("creates a replaced member without its contributions that refer to a member that the replacement deleted", async () => {
-    const { worker, bind, calls, remote } = defineWorkers({
-      blocksDelete: true,
-    });
-    const declare = (name: string) => {
-      const p = worker("p");
-      const d = worker("d");
-      const r = worker("r", name);
-      bind(p, d);
-      d.dependOn(r);
-      bind(r, p);
-      return [p, d, r];
-    };
-    const resources = declare("r");
-    const runtime = createRuntime(resources, "cycle-cascade-binding");
-    await runtime.run("cycle-cascade-binding-1");
-    calls.length = 0;
+  it("refuses a cycle whose members block each other's delete through a member that is not a placeholder", async () => {
+    const { worker, bind, calls } = defineWorkers({ blocksDelete: true });
+    const p = worker("p");
+    const d = worker("d");
+    const r = worker("r");
+    bind(p, d);
+    d.dependOn(r);
+    bind(r, p);
+    const runtime = createRuntime([p, d, r], "cycle-cascade-binding");
 
-    resources.splice(0, 3, ...declare("r2"));
-    await runtime.run("cycle-cascade-binding-2");
-
-    expect(calls).toEqual([
-      "delete p",
-      "delete d",
-      "delete r",
-      "create r2 []",
-      "create d []",
-      "create p [d]",
-      "update r2 [p]",
-    ]);
-    expect(remote).toEqual(
-      new Map([
-        ["r2", ["p"]],
-        ["d", []],
-        ["p", ["d"]],
-      ]),
+    const run = runtime.run("cycle-cascade-binding-1");
+    await expect(run).rejects.toThrow(ResourceCycleError);
+    await expect(run).rejects.toThrow(
+      "The resources p, r and d depend on each other",
     );
+    expect(calls).toEqual([]);
     runtime.close();
   });
 
@@ -7179,51 +7170,28 @@ describe("dependency cycles", () => {
     runtime.close();
   });
 
-  it("deletes the resources that block the delete of a replaced member, in and outside the cycle", async () => {
-    const { worker, bind, calls, remote } = defineWorkers({
-      blocksDelete: true,
-    });
+  it("refuses a cycle whose members block each other's delete when a resource outside it blocks a member too", async () => {
+    const { worker, bind, calls } = defineWorkers({ blocksDelete: true });
     const a = worker("a");
     const b = worker("b");
     const c = worker("c");
     bind(a, b);
     bind(b, a);
     bind(c, b);
-    const resources = [a, b, c];
-    const runtime = createRuntime(resources, "cycle-replace-outside-blocks");
-    await runtime.run("cycle-replace-outside-blocks-1");
-    calls.length = 0;
+    const runtime = createRuntime([a, b, c], "cycle-replace-outside-blocks");
 
-    const nextA = worker("a");
-    const nextB = worker("b", "b2");
-    const nextC = worker("c");
-    bind(nextA, nextB);
-    bind(nextB, nextA);
-    bind(nextC, nextB);
-    resources.splice(0, 3, nextA, nextB, nextC);
-    await runtime.run("cycle-replace-outside-blocks-2");
-
-    // a and c block the delete of b, so the replacement deletes them, and
-    // deploy creates them again when it reaches them. b2 is created without
-    // its contribution that refers to a, as a does not exist then.
-    expect(calls).toEqual([
-      "delete a",
-      "delete c",
-      "delete b",
-      "create b2 []",
-      "create a [b2]",
-      "update b2 [a]",
-      "create c [b2]",
-    ]);
-    expect(remote.get("c")).toEqual(["b2"]);
+    await expect(
+      runtime.run("cycle-replace-outside-blocks-1"),
+    ).rejects.toThrow(ResourceCycleError);
+    expect(calls).toEqual([]);
     runtime.close();
   });
 
-  it("creates a member that it took over and replaced without its contributions that refer to a member that the replacement deleted", async () => {
+  it("replaces a member that it took over inside its apply node, when no record blocks the delete", async () => {
     const remote = new Map<string, { path: string; bindings: string[] }>();
     const calls: string[] = [];
     const type = "test/durable/cycle-takeover" as const;
-    const Bound = resource({ type, provider: "test", blocksDeleteOf: [type] })
+    const Bound = resource({ type, provider: "test" })
       .defineSchema({
         name: {
           propertyType: "param",
@@ -7290,7 +7258,8 @@ describe("dependency cycles", () => {
     calls.length = 0;
 
     // b has no record and another path, so its create takes it over and
-    // then replaces it. a is the placeholder, and its record depends on b.
+    // then replaces it. a is the placeholder, and its record depends on b,
+    // but a does not block the delete of b.
     await runtime.storeClient.deleteStore({
       definition: durable.resourceStateStore,
       id: runtime.state.storeId("b"),
@@ -7298,14 +7267,7 @@ describe("dependency cycles", () => {
     remote.get("b")!.path = "/elsewhere/";
     await runtime.run("cycle-takeover-replace-2");
 
-    expect(calls).toEqual([
-      "create b [a]",
-      "delete a",
-      "delete b",
-      "create b []",
-      "create a [b]",
-      "update b [a]",
-    ]);
+    expect(calls).toEqual(["create b [a]", "delete b", "create b [a]"]);
     expect(remote).toEqual(
       new Map([
         ["a", { path: "/", bindings: ["b"] }],
@@ -7333,7 +7295,14 @@ describe("dependency cycles", () => {
     resources.splice(0, 2, nextA, nextB);
     await runtime.run("cycle-replace-placeholder-2");
 
-    expect(calls).toEqual(["delete a", "create a2 [b]", "update b [a2]"]);
+    // The first node of the placeholder decides the replace, and creates
+    // the replacement without its contributions.
+    expect(calls).toEqual([
+      "delete a",
+      "create a2 []",
+      "update b [a2]",
+      "update a2 [b]",
+    ]);
     expect(remote).toEqual(
       new Map([
         ["a2", ["b"]],
@@ -8297,8 +8266,8 @@ describe("create-first replacement", () => {
     // The old rule is deleted before the old bus, which it uses.
     expect(world.calls).toEqual([
       "create bus#2",
-      "create rule#2",
       "update fn#1",
+      "create rule#2",
       "delete permission",
       "create permission",
       "delete rule#1",
@@ -8447,8 +8416,16 @@ describe("create-first replacement", () => {
       status: "suspended",
     });
     runtime.advance(1_000);
+    // The bus fails, and the function, which needs it, is left as it is.
     await expect(runtime.run("deploy-2")).rejects.toMatchObject({
-      code: "EFFECT_OUTCOME_UNKNOWN",
+      name: "ResourcesFailedError",
+      failed: [
+        {
+          resourceId: "bus",
+          message: expect.stringContaining("is still unknown after 2 attempts"),
+        },
+      ],
+      blocked: [{ resourceId: "fn", after: ["bus"] }],
     });
     expect(await runtime.state.get("bus")).toMatchObject({
       lastOperation: "creating",
@@ -9029,7 +9006,7 @@ describe("create-first replacement", () => {
       return { calls, declare };
     }
 
-    it("creates the replacement of a member first, and deletes the replaced member after the cycle has settled", async () => {
+    it("creates the replacement of a member first, and deletes the replaced member after the cycle is applied", async () => {
       const { calls, declare } = defineWorkers();
       const resources = declare("/");
       const events: ReconcilerEvent[] = [];
@@ -9042,11 +9019,13 @@ describe("create-first replacement", () => {
       calls.length = 0;
       await runtime.run("deploy-2");
 
-      // The replacement is created with all its contributions, as no member
-      // was deleted. The other member then moves to it.
+      // The replacement of the placeholder is created without its
+      // contributions. The other member then moves to it, and the
+      // placeholder's second node adds them.
       expect(calls).toEqual([
-        "create a#2 [b#1]",
+        "create a#2 []",
         "update b#1 [a#2]",
+        "update a#2 [b#1]",
         "delete a#1",
       ]);
       expect(replaceDecisions(events)).toEqual({ a: "create-first" });
@@ -9072,9 +9051,9 @@ describe("create-first replacement", () => {
       // The retired members refer to each other, so neither can be deleted
       // first. Each delete is passed the other as a dependent.
       expect(calls).toEqual([
-        "create b#2 [a#1]",
-        "create a#2 [b#2]",
-        "update b#2 [a#2]",
+        "create a#2 []",
+        "create b#2 [a#2]",
+        "update a#2 [b#2]",
         "delete a#1",
         "delete b#1",
       ]);
@@ -9497,9 +9476,10 @@ describe("requested replace", () => {
       started();
       await blocked;
     });
-    // Deployed before orders, so that the first deploy holds the deployment
-    // while orders still has its first instance.
+    // Deployed before orders, which depends on it, so that the first deploy
+    // holds the deployment while orders still has its first instance.
     const early = new Queue("early", { config: {} as any });
+    orders.dependOn(early);
     const deploymentId = "requested-concurrent";
     const options: { overrides?: Overrides } = {};
     const runtime = createRuntime([early, ...resources], deploymentId, options);

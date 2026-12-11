@@ -137,7 +137,12 @@ export async function* cleanup(
     async function* (id) {
       const { node, orphan, Resource } = deletes.get(id)!;
       if (!orphan) {
-        yield* deleteRetiredOf(step, opts, resourceById.get(id)!, Resource!);
+        yield* deleteRetiredOf(
+          scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
+          opts,
+          resourceById.get(id)!,
+          Resource!,
+        );
         return;
       }
       // Repeats the check of notation:validate, because the record may have

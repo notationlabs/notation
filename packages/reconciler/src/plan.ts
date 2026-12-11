@@ -170,8 +170,15 @@ export function decideAction(opts: {
   stateNode?: StateNode;
   params: Record<string, unknown>;
   replaceOverride?: ReplaceOverride;
+  /**
+   * Set when `params` leave out contributions, as a placeholder's do. A
+   * change that is not a replace is then not checked with `rejectChange`,
+   * which would see the contributions as removed. The full params are
+   * checked when they are applied.
+   */
+  partial?: boolean;
 }): ResourceAction {
-  const { resource, stateNode, params, replaceOverride } = opts;
+  const { resource, stateNode, params, replaceOverride, partial } = opts;
   // A create that left a "creating" record may or may not have made the
   // resource. Create runs again. It takes the resource over if a `find`, or
   // a read of the key in params, finds it first, or if the provider reports
@@ -191,7 +198,8 @@ export function decideAction(opts: {
   if (replaceFields.length > 0) {
     assertReplaceAllowed(resource, stateNode.params, params, replaceFields);
   }
-  if (!replaceOverride?.overrideLossProtection) {
+  const replace = Boolean(replaceOverride) || replaceFields.length > 0;
+  if (!replaceOverride?.overrideLossProtection && (replace || !partial)) {
     assertChangeAllowed(
       resource.id,
       resource.rejectChange,

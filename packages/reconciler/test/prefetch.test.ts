@@ -162,6 +162,21 @@ function declare(types: Types): BaseResource[] {
   ];
 }
 
+/**
+ * `declare`, with each secret that takes a source's value depending on the
+ * one before it, so that deploy reaches them one at a time, in order.
+ */
+function declareInOrder(types: Types): BaseResource[] {
+  const resources = declare(types);
+  const secrets = resources.filter((resource) =>
+    resource.id.startsWith("secret:"),
+  );
+  for (const [index, secret] of secrets.entries()) {
+    if (index > 0) secret.dependOn(secrets[index - 1]!);
+  }
+  return resources;
+}
+
 function setValues(outside: Outside) {
   outside.values.set("A1", "a1-value");
   outside.values.set("A2", "a2-value");
@@ -195,11 +210,11 @@ describe("prefetch", () => {
 
     await runtime.deploy("first", declare(defineResources(outside)));
 
-    expect(outside.calls.slice(0, 3)).toEqual([
+    expect(outside.calls.slice(0, 2)).toEqual([
       "prefetch Alpha a1:A1,a2:A2",
       "prefetch Beta b1:B1",
-      "create plain=v",
     ]);
+    expect(outside.calls).toContain("create plain=v");
     expect(
       outside.calls.filter((call) => call.startsWith("prefetch")),
     ).toHaveLength(2);
@@ -361,7 +376,7 @@ describe("prefetch", () => {
     const runtime = createRuntime({
       crashAfterStep: "notation:deploy:secret%3Aa1:create:remote:effect:0",
     });
-    await expect(runtime.deploy("first", declare(types))).rejects.toThrow(
+    await expect(runtime.deploy("first", declareInOrder(types))).rejects.toThrow(
       "simulated process crash",
     );
     outside.calls.length = 0;
@@ -369,7 +384,7 @@ describe("prefetch", () => {
     // that the redelivery creates shows which fetch it came from.
     outside.values.set("A2", "a2-new");
 
-    await runtime.nextProcess("first", declare(types));
+    await runtime.nextProcess("first", declareInOrder(types));
 
     expect(outside.calls).toEqual([
       "prefetch Alpha a1:A1,a2:A2",
@@ -390,7 +405,7 @@ describe("prefetch", () => {
     // The sources first, so that the redelivery replays every read, and
     // creates `plain` before it loads a value.
     const declareSourcesFirst = () => {
-      const [plain, ...rest] = declare(types);
+      const [plain, ...rest] = declareInOrder(types);
       return [...rest.slice(0, 3), plain!, ...rest.slice(3)];
     };
     const runtime = createRuntime({
@@ -595,7 +610,7 @@ describe("prefetch", () => {
     const declareWithPlain = () => {
       const alpha = new types.Alpha("a1", { config: { key: "A1" } });
       const plain = new Plain("p1", { config: { key: "P1" } });
-      return [
+      const resources = [
         alpha,
         new types.Secret("first", { config: { name: "first", Value: "v" } }),
         plain,
@@ -606,6 +621,12 @@ describe("prefetch", () => {
           config: { name: "a1", Value: alpha.credentials.value },
         }),
       ];
+      // Each after the one before it, so that the crash comes before any
+      // read of p1.
+      for (const [index, resource] of resources.entries()) {
+        if (index > 0) resource.dependOn(resources[index - 1]!);
+      }
+      return resources;
     };
     const runtime = createRuntime({
       crashAfterStep: "notation:deploy:first:create:remote:effect:0",
@@ -657,8 +678,8 @@ describe("prefetch", () => {
       "prefetch Alpha a1:A1",
       "read Alpha A1",
       "prefetch Alpha a1:A1",
-      "create named=v",
       "read Alpha A1",
+      "create named=v",
       "read Alpha named",
     ]);
     expect(outside.received.at(-1)).toEqual({
@@ -696,8 +717,8 @@ describe("prefetch", () => {
       "read Alpha A1",
       "read Alpha A2",
       "prefetch Alpha a1:A1",
-      "create plain=v",
       "read Alpha A1",
+      "create plain=v",
       "read Alpha A2",
     ]);
     runtime.close();
