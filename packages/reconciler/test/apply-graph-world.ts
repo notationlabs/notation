@@ -318,7 +318,28 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     return problems;
   }
 
-  return { live, calls, failing, registry, declare, mismatches };
+  /**
+   * Lists the resources of `code`, other than those in `skipped`, that hold
+   * a key that a rotate revoked. Only the newest instance of each counts: an
+   * older one is a retired instance that the cleanup deletes. A resource
+   * that is missing holds nothing.
+   */
+  function revokedHeld(code: CodeResource[], skipped: ReadonlySet<string>) {
+    const newest = new Map<string, Live>();
+    for (const item of live.values()) newest.set(item.rid, item);
+    const problems: string[] = [];
+    for (const { id } of code) {
+      const item = newest.get(id);
+      if (skipped.has(id) || !item) continue;
+      const revoked = item.secrets.filter(
+        (key) => issued.get(key.slice(0, key.lastIndexOf("#"))) !== key,
+      );
+      if (revoked.length > 0) problems.push(`${id} holds ${revoked}`);
+    }
+    return problems;
+  }
+
+  return { live, calls, failing, registry, declare, mismatches, revokedHeld };
 }
 
 /**

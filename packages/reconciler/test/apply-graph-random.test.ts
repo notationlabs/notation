@@ -5,17 +5,19 @@
  * moves and reverses edges, removes resources and forces replaces. The next
  * deploy must build a graph without a loop and converge. Otherwise it must
  * refuse before any change, and plan must refuse with the same message.
- * When a failure is injected, the deploy after it must converge. Plan must
- * build the graph that deploy runs, and replace what deploy replaces. The
- * scenarios with credentials add producers of a key that a rotate revokes,
- * and consumers that take that key.
+ * When a failure is injected, each resource that neither failed nor was
+ * blocked must hold only live keys, and the deploy after it must converge.
+ * Plan must build the graph that deploy runs, and replace what deploy
+ * replaces. The scenarios with credentials add producers of a key that a
+ * rotate revokes, and consumers that take that key.
  *
  * `APPLY_GRAPH_RANDOM`, `APPLY_GRAPH_RANDOM_FAILURES` and
  * `APPLY_GRAPH_RANDOM_GRAPHS` set the number of scenarios of each kind,
  * `APPLY_GRAPH_RANDOM_SEED` the first seed, `APPLY_GRAPH_RANDOM_MUTATE` the
  * share of resources that the next code changes, and
  * `APPLY_GRAPH_RANDOM_REPORT` a file to which each test appends its counts,
- * with the number of distinct scenarios, and its refusals.
+ * with the number of distinct scenarios, its refusals, and the resources
+ * that held a revoked key after a failure.
  */
 import { appendFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
@@ -29,7 +31,9 @@ import {
   type DeployUnit,
 } from "../src/cycles";
 import type { Plan } from "../src/plan";
+import { ResourcesFailedError } from "../src/durable";
 import { createPlan } from "../src/planner";
+import { findReportedError } from "../src/reported-error";
 import type { ResourceRegistry } from "../src/resource-registry";
 import {
   defineWorld,
@@ -264,6 +268,13 @@ type Outcome =
   | {
       kind: "converged";
       failed?: boolean;
+      /**
+       * The resources that neither failed nor were blocked in the deploy
+       * that failed, and that hold a key that a rotate revoked.
+       */
+      revoked?: string[];
+      /** With `revoked`, the failure that was injected. */
+      after?: string;
       /** Whether the deploy that converged rotated a key. */
       rotated?: boolean;
     }
@@ -400,6 +411,7 @@ async function run(
       expect(world.mismatches(scenario.next, paths)).toEqual([]);
       return { kind: "converged", rotated: rotated(world.calls) };
     }
+    const revoked = world.revokedHeld(scenario.next, notApplied(first));
     await runtime.abandon("next");
     const again = await deployNext("again");
     if (ResourceCycleError.is(again)) {
@@ -415,10 +427,33 @@ async function run(
       kind: "converged",
       failed: true,
       rotated: rotated(world.calls),
+      ...(revoked.length > 0
+        ? { revoked, after: `${failure.op} ${failure.rid}` }
+        : {}),
     };
   } finally {
     runtime.close();
   }
+}
+
+/**
+ * The resources that a deploy that threw `error` reports as failed or
+ * blocked. A deploy with one failure and nothing blocked throws the
+ * failure's own error.
+ */
+function notApplied(error: unknown): Set<string> {
+  if (error instanceof ResourcesFailedError) {
+    return new Set(
+      [...error.failed, ...error.blocked].map(({ resourceId }) => resourceId),
+    );
+  }
+  const reported = findReportedError(error)?.reportedOperation.resourceId;
+  const named = /^(?:create|update|delete) (\S+) failed$/.exec(
+    (error as Error).message,
+  )?.[1];
+  const resourceId = reported ?? named;
+  if (!resourceId) throw error;
+  return new Set([resourceId]);
 }
 
 const rotated = (calls: string[]) =>
@@ -445,14 +480,17 @@ function report(label: string, counts: Record<string, number>) {
   if (path) appendFileSync(path, `${JSON.stringify({ label, counts })}\n`);
 }
 
-/** The tally of the outcomes, and every refusal with its scenario. */
+/**
+ * The tally of the outcomes, and each refusal and each failure after which
+ * a resource held a revoked key, with its scenario.
+ */
 function tally() {
   const counts = new Map<string, number>();
-  const refusals: { scenario: Scenario; outcome: Outcome }[] = [];
+  const flagged: { scenario: Scenario; outcome: Outcome }[] = [];
   const distinct = new Set<string>();
   return {
     counts,
-    refusals,
+    flagged,
     distinct,
     add(scenario: Scenario, outcome: Outcome) {
       distinct.add(JSON.stringify(scenario));
@@ -466,8 +504,17 @@ function tally() {
       if (outcome.kind === "converged" && outcome.rotated) {
         counts.set("rotated", (counts.get("rotated") ?? 0) + 1);
       }
-      if (outcome.kind === "refused") {
-        refusals.push({ scenario, outcome });
+      if (outcome.kind === "converged" && outcome.revoked) {
+        counts.set(
+          "held a revoked key after a failure",
+          (counts.get("held a revoked key after a failure") ?? 0) + 1,
+        );
+      }
+      if (
+        outcome.kind === "refused" ||
+        (outcome.kind === "converged" && outcome.revoked)
+      ) {
+        flagged.push({ scenario, outcome });
       }
     },
     report(label: string) {
@@ -478,7 +525,7 @@ function tally() {
           label,
           counts: { ...Object.fromEntries(counts), distinct: distinct.size },
         }),
-        ...refusals.map((refusal) => JSON.stringify(refusal)),
+        ...flagged.map((entry) => JSON.stringify(entry)),
       ];
       appendFileSync(path, `${lines.join("\n")}\n`);
     },
@@ -821,6 +868,7 @@ describe("apply graph, random scenarios", () => {
         outcomes.counts.get("converged after a failure") ?? 0,
       ).toBeGreaterThan(0);
       expect(outcomes.counts.get("refused")).toBeUndefined();
+      expect(outcomes.flagged.map(({ outcome }) => outcome)).toEqual([]);
     },
     600_000,
   );
