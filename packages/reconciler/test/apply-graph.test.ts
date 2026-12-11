@@ -203,6 +203,27 @@ const scenarios: Record<string, Scenario> = {
     ),
 };
 
+// A placeholder `p` replaced create-first, whose old instance uses `y`,
+// which is replaced delete-first after `m`, a member of `p`'s cycle.
+const placeholderRetired: Scenario = {
+  types: {
+    Y: { blocks: [] },
+    P: { blocks: ["Y"], createFirst: true },
+    M: { blocks: [] },
+  },
+  old: [
+    { id: "y", type: "Y", deps: [] },
+    { id: "p", type: "P", deps: [k("y"), n("m")] },
+    { id: "m", type: "M", deps: [n("p")] },
+  ],
+  next: [
+    { id: "p", type: "P", deps: [n("m")] },
+    { id: "m", type: "M", deps: [n("p")] },
+    { id: "y", type: "Y", deps: [k("m")] },
+  ],
+  forced: ["y"],
+};
+
 describe("apply graph", () => {
   describe("deploys each scenario of the models in one deploy", () => {
     it.each(Object.entries(scenarios))("%s", async (_name, scenario) => {
@@ -276,6 +297,19 @@ describe("apply graph", () => {
     });
     expect(world.calls).toEqual(["delete r1", "delete int1"]);
     expect(await runtime.state.get("r1")).toBeUndefined();
+    runtime.close();
+  });
+
+  it("deletes the retired instance of a placeholder that blocks a delete-first replace before the placeholder's second phase", async () => {
+    // `p` is replaced create-first, and its retired instance still uses
+    // `y`. `y` waits only for `m`, so the delete of that instance and the
+    // second phase of `p` both follow `p`'s apply node, and both write
+    // `p`'s record.
+    const { world, runtime, paths, error } =
+      await deployScenario(placeholderRetired);
+
+    expect(error).toBeUndefined();
+    expect(world.mismatches(placeholderRetired.next, paths)).toEqual([]);
     runtime.close();
   });
 });
@@ -684,6 +718,20 @@ describe("buildApplyGraph", () => {
     expect(position(graph, "apply:d")).toBeLessThan(
       position(graph, "del-for:d:y"),
     );
+  });
+
+  it("deletes the retired instances of a placeholder before its second phase, which reads and writes the same record", () => {
+    const graph = graphOf(placeholderRetired.types, placeholderRetired.next, {
+      y: { type: "Y", edges: [] },
+      p: { type: "P", edges: ["y", "m"] },
+      m: { type: "M", edges: ["p"] },
+    });
+
+    expect(cascadeOf(graph, "y")).toEqual([{ id: "p", retiredOnly: true }]);
+    expect(afterOf(graph, "full-decide:p")).toContainEqual({
+      id: "del-for:p:y",
+      kind: "ordering",
+    });
   });
 
   it("applies a dependent with a stale edge before the delete, where deleting it first would make a loop", () => {

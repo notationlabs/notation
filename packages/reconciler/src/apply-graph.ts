@@ -160,7 +160,9 @@ export function applyNodeId(
  * D, and `Y:replace-delete` comes after it. When D is applied before
  * `Y:decide`, it has its edges in code by then, so the node deletes only its
  * retired instances, after `D:apply`, and only the edges in state of other
- * records can block that delete. Otherwise `D:decide` comes after it.
+ * records can block that delete. If D is a placeholder, the node also comes
+ * before `D:full-decide`, unless it already follows `D:full`, as both
+ * phases write D's record. Otherwise `D:decide` comes after it.
  *
  * D has a stale edge to Y when its edges in state include Y and D does not
  * reach Y in code. Such a D in code is either applied before Y's delete
@@ -447,6 +449,24 @@ function constructApplyGraph(
         );
       }
     }
+  }
+
+  // A placeholder's full-decide node reads its record and its full node
+  // writes it, so a `del-for` node that deletes the placeholder's retired
+  // instances after its apply node runs before that second phase, unless
+  // it already waits for it. Otherwise the full node's write fails with a
+  // version conflict.
+  for (const node of nodes.values()) {
+    if (node.kind !== "del-for" || !node.retiredOnly) continue;
+    if (!isPlaceholder(resourceById.get(node.resourceId)!)) continue;
+    if (waitsFor(nodes, node.id, applyNodeId("full", node.resourceId))) {
+      continue;
+    }
+    waitFor(
+      nodes,
+      applyNodeId("full-decide", node.resourceId),
+      after(node.id, "ordering"),
+    );
   }
 
   // The credential chains and the record chains follow a topological order.
@@ -790,6 +810,25 @@ function chain(nodes: Map<string, ApplyGraphNode>, lists: string[][]): void {
       waitFor(nodes, sorted[index]!, after(sorted[index - 1]!, "ordering"));
     }
   }
+}
+
+/** Whether node `id` waits for node `earlier`, through any edges. */
+function waitsFor(
+  nodes: Map<string, ApplyGraphNode>,
+  id: string,
+  earlier: string,
+): boolean {
+  const seen = new Set<string>();
+  const pending = [id];
+  while (pending.length > 0) {
+    for (const { id: other } of nodes.get(pending.pop()!)?.after ?? []) {
+      if (other === earlier) return true;
+      if (seen.has(other)) continue;
+      seen.add(other);
+      pending.push(other);
+    }
+  }
+  return false;
 }
 
 /**
