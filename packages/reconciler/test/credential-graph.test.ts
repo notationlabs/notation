@@ -181,9 +181,21 @@ function define(live: Live) {
   const Secret = resource<any>({ type: "test/graph/Secret", provider: "test" })
     .defineSchema(secretSchema(false))
     .defineOperations(secretOperations);
-  // A secret that a new value replaces.
-  const Pinned = resource<any>({ type: "test/graph/Pinned", provider: "test" })
-    .defineSchema(secretSchema(true))
+  // A secret that also takes the revision of another secret, in a param
+  // that forces a replace.
+  const Watcher = resource<any>({
+    type: "test/graph/Watcher",
+    provider: "test",
+  })
+    .defineSchema({
+      ...secretSchema(false),
+      seen: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+    })
     .defineOperations(secretOperations);
   // Secrets that create takes over when they exist.
   const foundOperations = {
@@ -209,7 +221,7 @@ function define(live: Live) {
   const Binding = resource<any>({
     type: "test/graph/Binding",
     provider: "test",
-    blocksDeleteOf: ["test/graph/Secret", "test/graph/Pinned"],
+    blocksDeleteOf: ["test/graph/Secret", "test/graph/Watcher"],
   })
     .defineSchema({
       name: {
@@ -281,7 +293,16 @@ function define(live: Live) {
       rotate: { Key: rotate("Key") },
     } as any);
 
-  return { Token, Secret, Pinned, Found, PinnedFound, Binding, Reader, Relay };
+  return {
+    Token,
+    Secret,
+    Watcher,
+    Found,
+    PinnedFound,
+    Binding,
+    Reader,
+    Relay,
+  };
 }
 
 type Types = ReturnType<typeof define>;
@@ -291,6 +312,7 @@ type SecretSpec = {
   name?: string;
   credential?: Credential;
   label?: string;
+  /** Whether Value forces a replace. Only with `found`. */
   pinned?: boolean;
   /** Whether create takes the secret over when it exists. */
   found?: boolean;
@@ -300,19 +322,16 @@ function declare(types: Types, secrets: SecretSpec[]) {
   const token = new types.Token("token", { config: { scope: "read" } });
   const declared = secrets.map(
     ({ id, name = id, credential = "Value", label, pinned, found }) =>
-      new (found
-        ? pinned
-          ? types.PinnedFound
-          : types.Found
-        : pinned
-          ? types.Pinned
-          : types.Secret)(`secret:${id}`, {
-        config: {
-          name,
-          Value: (token.credentials as any)[credential],
-          ...(label ? { label } : {}),
+      new (found ? (pinned ? types.PinnedFound : types.Found) : types.Secret)(
+        `secret:${id}`,
+        {
+          config: {
+            name,
+            Value: (token.credentials as any)[credential],
+            ...(label ? { label } : {}),
+          },
         },
-      }),
+      ),
   );
   return { token, secrets: declared, all: [token, ...declared] };
 }
@@ -592,27 +611,48 @@ describe("the refresh nodes of a consumer", () => {
     runtime.close();
   });
 
-  it("replace a consumer whose new value forces a replace", async () => {
+  // A credential cannot be in a param that forces a replace, so a refresh
+  // replaces only for another param: here `w` reads the revision of `a`,
+  // which the refresh of `a` moves on. `w` comes before `b`, so it is
+  // refreshed after the `obtain` node of `b2`.
+  const watched = (types: Types, b: string, { bound = false } = {}) => {
+    const { token, all, secrets } = declare(types, [
+      { id: "a" },
+      { id: "b", name: b },
+    ]);
+    const watcher = new types.Watcher("w", {
+      config: {
+        name: "w",
+        Value: (token.credentials as any).Value,
+        seen: secrets[0]!.outputRef("revision"),
+      },
+    });
+    secrets[1]!.dependOn(watcher);
+    const binding = new types.Binding("binding", {
+      config: { name: "binding", secret: watcher.outputRef("name") },
+    });
+    return [...all, watcher, ...(bound ? [binding] : [])];
+  };
+
+  it("replace a consumer when an output it reads in a param that forces a replace moved on in an earlier refresh", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime();
-    await runtime.deploy(
-      "first",
-      declare(types, [{ id: "a", pinned: true }, { id: "b" }]).all,
-    );
+    await runtime.deploy("first", watched(types, "b"));
     live.calls.length = 0;
 
-    await runtime.nextProcess(
-      "second",
-      declare(types, [
-        { id: "a", pinned: true },
-        { id: "b", name: "b2" },
-      ]).all,
-    );
+    await runtime.nextProcess("second", watched(types, "b2"));
 
-    expect(count(live, "delete a")).toBe(1);
-    expect(count(live, "create a")).toBe(1);
-    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    expect(live.calls.indexOf("update a")).toBeLessThan(
+      live.calls.indexOf("delete w"),
+    );
+    expect(runtime.dump()).toMatch(
+      /notation:deploy:w:refresh:[^"]*:replace:delete:/,
+    );
+    expect(count(live, "create w")).toBe(1);
+    const record = await runtime.state.get("w");
+    expect(record!.params.seen).toBe(String(live.revisions.get("a")));
+    expect(stale(live, { a: "Value", b2: "Value", w: "Value" })).toEqual([]);
     runtime.close();
   });
 
@@ -622,31 +662,21 @@ describe("the refresh nodes of a consumer", () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime();
-    const declared = (b: string) => {
-      const { token, secrets, all } = declare(types, [
-        { id: "a", pinned: true },
-        { id: "b", name: b },
-      ]);
-      const binding = new types.Binding("binding", {
-        config: { name: "binding", secret: secrets[0]!.outputRef("name") },
-      });
-      return { token, all: [...all, binding] };
-    };
-    await runtime.deploy("first", declared("b").all);
+    await runtime.deploy("first", watched(types, "b", { bound: true }));
 
     await expect(
-      runtime.nextProcess("second", declared("b2").all),
+      runtime.nextProcess("second", watched(types, "b2", { bound: true })),
     ).rejects.toThrow(
-      "Cannot replace secret:a in this deploy: it is replaced by deleting it first, and binding block that delete",
-    );
-    expect(stale(live, { b2: "Value" })).toEqual([]);
-
-    live.calls.length = 0;
-    await runtime.nextProcess("third", declared("b2").all);
-    expect(live.calls.indexOf("delete binding")).toBeLessThan(
-      live.calls.indexOf("delete a"),
+      "Cannot replace w in this deploy: it is replaced by deleting it first, and binding block that delete",
     );
     expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+
+    live.calls.length = 0;
+    await runtime.nextProcess("third", watched(types, "b2", { bound: true }));
+    expect(live.calls.indexOf("delete binding")).toBeLessThan(
+      live.calls.indexOf("delete w"),
+    );
+    expect(stale(live, { a: "Value", b2: "Value", w: "Value" })).toEqual([]);
     runtime.close();
   });
 });
@@ -981,23 +1011,27 @@ describe.each([false, true])(
       runtime.close();
     });
 
-    // Known issue: see the takeover tests in credentials.test.ts.
-    it("is not replaced when only a replace changes its value, and keeps the value it holds", async () => {
+    // Plan and deploy refuse the param. See credentials.test.ts.
+    it("fails before any call when only a replace changes its value", async () => {
       const live = createLive();
       const types = define(live);
       const runtime = createRuntime({ driftDetection });
       await runtime.deploy("first", declare(types, [{ id: "a" }]).all);
       exists(live, "b");
-      const declared = () =>
-        declare(types, [{ id: "a" }, { id: "b", found: true, pinned: true }])
-          .all;
       live.calls.length = 0;
 
-      await runtime.nextProcess("second", declared());
-      await runtime.nextProcess("third", declared());
+      await expect(
+        runtime.nextProcess(
+          "second",
+          declare(types, [{ id: "a" }, { id: "b", found: true, pinned: true }])
+            .all,
+        ),
+      ).rejects.toThrow(
+        "secret:b cannot take the credential Value of token in Value",
+      );
 
-      expect(live.calls).toEqual(["rotate Value", "update a"]);
-      expect(live.secrets.get("b")).toBe("an-old-value");
+      expect(live.calls).toEqual([]);
+      expect(await runtime.state.get("secret:b")).toBeUndefined();
       runtime.close();
     });
   },
