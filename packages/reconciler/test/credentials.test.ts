@@ -1030,9 +1030,8 @@ function declareFound(
 
 describe("a redelivery after a crash inside the create of a resource that takes a credential", () => {
   // The provider stored `b`, and the process stopped before the effect
-  // recorded the result, so the effect is pending. This pins today's
-  // behaviour, which is not what it should be: `b` keeps a revoked value.
-  it("fails with EFFECT_REQUEST_MISMATCH, clears the creating record, and the next deploy takes `b` over with its revoked value", async () => {
+  // recorded the result, so the effect is pending.
+  it("fails with EFFECT_REQUEST_MISMATCH, clears the creating record, and the next deploy takes `b` over and updates it", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const FoundSecret = defineFoundSecret(provider);
@@ -1057,33 +1056,28 @@ describe("a redelivery after a crash inside the create of a resource that takes 
     // record it started from, which was none.
     expect(await runtime.state.get("secret:b")).toBeUndefined();
 
-    // `b` is new again. `find` finds it, and the takeover records the
-    // current version, while `b` holds the value of the first rotation.
+    // `b` is new again. `find` finds it, and the read reports only the
+    // marker it received, so the update after the takeover sends the value.
     provider.calls.length = 0;
     await runtime.nextProcess("third", declared());
-    expect(provider.calls).toEqual(["rotate token-0", "update a"]);
-    expect(staleSecrets(provider)).toEqual(["b"]);
-    expect(provider.secrets.get("b")).toBe("token-value-2");
+    expect(provider.calls).toEqual(["rotate token-0", "update a", "update b"]);
+    expect(staleSecrets(provider)).toEqual([]);
     expect(await recordedVersion(runtime, "secret:b")).toBe(
       await recordedVersion(runtime, "token", "output"),
     );
 
-    // Later deploys find nothing to change.
     provider.calls.length = 0;
     await runtime.nextProcess("fourth", declared());
     expect(provider.calls).toEqual([]);
-    expect(staleSecrets(provider)).toEqual(["b"]);
     runtime.close();
   });
 });
 
 describe("a takeover of a resource that takes a credential, where deploy sent no create", () => {
-  // Known issue: the takeover records the version in the current params,
-  // and `read` reports the marker of the params it received, so the record
-  // claims the value that `b` holds is current. The same applies to the
-  // read of an unfinished create and to "already exists", which also take
-  // over without a create that sent a version. Pinned here, not fixed.
-  it("records the current version for a resource that holds an old value, and never updates it", async () => {
+  // `read` reports the marker of the params it received, which does not show
+  // the value that `b` holds. The same applies to the read of an unfinished
+  // create and to "already exists".
+  it("updates the resource with the value after the takeover", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const FoundSecret = defineFoundSecret(provider);
@@ -1092,15 +1086,15 @@ describe("a takeover of a resource that takes a credential, where deploy sent no
 
     await runtime.deploy("first", declareFound(types, FoundSecret, []));
 
-    expect(provider.calls).toEqual(["create token-0"]);
-    expect(provider.secrets.get("b")).toBe("an-old-value");
+    expect(provider.calls).toEqual(["create token-0", "update b"]);
+    expect(staleSecrets(provider)).toEqual([]);
     expect(await recordedVersion(runtime, "secret:b")).toBe(
       await recordedVersion(runtime, "token", "output"),
     );
 
+    provider.calls.length = 0;
     await runtime.nextProcess("second", declareFound(types, FoundSecret, []));
-    expect(provider.calls).toEqual(["create token-0"]);
-    expect(provider.secrets.get("b")).toBe("an-old-value");
+    expect(provider.calls).toEqual([]);
     runtime.close();
   });
 });

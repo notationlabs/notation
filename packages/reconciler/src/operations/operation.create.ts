@@ -9,6 +9,7 @@ import {
   changedKeys,
   credentialMarker,
   credentialNames,
+  findCredentialMarkers,
   deployLookup,
   diffParams,
   withDefaults,
@@ -368,16 +369,21 @@ async function* takeOver(
   // A resource that exists has no credential that deploy can read, so each
   // gets a marker with no version.
   setRecordedOutput(resource, { ...key, ...output });
+  // A read cannot report a credential's value. A marker in the read is the
+  // marker of the params that the read received, so it shows only that the
+  // field exists. Unless deploy sent a create, such a field counts as
+  // unread. The update after the takeover then sends the value. A field that
+  // only a replace changes is recorded with the desired value, as every
+  // unread field of that kind is, so that the resource is not replaced.
+  const read = Object.fromEntries(
+    Object.entries(trustedValues(resource, remote ?? {}, invalidFields)).filter(
+      ([, value]) => sent || findCredentialMarkers(value).length === 0,
+    ),
+  );
   yield* params.persist(
     resourceRecord(params, {
       lastOperation: "create",
-      params: resource.toState(
-        observedParams(
-          resource,
-          trustedValues(resource, remote ?? {}, invalidFields),
-          resourceParams,
-        ),
-      ),
+      params: resource.toState(observedParams(resource, read, resourceParams)),
       output: resource.toState(resource.output),
     }),
     "taken-over",
