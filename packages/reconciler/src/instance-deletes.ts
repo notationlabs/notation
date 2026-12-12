@@ -11,9 +11,6 @@ import {
 import type { InstanceGraph, RecordedInstance } from "./instances";
 import { orderDeletes } from "./orphan-sweep";
 
-/** EXPERIMENT: whether a refused delete in a loop stops the others. */
-const unblocks = process.env.UNBLOCK_LOOPS !== "0";
-
 /**
  * The instances to delete, in the base order `targets`, as a graph. Each
  * comes after the instances that use it. `codeEdges` adds, for a current
@@ -43,7 +40,10 @@ export function instanceDeleteGraph(
     const used = targets.filter(
       (other) => other.recordId !== user.recordId && graph.uses(user, other),
     );
-    recorded.set(user.id, used.map(({ id }) => id));
+    recorded.set(
+      user.id,
+      used.map(({ id }) => id),
+    );
     const declared =
       user.generation === "current"
         ? codeEdges(user.recordId).flatMap((id) =>
@@ -81,7 +81,6 @@ export function instanceDeleteGraph(
     }
     last.set(recordId, id);
   }
-  if (!unblocks) return built;
   return unblockLoops(built, recorded, unblockAll ? undefined : blocks);
 }
 
@@ -114,4 +113,3 @@ export function keepInstances(
   }
   return { kept, keptBy };
 }
-

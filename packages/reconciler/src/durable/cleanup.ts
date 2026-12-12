@@ -3,15 +3,9 @@
  * run as a `step.dag`.
  */
 import type { DagNode } from "@notation/durable";
-import {
-  buildDeleteGraph,
-  unblockLoops,
-  type DeleteGraphNode,
-} from "../delete-graph";
-import { createBlocksDelete } from "../delete-cascade";
+import type { DeleteGraphNode } from "../delete-graph";
 import { instanceDeleteGraph, keepInstances } from "../instance-deletes";
-import { instanceExperiment, instanceGraph } from "../instances";
-import { sweepSteps, sweptRecords } from "../orphan-sweep";
+import { instanceGraph } from "../instances";
 import { assertOrphanDeleteAllowed } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import {
@@ -22,8 +16,6 @@ import {
 } from "./graph";
 import {
   deleteInstance,
-  deleteResource,
-  deleteRetiredOf,
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
@@ -116,88 +108,6 @@ export async function* cleanup(
   step: DurableStep,
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
-  if (instanceExperiment.edges !== "record") {
-    yield* cleanupInstances(step, opts);
-    return;
-  }
-  const scope = scopeStep(step, "notation:orphans");
-  const resourceById = new Map(
-    opts.resources.map((resource) => [resource.id, resource]),
-  );
-  const persisted = yield* scope.run("list", () => opts.state.values());
-  const registry = workflowRegistry(opts);
-  const { swept, edgesById } = sweptRecords(
-    persisted,
-    new Set(resourceById.keys()),
-  );
-
-  const steps = sweepSteps(swept, registry, edgesById, new Set());
-  for (const sweep of steps) {
-    if (sweep.Resource) continue;
-    yield* warnUnregistered(
-      scope,
-      opts,
-      sweep.node,
-      sweep.keptDependencies,
-      "deploy",
-    );
-  }
-  const deletes = new Map(
-    steps.flatMap((sweep) => (sweep.Resource ? [[sweep.node.id, sweep]] : [])),
-  );
-  // Inside a loop, a wait on an edge that blocks the delete adds nothing:
-  // the provider refuses that delete while the earlier record uses it.
-  const graph = unblockLoops(
-    buildDeleteGraph([...deletes.keys()], edgesById, (id) =>
-      deletes.get(id)!.unordered ? "unordered" : undefined,
-    ),
-    edgesById,
-    createBlocksDelete(persisted, registry),
-  );
-
-  const outcomes = yield* runDeleteGraph(
-    step,
-    opts,
-    graph,
-    async function* (id) {
-      const { node, orphan, Resource } = deletes.get(id)!;
-      if (!orphan) {
-        yield* deleteRetiredOf(
-          scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
-          opts,
-          resourceById.get(id)!,
-          Resource!,
-        );
-        return;
-      }
-      // Repeats the check of notation:validate, because the record may have
-      // changed since validate ran before the hold.
-      assertOrphanDeleteAllowed(registry, node);
-      yield* deleteResource(
-        scope.scope(encodeURIComponent(id)),
-        instantiateRecord(Resource!, node),
-        opts,
-        "deploy",
-      );
-    },
-  );
-  throwIfFailed(
-    outcomes,
-    "deploy",
-    "an orphan or retired instance that depends on them was not deleted",
-  );
-}
-
-/**
- * `cleanup` over instances: deletes the retired instances and the instances
- * of the orphans, each after the instances that use it. The current
- * instance of a resource in code is not deleted, and uses the instances
- * that it was applied with, which are current.
- */
-async function* cleanupInstances(
-  step: DurableStep,
-  opts: DurableWorkflowOptions,
-): AsyncGenerator<any, void, any> {
   const scope = scopeStep(step, "notation:orphans");
   const resourceById = new Map(
     opts.resources.map((resource) => [resource.id, resource]),
@@ -212,7 +122,8 @@ async function* cleanupInstances(
   );
   const { kept, keptBy } = keepInstances(
     persisted.filter(
-      (node) => !resourceById.has(node.id) && !resolveRecordClass(registry, node),
+      (node) =>
+        !resourceById.has(node.id) && !resolveRecordClass(registry, node),
     ),
     targets,
     graph,
@@ -246,7 +157,8 @@ async function* cleanupInstances(
           `notation:cleanup:${encodeURIComponent(recordId)}:${generation}`,
           `cleanup:${generation}`,
         ),
-        resource ?? instantiateRecord(resolveRecordClass(registry, node)!, node),
+        resource ??
+          instantiateRecord(resolveRecordClass(registry, node)!, node),
         opts,
         "deploy",
         key,

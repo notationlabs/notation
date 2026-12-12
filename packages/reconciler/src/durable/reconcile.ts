@@ -1167,7 +1167,6 @@ export async function* deleteResource(
   step: DurableStepRunner,
   declared: BaseResource,
   opts: DurableWorkflowOptions,
-  workflow: "deploy" | "destroy",
   /** Added to the delete's lifecycle events. */
   cause: Pick<OperationLifecycleEvent, "reason" | "replacedDependency"> = {},
 ): AsyncGenerator<any, boolean, any> {
@@ -1189,71 +1188,18 @@ export async function* deleteResource(
       : instantiateRecord(Resource, session.node);
   resource.setOutput(session.node.output);
 
-  const refused = yield* deleteRetiredInstances(
-    step,
-    opts,
-    session,
-    Resource,
-    workflow,
-  );
+  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy");
   const emit = durableEmitter(step, opts.emit);
   const { node } = session;
-  // State cannot tell which instance of a record a dependent uses, so destroy
-  // can reach a record whose retired instance is still in use while its
-  // current one is not. Deleting the current instance anyway lets the next
-  // destroy make progress. The oldest retired instance that is left becomes
-  // the record's current instance.
-  const [promoted, ...rest] = refused?.remaining ?? [];
-  let writing = false;
-  try {
-    yield* deleteResourceOperation(step, {
-      resource,
-      deletion: yield* readDeletion(step, opts, resource),
-      dryRun: opts.dryRun,
-      emit: (event) => emit({ ...event, ...cause }),
-      maxOperationAttempts: opts.maxOperationAttempts,
-      remove: promoted
-        ? () => {
-            writing = true;
-            return session.persist(
-              {
-                ...toPersistedState(
-                  {
-                    ...node,
-                    config: promoted.config,
-                    params: promoted.params,
-                    output: promoted.output,
-                  },
-                  promoted.dependsOn,
-                ),
-                dependsOnInstances: promoted.dependsOnInstances,
-                retired: rest,
-              },
-              "promoted",
-            );
-          }
-        : session.remove,
-      creatingParams: isCreatingRecord(node) ? node.params : undefined,
-    });
-  } catch (error) {
-    if (!refused || writing || mustPropagate(error)) throw error;
-    // Both errors are reported, the refusal first, as it came first.
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${refused.error.message} Destroy then failed to delete the current instance: ${reason}. The record stays in state with its instances that are left, and the next destroy tries to delete them again.`,
-      { cause: error },
-    );
-  }
-  if (refused) {
-    const kept =
-      rest.length === 0
-        ? "the retired instance as its current one. The next destroy tries to delete it"
-        : "the retired instances, the oldest as its current one. The next destroy tries to delete them";
-    throw new Error(
-      `${refused.error.message} Destroy deleted the current instance, and the record keeps ${kept} again.`,
-      { cause: refused.error.cause },
-    );
-  }
+  yield* deleteResourceOperation(step, {
+    resource,
+    deletion: yield* readDeletion(step, opts, resource),
+    dryRun: opts.dryRun,
+    emit: (event) => emit({ ...event, ...cause }),
+    maxOperationAttempts: opts.maxOperationAttempts,
+    remove: session.remove,
+    creatingParams: isCreatingRecord(node) ? node.params : undefined,
+  });
   // In a dry run, the record stays.
   return !opts.dryRun;
 }
@@ -1355,11 +1301,7 @@ async function* deleteRetiredInstances(
   workflow: "deploy" | "destroy",
   /** The key of the only instance to delete. */
   only?: string,
-): AsyncGenerator<
-  any,
-  { error: Error; remaining: RetiredInstance[] } | undefined,
-  any
-> {
+): AsyncGenerator<any, void, any> {
   const { node } = session;
   const instances = node.retired ?? [];
   const kept: RetiredInstance[] = [];
@@ -1404,11 +1346,8 @@ async function* deleteRetiredInstances(
       refusals.push(error);
     }
   }
-  if (refusals.length === 0) return undefined;
-  const refusal = retiredDeleteError(opts, node.id, refusals, workflow);
-  // Destroy goes on to the current instance. See `deleteResource`.
-  if (workflow === "destroy") return { error: refusal, remaining: kept };
-  throw refusal;
+  if (refusals.length === 0) return;
+  throw retiredDeleteError(opts, node.id, refusals, workflow);
 }
 
 /**
@@ -1510,7 +1449,7 @@ export async function* deleteInstance(
   const resource =
     node.type === declared.type ? declared : instantiateRecord(Resource, node);
   if (instanceKey(resource, node.output) !== key) {
-    const refused = yield* deleteRetiredInstances(
+    yield* deleteRetiredInstances(
       step,
       opts,
       session,
@@ -1518,7 +1457,6 @@ export async function* deleteInstance(
       workflow,
       key ?? "",
     );
-    if (refused) throw refused.error;
     return;
   }
   resource.setOutput(node.output);

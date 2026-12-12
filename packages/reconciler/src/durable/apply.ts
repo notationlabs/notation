@@ -681,7 +681,7 @@ async function* deleteForNode(
       return done;
     }
     const instance = instantiateRecord(Resource, record);
-    const deleted = yield* deleteResource(step, instance, opts, "deploy", {
+    const deleted = yield* deleteResource(step, instance, opts, {
       reason: "dependency-replaced",
       replacedDependency: node.replaced,
     });

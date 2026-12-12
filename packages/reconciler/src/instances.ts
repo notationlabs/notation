@@ -21,13 +21,6 @@ import { createBlocksDelete } from "./delete-cascade";
 import { getDependencyIds } from "./plan";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
 
-/** EXPERIMENT: how an edge finds its instance, and the two smaller rules. */
-export const instanceExperiment = {
-  edges: (process.env.INSTANCE_EDGES ?? "keys") as "record" | "time" | "keys",
-  skipCreateFirst: process.env.SKIP_CREATE_FIRST !== "0",
-  placeholderRule: process.env.PLACEHOLDER_RULE !== "0",
-};
-
 export type InstanceEdges = Record<string, string>;
 
 export type RecordedInstance = {
@@ -40,9 +33,6 @@ export type RecordedInstance = {
   generation: number | "current";
   edges: readonly string[];
   instances: InstanceEdges | undefined;
-  /** When the instance was last written, for "current". */
-  writtenAt?: string;
-  retiredAt?: string;
 };
 
 /** The hash of the primary key in `output`, if every field of it is set. */
@@ -98,8 +88,7 @@ export function instanceGraph(
   const byRecord = new Map<string, RecordedInstance[]>();
   for (const node of records) {
     const Class = resolveRecordClass(registry, node) as
-      | ResourceClass<any, any, any>
-      | undefined;
+      ResourceClass<any, any, any> | undefined;
     const keyed = Class
       ? (declareDetached(
           () => new Class(node.id, { config: node.config }) as BaseResource,
@@ -117,23 +106,18 @@ export function instanceGraph(
         ...common(index, instance.output),
         edges: instance.dependsOn,
         instances: instance.dependsOnInstances as InstanceEdges | undefined,
-        retiredAt: instance.retiredAt,
       })),
       {
         ...common("current", node.output),
         edges: node.dependsOn ?? (code ? getDependencyIds(code) : []),
         instances: node.dependsOnInstances as InstanceEdges | undefined,
-        writtenAt: node.lastOperationAt,
       },
     ]);
   }
   const uses = (user: RecordedInstance, used: RecordedInstance) => {
     if (!user.edges.includes(used.recordId)) return false;
-    const { edges: mode } = instanceExperiment;
-    if (mode === "record") return true;
     const candidates = byRecord.get(used.recordId)!;
     if (candidates.length === 1) return true;
-    if (mode === "time") return usesByTime(user, used, candidates);
     const key = user.instances?.[used.recordId];
     // An edge to an instance that the record does not list, or to one whose
     // key is not known, can be an edge to any of them.
@@ -150,24 +134,4 @@ export function instanceGraph(
       blocksDelete(user.recordId, used.recordId) &&
       uses(user, used),
   };
-}
-
-/**
- * By time: an instance that was last written at T uses the instance that was
- * current at T. A retired instance does not say when it was last written,
- * only when it was retired, so it can use any instance that was current at
- * some time before that.
- */
-function usesByTime(
-  user: RecordedInstance,
-  used: RecordedInstance,
-  candidates: RecordedInstance[],
-): boolean {
-  const at = candidates.indexOf(used);
-  const startedAt = at === 0 ? "" : (candidates[at - 1]!.retiredAt ?? "");
-  const endedAt = used.retiredAt;
-  if (user.retiredAt !== undefined) return startedAt < user.retiredAt;
-  const { writtenAt } = user;
-  if (writtenAt === undefined) return true;
-  return startedAt <= writtenAt && (endedAt === undefined || writtenAt < endedAt);
 }

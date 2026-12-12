@@ -388,11 +388,16 @@ async function* takeOver(
   yield* params.persist(
     // The read does not say which instances the resource uses. The compare
     // with the desired params that follows a takeover records them.
-    resourceRecord({ ...params, dependsOnInstances: undefined }, {
-      lastOperation: "create",
-      params: resource.toState(observedParams(resource, read, resourceParams)),
-      output: resource.toState(resource.output),
-    }),
+    resourceRecord(
+      { ...params, dependsOnInstances: undefined },
+      {
+        lastOperation: "create",
+        params: resource.toState(
+          observedParams(resource, read, resourceParams),
+        ),
+        output: resource.toState(resource.output),
+      },
+    ),
     "taken-over",
   );
   yield* emitLifecycleEvent(params, "create", "success", {
