@@ -609,7 +609,8 @@ describe("durable execution and replay", () => {
       "resource is absent",
     );
     expect(await runtime.state.get("missing-after-create")).toMatchObject({
-      lastOperation: "creating",
+      lastOperation: "create",
+      needsRead: true,
     });
     runtime.close();
   });
@@ -1829,7 +1830,7 @@ describe("recoverable creates", () => {
     runtime.close();
   });
 
-  it("leaves the resource that an abandoned create made under another key", async () => {
+  it("reconciles the resource an abandoned create made before changing its key", async () => {
     const { Named, remote, calls } = defineNamed(
       "test/durable/creating-renamed",
     );
@@ -1849,8 +1850,8 @@ describe("recoverable creates", () => {
     });
     await runtime.run("deploy-2");
 
-    expect(calls).toEqual(["create:app", "create:app-2"]);
-    expect([...remote.keys()]).toEqual(["app", "app-2"]);
+    expect(calls).toEqual(["create:app", "delete:app", "create:app-2"]);
+    expect([...remote.keys()]).toEqual(["app-2"]);
     expect(await runtime.state.get("role")).toMatchObject({
       lastOperation: "create",
       output: { name: "app-2" },

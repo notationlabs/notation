@@ -1,4 +1,5 @@
 import {
+  UNKNOWN_AFTER_APPLY,
   diffParams,
   forcesReplacement,
   type BaseResource,
@@ -194,9 +195,15 @@ export function decideAction(opts: {
     return { decision: "create" };
   }
 
+  // Either side of an interrupted update can be live. Reassert the fields
+  // it could have touched, even when the new declaration reverted them.
+  const previous = { ...stateNode.params };
+  for (const field of stateNode.pendingUpdate?.fields ?? []) {
+    previous[field] = UNKNOWN_AFTER_APPLY;
+  }
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
-    stateNode.params,
+    previous,
     params,
     { canUpdate: Boolean(resource.update) },
   );
@@ -406,9 +413,20 @@ export function recordedEdges(
   node: StateNode,
   resourceById: Map<string, BaseResource>,
 ): string[] {
-  if (node.dependsOn) return node.dependsOn;
+  if (node.dependsOn) return possibleEdges(node);
   const resource = resourceById.get(node.id);
   return resource ? getDependencyIds(resource) : [];
+}
+
+export function possibleEdges(node: StateNode): string[] {
+  return node.pendingUpdate
+    ? [
+        ...new Set([
+          ...(node.dependsOn ?? []),
+          ...node.pendingUpdate.dependsOn,
+        ]),
+      ].sort()
+    : (node.dependsOn ?? []);
 }
 
 /** The edges of the retired instances that a state record lists. */

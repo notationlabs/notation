@@ -23,6 +23,10 @@ export type StateNode = {
    * written before edges were recorded.
    */
   dependsOn?: string[];
+  /** An unacknowledged update may have changed these fields and dependencies. */
+  pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  /** The mutation succeeded but its read-back failed. Only the key and sent values are known. */
+  needsRead?: boolean;
   /**
    * `creating` marks a record written before a create is attempted. The
    * create may or may not have made the resource. Its output holds the key

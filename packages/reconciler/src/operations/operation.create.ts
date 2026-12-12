@@ -44,7 +44,7 @@ import {
   readRemoteOperation,
   readResourceOperation,
 } from "./operation.read";
-import { firstDeferredError } from "./deferred-checks";
+import { recordMutation } from "./deferred-checks";
 import { distrustsInvalidValue } from "../plan";
 import {
   getSentVersions,
@@ -117,25 +117,52 @@ export async function* createResourceOperation(
 
   const { resource, resourceParams } = params;
   try {
-    if (resource.find) {
-      const key = yield* step.run("create:find", () =>
-        findResourceKey(resource, resourceParams),
+    const prior = params.prior;
+    // A later execution can declare a different key under the same id.
+    // Only absence at the old key lets the new create supersede the attempt.
+    if (isCreatingRecord(prior)) {
+      const original = {
+        ...params,
+        resourceParams: prior.params,
+        dependsOn: prior.dependsOn ?? params.dependsOn,
+      };
+      if (resource.find) {
+        const key = yield* step.run("create:find", () =>
+          findResourceKey(resource, prior.params),
+        );
+        if (key) {
+          yield* refuseReplaced(original, key);
+          return yield* takeOver(step, original, key, undefined, prior);
+        }
+      } else if (readsKeyFromParams(resource)) {
+        if (yield* existsAtParamsKey(step, resource, original)) {
+          yield* refuseReplaced(original, {});
+          return yield* takeOver(step, original, {}, undefined, prior);
+        }
+      } else if (
+        changedKeys(
+          resource.keyOf(prior.params),
+          resource.keyOf(resourceParams),
+        ).length
+      ) {
+        throw new Error(
+          `Cannot change the key of ${resource.id}: its unfinished create cannot be looked up.`,
+        );
+      }
+    }
+    if (
+      resource.find &&
+      (!isCreatingRecord(prior) ||
+        changedKeys(prior.params, resourceParams).length)
+    ) {
+      const key = yield* step.run(
+        isCreatingRecord(prior) ? "create:desired-find" : "create:find",
+        () => findResourceKey(resource, resourceParams),
       );
       if (key) {
         yield* refuseReplaced(params, key);
         return yield* takeOver(step, params, key);
       }
-    } else if (
-      // The resource found here is taken over without proof that this
-      // deploy's earlier create made it. So a resource made outside notation
-      // after a crash or an unknown outcome is taken over too, as the effect
-      // lookup does. This is an open question. See notationlabs/notation#191.
-      isCreatingRecord(params.prior) &&
-      readsKeyFromParams(resource) &&
-      (yield* existsAtParamsKey(step, resource, params))
-    ) {
-      yield* refuseReplaced(params, {});
-      return yield* takeOver(step, params, {});
     }
 
     yield* params.persist(creatingRecord(params), "creating");
@@ -204,62 +231,60 @@ export async function* createResourceOperation(
     // The create result is checked before the read, because the read uses
     // its key. When a check fails, the resource still exists, so it is
     // recorded with the outputs known at that point.
-    const deferredError = yield* firstDeferredError([
-      async function* () {
-        const invalid = created.invalid ?? [];
-        if (invalid.length > 0) {
+    yield* recordMutation(
+      params.persist,
+      () =>
+        resourceRecord(params, {
+          lastOperation: "create",
+          params: resource.toState(sentParams),
+          output: resource.toState(resource.output),
+        }),
+      [
+        async function* () {
+          const invalid = created.invalid ?? [];
+          if (invalid.length > 0) {
+            throw new SchemaStructureError(
+              resource,
+              "create returned a value that its validator rejects for these credentials",
+              invalid,
+            );
+          }
+          const missing = credentials.filter(
+            (name) => created.credentials?.[name] === undefined,
+          );
+          if (missing.length === 0) return;
           throw new SchemaStructureError(
             resource,
-            "create returned a value that its validator rejects for these credentials",
-            invalid,
+            "create did not return these credentials",
+            missing,
           );
-        }
-        const missing = credentials.filter(
-          (name) => created.credentials?.[name] === undefined,
-        );
-        if (missing.length === 0) return;
-        throw new SchemaStructureError(
-          resource,
-          "create did not return these credentials",
-          missing,
-        );
-      },
-      async function* () {
-        if (!computedPrimaryKey) return;
-        assertComputedFields(resource, computedPrimaryKey);
-        await validateValues(resource, computedPrimaryKey, "create");
-      },
-      async function* () {
-        const readResult = yield* readResourceOperation(
-          step,
-          {
-            resource,
-            resourceParams: sentParams,
-            persistedOutput: params.persistedOutput,
-            emit: params.emit,
-            maxOperationAttempts: params.maxOperationAttempts,
-          },
-          resource.readLagsCreate
-            ? { retryNotFoundMs: READ_AFTER_CREATE_RETRY_MS }
-            : undefined,
-        );
-        resource.setOutput({ ...resource.output, ...readResult });
-      },
-      async function* () {
-        assertRequiredOutputs(resource, resource.output);
-      },
-    ]);
-
-    yield* params.persist(
-      resourceRecord(params, {
-        lastOperation: "create",
-        params: resource.toState(sentParams),
-        output: resource.toState(resource.output),
-      }),
+        },
+        async function* () {
+          if (!computedPrimaryKey) return;
+          assertComputedFields(resource, computedPrimaryKey);
+          await validateValues(resource, computedPrimaryKey, "create");
+        },
+        async function* () {
+          const readResult = yield* readResourceOperation(
+            step,
+            {
+              resource,
+              resourceParams: sentParams,
+              persistedOutput: params.persistedOutput,
+              emit: params.emit,
+              maxOperationAttempts: params.maxOperationAttempts,
+            },
+            resource.readLagsCreate
+              ? { retryNotFoundMs: READ_AFTER_CREATE_RETRY_MS }
+              : undefined,
+          );
+          resource.setOutput({ ...resource.output, ...readResult });
+        },
+        async function* () {
+          assertRequiredOutputs(resource, resource.output);
+        },
+      ],
     );
-    // Thrown only once the record is written, so that state still tracks
-    // the resource that create made.
-    if (deferredError) throw deferredError;
 
     yield* emitLifecycleEvent(params, "create", "success");
     return { tookOver: false };
@@ -356,6 +381,7 @@ async function* takeOver(
   params: CreateResourceParams,
   key: DurableObject,
   sent?: Record<string, string>,
+  original?: StateNode,
 ): AsyncGenerator<unknown, { tookOver: boolean }, unknown> {
   const { resource } = params;
   const resourceParams = withSentVersions(params.resourceParams, sent);
@@ -386,11 +412,17 @@ async function* takeOver(
     ),
   );
   yield* params.persist(
-    resourceRecord(params, {
-      lastOperation: "create",
-      params: resource.toState(observedParams(resource, read, resourceParams)),
-      output: resource.toState(resource.output),
-    }),
+    resourceRecord(
+      params,
+      {
+        lastOperation: "create",
+        params: resource.toState(
+          observedParams(resource, read, resourceParams),
+        ),
+        output: resource.toState(resource.output),
+      },
+      original,
+    ),
     "taken-over",
   );
   yield* emitLifecycleEvent(params, "create", "success", {
@@ -599,16 +631,19 @@ function trustedValues(
 function resourceRecord(
   params: CreateResourceParams,
   fields: Pick<PersistedResourceState, "lastOperation" | "params" | "output">,
+  original?: StateNode,
 ): PersistedResourceState {
   const { resource } = params;
   return {
     id: resource.id,
     group: resource.group,
     type: resource.type,
-    provider: resource.provider,
+    provider: original?.provider ?? resource.provider,
     lastOperationAt: new Date().toISOString(),
     // State records the real outputs in place of output refs.
-    config: resolveOutputRefs(resource.config, deployLookup) as DurableObject,
+    config:
+      original?.config ??
+      (resolveOutputRefs(resource.config, deployLookup) as DurableObject),
     dependsOn: params.dependsOn,
     // A takeover through `find` writes no "creating" record, so each write
     // carries the list of a create-first replace.

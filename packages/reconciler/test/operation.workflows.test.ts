@@ -326,6 +326,9 @@ describe("operation workflows", () => {
   it("does not infer that not-found after creation is retryable", async () => {
     const step = createStepRunnerDouble();
     const persist = vi.fn(async function* () {});
+    const read = vi.fn(async () => {
+      throw new ResourceNotFoundError("resource is absent");
+    });
     const TestResource = resource({
       type: "test/service/eventually-visible",
       provider: "test",
@@ -333,9 +336,7 @@ describe("operation workflows", () => {
       .defineSchema({})
       .defineOperations({
         create: (async () => ({})) as any,
-        read: async () => {
-          throw new ResourceNotFoundError("resource is absent");
-        },
+        read,
         delete: async () => undefined,
       });
 
@@ -351,11 +352,15 @@ describe("operation workflows", () => {
         }),
       ),
     ).rejects.toThrowError("resource is absent");
-    // Only the "creating" record.
-    expect(persist).toHaveBeenCalledOnce();
-    expect(persist).toHaveBeenCalledWith(
+    expect(read).toHaveBeenCalledOnce();
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenNthCalledWith(
+      1,
       expect.objectContaining({ lastOperation: "creating" }),
       "creating",
+    );
+    expect(persist).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lastOperation: "create", needsRead: true }),
     );
   });
 

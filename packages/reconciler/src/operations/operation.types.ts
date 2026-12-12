@@ -57,6 +57,8 @@ export type PersistedResourceState = Pick<
   | "output"
   | "lastOperation"
   | "lastOperationAt"
+  | "pendingUpdate"
+  | "needsRead"
 > & {
   // Not on StateNode itself, where it arrives through its index signature.
   group: ResourceGroupRef | null;
@@ -110,6 +112,8 @@ export type PersistState = (
  */
 export type PersistStage =
   | "creating"
+  | "updating"
+  | "observed"
   | "taken-over"
   | "restored"
   | `retired:${number}`

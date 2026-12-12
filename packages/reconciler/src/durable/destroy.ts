@@ -2,7 +2,12 @@ import { orderDeployUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
 import { buildDeleteGraph, unblockLoops } from "../delete-graph";
-import { getDependencyIds, recordedEdges, retiredEdges } from "../plan";
+import {
+  getDependencyIds,
+  possibleEdges,
+  recordedEdges,
+  retiredEdges,
+} from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
 import {
@@ -72,9 +77,10 @@ export async function* destroy(
       new Set(resourceById.keys()),
     );
     for (const resource of opts.resources) {
+      const record = recordById.get(resource.id);
       edgesById.set(resource.id, [
         ...getDependencyIds(resource),
-        ...(recordById.get(resource.id)?.dependsOn ?? []),
+        ...(record ? possibleEdges(record) : []),
         ...(edgesById.get(resource.id) ?? []),
       ]);
     }
@@ -134,7 +140,7 @@ export async function* destroy(
         persisted.map((node) => [
           node.id,
           [
-            ...(node.dependsOn ?? []),
+            ...possibleEdges(node),
             ...(node.retired ?? []).flatMap((instance) => instance.dependsOn),
           ],
         ]),

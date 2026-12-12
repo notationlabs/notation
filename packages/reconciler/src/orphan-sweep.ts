@@ -2,6 +2,7 @@ import type { ResourceClass } from "@notation/resource";
 import type { StateNode } from "@notation/state";
 import { createBlocksDelete } from "./delete-cascade";
 import { buildDepthLevels } from "./dependency-graph";
+import { possibleEdges } from "./plan";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
 
 /**
@@ -98,7 +99,7 @@ export function sweptRecords(
 }
 
 function sweptEdges(node: StateNode, orphan: boolean): string[] {
-  const edges = new Set(orphan ? (node.dependsOn ?? []) : []);
+  const edges = new Set(orphan ? possibleEdges(node) : []);
   for (const instance of node.retired ?? []) {
     for (const id of instance.dependsOn) edges.add(id);
   }

@@ -360,7 +360,13 @@ async function* decideNode(
         const outputs: Record<string, DurableObject> = {};
         for (const id of ids) {
           const record = await opts.state.get(id);
-          if (!record || isCreatingRecord(record)) missing.push(id);
+          if (
+            !record ||
+            isCreatingRecord(record) ||
+            record.pendingUpdate ||
+            record.needsRead
+          )
+            missing.push(id);
           else if (failed.includes(id)) outputs[id] = record.output;
         }
         return { missing, outputs };

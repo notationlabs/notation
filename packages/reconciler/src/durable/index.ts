@@ -85,6 +85,12 @@
  *                              record
  *   state:persist:<id>:creating   conditional write of the "creating"
  *                              record, before a create is attempted
+ *   state:persist:<id>:updating   possible edges and fields of an update
+ *                              whose outcome is not yet recorded
+ *   state:persist:<id>:observed   completion of a failed read-back
+ *   *:unfinished:*             read-back of an acknowledged mutation
+ *   *:create:desired-find      lookup of changed params after the original
+ *                              create's lookup reported absence
  *   state:persist:<id>:taken-over conditional write of the record of a
  *                              resource that create took over
  *   state:persist:<id>:restored   conditional write of the record that a

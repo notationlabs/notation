@@ -65,6 +65,7 @@ import {
   getDependencyIds,
   hasSameEdges,
   keepsResource,
+  possibleEdges,
   recordedEdges,
   retiredEdges,
   type DriftRead,
@@ -242,6 +243,37 @@ export async function* decideResource(
   const creating = isCreatingRecord(session.node);
   if (session.node && !creating) {
     setRecordedOutput(resource, session.node.output);
+    if (session.node.needsRead) {
+      if (!resource.read)
+        throw new Error(
+          `Cannot finish the read of ${resource.id}: its class no longer has a read operation.`,
+        );
+      const read = step.scope("unfinished");
+      const result = yield* readDriftOperation(read, {
+        resource,
+        resourceParams: session.node.params,
+        persistedOutput: session.node.output,
+        emit: durableEmitter(read, opts.emit),
+        maxOperationAttempts: opts.maxOperationAttempts,
+      });
+      options = { ...options, driftRead: result };
+      if (result.kind === "present") {
+        setRecordedOutput(resource, {
+          ...session.node.output,
+          ...result.output,
+        });
+        assertRequiredOutputs(resource, resource.output);
+        const { needsRead: _, ...observed } = session.node;
+        const node = { ...observed, output: resource.toState(resource.output) };
+        if (!opts.dryRun) {
+          yield* session.persist(
+            toPersistedState(node, node.dependsOn ?? []),
+            "observed",
+          );
+        }
+        session = { ...session, node };
+      }
+    }
   }
   const placeholder = Boolean(options.placeholder && options.cycle);
   const excluded = placeholder
@@ -316,7 +348,8 @@ export async function* decideResource(
     // contribution sets never forces a replace, so the params without them
     // decide a replace as the full params would.
     const driftRead =
-      (opts.driftDetection ?? true) && resource.read
+      options.driftRead ??
+      ((opts.driftDetection ?? true) && resource.read
         ? yield* readDriftOperation(driftStep, {
             resource,
             resourceParams: session.node.params,
@@ -325,7 +358,7 @@ export async function* decideResource(
             emit: durableEmitter(driftStep, opts.emit),
             maxOperationAttempts: opts.maxOperationAttempts,
           })
-        : undefined;
+        : undefined);
     if (driftRead?.kind === "absent") {
       action = { decision: "drift-recreate" };
     } else if (driftRead && action.decision !== "replace") {
@@ -661,6 +694,35 @@ async function* applyAction(
     }
     case "update":
     case "drift-update":
+      // A later destroy may see entirely different code. Preserve both
+      // possible sets of uses until this update has a recorded outcome.
+      if (
+        !opts.dryRun &&
+        session.node &&
+        (!hasSameEdges(session.node, dependsOn) || session.node.pendingUpdate)
+      ) {
+        const prior = session.node;
+        yield* session.persist(
+          {
+            ...toPersistedState(prior, prior.dependsOn ?? []),
+            pendingUpdate: {
+              dependsOn: [
+                ...new Set([
+                  ...(prior.pendingUpdate?.dependsOn ?? []),
+                  ...dependsOn,
+                ]),
+              ].sort(),
+              fields: [
+                ...new Set([
+                  ...(prior.pendingUpdate?.fields ?? []),
+                  ...Object.keys(action.patch),
+                ]),
+              ],
+            },
+          },
+          "updating",
+        );
+      }
       yield* updateResourceOperation(step, {
         ...shared,
         patch: action.patch,
@@ -954,7 +1016,7 @@ function retiredInstance(
     params: node.params,
     output: node.output,
     // A record written before edges were recorded takes the edges in code.
-    dependsOn: node.dependsOn ?? dependsOn,
+    dependsOn: node.dependsOn ? possibleEdges(node) : dependsOn,
     retiredAt,
   };
 }
@@ -1203,6 +1265,9 @@ export async function* deleteResource(
                 ...toPersistedState(
                   {
                     ...node,
+                    pendingUpdate: undefined,
+                    needsRead: undefined,
+                    lastOperation: "create",
                     config: promoted.config,
                     params: promoted.params,
                     output: promoted.output,
@@ -1302,7 +1367,7 @@ async function* readRetiredDeletion(
       if (node.id === resource.id) return [];
       const { id, type } = node;
       return [
-        ...(!inCode.has(id) && (node.dependsOn ?? []).includes(resource.id)
+        ...(!inCode.has(id) && possibleEdges(node).includes(resource.id)
           ? [{ id, type, params: node.params }]
           : []),
         ...retiredDependents(node, resource.id),
