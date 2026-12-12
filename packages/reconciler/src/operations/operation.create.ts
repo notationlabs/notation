@@ -19,7 +19,11 @@ import {
   type DurableObject,
   type ResourceOperationContext,
 } from "@notation/resource";
-import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  isCreatingRecord,
+  type RetiredInstance,
+  type StateNode,
+} from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
 import { scrubError } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
@@ -654,9 +658,31 @@ function resourceRecord(
     dependsOn: params.dependsOn,
     // A takeover through `find` writes no "creating" record, so each write
     // carries the list of a create-first replace.
-    retired: params.retired,
+    retired: otherInstances(
+      resource,
+      fields.output,
+      params.retired ?? params.prior?.retired,
+    ),
     ...fields,
   };
+}
+
+/**
+ * The retired instances in `retired` that do not have the key in `output`.
+ * Code can take back the key of an instance that an earlier deploy retired
+ * and failed to delete. The record then describes the resource with that
+ * key, and the cleanup would delete it if it also stayed in the list. A key
+ * that the provider has not assigned yet matches no instance.
+ */
+export function otherInstances(
+  resource: BaseResource,
+  output: Record<string, unknown>,
+  retired: RetiredInstance[] | undefined,
+): RetiredInstance[] | undefined {
+  const key = resource.keyOf(output);
+  return retired?.filter(
+    (instance) => changedKeys(key, resource.keyOf(instance.output)).length > 0,
+  );
 }
 
 /**

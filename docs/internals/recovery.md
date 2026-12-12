@@ -196,6 +196,8 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 3. **Create beside old resource** – Calls `createResourceOperation` with `retired` so `"creating"` and `"create"` writes carry the retired list atomically. In `dryRun`, emits a `delete` `dry-run` event with `reason: "retired"`.
 4. **Post-takeover handling** – Calls `reconcileTakenOver` if `tookOver` is true, leaving retired instances for the cleanup graph at the end of `deploy`.
 
+**Code can take back the key of a retired instance.** This needs a type with `replaceCreatesFirst`, whose key comes from code. For example, the key changes from `old` to `new`, the delete of `old` fails, and code goes back to `old`. `otherInstances` (`packages/reconciler/src/operations/operation.create.ts`) leaves out the retired instance with the key of the record in each write of a create, as the cleanup would otherwise delete the resource that the record describes. A create that fails writes back the record with the whole list. Plan leaves out the same instance. A KV value's create refuses a key that exists, so that deploy fails and changes nothing. Deploying the version with `new` again deletes `old`, and then the version with `old` deploys.
+
 ### Retired Instance Cleanup
 
 `deleteRetiredInstances` (`packages/reconciler/src/durable/reconcile.ts`) iterates `node.retired ?? []` oldest first (`index = 0, 1, ...`) under `step.scope("retired:<index>")`:

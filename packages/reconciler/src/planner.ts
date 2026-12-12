@@ -35,7 +35,11 @@ import {
   takesCredential,
 } from "./credentials";
 import { toEmitStep, type ReconcilerEventEmitter } from "./events";
-import { applyDriftDetection, canRecoverCreate } from "./operations";
+import {
+  applyDriftDetection,
+  canRecoverCreate,
+  otherInstances,
+} from "./operations";
 import { sweepSteps, sweptRecords } from "./orphan-sweep";
 import {
   assertChangeAllowed,
@@ -666,7 +670,17 @@ export async function createPlan({
   };
   for (const { node, orphan, Resource } of steps) {
     if (Resource && !deletedWithRecord.has(node.id)) {
-      nodes.push(...retiredNodes(node));
+      // The record of a resource that takes back the key of a retired
+      // instance stops listing that instance.
+      const resource = resourceById.get(node.id);
+      const listed = resource
+        ? otherInstances(resource, nodeById.get(node.id)!.params, node.retired)
+        : node.retired;
+      nodes.push(
+        ...retiredNodes(node).filter(({ retiredIndex }) =>
+          listed?.includes(node.retired![retiredIndex!]!),
+        ),
+      );
     }
     if (orphan) pushOrphan(node);
   }
