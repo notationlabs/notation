@@ -1,5 +1,7 @@
 /**
- * Crash sweep: crashes the second deploy of each scenario after each step it
+ * @module-tag slow
+ *
+ * Crashes the second deploy of each scenario after each step it
  * writes, delivers it again in a new process, and checks what the redelivery
  * and the next deploys leave. The scenarios exercise credentials in the apply
  * graph: the `obtain` node of a producer for each consumer, and the `refresh`
@@ -7,9 +9,9 @@
  * the value before it, so a secret must never be left on a value that is not
  * live.
  *
- * The sweep runs some thousand deploys, so it runs only with
- * `CREDENTIAL_CRASH_SWEEP=1`. `SWEEP_OUT` names a file to append a JSON row
- * for each crash point to.
+ * It runs some thousand deploys, so it has the tag `slow`.
+ * `CREDENTIAL_CRASH_REPORT` names a file to append a JSON row for each crash
+ * point to.
  */
 import { appendFileSync } from "node:fs";
 import * as v from "valibot";
@@ -843,33 +845,30 @@ function asExpected(row: Row): boolean {
     : row.redelivery === "ok";
 }
 
-describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
-  "crash sweep: $name",
-  (scenario) => {
-    it("converges in the next deploy after a crash at every step, and does what is expected in the redelivery", async () => {
-      const keys: string[] = [];
-      const rows = [await once(scenario, undefined, keys)];
-      for (const key of new Set(keys)) rows.push(await once(scenario, key));
-      if (process.env.SWEEP_OUT) {
-        appendFileSync(
-          process.env.SWEEP_OUT,
-          rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
-        );
-      }
+describe.each(scenarios)("crash sweep: $name", (scenario) => {
+  it("converges in the next deploy after a crash at every step, and does what is expected in the redelivery", async () => {
+    const keys: string[] = [];
+    const rows = [await once(scenario, undefined, keys)];
+    for (const key of new Set(keys)) rows.push(await once(scenario, key));
+    if (process.env.CREDENTIAL_CRASH_REPORT) {
+      appendFileSync(
+        process.env.CREDENTIAL_CRASH_REPORT,
+        rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+      );
+    }
 
-      expect(
-        rows.filter((row) => row.key !== "(none)" && !row.crashed),
-      ).toEqual([]);
-      expect(
-        rows.filter(
-          (row) =>
-            row.third !== "ok" ||
-            row.thirdStale.length > 0 ||
-            row.fourth !== "ok" ||
-            row.fourthCalls.length > 0,
-        ),
-      ).toEqual([]);
-      expect(rows.filter((row) => !asExpected(row))).toEqual([]);
-    }, 1_800_000);
-  },
-);
+    expect(rows.filter((row) => row.key !== "(none)" && !row.crashed)).toEqual(
+      [],
+    );
+    expect(
+      rows.filter(
+        (row) =>
+          row.third !== "ok" ||
+          row.thirdStale.length > 0 ||
+          row.fourth !== "ok" ||
+          row.fourthCalls.length > 0,
+      ),
+    ).toEqual([]);
+    expect(rows.filter((row) => !asExpected(row))).toEqual([]);
+  }, 1_800_000);
+});

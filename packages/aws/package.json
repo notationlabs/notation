@@ -25,7 +25,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --project e2e packages/aws/"
+    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts packages/aws/"
   },
   "dependencies": {
     "@aws-sdk/client-sts": "^3.1164.0",

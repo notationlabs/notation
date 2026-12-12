@@ -147,7 +147,7 @@ it("deletes the retired instance of a cycle member that blocks the delete of the
   }
 });
 
-/** Scenarios found by `apply-graph-random.test.ts`. */
+/** Scenarios found by `apply-graph.property.test.ts`. */
 const scenarios: Scenario[] = [
   {
     types: {
