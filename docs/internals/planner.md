@@ -96,7 +96,7 @@ Running `assertOverrides` requires `deploymentId`.
 For a cycle unit, `loadUnit` first runs `loadOutput` on every member so later members' state outputs are available to earlier ones. `planKnownParams` (`packages/reconciler/src/planner.ts`) then prepares inputs for each resource:
 
 1. **Hidden credential check** – `assertNoHiddenCredential` rejects any `CredentialRef` targeting a `hidden` param. State omits hidden fields, which would trigger rotation on every deploy.
-2. **Type verification** – `loadOutput` calls `assertSameType`, throwing `ResourceTypeChangedError` if `stateNode.type !== resource.type`. For non-`"creating"` records, it also calls `setRecordedOutput`.
+2. **Type verification** – `loadOutput` calls `assertSameType`, throwing `ResourceTypeChangedError` if `stateNode.type !== resource.type`. For non-`"creating"` records, it also calls `setRecordedOutput`. If the record has `needsRead`, the outputs that deploy has not read are `UNKNOWN_AFTER_APPLY` (see [Recovery](./recovery.md#unfinished-reads)).
 3. **Partial parameter evaluation** – `resource.planParams({ recordedOutputs })` resolves known refs and leaves pending outputs as `UNKNOWN_AFTER_APPLY`.
 4. **Physical name overlay** – `assertNamesNotSupplied` rejects `physicalName` fields set by config or `deriveParams`. `fillPhysicalNames` applies `unknownNames(resource)` overridden by `recordedNames(names, stateNode)` (including `"creating"` records).
 5. **Validation** – `validateParams(resource, params, "plan")` checks all known values before deciding actions.
@@ -117,6 +117,30 @@ When `isCreatingRecord(stateNode)` is true, `PlanNode.mayTakeOver` is set to `tr
 Before returning, `decideAction` runs `assertReplaceAllowed` on known `replaceFields` with `rejectReplace`. Running this before `rejectChange` preserves param-level error messages. It then runs `assertChangeAllowed` unless `replaceOverride?.overrideLossProtection` is `true`.
 
 Credential sources run `planSource` instead. If `containsUnknownAfterApply(params)` is true, `planSource` clears output to `null` and returns `create` (no record) or `update` (existing record). Otherwise it runs `readAndDecideSource`.
+
+### Outputs After An Update
+
+The provider can change the outputs of a resource in an update. Another resource can take such an output in a param that forces a replace. So after planning an `update` or `drift-update`, `planResource` sets the outputs of the resource with `outputsAfterUpdate`:
+
+| Output | Planned value |
+| :--- | :--- |
+| Param that the resource sets | The planned param |
+| Param left unset | Unknown, or the recorded value if only a replace can change it |
+| Computed output with `immutable` or `primaryKey` | The recorded value, or the value that the drift read found |
+| Credential | The recorded marker |
+| Any other computed output | Unknown |
+
+A resource that takes an unknown output in a param that forces a replace is planned as `replace`, and its `ReplaceField` has `known: false`. `notation plan` prints this as "unknown, may force replacement". The outputs of that resource are then unknown too, so the plan also shows the replaces that can follow from it. Deploy makes the replace only if the value really changes.
+
+To keep such a replace out of the plan, the schema must say that the output is `immutable`. This is only correct if no update changes the output. Deploy checks it after each update.
+
+**Plan does not refuse a replace that is only possible because of an update.** `renewed` has the IDs of the resources that deploy creates or replaces, unless an unknown value turns out to be the recorded one. A resource is in it when it is created, when a known value or `--replace` replaces it, or when its replace is only possible and one of its dependencies is in `renewed`. For a replace that is not in `renewed`, plan leaves these checks to deploy, which has the real values:
+
+- `rejectChange` of the resource, and of the records that deploy deletes first for the replace.
+- The order of the deletes (`unorderable`).
+- Credentials that deploy cannot get for the new instance, and `--credential` values for a resource that is replaced.
+
+So such a deploy can still fail at that resource, after it has changed others.
 
 ### Drift Detection
 
@@ -157,10 +181,10 @@ At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws 
 
 `createPlan` plans resources in the order of the `decide` nodes of deploy's [apply graph](./durable-execution.md#apply-graph), so a resource that a cascade deletes is planned after the replace that deletes it. Before planning, it runs `assertCycleDeployable` on each unit, so a plan refuses the cycles that deploy refuses (see [Cycles](./durable-execution.md#cycles)).
 
-For a cycle with a replaced member, `createPlan` plans the placeholder again, as its `full` node would see it:
+For a cycle in which another member is not a `noop`, `createPlan` plans the placeholder again at its `full-decide` node, before the resources outside the cycle that need it:
 
 - **Replaced output invalidation** – When `planResource` plans a replaced resource, it resets `resource.setOutput(null as any)`. It also replaces `physicalName` params with `unknownNames(resource)`.
-- **Placeholder re-evaluation** – A placeholder that decided `noop` or `update` re-runs `planResource(placeholder, cycle, false)`, so its `PlanNode` sees the unknown outputs of the replaced member instead of stale state.
+- **Placeholder re-evaluation** – A placeholder that decided `noop` or `update` re-runs `planResource(placeholder, cycle, false)`, so its `PlanNode` sees the new outputs of the members instead of stale state.
 
 ## Delete Cascades
 
@@ -172,11 +196,11 @@ Replacements choose an ordering strategy and, for delete-first replacements, sim
 
 ### Blocking Dependents
 
-For a `"delete-first"` replacement, `createPlan` takes the records to delete from the `del-for` nodes of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first:
+For a `"delete-first"` replacement, `createPlan` takes the records to delete from the `del-for` nodes of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first, or by the one in `renewed` if the first is only possible:
 
 1. **Block predicate** – `createBlocksDelete` (`packages/reconciler/src/delete-cascade.ts`) checks `resolveResourceClass(registry, dependent.type)?.blocksDeleteOf.includes(dependency.type)`. Records with `kind === "credential-source"` or without a registered class never block deletes.
-2. **Transitive collection** – `buildApplyGraph` follows the edges of each record, of its retired instances, and, for a record applied before the replace decides, its edges in code, through every record whose class blocks the delete of the next. A resource in code whose record uses the replaced resource, directly or through other records that block its delete, and whose code no longer reaches it, is usually applied before the delete, and the plan shows its update. Where that would make a loop in the graph, the fewest such resources that remove the loop are deleted first and created again, as deploy does. When the graph is left with a loop that goes through no cascade, `createPlan` throws the `ResourceCycleError` that deploy throws. When the loop goes through the cascade of a replace, the graph records the error in `unorderable`, and `createPlan` throws it only if it plans a delete-first replace of that resource, as deploy fails that resource only if it decides one.
-3. **Cascade node projection** – Each cascaded ID is recorded in `cascaded.set(id, resource.id)` and removed from `edgesById` and `retiredEdgesById`. Unreplaced cascades run `assertChangeAllowed(..., { replace: true })` and emit `decision: "replace"`, `replaceOrder: "delete-first"`, and `replacedDependency`.
+2. **Transitive collection** – `buildApplyGraph` follows the edges of each record, of its retired instances, and, for a record applied before the replace decides, its edges in code, through every record whose class blocks the delete of the next. A resource in code whose record uses the replaced resource, directly or through other records that block its delete, and whose code no longer reaches it, is usually applied before the delete, and the plan shows its update. Where that would make a loop in the graph, the fewest such resources that remove the loop are deleted first and created again, as deploy does. When the graph is left with a loop that goes through no cascade, `createPlan` throws the `ResourceCycleError` that deploy throws. When the loop goes through the cascade of a replace, the graph records the error in `unorderable`, and `createPlan` throws it only if it plans a delete-first replace of that resource that is in `renewed`, as deploy fails that resource only if it decides one.
+3. **Cascade node projection** – Each cascaded ID is recorded in `cascaded.set(id, resource.id)` and removed from `edgesById` and `retiredEdgesById`. Unreplaced cascades run `assertChangeAllowed(..., { replace: true })`, if the replace is in `renewed`, and emit `decision: "replace"`, `replaceOrder: "delete-first"`, and `replacedDependency`.
 
 ### Broken Dependents
 

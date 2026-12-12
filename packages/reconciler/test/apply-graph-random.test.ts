@@ -291,6 +291,54 @@ function randomScenario(
   };
 }
 
+/**
+ * Gives some types of `scenario` a `revision` that an update may change, and
+ * makes some dependencies on them take it, or the immutable `serial`. Draws
+ * from its own generator, so that the scenario stays the same otherwise.
+ */
+function withOutputs(scenario: Scenario, r: () => number): Scenario {
+  const types = Object.fromEntries(
+    Object.entries(scenario.types).map(([name, info]) => [
+      name,
+      info.source || r() < 0.2
+        ? info
+        : {
+            ...info,
+            revision: r() < 0.7 ? ("moves" as const) : ("stays" as const),
+          },
+    ]),
+  );
+  const typeOf = new Map(
+    [...scenario.old, ...scenario.next].map(({ id, type }) => [id, type]),
+  );
+  // The old and the next code agree on the output that a dependency takes,
+  // so that most replaces come from an output that changes.
+  const taken = new Map<string, Dep["output"]>();
+  const add = (code: CodeResource[]) =>
+    code.map((resource) => ({
+      ...resource,
+      deps: resource.deps.map((dep) => {
+        if (!types[typeOf.get(dep.id)!]!.revision) return dep;
+        const pair = `${resource.id} ${dep.id}`;
+        if (!taken.has(pair)) {
+          const draw = r();
+          taken.set(
+            pair,
+            draw < 0.5 ? "revision" : draw < 0.7 ? "serial" : undefined,
+          );
+        }
+        const output = taken.get(pair);
+        return output ? { ...dep, output } : dep;
+      }),
+    }));
+  return {
+    ...scenario,
+    types,
+    old: add(scenario.old),
+    next: add(scenario.next),
+  };
+}
+
 type Outcome =
   | { kind: "skipped"; version: "old" | "next"; reason: string }
   | {
@@ -414,6 +462,12 @@ const deployedReplaces = (calls: string[]) =>
   ].sort();
 
 /**
+ * The replaces that a plan called possible and not certain, and that the
+ * deploy of the same code made or did not make.
+ */
+const unsureReplaces = { made: 0, notMade: 0 };
+
+/**
  * Deploys `scenario.old`, then `scenario.next` with `failure` injected and,
  * after a failure, `scenario.next` again. Checks that plan refuses when the
  * deploy refuses, that a refusal changes nothing, and that a deploy without
@@ -514,6 +568,27 @@ async function run(
         const { certain, possible } = plannedReplaces(plan!);
         expect(certain.filter((id) => !deployed.includes(id))).toEqual([]);
         expect(deployed.filter((id) => !possible.includes(id))).toEqual([]);
+        const destroyed = new Set([
+          ...possible,
+          ...plan!.nodes
+            .filter(({ decision }) =>
+              ["delete-orphan", "delete-retired"].includes(decision),
+            )
+            .map(({ id }) => id),
+        ]);
+        expect(
+          world.calls.filter(
+            (call) =>
+              call.startsWith("delete ") &&
+              !destroyed.has(call.slice("delete ".length)),
+          ),
+        ).toEqual([]);
+        unsureReplaces.made += deployed.filter(
+          (id) => !certain.includes(id),
+        ).length;
+        unsureReplaces.notMade += possible.filter(
+          (id) => !deployed.includes(id),
+        ).length;
       }
       return {
         error,
@@ -1128,6 +1203,52 @@ describe("apply graph, random scenarios", () => {
       expect(outcomes.counts.get("converged") ?? 0).toBeGreaterThan(
         reached / 2,
       );
+      expect(outcomes.counts.get("refused")).toBeUndefined();
+    },
+    600_000,
+  );
+
+  // An update can change an output that another resource takes in a param
+  // that forces a replace. Plan must show every replace and delete that this
+  // leads to, without knowing whether the output changes.
+  it.each([
+    { name: "without cycles", cycle: false, seed: 41, credentials: false },
+    { name: "with a cycle", cycle: true, seed: 43, credentials: false },
+    {
+      name: "without cycles, with credentials",
+      cycle: false,
+      seed: 47,
+      credentials: true,
+    },
+    {
+      name: "with a cycle, with credentials",
+      cycle: true,
+      seed: 53,
+      credentials: true,
+    },
+  ])(
+    "plans every delete of a deploy whose updates can change outputs, $name",
+    async ({ cycle, seed, credentials }) => {
+      const r = rng(seed + SEED);
+      const outputs = rng(seed + SEED + 1);
+      const outcomes = tally();
+      Object.assign(unsureReplaces, { made: 0, notMade: 0 });
+      for (let index = 0; index < COUNT; index++) {
+        const scenario = withOutputs(
+          randomScenario(r, { cycle, mutate: MUTATE, credentials }),
+          outputs,
+        );
+        outcomes.add(scenario, await runNamed(scenario));
+      }
+      outcomes.report(
+        `changed outputs, cycle: ${cycle}, credentials: ${credentials}`,
+      );
+      report(`unsure replaces, cycle: ${cycle}, credentials: ${credentials}`, {
+        ...unsureReplaces,
+      });
+
+      expect(unsureReplaces.made).toBeGreaterThan(0);
+      expect(unsureReplaces.notMade).toBeGreaterThan(0);
       expect(outcomes.counts.get("refused")).toBeUndefined();
     },
     600_000,

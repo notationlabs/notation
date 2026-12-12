@@ -37,6 +37,12 @@ export type TypeInfo = {
    * only their key. Other types do not block their delete.
    */
   source?: boolean;
+  /**
+   * Gives the type an output `revision`, which its schema does not call
+   * immutable, and says whether an update changes it. Plan cannot tell the
+   * two apart. The type also gets an immutable output, `serial`.
+   */
+  revision?: "moves" | "stays";
 };
 
 /**
@@ -44,8 +50,16 @@ export type TypeInfo = {
  * param, so that a new name replaces the dependent. Any other is a param
  * that an update changes. With `credential`, the resource also takes the
  * `Key` of the dependency, a producer, in a param that an update changes.
+ * With `output`, it also takes that output of the dependency, whose type has
+ * a `revision`. The param is immutable for a `key` dependency. A dependency
+ * that closes a cycle takes no output.
  */
-export type Dep = { id: string; key: boolean; credential?: boolean };
+export type Dep = {
+  id: string;
+  key: boolean;
+  credential?: boolean;
+  output?: "revision" | "serial";
+};
 export type CodeResource = { id: string; type: string; deps: Dep[] };
 export type Scenario = {
   types: Record<string, TypeInfo>;
@@ -63,6 +77,10 @@ type Live = {
   links: string[];
   /** The keys of producers that the resource has in its params. */
   secrets: string[];
+  /** How often an update changed the resource, for a type that `moves`. */
+  revision: number;
+  /** A number that only this instance has. */
+  serial: number;
 };
 
 export type Op = "create" | "update" | "delete" | "rotate";
@@ -79,6 +97,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   /** The live key of each producer, by its name. */
   const issued = new Map<string, string>();
   let count = 0;
+  let serials = 0;
   const issue = (name: string) => {
     count += 1;
     const key = `${name}#${count}`;
@@ -189,6 +208,32 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             value: v.array(v.string()),
             collect: (items: string[][]) => items.flat(),
           },
+          outputKeys: {
+            presence: "optional",
+            propertyType: "param",
+            immutable: true,
+            value: v.array(v.string()),
+          },
+          outputLinks: {
+            presence: "optional",
+            propertyType: "param",
+            value: v.array(v.string()),
+          },
+          ...(info.revision
+            ? {
+                revision: {
+                  presence: "required",
+                  propertyType: "computed",
+                  value: v.string(),
+                },
+                serial: {
+                  presence: "required",
+                  propertyType: "computed",
+                  immutable: true,
+                  value: v.string(),
+                },
+              }
+            : {}),
           ...(info.producer
             ? { Key: { propertyType: "credential", value: v.string() } }
             : {}),
@@ -208,6 +253,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               keys: params.keys,
               links: params.links,
               secrets: params.secrets ?? [],
+              revision: 0,
+              serial: ++serials,
             });
             calls.push(`create ${params.rid}`);
             // A producer returns its key, which the schema above declares.
@@ -239,6 +286,12 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               path: found.path,
               keys: found.keys,
               links: found.links,
+              ...(info.revision
+                ? {
+                    revision: `${found.rid}@${found.serial}.${found.revision}`,
+                    serial: `${found.rid}@${found.serial}`,
+                  }
+                : {}),
             } as any;
           },
           update: async (key: any, patch: any, params: any) => {
@@ -256,6 +309,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               found.secrets = secrets;
             }
             found.links = params.links;
+            if (info.revision === "moves") found.revision += 1;
             calls.push(`update ${params.rid}`);
           },
           delete: async (key: any) => {
@@ -292,6 +346,18 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       const credentials = byId.get(dep.id)!.credentials as any;
       return inCloud(dep) ? credentials.Key : credentials.value;
     };
+    /** The params that take outputs, if any dependency gives one. */
+    const outputParams = (declared: Dep[]) => {
+      const taken = (key: boolean) =>
+        declared
+          .filter((dep) => dep.output && dep.key === key)
+          .map((dep) => (byId.get(dep.id) as any).outputRef(dep.output));
+      const [outputKeys, outputLinks] = [taken(true), taken(false)];
+      return {
+        ...(outputKeys.length > 0 ? { outputKeys } : {}),
+        ...(outputLinks.length > 0 ? { outputLinks } : {}),
+      };
+    };
     for (const { id, type, deps } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
@@ -308,6 +374,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
                 .filter((dep) => !dep.key && inCloud(dep))
                 .map(ref),
               secrets: declared.filter((dep) => dep.credential).map(secret),
+              ...outputParams(declared),
             },
           });
       for (const dep of declared) instance.dependOn(byId.get(dep.id)!);

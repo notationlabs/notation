@@ -185,8 +185,16 @@ export function decideAction(opts: {
    * params are checked when they are applied.
    */
   partial?: boolean;
+  /**
+   * Set by plan when a param that is unknown until apply can still get the
+   * value in the record, as only updates come before it. A replace that only
+   * such params force is then not checked with `rejectChange`. Deploy checks
+   * it with the real values.
+   */
+  mayKeep?: boolean;
 }): ResourceAction {
-  const { resource, stateNode, params, replaceOverride, partial } = opts;
+  const { resource, stateNode, params, replaceOverride, partial, mayKeep } =
+    opts;
   // A create that left a "creating" record may or may not have made the
   // resource. Create runs again. It takes the resource over if a `find`, or
   // a read of the key in params, finds it first, or if the provider reports
@@ -213,7 +221,16 @@ export function decideAction(opts: {
     assertReplaceAllowed(resource, stateNode.params, params, replaceFields);
   }
   const replace = Boolean(replaceOverride) || replaceFields.length > 0;
-  if (!replaceOverride?.overrideLossProtection && (replace || !partial)) {
+  const onlyPossible =
+    mayKeep &&
+    !replaceOverride &&
+    replace &&
+    !replaceFields.some(({ known }) => known);
+  if (
+    !onlyPossible &&
+    !replaceOverride?.overrideLossProtection &&
+    (replace || !partial)
+  ) {
     assertChangeAllowed(
       resource.id,
       resource.rejectChange,
