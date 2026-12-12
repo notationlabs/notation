@@ -142,7 +142,12 @@ export function oracle(input: OracleInput, limit = 2_000_000): OracleResult {
       if (!s.alive[j]) return;
       const i = next.findIndex((_, k) => currentIndex[k] === j);
       if (i >= 0 && s.phase[i] === 3) {
-        out.push({ name: inst.name, type: inst.type, uses: [...inst.keys, ...inst.links], old: j });
+        out.push({
+          name: inst.name,
+          type: inst.type,
+          uses: [...inst.keys, ...inst.links],
+          old: j,
+        });
       } else if (i >= 0 && s.phase[i]! > 0 && !s.created[i]) {
         const e = finalEdges(s, i, s.phase[i] === 2);
         out.push({
@@ -184,7 +189,9 @@ export function oracle(input: OracleInput, limit = 2_000_000): OracleResult {
       if (i >= 0 && s.phase[i]! > 0 && !s.created[i]) return; // kept
       const blocked = insts.some(
         (u) =>
-          u.old !== j && blocks(u.type, inst.type) && u.uses.includes(inst.name),
+          u.old !== j &&
+          blocks(u.type, inst.type) &&
+          u.uses.includes(inst.name),
       );
       if (blocked) return;
       const alive = [...s.alive];
@@ -351,7 +358,9 @@ export function inputFromScenario(
   return {
     types,
     live,
-    current: new Map(live.filter((i) => i.name === i.rid).map((i) => [i.rid, i.name])),
+    current: new Map(
+      live.filter((i) => i.name === i.rid).map((i) => [i.rid, i.name]),
+    ),
     next: scenario.next,
     forced: scenario.forced,
   };
@@ -397,10 +406,18 @@ export function inputsConsistentWith(
 ): OracleInput[] {
   const instancesOf = new Map<string, string[]>();
   for (const inst of input.live) {
-    instancesOf.set(inst.rid, [...(instancesOf.get(inst.rid) ?? []), inst.name]);
+    instancesOf.set(inst.rid, [
+      ...(instancesOf.get(inst.rid) ?? []),
+      inst.name,
+    ]);
   }
   // Each (instance, edge index) whose target has more than one instance.
-  const choices: { inst: number; field: "keys" | "links"; at: number; options: string[] }[] = [];
+  const choices: {
+    inst: number;
+    field: "keys" | "links";
+    at: number;
+    options: string[];
+  }[] = [];
   input.live.forEach((inst, i) => {
     for (const field of ["keys", "links"] as const) {
       inst[field].forEach((name, at) => {
@@ -414,7 +431,11 @@ export function inputsConsistentWith(
   const out: OracleInput[] = [];
   for (let k = 0; k < Math.min(total, limit); k++) {
     let rest = k;
-    const live = input.live.map((inst) => ({ ...inst, keys: [...inst.keys], links: [...inst.links] }));
+    const live = input.live.map((inst) => ({
+      ...inst,
+      keys: [...inst.keys],
+      links: [...inst.links],
+    }));
     for (const c of choices) {
       live[c.inst]![c.field][c.at] = c.options[rest % c.options.length]!;
       rest = Math.floor(rest / c.options.length);

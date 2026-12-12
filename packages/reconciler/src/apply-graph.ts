@@ -543,7 +543,6 @@ function constructApplyGraph(
         // The full node of a placeholder whose code reaches Y comes after
         // Y, so its `del-for` node removes the edge instead. See `detachFrom`.
         return node.kind === "apply" &&
-          !process.env.OLD_RULE &&
           isPlaceholder(resource) &&
           !reachesInCode.get(resource.id)!.has(replaced.id) &&
           keepsStaleEdge(resource)
@@ -607,7 +606,9 @@ function constructApplyGraph(
     ];
     for (const { id, retiredOnly } of cascade) {
       const placeholder =
-        retiredOnly && !movedAway.has(id) && isPlaceholder(resourceById.get(id)!)
+        retiredOnly &&
+        !movedAway.has(id) &&
+        isPlaceholder(resourceById.get(id)!)
           ? resourceById.get(id)!
           : undefined;
       const kept = placeholder ? [...decidesAfter.get(id)!] : [];

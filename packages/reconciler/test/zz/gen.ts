@@ -1,4 +1,9 @@
-import type { CodeResource, Dep, Scenario, TypeInfo } from "../apply-graph-world";
+import type {
+  CodeResource,
+  Dep,
+  Scenario,
+  TypeInfo,
+} from "../apply-graph-world";
 /**
  * Returns a mulberry32 generator of numbers in [0, 1).
  *
@@ -34,7 +39,10 @@ function reaches(code: CodeResource[], from: string, to: string): boolean {
 }
 
 /** Returns `placeholder` and the resources in a cycle with it. */
-export function cycleOf(code: CodeResource[], placeholder: string): Set<string> {
+export function cycleOf(
+  code: CodeResource[],
+  placeholder: string,
+): Set<string> {
   return new Set([
     placeholder,
     ...code
@@ -200,4 +208,3 @@ export function randomScenario(
     forced: nextCode.filter(() => r() < 0.3).map(({ id }) => id),
   };
 }
-

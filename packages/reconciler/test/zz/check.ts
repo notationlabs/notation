@@ -76,11 +76,17 @@ export function unsafeDeletes(
     for (const record of records) {
       if (record.id === x || !blocksDelete(record.id, x)) continue;
       const delFor = applyNodeId("del-for", record.id, { replaced: y });
-      const deleted =
-        before.has(delFor) && !byId.get(delFor)!.retiredOnly;
-      if ((record.retired ?? []).some(({ dependsOn }) => dependsOn.includes(x))) {
+      const deleted = before.has(delFor) && !byId.get(delFor)!.retiredOnly;
+      if (
+        (record.retired ?? []).some(({ dependsOn }) => dependsOn.includes(x))
+      ) {
         if (!before.has(delFor)) {
-          out.push({ node: node.id, user: record.id, placeholderApplied: false, retired: true });
+          out.push({
+            node: node.id,
+            user: record.id,
+            placeholderApplied: false,
+            retired: true,
+          });
         }
       }
       if (!(record.dependsOn ?? []).includes(x) || deleted) continue;
@@ -121,7 +127,12 @@ export function surelyReplaced(scenario: {
   forced: string[];
 }): Set<string> {
   const keys = (deps: { id: string; key: boolean }[]) =>
-    JSON.stringify(deps.filter((d) => d.key).map((d) => d.id).sort());
+    JSON.stringify(
+      deps
+        .filter((d) => d.key)
+        .map((d) => d.id)
+        .sort(),
+    );
   const old = new Map(scenario.old.map((r) => [r.id, keys(r.deps)]));
   return new Set([
     ...scenario.forced,

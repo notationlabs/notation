@@ -666,7 +666,7 @@ async function* deleteForNode(
     ) as ResourceClass<any, any, any>;
     if (node.retiredOnly) {
       const resource = opts.resources.find(({ id }) => id === node.resourceId)!;
-      if (node.detachFrom && !process.env.NO_DETACH) {
+      if (node.detachFrom) {
         yield* detachPlaceholder(
           step.scope("detach", `${step.stateKey}:detach`),
           opts,
