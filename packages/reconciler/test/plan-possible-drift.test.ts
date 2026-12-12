@@ -51,6 +51,12 @@ function createWorld({ moves = false } = {}) {
         immutable: true,
         value: v.string(),
       },
+      links: {
+        propertyType: "param",
+        presence: "optional",
+        value: v.array(v.string()),
+        collect: (items: string[][]) => items.flat(),
+      },
       revision: {
         propertyType: "computed",
         presence: "required",
@@ -77,7 +83,8 @@ function createWorld({ moves = false } = {}) {
       },
       update: async ({ name }: any, _patch: any, { label }: any) => {
         calls.push(`update ${name}`);
-        const item = live.get(name)!;
+        const item = live.get(name);
+        if (!item) throw new Error(`${name} does not exist`);
         item.label = label;
         if (moves) item.revision = `${item.revision}+`;
       },
@@ -275,6 +282,34 @@ it("shows that a resource that is gone is created again", async () => {
 
   expect(nodes.b).toMatchObject({ decision: "drift-recreate" });
   expect(calls).toContain("create b");
+  runtime.close();
+});
+
+it("shows what deploy does with the resources that use a resource that is gone", async () => {
+  const { world, runtime } = await start({});
+  // `d` takes the label of `b`, and `e` the name, which the new `b` keeps.
+  const declare = () => {
+    const [a, b, c] = world.declare("1");
+    const reads = (id: string, output: string) =>
+      new world.Item(id, {
+        config: { name: id, label: "1", from: b.outputRef(output) } as any,
+      });
+    return [a, b, c, reads("d", "revision"), reads("e", "name")] as any;
+  };
+  await runtime.deploy("readers", declare());
+  world.live.delete("b");
+
+  const { nodes, calls } = await planAndDeploy(world, runtime, declare);
+
+  expect(nodes.b).toMatchObject({ decision: "drift-recreate" });
+  expect(nodes.c).toMatchObject({
+    decision: "replace",
+    replaceFields: [{ name: "from", known: false }],
+  });
+  // The provider could give the new `b` another revision.
+  expect(nodes.d).toMatchObject({ decision: "replace" });
+  expect(nodes.e).toMatchObject({ decision: "noop" });
+  expect(calls).toEqual(["create b", "delete c", "create c"]);
   runtime.close();
 });
 

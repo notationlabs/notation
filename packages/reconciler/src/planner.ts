@@ -444,6 +444,8 @@ export async function createPlan({
       resource.setOutput(null as any);
       // Deploy generates a new name for the resource that it creates again.
       params = fillPhysicalNames(known.unnamed, unknownNames(resource));
+    } else if (action.decision === "drift-recreate") {
+      resource.setOutput(outputsAfterRecreate(resource, params));
     } else if (
       action.decision === "update" ||
       action.decision === "drift-update"
@@ -772,6 +774,28 @@ function outputsAfterUpdate(
       }
       return [name, UNKNOWN_AFTER_APPLY];
     }),
+  );
+}
+
+/**
+ * The outputs of a resource that deploy creates again because it is gone, as
+ * far as plan knows them. It keeps its physical names. A param that only a
+ * replace changes keeps the value that deploy sends, and so does every param
+ * of a type with no read. Any other output is unknown, as is the version of
+ * each credential.
+ */
+function outputsAfterRecreate(
+  resource: BaseResource,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(resource.schema).map(([name, item]) => [
+      name,
+      item.propertyType === "param" &&
+      (!resource.read || onlyReplaceChanges(item))
+        ? params[name]
+        : UNKNOWN_AFTER_APPLY,
+    ]),
   );
 }
 
