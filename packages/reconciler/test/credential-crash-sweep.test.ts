@@ -623,15 +623,20 @@ type Row = {
   /** The step after which the second deploy crashed, or `(none)`. */
   key: string;
   crashed: boolean;
-  /** `ok`, or the error of the second deploy's last delivery. */
+  /** The outcome of the second deploy's last delivery: see `outcome`, `brief`. */
   redelivery: string;
   /** The secrets left on a value that is not live after the redelivery. */
   stale: string[];
   third: string;
   /** The secrets in `expected` that are not live after the third deploy. */
   thirdStale: string[];
+  fourth: string;
   fourthCalls: string[];
 };
+
+/** `ok` for a deploy that completed, and not for one that waits. */
+const outcome = ({ status }: { status: string }) =>
+  status === "completed" ? "ok" : `ended ${status}`;
 
 const brief = (error: unknown) =>
   `failed: ${String((error as Error)?.message)
@@ -684,31 +689,30 @@ async function once(
     let crashed = false;
     const second = await runtime
       .nextProcess("second", scenario.next(types))
-      .then(
-        () => "ok",
-        (error) => {
-          if (String(error?.message).includes("simulated process crash")) {
-            crashed = true;
-            return "crashed";
-          }
-          return brief(error);
-        },
-      );
+      .then(outcome, (error) => {
+        if (String(error?.message).includes("simulated process crash")) {
+          crashed = true;
+          return "crashed";
+        }
+        return brief(error);
+      });
     recording = false;
     let redelivery = second;
     if (crashed) {
       await runtime.abandon("second");
       redelivery = await runtime
         .nextProcess("second", scenario.next(types))
-        .then(() => "ok", brief);
+        .then(outcome, brief);
     }
     const left = revoked(live);
     const third = await runtime
       .nextProcess("third", scenario.next(types))
-      .then(() => "ok", brief);
+      .then(outcome, brief);
     const thirdStale = stale(live, scenario.expected);
     live.calls.length = 0;
-    await runtime.nextProcess("fourth", scenario.next(types)).catch(() => {});
+    const fourth = await runtime
+      .nextProcess("fourth", scenario.next(types))
+      .then(outcome, brief);
     return {
       scenario: scenario.name,
       key: crashAt ?? "(none)",
@@ -717,6 +721,7 @@ async function once(
       stale: left,
       third,
       thirdStale,
+      fourth,
       fourthCalls: [...live.calls],
     };
   } finally {
@@ -774,6 +779,7 @@ describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
           (row) =>
             row.third !== "ok" ||
             row.thirdStale.length > 0 ||
+            row.fourth !== "ok" ||
             row.fourthCalls.length > 0,
         ),
       ).toEqual([]);
