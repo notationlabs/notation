@@ -97,6 +97,7 @@ export async function* updateResourceOperation(
 
     // When a check fails, the update was still made, so it is recorded with
     // the outputs known at that point.
+    let outputsRead = false;
     yield* recordMutation(
       params.persist,
       () => ({
@@ -116,15 +117,20 @@ export async function* updateResourceOperation(
       }),
       [
         async function* () {
-          let readResult;
           try {
-            readResult = yield* readResourceOperation(step, {
+            const readResult = yield* readResourceOperation(step, {
               resource: params.resource,
               resourceParams: params.resourceParams,
               persistedOutput: params.persistedOutput,
               emit: params.emit,
               maxOperationAttempts: params.maxOperationAttempts,
             });
+            params.resource.setOutput({
+              ...params.resource.output,
+              ...readResult,
+            });
+            assertRequiredOutputs(params.resource, params.resource.output);
+            outputsRead = true;
           } catch (error) {
             // The read that finishes the update later compares with these.
             params.resource.setOutput({
@@ -132,17 +138,10 @@ export async function* updateResourceOperation(
                 ...params.persistedOutput,
                 ...params.observedOutput,
               }),
-              ...params.resource.output,
+              ...definedOutputs(params.resource.output),
             });
             throw error;
           }
-          params.resource.setOutput({
-            ...params.resource.output,
-            ...readResult,
-          });
-        },
-        async function* () {
-          assertRequiredOutputs(params.resource, params.resource.output);
         },
         async function* () {
           if (!params.persistedOutput) return;
@@ -158,6 +157,7 @@ export async function* updateResourceOperation(
           );
         },
       ],
+      () => Boolean(params.resource.read) && !outputsRead,
     );
 
     yield* emitLifecycleEvent(params, "update", "success");
@@ -166,6 +166,11 @@ export async function* updateResourceOperation(
     throw err;
   }
 }
+
+const definedOutputs = (output: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(output).filter(([, value]) => value !== undefined),
+  );
 
 /** The values in `output` of the outputs that only a replace changes. */
 function immutableOutputs(

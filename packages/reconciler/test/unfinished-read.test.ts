@@ -26,11 +26,14 @@ type Live = {
   revision: string;
 };
 
-function createWorld() {
+/** `appId` is the ID of the resource that the tests call `app`. */
+function createWorld(appId = "app") {
   const live = new Map<string, Live>();
   const calls: string[] = [];
   /** The names whose read fails. */
   const unreadable = new Set<string>();
+  /** Values that the read of a name returns in place of the real ones. */
+  const replies = new Map<string, Record<string, unknown>>();
   /** How often each name was created. */
   const made = new Map<string, number>();
   const Item = resource({ type: "test/unfinished/item", provider: "test" })
@@ -85,7 +88,7 @@ function createWorld() {
         if (unreadable.has(name)) throw new Error(`cannot read ${name}`);
         const found = live.get(name);
         if (!found) throw new ResourceNotFoundError(`${name} is gone`);
-        return { name, ...found } as any;
+        return { name, ...found, ...replies.get(name) } as any;
       },
       update: async (
         { name }: any,
@@ -108,7 +111,7 @@ function createWorld() {
   /** The code, with the labels of `app` and of the other resources. */
   const declare = (app: string, others = "1"): BaseResource[] => {
     const p = new Item("p", { config: { name: "p", label: others } });
-    const target = new Item("app", { config: { name: "app", label: app } });
+    const target = new Item(appId, { config: { name: "app", label: app } });
     target.dependOn(p);
     p.contribute({ sources: [target["~state"].outputRef("arn")] });
     const child = new Item("child", {
@@ -128,6 +131,7 @@ function createWorld() {
     live,
     calls,
     unreadable,
+    replies,
     declare,
     registry: createResourceRegistry([Item]),
   };
@@ -326,6 +330,105 @@ it.each([
 
     expect(world.calls).toEqual(["update child"]);
     expect((await runtime.state.get("app"))!.needsRead).toBeUndefined();
+    runtime.close();
+  },
+);
+
+// Such a read succeeds, but it does not give every output that the schema
+// requires.
+const incomplete = [
+  { name: "lacks a required output", reply: { revision: undefined } },
+  { name: "lacks an immutable output", reply: { arn: undefined } },
+];
+
+describe.each(incomplete)("a read that $name", ({ reply }) => {
+  it("does not finish an earlier read, so that no resource reads old or missing outputs", async () => {
+    const { world, runtime } = await withUnreadUpdate();
+    world.unreadable.clear();
+    world.replies.set("app", reply);
+    await expect(
+      runtime.deploy("again", world.declare("2", "2")),
+    ).rejects.toThrow();
+
+    expect(world.calls).toEqual(["update other"]);
+    expect(await runtime.state.get("app")).toMatchObject({ needsRead: true });
+    await runtime.abandon("again");
+    world.replies.clear();
+    await runtime.deploy("finish", world.declare("2", "2"));
+    expect((await runtime.state.get("app"))!.needsRead).toBeUndefined();
+    expect(world.live.get("child")!.from).toBe("app-2");
+    expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+    expect(world.calls).not.toContain("update app");
+    runtime.close();
+  });
+
+  it("does not finish an update, so that no resource reads old or missing outputs in the next deploy", async () => {
+    const world = createWorld();
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("first", world.declare("1"));
+    await runtime.deploy("second", world.declare("1"));
+    world.replies.set("app", reply);
+    for (const id of ["third", "fourth"]) {
+      world.calls.length = 0;
+      await expect(
+        runtime.deploy(id, world.declare("2", id)),
+      ).rejects.toThrow();
+      await runtime.abandon(id);
+      expect(world.calls).not.toContain("update child");
+      expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+    }
+    world.replies.clear();
+    world.calls.length = 0;
+    await runtime.deploy("finish", world.declare("2"));
+    expect(world.calls).not.toContain("update app");
+    expect(world.live.get("child")!.from).toBe("app-2");
+    expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+    runtime.close();
+  });
+});
+
+it("does not finish a create whose read lacks a required output, and does not create the resource again", async () => {
+  const world = createWorld();
+  const runtime = createRuntime({ registry: world.registry });
+  world.replies.set("app", { revision: undefined });
+  for (const id of ["first", "second"]) {
+    await expect(runtime.deploy(id, world.declare("1"))).rejects.toThrow(
+      "revision",
+    );
+    await runtime.abandon(id);
+    expect(world.live.has("child")).toBe(false);
+    expect(await runtime.state.get("app")).toMatchObject({
+      lastOperation: "create",
+      needsRead: true,
+    });
+  }
+  world.replies.clear();
+  await runtime.deploy("third", world.declare("1"));
+
+  expect(world.calls.filter((call) => call === "create app")).toHaveLength(1);
+  expect(world.live.get("child")!.from).toBe("app-1");
+  runtime.close();
+});
+
+// Every object inherits a property with each of these names.
+it.each(["constructor", "toString", "__proto__"])(
+  "reads the outputs of a resource with the ID %s through ~state",
+  async (id) => {
+    const world = createWorld(id);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("first", world.declare("1"));
+    await runtime.deploy("second", world.declare("1"));
+    expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+
+    world.unreadable.add("app");
+    await expect(runtime.deploy("third", world.declare("2"))).rejects.toThrow(
+      "cannot read app",
+    );
+    await runtime.abandon("third");
+    world.unreadable.clear();
+    await runtime.deploy("fourth", world.declare("2"));
+    expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+    expect((await runtime.state.get(id))!.needsRead).toBeUndefined();
     runtime.close();
   },
 );

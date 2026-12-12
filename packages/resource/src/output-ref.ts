@@ -380,7 +380,7 @@ export function recordedLookup(
 ): OutputLookup {
   return (token) => {
     const id = token.resourceId;
-    if (!recorded || !(id in recorded)) {
+    if (!recorded || !Object.hasOwn(recorded, id)) {
       throw new Error(
         `Output ${describeOutputRef(token)} is read from state, but the outputs in state were not read for ${id}. Make each ~state ref while infra is evaluated.`,
       );

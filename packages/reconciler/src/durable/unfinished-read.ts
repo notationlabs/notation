@@ -3,7 +3,7 @@ import {
   assertImmutableOutputs,
   assertRequiredOutputs,
   type BaseResource,
-  type DurableObject,
+  type RecordedOutputs,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
 import { setRecordedOutput } from "../credentials";
@@ -47,7 +47,17 @@ export async function* finishRead(
   });
   if (driftRead.kind === "absent") return { node, driftRead };
 
-  setRecordedOutput(resource, { ...node.output, ...driftRead.output });
+  // The record can hold immutable outputs from before the update. They are
+  // only compared below, so that one that the read lacks counts as missing.
+  setRecordedOutput(resource, {
+    ...Object.fromEntries(
+      Object.entries(node.output).filter(([name]) => {
+        const item = resource.schema[name];
+        return item?.propertyType !== "computed" || item.primaryKey;
+      }),
+    ),
+    ...driftRead.output,
+  });
   assertRequiredOutputs(resource, resource.output);
   const { needsRead: _, ...settled } = node;
   const observed = { ...settled, output: resource.toState(resource.output) };
@@ -69,13 +79,12 @@ export async function* finishRead(
   return { node: observed, driftRead };
 }
 
-/** What `finishStateReads` found, by the ID of the target. */
-export type FinishedReads = {
-  /** The outputs of each target, or null for one that no longer exists. */
-  outputs: Record<string, DurableObject | null>;
-  /** Why the read of a target failed. */
-  failed: Record<string, string>;
-};
+/**
+ * What `finishStateReads` found, by the ID of the target: its outputs, null
+ * if it no longer exists, or why its read failed. A map, as an ID can be the
+ * name of a property that every object has, such as `constructor`.
+ */
+export type FinishedReads = Map<string, RecordedOutputs[string]>;
 
 /**
  * Finishes the reads of the targets of `~state` refs, before deploy takes
@@ -89,7 +98,7 @@ export async function* finishStateReads(
   step: DurableStep,
   opts: DurableDeployOptions,
 ): AsyncGenerator<any, FinishedReads, any> {
-  const found: FinishedReads = { outputs: {}, failed: {} };
+  const found: FinishedReads = new Map();
   const targets = opts.resources.filter((r) => r.isStateRefTarget());
   if (targets.length === 0) return found;
   const unread = yield* step.run("notation:unfinished-reads", async () => {
@@ -119,13 +128,17 @@ export async function* finishStateReads(
     if ("status" in result) {
       const { error } = result;
       // The record is settled when only this check fails. See `finishRead`.
-      found.failed[id] =
-        error instanceof Error || SchemaStructureError.is(error)
-          ? (error as Error).message
-          : String(error);
+      found.set(id, {
+        $unread:
+          error instanceof Error || SchemaStructureError.is(error)
+            ? (error as Error).message
+            : String(error),
+      });
     } else {
-      found.outputs[id] =
-        result.driftRead.kind === "absent" ? null : result.node.output;
+      found.set(
+        id,
+        result.driftRead.kind === "absent" ? null : result.node.output,
+      );
     }
   }
   return found;

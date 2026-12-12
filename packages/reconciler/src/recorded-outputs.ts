@@ -5,34 +5,32 @@ import { isCreatingRecord, type StateNode } from "@notation/state";
  * Reads, from state, the outputs of the targets of `~state` refs among
  * `resources`. A target with no record, or with a "creating" record, which
  * holds no outputs, gets null. A target whose record has `needsRead` gets an
- * `UnreadOutputs` entry, unless `finished` has its outputs. So does a target
- * in `finished.failed`, whose record can be settled: the read found a value
- * that the schema does not allow, and only its readers report that.
+ * `UnreadOutputs` entry.
+ *
+ * An entry in `finished` is used in place of the record. It can be an
+ * `UnreadOutputs` entry for a target whose record is settled: the read found
+ * a value that the schema does not allow, and only its readers report that.
  */
 export async function readRecordedOutputs(
   resources: BaseResource[],
   state: { get(id: string): Promise<StateNode | undefined> },
-  finished: {
-    outputs: RecordedOutputs;
-    failed: Record<string, string>;
-  } = { outputs: {}, failed: {} },
+  finished: ReadonlyMap<string, RecordedOutputs[string]> = new Map(),
 ): Promise<RecordedOutputs> {
-  const recorded: RecordedOutputs = {};
+  const recorded: [string, RecordedOutputs[string]][] = [];
   for (const resource of resources) {
     if (!resource.isStateRefTarget()) continue;
     const { id } = resource;
-    const node = await state.get(id);
-    if (id in finished.outputs) {
-      recorded[id] = finished.outputs[id]!;
-    } else if (id in finished.failed) {
-      recorded[id] = { $unread: finished.failed[id]! };
-    } else if (!node || isCreatingRecord(node)) {
-      recorded[id] = null;
-    } else {
-      recorded[id] = node.needsRead
-        ? { $unread: "it has not been read yet" }
-        : node.output;
-    }
+    const known = finished.get(id);
+    recorded.push([
+      id,
+      known === undefined ? recordedOutput(await state.get(id)) : known,
+    ]);
   }
-  return recorded;
+  // Unlike an assignment, this also sets an entry for the ID `__proto__`.
+  return Object.fromEntries(recorded);
+}
+
+function recordedOutput(node: StateNode | undefined): RecordedOutputs[string] {
+  if (!node || isCreatingRecord(node)) return null;
+  return node.needsRead ? { $unread: "it has not been read yet" } : node.output;
 }

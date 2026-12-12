@@ -111,7 +111,7 @@ Possible edges can make deploy refuse a delete-first replace that would have wor
 
 ## Unfinished Reads
 
-After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. For an update, the record also keeps the outputs that only a replace can change.
+After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. It does the same when the read succeeds but lacks an output that the schema requires. A class with no `read` gets no `needsRead`, as no later read could finish it. For an update, the record also keeps the outputs that only a replace can change.
 
 The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code.
 
@@ -125,6 +125,8 @@ Until a read succeeds, no resource can use the outputs:
 | `destroy` | Deletes the resource by its recorded key, without the read |
 
 **`~state` targets are read before the snapshot.** A `~state` ref is not an edge of the apply graph, so a target can depend on its reader. If the target were read only in its decide node, the target would wait for its reader, and the reader would wait for the outputs of the target, in every deploy. So `finishStateReads` reads these targets inside the deployment hold, before `notation:recorded-outputs`. If such a read fails, the deploy goes on, and `readRecordedOutputs` puts an `UnreadOutputs` entry in the snapshot. A resource with a ref to that target then fails with the error of the read. Resources that use neither are deployed.
+
+A read that lacks a required output does not finish the read either. This includes an immutable output that the record still has from before an update, as the record is only compared with the read. A value that fails its validator is used with a warning, as in every other read.
 
 If the read finds no resource, the record keeps `needsRead`, `~state` refs to it resolve to `undefined`, and the decide node creates it again.
 
@@ -176,7 +178,7 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 Some provider APIs apply changes asynchronously before their read endpoint reflects them, or return incomplete metadata after succeeding. `createResourceOperation` and `updateResourceOperation` handle both via `readLagsCreate` and `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`):
 
 - **`readLagsCreate` 2s retry** – When `resource.readLagsCreate` is set, `createResourceOperation` passes `{ retryNotFoundMs: 2_000 }` (`READ_AFTER_CREATE_RETRY_MS`) to `readResourceOperation`. This converts `ResourceNotFoundError` into `ResourceOperationPendingError` while preserving `callbackContext`.
-- **Deferred error persistence** – `recordMutation` checks credential validity/presence, `assertComputedFields`, `readResourceOperation`, and `assertRequiredOutputs` in order, and stops at the first error. It persists the `"create"` or `"update"` record before it throws, so state tracks the live resource. For an error other than `ValueValidationError` and `SchemaStructureError`, the record has `needsRead` (see [Unfinished Reads](#unfinished-reads)). Errors that stop the workflow, such as `InfrastructureError`, are thrown without a write, and the redelivery continues from the journal.
+- **Deferred error persistence** – `recordMutation` checks credential validity/presence, `assertComputedFields`, `readResourceOperation`, and `assertRequiredOutputs` in order, and stops at the first error. It persists the `"create"` or `"update"` record before it throws, so state tracks the live resource. If the outputs were not read in full, the record has `needsRead` (see [Unfinished Reads](#unfinished-reads)). Errors that stop the workflow, such as `InfrastructureError`, are thrown without a write, and the redelivery continues from the journal.
 
 ## Replacement Strategies
 

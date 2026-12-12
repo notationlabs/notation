@@ -49,6 +49,7 @@ import {
   type TypeInfo,
 } from "./apply-graph-world";
 import { createRuntime } from "./credentials-runtime";
+import { inputFromScenario, oracle } from "./delete-oracle";
 import { unsafeDeletes } from "./unsafe-deletes";
 
 // Each apply graph that plan or deploy builds, with what it was built from,
@@ -1109,6 +1110,70 @@ describe("apply graph, random scenarios", () => {
     },
     600_000,
   );
+
+  // Deploy refuses the replace of a resource Y when the placeholder P of its
+  // cycle still uses a record that the replace deletes. The oracle tries
+  // every order of the operations, so it shows whether the refusal is needed.
+  it("refuses a replace for a placeholder where no order of the deletes keeps the placeholder, but for a known gap", () => {
+    const r = rng(61 + SEED);
+    const counts = {
+      refused: 0,
+      missedOrder: 0,
+      orderWithNewPlaceholder: 0,
+    };
+    const orders: string[] = [];
+    for (let index = 0; index < GRAPH_COUNT; index++) {
+      const scenario = randomScenario(r, { cycle: true, mutate: MUTATE });
+      const world = defineWorld(scenario.types);
+      let units: DeployUnit[];
+      try {
+        units = orderDeployUnits(world.declare(scenario.next, {}));
+        for (const unit of [
+          ...units,
+          ...orderDeployUnits(world.declare(scenario.old, {})),
+        ]) {
+          assertCycleDeletesOrdered(unit);
+        }
+      } catch {
+        continue;
+      }
+      const { placeholderUses, unorderable } = buildApplyGraph({
+        units,
+        records: recordsOf(scenario, r, false),
+        registry: world.registry as ResourceRegistry,
+      });
+      for (const [replaced, uses] of placeholderUses) {
+        if (unorderable.has(replaced)) continue;
+        counts.refused++;
+        const kept = new Set(uses.map(({ placeholder }) => placeholder));
+        const input = {
+          ...inputFromScenario(scenario),
+          // Y is replaced, and the placeholders are kept.
+          forced: [replaced],
+        };
+        const withKept = oracle({
+          ...input,
+          keepPlaceholder: true,
+          neverDeleted: [...kept],
+        });
+        if (withKept.feasible !== false) {
+          counts.missedOrder++;
+          orders.push(`${replaced} for ${[...kept]}\n${named(scenario)}`);
+        }
+        if (oracle(input).feasible === true) counts.orderWithNewPlaceholder++;
+      }
+    }
+    report("refusals for a placeholder, against the oracle", counts);
+
+    expect(counts.refused).toBeGreaterThan(0);
+    // Creating the placeholder again always works. Deploy does not do that.
+    expect(counts.orderWithNewPlaceholder).toBe(counts.refused);
+    // The known gap in `buildApplyGraph`: a member of the cycle that could be
+    // applied before the delete is deleted instead.
+    expect(orders.length, orders.join("\n")).toBeLessThanOrEqual(
+      1 + counts.refused / 10,
+    );
+  }, 600_000);
 
   // A chain can nest one consumer's turn inside another's, so that every
   // order of the turns makes a loop, and the fallback then switches a pair

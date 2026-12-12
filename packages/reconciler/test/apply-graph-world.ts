@@ -83,6 +83,10 @@ type Live = {
   serial: number;
 };
 
+/** An ID can be the name of a property that every object has. */
+const pathOf = (paths: Record<string, string>, id: string) =>
+  Object.hasOwn(paths, id) ? paths[id]! : "/";
+
 export type Op = "create" | "update" | "delete" | "rotate";
 
 /** A fake cloud for the types of a scenario, keyed by physical name. */
@@ -374,7 +378,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             config: {
               ...(info.createFirst ? {} : { name: id }),
               rid: id,
-              path: paths[id] ?? "/",
+              path: pathOf(paths, id),
               keys: declared.filter((dep) => dep.key && inCloud(dep)).map(ref),
               links: declared
                 .filter((dep) => !dep.key && inCloud(dep))
@@ -419,7 +423,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         problems.push(`${id} is missing`);
         continue;
       }
-      if (found.path !== (paths[id] ?? "/"))
+      if (found.path !== pathOf(paths, id))
         problems.push(`${id} has an old path`);
       const sources = new Set(
         code.filter(({ type }) => isSource(type)).map(({ id }) => id),

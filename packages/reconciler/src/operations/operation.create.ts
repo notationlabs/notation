@@ -231,6 +231,7 @@ export async function* createResourceOperation(
     // The create result is checked before the read, because the read uses
     // its key. When a check fails, the resource still exists, so it is
     // recorded with the outputs known at that point.
+    let outputsRead = false;
     yield* recordMutation(
       params.persist,
       () =>
@@ -282,8 +283,14 @@ export async function* createResourceOperation(
         },
         async function* () {
           assertRequiredOutputs(resource, resource.output);
+          outputsRead = true;
         },
       ],
+      // A read needs the whole key, which create may not have returned.
+      () =>
+        Boolean(resource.read) &&
+        !outputsRead &&
+        Object.values(resource.key).every((value) => value !== undefined),
     );
 
     yield* emitLifecycleEvent(params, "create", "success");
