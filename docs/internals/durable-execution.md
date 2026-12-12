@@ -343,6 +343,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | :--- | :--- |
 | `state:persist:<id>` | Conditional create or update |
 | `state:persist:<id>:creating` | Pre-create `"creating"` record write |
+| `state:persist:<id>:created` | Key and sent params of a create that the provider answered, with `needsRead`, before the read |
 | `state:persist:<id>:updating` | `pendingUpdate`, before an update |
 | `state:persist:<id>:observed` | Outputs of a read that an earlier deploy did not finish |
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |

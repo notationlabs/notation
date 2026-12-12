@@ -104,17 +104,36 @@ An update can change the resource without its outcome being recorded, for exampl
 
 - **Every update writes it** – This includes an update that leaves the dependencies as they are. A resource can depend on two others in both versions of the code, and an update can change which of them a field names.
 - **Failed updates** – An update that fails leaves `pendingUpdate` in the record, as the provider may have applied it. If several updates fail, `pendingUpdate` collects the dependencies and fields of all of them.
-- **A lost hold** – If the execution knows that it lost the deployment hold when the provider returns, it does not write the result. A create then leaves the `"creating"` record, an update leaves `pendingUpdate`, a read leaves `needsRead`, and a delete leaves the record as it was. See [Durable Execution](./durable-execution.md#conditional-state-sessions).
+- **A lost hold** – If the execution knows that it lost the deployment hold when the provider returns, it does not write the result. A create leaves the `"creating"` record if the hold was lost during the create, and the record with `needsRead` if it was lost during the read that follows. An update leaves `pendingUpdate`, a read leaves `needsRead`, and a delete leaves the record as it was. See [Durable Execution](./durable-execution.md#conditional-state-sessions).
 - **Possible edges** – `possibleEdges(node)` returns the dependencies of the record and of `pendingUpdate` together. Deletes, cascades and placeholder checks use it, so no delete removes a resource that either version may use. `retiredInstance` also records these edges, as a replace does not show which version was live.
 - **The next deploy** – `decideAction` treats each field in `pendingUpdate.fields` as changed, also when the code has gone back to the value in the record. The update also receives the values of credentials in those fields.
 
 Possible edges can make deploy refuse a delete-first replace that would have worked with the edges that the resource really has. A deploy that updates the resource successfully removes the uncertainty.
 
+## Acknowledged Creates
+
+When the provider answers a create, and the class has `read`, `createResourceOperation` records the result before it starts the read. This write, `state:persist:<id>:created`, has:
+
+- the key that the provider returned
+- the params, with the versions of the credentials that the create sent
+- the versions of the credentials that the create returned, but not their values
+- the dependencies, and the retired instances of a create-first replace
+- `needsRead: true`, as the other outputs are not known yet
+
+When the read succeeds, the next write replaces this record with the full one.
+
+The read can take minutes for a provider that applies changes slowly. If the process stops or loses the hold in that time, the next deploy finishes the read by the recorded key, as described in [Unfinished Reads](#unfinished-reads), and `destroy` deletes the resource by that key. Without this write, only the `"creating"` record would be left. It has no key if the provider assigns the key. For a class with no `find`, such as `AccountToken`, the next deploy would then create a second resource and lose track of the first.
+
+- **Cost** – Every create of a class with `read` makes one more write to the local state store. It makes no more calls to the provider. Classes whose key is in their params, or that have `find`, could recover without the write. They get it too, so that there is a single path for all classes, and so that the next deploy does not have to take the resource over.
+- **Redelivery** – If the process stops before the write, the redelivery gets the result of the create from the journal and makes the write. If it stops after the write, the redelivery replays the write. It does not call `create` again in either case.
+- **Credentials that are returned only once** – The process that received the value keeps it only in memory. If a later process needs it, it issues a new value with `rotate`. If the class has no `rotate`, the deploy fails with `UnobtainableCredentialError` before any change.
+- **Limit** – If the process or the hold is lost after the provider made the resource and before the key is written, only the `"creating"` record is left. The result may be in the journal of that execution, but another deploy does not read it. If the provider assigns the key and the class has no `find`, the next deploy creates the resource again, and the first one stays in the provider without a record. Notation cannot prevent this, as such a provider gives no way to find the resource.
+
 ## Unfinished Reads
 
 After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. It does the same when the read succeeds but lacks an output that the schema requires. A class with no `read` gets no `needsRead`, as no later read could finish it. For an update, the record also keeps the outputs that only a replace can change, with the values from before the update, even if an incomplete read returned other values. The read that finishes the update is compared with them.
 
-The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code.
+The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code. After a create of a class with `readLagsCreate`, it reads again while the provider reports the resource as not found, as the read in the create does. Otherwise it could create a resource that already exists.
 
 Until a read succeeds, no resource can use the outputs:
 
@@ -181,7 +200,7 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 Some provider APIs apply changes asynchronously before their read endpoint reflects them, or return incomplete metadata after succeeding. `createResourceOperation` and `updateResourceOperation` handle both via `readLagsCreate` and `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`):
 
 - **`readLagsCreate` 2s retry** – When `resource.readLagsCreate` is set, `createResourceOperation` passes `{ retryNotFoundMs: 2_000 }` (`READ_AFTER_CREATE_RETRY_MS`) to `readResourceOperation`. This converts `ResourceNotFoundError` into `ResourceOperationPendingError` while preserving `callbackContext`.
-- **Deferred error persistence** – `recordMutation` checks credential validity/presence, `assertComputedFields`, `readResourceOperation`, and `assertRequiredOutputs` in order, and stops at the first error. It persists the `"create"` or `"update"` record before it throws, so state tracks the live resource. If the outputs were not read in full, the record has `needsRead` (see [Unfinished Reads](#unfinished-reads)). Errors that stop the workflow, such as `InfrastructureError`, are thrown without a write, and the redelivery continues from the journal.
+- **Deferred error persistence** – `recordMutation` checks credential validity/presence and `assertComputedFields`, makes the write of an [acknowledged create](#acknowledged-creates), and then runs `readResourceOperation`, and `assertRequiredOutputs` in order, and stops at the first error. It persists the `"create"` or `"update"` record before it throws, so state tracks the live resource. If the outputs were not read in full, the record has `needsRead` (see [Unfinished Reads](#unfinished-reads)). Errors that stop the workflow, such as `InfrastructureError`, are thrown without a write, and the redelivery continues from the journal.
 
 ## Replacement Strategies
 

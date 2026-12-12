@@ -8,6 +8,7 @@ import {
 import type { StateNode } from "@notation/state";
 import { setRecordedOutput } from "../credentials";
 import { toPersistedState } from "../operations";
+import { READ_AFTER_CREATE_RETRY_MS } from "../operations/operation.create";
 import { readDriftOperation } from "../operations/operation.read";
 import type { DriftRead } from "../plan";
 import { settle } from "./graph";
@@ -18,9 +19,9 @@ import type { DurableDeployOptions } from "./types";
 
 /**
  * Finishes a create or update whose record has `needsRead`: the provider
- * accepted it, and the read that follows it failed. Reads the resource by the
- * recorded key and params, never repeats the mutation, and records the
- * outputs. Also runs with drift detection off.
+ * accepted it, and the read that follows it failed or did not finish. Reads
+ * the resource by the recorded key and params, never repeats the mutation,
+ * and records the outputs. Also runs with drift detection off.
  *
  * Throws when the read fails, or when a required output is still missing. The
  * record then keeps `needsRead`. An absent resource keeps it too, until the
@@ -38,13 +39,21 @@ export async function* finishRead(
       `Cannot finish the read of ${resource.id}: its class no longer has a read operation.`,
     );
   }
-  const driftRead = yield* readDriftOperation(step, {
-    resource,
-    resourceParams: node.params,
-    persistedOutput: node.output,
-    emit: durableEmitter(step, opts.emit),
-    maxOperationAttempts: opts.maxOperationAttempts,
-  });
+  const driftRead = yield* readDriftOperation(
+    step,
+    {
+      resource,
+      resourceParams: node.params,
+      persistedOutput: node.output,
+      emit: durableEmitter(step, opts.emit),
+      maxOperationAttempts: opts.maxOperationAttempts,
+    },
+    // As in the read after the create, which may have stopped a moment ago.
+    // Without it, deploy would create a resource that exists again.
+    resource.readLagsCreate && node.lastOperation === "create"
+      ? { retryNotFoundMs: READ_AFTER_CREATE_RETRY_MS }
+      : undefined,
+  );
   if (driftRead.kind === "absent") return { node, driftRead };
 
   // The record can hold immutable outputs from before the update. They are

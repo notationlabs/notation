@@ -105,13 +105,15 @@ export type PersistState = (
 ) => AsyncGenerator<unknown, void, unknown>;
 
 /**
- * `restored` writes back the record that a failed create started from, or
- * that the replaced resource had. It clears the record if there is none.
- * `retired:<n>` removes retired instance <n>, from 0, once deploy has deleted
- * it.
+ * `created` records a create that the provider answered, before the read that
+ * follows it. `restored` writes back the record that a failed create started
+ * from, or that the replaced resource had. It clears the record if there is
+ * none. `retired:<n>` removes retired instance <n>, from 0, once deploy has
+ * deleted it.
  */
 export type PersistStage =
   | "creating"
+  | "created"
   | "updating"
   | "observed"
   | "taken-over"

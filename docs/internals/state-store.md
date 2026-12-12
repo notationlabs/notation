@@ -126,7 +126,7 @@ const resourceRecordSchema = v.objectWithRest(
 );
 ```
 
-`pendingUpdate` is set before an update and removed when its outcome is recorded. `needsRead` means that a create or update succeeded and the read after it failed, so `output` has only the key, the sent params, credential markers and the outputs that the update could not change. See [Recovery](./recovery.md#unknown-update-outcomes).
+`pendingUpdate` is set before an update and removed when its outcome is recorded. `needsRead` means that a create or update succeeded and the read after it has not, so `output` has only the key, the sent params, credential markers and the outputs that the update could not change. See [Recovery](./recovery.md#unknown-update-outcomes).
 
 Using `objectWithRest` instead of `v.object` preserves extra driver-persisted fields permitted by the `[key: string]: DurableValue` index signature on `StateNode` and `PersistedResourceState`.
 

@@ -69,7 +69,7 @@ const CREATE_LOOKUP_RETRY_MS = 1_000;
 const MAX_CREATE_LOOKUP_ATTEMPTS = 10;
 
 /** The wait between reads of a new resource whose class sets `readLagsCreate`. */
-const READ_AFTER_CREATE_RETRY_MS = 2_000;
+export const READ_AFTER_CREATE_RETRY_MS = 2_000;
 
 /**
  * Creates the resource and records it. Before the create, it writes a
@@ -236,14 +236,20 @@ export async function* createResourceOperation(
     // its key. When a check fails, the resource still exists, so it is
     // recorded with the outputs known at that point.
     let outputsRead = false;
+    const record = () =>
+      resourceRecord(params, {
+        lastOperation: "create",
+        params: resource.toState(sentParams),
+        output: resource.toState(resource.output),
+      });
+    // A read needs the whole key, which create may not have returned.
+    const unread = () =>
+      Boolean(resource.read) &&
+      !outputsRead &&
+      Object.values(resource.key).every((value) => value !== undefined);
     yield* recordMutation(
       params.persist,
-      () =>
-        resourceRecord(params, {
-          lastOperation: "create",
-          params: resource.toState(sentParams),
-          output: resource.toState(resource.output),
-        }),
+      record,
       [
         async function* () {
           const invalid = created.invalid ?? [];
@@ -269,6 +275,13 @@ export async function* createResourceOperation(
           assertComputedFields(resource, computedPrimaryKey);
           await validateValues(resource, computedPrimaryKey, "create");
         },
+        // Written before the read, as no write follows a lost hold or a
+        // stopped process. If the provider assigned the key and the class has
+        // no `find`, no later deploy could find the resource without it.
+        async function* () {
+          if (!unread()) return;
+          yield* params.persist({ ...record(), needsRead: true }, "created");
+        },
         async function* () {
           const readResult = yield* readResourceOperation(
             step,
@@ -290,11 +303,7 @@ export async function* createResourceOperation(
           outputsRead = true;
         },
       ],
-      // A read needs the whole key, which create may not have returned.
-      () =>
-        Boolean(resource.read) &&
-        !outputsRead &&
-        Object.values(resource.key).every((value) => value !== undefined),
+      unread,
     );
 
     yield* emitLifecycleEvent(params, "create", "success");

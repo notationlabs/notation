@@ -27,6 +27,8 @@ let tokenNames: Map<string, string>;
 let issued: number;
 // Set to make Cloudflare echo the value back in an error, as an API can.
 let rejectWrites: boolean;
+// Runs once, in the next read of an API token.
+let duringTokenRead: (() => Promise<void>) | undefined;
 
 const fail = (message: string, status = 400) =>
   Response.json(
@@ -99,7 +101,13 @@ function fakeCloudflare() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const tokensPath = "/client/v4/accounts/acc/tokens";
     if (url.pathname.startsWith(tokensPath)) {
-      return fakeTokens(method, url.pathname.slice(tokensPath.length), body);
+      const tokenRoute = url.pathname.slice(tokensPath.length);
+      if (method === "GET" && /^\/t\d+$/.test(tokenRoute)) {
+        const hook = duringTokenRead;
+        duringTokenRead = undefined;
+        await hook?.();
+      }
+      return fakeTokens(method, tokenRoute, body);
     }
     const route = url.pathname.replace(
       "/client/v4/accounts/acc/secrets_store/stores",
@@ -185,10 +193,11 @@ const registry = createResourceRegistry([
   cloudflare.tokens.AccountToken,
 ]);
 
-async function deploy(executionId: string) {
+async function deploy(executionId: string, signal?: AbortSignal) {
   const { resources } = await collect();
   await runHoldingDeployment({
     runtime,
+    signal,
     resources,
     registry,
     emit: (event) => {
@@ -249,6 +258,7 @@ beforeEach(async () => {
   issued = 0;
   declared = sourcedSecret;
   rejectWrites = false;
+  duringTokenRead = undefined;
   sourceValues.clear();
   // Deploy holds a value for the life of the process, by its version. A
   // revision of its own keeps each test from finding the value of another.
@@ -394,6 +404,54 @@ describe("a secret that takes an account token's value", () => {
     expect([...tokens]).toEqual([["t1", `${TOKEN_VALUE}-2`]]);
     expect(secrets.get(onlySecret())?.value).toBe(`${TOKEN_VALUE}-2`);
     expect(await recorded()).not.toContain(TOKEN_VALUE);
+  });
+
+  describe("after a deploy that was aborted while it read the new token", () => {
+    // The aborted execution goes on until its next step finds the hold lost,
+    // and the runtime refuses another run until then.
+    const whenIdle = async (run: () => Promise<void>): Promise<void> => {
+      try {
+        await run();
+      } catch (error) {
+        if (!String(error).includes("already running")) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await whenIdle(run);
+      }
+    };
+
+    beforeEach(async () => {
+      const controller = new AbortController();
+      let aborted: Promise<void>;
+      duringTokenRead = async () => {
+        controller.abort(new Error("aborted"));
+        // Rejects once the hold is released.
+        await aborted.catch(() => {});
+      };
+      aborted = deploy("first", controller.signal);
+      await expect(aborted).rejects.toThrow("aborted");
+      clearHeldCredentials();
+      expect([...tokens.keys()]).toEqual(["t1"]);
+      expect(await runtime.state.get("deploy-token")).toMatchObject({
+        needsRead: true,
+        output: { AccountId: "acc", TokenId: "t1" },
+      });
+    });
+
+    it("rolls that token in the next deploy, and creates no other", async () => {
+      await whenIdle(() => deploy("second"));
+      expect([...tokens]).toEqual([["t1", `${TOKEN_VALUE}-2`]]);
+      expect(secrets.get(onlySecret())?.value).toBe(`${TOKEN_VALUE}-2`);
+      expect(new Set(Object.values(await decisions()))).toEqual(
+        new Set(["noop"]),
+      );
+      expect(await recorded()).not.toContain(TOKEN_VALUE);
+    });
+
+    it("deletes that token in a destroy", async () => {
+      await whenIdle(() => destroy("destroy"));
+      expect([...tokens]).toEqual([]);
+      expect(await runtime.state.values()).toEqual([]);
+    });
   });
 
   it("removes the value from an error that echoes it", async () => {

@@ -296,7 +296,7 @@ describe("durable execution and replay", () => {
     expect(create).toHaveBeenCalledTimes(2);
     expect(await runtime.state.get("throttled")).toMatchObject({
       output: { name: "app" },
-      version: 2,
+      version: 3,
     });
     runtime.close();
   });
@@ -575,15 +575,19 @@ describe("durable execution and replay", () => {
     await runtime.run("post-write-read-execution");
     expect(reads).toBe(1);
     expect(await runtime.state.get("eventually-readable")).toMatchObject({
-      lastOperation: "creating",
+      lastOperation: "create",
+      needsRead: true,
     });
 
     await sleep(PAST_RETRY_MS);
     await runtime.run("post-write-read-execution");
     expect(reads).toBe(2);
     expect(await runtime.state.get("eventually-readable")).toMatchObject({
-      version: 2,
+      version: 3,
     });
+    expect(
+      (await runtime.state.get("eventually-readable"))!.needsRead,
+    ).toBeUndefined();
     runtime.close();
   });
 
@@ -2107,7 +2111,8 @@ describe("durable values", () => {
       code: "INVALID_STEP_VALUE",
     });
     expect(await runtime.state.get("bytes")).toMatchObject({
-      lastOperation: "creating",
+      lastOperation: "create",
+      needsRead: true,
     });
     runtime.close();
   });

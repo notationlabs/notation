@@ -191,7 +191,7 @@ describe("operation workflows", () => {
     );
 
     expect(createAttempts).toBe(2);
-    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenCalledTimes(3);
     expect(persist).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -200,6 +200,11 @@ describe("operation workflows", () => {
         output: {},
       }),
       "creating",
+    );
+    expect(persist).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ lastOperation: "create", needsRead: true }),
+      "created",
     );
     expect(persist).toHaveBeenLastCalledWith({
       id: "test-create",
@@ -353,11 +358,16 @@ describe("operation workflows", () => {
       ),
     ).rejects.toThrowError("resource is absent");
     expect(read).toHaveBeenCalledOnce();
-    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenCalledTimes(3);
     expect(persist).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ lastOperation: "creating" }),
       "creating",
+    );
+    expect(persist).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ lastOperation: "create", needsRead: true }),
+      "created",
     );
     expect(persist).toHaveBeenLastCalledWith(
       expect.objectContaining({ lastOperation: "create", needsRead: true }),

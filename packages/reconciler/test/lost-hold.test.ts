@@ -162,12 +162,15 @@ describe("after the hold is lost during a provider call", () => {
     runtime.close();
   });
 
-  it.each<{ operation: Operation }>([
-    { operation: "create" },
-    { operation: "read" },
+  it.each<{ operation: Operation; left: object }>([
+    { operation: "create", left: { lastOperation: "creating" } },
+    {
+      operation: "read",
+      left: { lastOperation: "create", needsRead: true },
+    },
   ])(
-    "a create leaves the creating record when the hold is lost during the $operation",
-    async ({ operation }) => {
+    "a create leaves the last record that it wrote before the $operation",
+    async ({ operation, left }) => {
       const { world, runtime } = start();
       const atLoss = loseHoldDuring(operation, { world, runtime }, "first");
       await expect(runtime.deploy("first", world.declare("1"))).rejects.toThrow(
@@ -175,7 +178,7 @@ describe("after the hold is lost during a provider call", () => {
       );
 
       const record = await runtime.state.get("a");
-      expect(record).toMatchObject({ lastOperation: "creating" });
+      expect(record).toMatchObject(left);
       expect(record).toEqual(atLoss.record);
       expect(world.calls).toEqual(atLoss.calls);
 
