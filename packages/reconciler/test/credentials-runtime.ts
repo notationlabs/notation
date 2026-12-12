@@ -18,8 +18,9 @@ import type { ResourceRegistry } from "../src/resource-registry";
 
 /**
  * Crashes the process after the first write that completes a matching step,
- * and again in later deliveries, up to `crashes` times in all. This is what happens when a process stops after a step is recorded
- * and before the workflow goes on.
+ * and again in later deliveries, up to `crashes` times in all. This is what
+ * happens when a process stops after a step is recorded and before the
+ * workflow goes on.
  */
 class CrashAfterWriteHeap implements HeapClient {
   constructor(
