@@ -659,7 +659,15 @@ async function* createAttempt(
   context: ResourceOperationContext | undefined,
 ): AsyncGenerator<unknown, CreateAttemptResult, any> {
   const { resource, resourceParams } = params;
-  const lookup = getLookupFunction(resource, resourceParams);
+  // The effect's input names the credential versions that the first delivery
+  // of this attempt sent. A redelivery holds no value for those versions, and
+  // may have rotated to newer ones. With the newer versions in its input, the
+  // effect would refuse to continue the create that the first delivery began.
+  const firstSent = yield* step.run(`create:remote:sent:${attempt}`, async () =>
+    getSentVersions(resourceParams),
+  );
+  const effectParams = withSentVersions(resourceParams, firstSent);
+  const lookup = getLookupFunction(resource, resourceParams, firstSent);
   // The effect does not record why an attempt's outcome stayed unknown. The
   // last error in this delivery is kept, so that an effect that runs out of
   // attempts can report it.
@@ -676,8 +684,8 @@ async function* createAttempt(
       effectId: createEffectId(params.executionId, resource.id, attempt),
       operation: `notation:create:${resource.type}`,
       input: (context
-        ? { params: resourceParams, context }
-        : { params: resourceParams }) as DurableObject,
+        ? { params: effectParams, context }
+        : { params: effectParams }) as DurableObject,
       retryIn: CREATE_LOOKUP_RETRY_MS,
       maxAttempts: Math.min(
         params.maxOperationAttempts ?? DEFAULT_MAX_OPERATION_ATTEMPTS,
@@ -767,15 +775,18 @@ function createEffectId(
 function getLookupFunction(
   resource: BaseResource,
   resourceParams: Record<string, unknown>,
+  sent: Record<string, string>,
 ): (() => Promise<EffectLookup<CreateAttemptResult>>) | undefined {
   const { find } = resource;
-  // The create whose outcome the lookup settles received these params,
-  // because the effect's input holds them and an effect refuses a different
-  // input.
+  // A lookup cannot tell which delivery's create made the resource, so it
+  // reports the versions of the first delivery, which are the oldest that
+  // the resource can hold. A refresh then sends a newer version. Neither
+  // `find` nor `read` receives credential values, so the lookup's answer does
+  // not depend on the version.
   const settled = (key?: DurableObject) =>
     ({
       status: "settled",
-      result: { key, lookedUp: true, sent: getSentVersions(resourceParams) },
+      result: { key, lookedUp: true, sent },
     }) as const;
   if (find) {
     return async () => {

@@ -472,16 +472,14 @@ describe("the refresh nodes of a consumer", () => {
     runtime.close();
   });
 
-  // KNOWN HAZARD. The refresh nodes after `c`'s turn run at the same time as
-  // `c`'s replace, so the crash in `a`'s refresh stops the process while the
-  // create of `c2` is in flight. The provider stores `c2` with the rotated
-  // value, and its effect stays pending. The redelivery holds no value, so it
-  // rotates again, and the create begins its effect with the new version.
-  // Durable refuses that with EFFECT_REQUEST_MISMATCH, and `c2` keeps the
-  // value that the second rotation revoked until the next deploy. A crash
-  // that stopped only `a`'s branch let the create finish, and the redelivery
-  // converged.
-  it("fails the redelivery after a crash in the middle of a refresh, while the create of the turn's consumer is in flight, and the next deploy updates the consumers", async () => {
+  // The refresh nodes after `c`'s turn run at the same time as `c`'s
+  // replace, so the crash in `a`'s refresh stops the process while the create
+  // of `c2` is in flight. The provider stores `c2` with the rotated value, and
+  // its effect stays pending. The redelivery holds no value, so it rotates
+  // again. The create's effect has the first delivery's versions in its input,
+  // so it continues: its lookup finds `c2`, and records the version that the
+  // first delivery sent. A refresh then updates `c2` with the new value.
+  it("converges in the redelivery after a crash in the middle of a refresh, while the create of the turn's consumer is in flight", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime({
@@ -497,33 +495,21 @@ describe("the refresh nodes of a consumer", () => {
     await expect(runtime.nextProcess("second", declared())).rejects.toThrow(
       "simulated process crash",
     );
-    const created = live.secrets.get("c2");
-    expect(created).toBe(live.values.get("Value"));
+    expect(live.secrets.get("c2")).toBe(live.values.get("Value"));
 
     await runtime.abandon("second");
     live.calls.length = 0;
-    await expect(
-      runtime.nextProcess("second", declared()),
-    ).rejects.toMatchObject({ code: "EFFECT_REQUEST_MISMATCH" });
-    expect(live.calls).toEqual(["rotate Value", "update a", "update b"]);
-    expect(live.secrets.get("c2")).toBe(created);
-    expect(stale(live, { a: "Value", b: "Value", c2: "Value" })).toEqual([
-      `c2=${created}, live ${live.values.get("Value")}`,
-    ]);
-
-    // The mismatch cleared the creating record of `c2`, so the next deploy
-    // creates it again. The fake's create overwrites a secret that exists.
-    live.calls.length = 0;
-    await runtime.nextProcess("third", declared());
+    await runtime.nextProcess("second", declared());
     expect(live.calls).toEqual([
       "rotate Value",
       "update a",
       "update b",
-      "create c2",
+      "update c2",
     ]);
     expect(stale(live, { a: "Value", b: "Value", c2: "Value" })).toEqual([]);
+
     live.calls.length = 0;
-    await runtime.nextProcess("fourth", declared());
+    await runtime.nextProcess("third", declared());
     expect(live.calls).toEqual([]);
     runtime.close();
   });
@@ -945,11 +931,10 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     return [...all, reader];
   };
 
-  // KNOWN HAZARD, as in "fails the redelivery after a crash in the middle of
-  // a refresh, …": the crash in `a`'s refresh stops the process while the
-  // create of `b2` is in flight, so the redelivery fails with
-  // EFFECT_REQUEST_MISMATCH and leaves `b2` on a revoked value.
-  it("records the output it sent, also after a redelivery that fails", async () => {
+  // As in "converges in the redelivery after a crash in the middle of a
+  // refresh, …": the crash in `a`'s refresh stops the process while the
+  // create of `b2` is in flight, and the redelivery continues that create.
+  it("records the output it sent, also after a redelivery", async () => {
     const live = createLive();
     const types = define(live);
     const runtime = createRuntime({
@@ -962,17 +947,15 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     ).rejects.toThrow("simulated process crash");
 
     await runtime.abandon("second");
-    await expect(
-      runtime.nextProcess("second", declared(types, "b2")),
-    ).rejects.toMatchObject({ code: "EFFECT_REQUEST_MISMATCH" });
+    live.calls.length = 0;
+    await runtime.nextProcess("second", declared(types, "b2"));
+    expect(live.calls).toEqual(["rotate Value", "update a", "update b2"]);
 
     // The reader read the revision before or after the refresh. Either way,
     // its record has what it sent.
     const record = await runtime.state.get("reader");
     expect(record!.params.seen).toBe(live.readers.get("reader"));
-    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([
-      expect.stringMatching(/^b2=/),
-    ]);
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
 
     // A reader that read the revision before the refresh is updated.
     await runtime.nextProcess("third", declared(types, "b2"));

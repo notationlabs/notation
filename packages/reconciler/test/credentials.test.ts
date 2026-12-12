@@ -1220,7 +1220,7 @@ describe("a redelivery after a pending attempt of a resource that takes a creden
 describe("a redelivery after a crash inside the create of a resource that takes a credential", () => {
   // The provider stored `b`, and the process stopped before the effect
   // recorded the result, so the effect is pending.
-  it("fails with EFFECT_REQUEST_MISMATCH, clears the creating record, and the next deploy takes `b` over and updates it", async () => {
+  it("continues the pending create, takes `b` over and updates it", async () => {
     const provider = createProvider();
     const types = defineResources(provider, { rotate: true });
     const FoundSecret = defineFoundSecret(provider);
@@ -1234,31 +1234,24 @@ describe("a redelivery after a crash inside the create of a resource that takes 
     );
     expect(provider.secrets.get("b")).toBe("token-value-2");
     expect(isCreatingRecord((await runtime.state.get("secret:b"))!)).toBe(true);
+    const sent = await recordedVersion(runtime, "token", "output");
 
     // The redelivery does not have the value in memory, so it rotates again.
-    // The effect's input now has the new version, and the pending effect was
-    // started with the old one.
+    // The effect's input keeps the version that the first delivery sent, so
+    // the effect continues, and its lookup finds `b`. The read reports only
+    // the marker it received, so `b` is recorded with the version that the
+    // first delivery sent, and its refresh sends the new value.
     await runtime.abandon("second");
-    await expect(
-      runtime.nextProcess("second", declared()),
-    ).rejects.toMatchObject({ code: "EFFECT_REQUEST_MISMATCH" });
-    // A mismatch is not an unknown outcome, so the create restored the
-    // record it started from, which was none.
-    expect(await runtime.state.get("secret:b")).toBeUndefined();
-
-    // `b` has no record again. `find` finds it, and the read reports only
-    // the marker it received, so the update after the takeover sends the
-    // value.
     provider.calls.length = 0;
-    await runtime.nextProcess("third", declared());
+    await runtime.nextProcess("second", declared());
     expect(provider.calls).toEqual(["rotate token-0", "update a", "update b"]);
     expect(staleSecrets(provider)).toEqual([]);
-    expect(await recordedVersion(runtime, "secret:b")).toBe(
-      await recordedVersion(runtime, "token", "output"),
-    );
+    const current = await recordedVersion(runtime, "token", "output");
+    expect(current).not.toBe(sent);
+    expect(await recordedVersion(runtime, "secret:b")).toBe(current);
 
     provider.calls.length = 0;
-    await runtime.nextProcess("fourth", declared());
+    await runtime.nextProcess("third", declared());
     expect(provider.calls).toEqual([]);
     runtime.close();
   });
