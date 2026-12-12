@@ -127,7 +127,7 @@ describe("createPlan", () => {
 
     expect(plan.nodes).toMatchObject([
       { id: "invoke-permission", decision: "create" },
-      { id: "permission", type: "test/planner/old", decision: "delete-orphan" },
+      { id: "permission", type: "test/planner/old", decision: "keep-orphan" },
     ]);
   });
 
@@ -554,8 +554,8 @@ describe("createPlan", () => {
         registry: new Map([[Store.type, Store]]),
       });
       expect(plan.nodes.map((node) => node.decision)).toEqual([
-        "delete-orphan",
-        "delete-orphan",
+        "keep-orphan",
+        "keep-orphan",
       ]);
     });
 
@@ -1028,7 +1028,7 @@ describe("createPlan", () => {
       expect(plan.nodes.map(({ id, decision }) => ({ id, decision }))).toEqual([
         { id: "bus", decision: "replace" },
         { id: "rule", decision: "create" },
-        { id: "old-rule", decision: "delete-orphan" },
+        { id: "old-rule", decision: "keep-orphan" },
       ]);
     });
   });
@@ -2281,7 +2281,7 @@ describe("createPlan with a generated physical name", () => {
 
     expect(plan.nodes.map(({ id, decision }) => `${decision} ${id}`)).toEqual([
       "noop orders",
-      "delete-orphan holder",
+      "keep-orphan holder",
     ]);
   });
 

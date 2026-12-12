@@ -30,13 +30,17 @@ export type PlanDecision =
   | "drift-replace"
   | "drift-recreate"
   | "delete-orphan"
+  | "keep-orphan"
   | "delete-retired"
   | "noop";
 
 /** Whether the decision leaves the resource in place, and so its credentials. */
 export function keepsResource(decision: PlanDecision): boolean {
   return (
-    decision === "noop" || decision === "update" || decision === "drift-update"
+    decision === "noop" ||
+    decision === "update" ||
+    decision === "drift-update" ||
+    decision === "keep-orphan"
   );
 }
 

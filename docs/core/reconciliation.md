@@ -87,7 +87,7 @@ Parameter-level `rejectReplace` checks cannot be bypassed with `--override-loss-
 
 ## Cleanup
 
-Removing a resource declaration from TypeScript schedules it as `delete-orphan` (`-`) and deletes it in reverse dependency order at the end of `notation deploy`. If an orphan's provider package is no longer available, Notation warns and leaves it in state.
+Removing a resource declaration from TypeScript schedules it as `delete-orphan` (`-`) and deletes it in reverse dependency order at the end of `notation deploy`. If an orphan's provider package is no longer available, Notation warns and leaves it in place, with the orphans that it depends on. `notation plan` shows these as `keep-orphan` (`!`).
 
 [`notation destroy`](../cli/destroy.md) tears down every resource tracked in a stage in reverse dependency order:
 

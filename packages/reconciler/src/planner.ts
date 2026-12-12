@@ -817,15 +817,19 @@ export async function createPlan({
   for (const { node, orphan, Resource } of steps) {
     if (orphan && Resource) assertOrphanDeleteAllowed(classes, node);
   }
-  // The retired instances and the orphans, in the order of the sweep. An
-  // orphan that the sweep keeps is still planned as a delete, after them.
+  // The retired instances and the orphans, in the order of the sweep. The
+  // orphans that the sweep keeps only because another one depends on them
+  // come after them.
   const plannedOrphans = new Set<string>();
-  const pushOrphan = (stateNode: StateNode) => {
+  const pushOrphan = (stateNode: StateNode, swept: boolean) => {
     plannedOrphans.add(stateNode.id);
+    // A delete-first replace deletes the orphans in its cascade before the
+    // sweep runs, also one that the sweep would keep.
+    const deleted = swept || cascaded.has(stateNode.id);
     nodes.push({
       id: stateNode.id,
       type: stateNode.type,
-      decision: "delete-orphan",
+      decision: deleted ? "delete-orphan" : "keep-orphan",
       params: stateNode.params,
       dependsOn: stateNode.dependsOn ?? [],
     });
@@ -844,11 +848,11 @@ export async function createPlan({
         ),
       );
     }
-    if (orphan) pushOrphan(node);
+    if (orphan) pushOrphan(node, Boolean(Resource));
   }
   for (const stateNode of stateNodes) {
     if (!inCode.has(stateNode.id) && !plannedOrphans.has(stateNode.id)) {
-      pushOrphan(stateNode);
+      pushOrphan(stateNode, false);
     }
   }
 

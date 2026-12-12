@@ -146,6 +146,7 @@ Pretty output formats plan summary lines and live reconciler events with distinc
 | `-/+` | `replace` or `drift-replace` with `replaceOrder: "delete-first"` |
 | `±` | `drift-recreate` |
 | `-` | `delete-orphan` or `delete-retired` |
+| `!` | `keep-orphan` |
 
 `noop` nodes that rotate or pass credentials use `~`; unchanged `noop` nodes without `rotates` are omitted from the item list and counted as `unchanged` in the final summary line.
 

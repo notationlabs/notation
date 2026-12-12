@@ -94,6 +94,7 @@ Pretty output prefixes each changed resource line with a decision symbol and omi
 | `-/+` | Replaces a resource delete-first |
 | `±` | Recreates a resource deleted outside Notation |
 | `-` | Deletes an orphan or retired instance |
+| `!` | Leaves an orphan in place, because its class, or that of an orphan that depends on it, is not available |
 
 When a kept resource mints or receives credentials without other changes, `plan` prints `~ rotate` or `~ pass`.
 

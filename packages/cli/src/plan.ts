@@ -33,6 +33,7 @@ const decisionSymbols: Record<PlanNode["decision"], string> = {
   "drift-replace": "-/+",
   "drift-recreate": "±",
   "delete-orphan": "-",
+  "keep-orphan": "!",
   "delete-retired": "-",
   noop: " ",
 };
@@ -206,6 +207,11 @@ function printPlanSummary(
         `    ${passed.join(", ")} gets the value that --credential passes`,
       );
     }
+    if (node.decision === "keep-orphan") {
+      logger.info(
+        "    not in the code, but left in place: deploy cannot find its class, or that of an orphan that depends on it",
+      );
+    }
     if (node.retiredAt) {
       logger.info(
         `    the instance that a replace retired at ${node.retiredAt}, ${retiredDeleteTime(result, node.id)}`,
@@ -255,6 +261,9 @@ function printPlanSummary(
     `${count("replace") + count("drift-replace")} to replace`,
     `${count("drift-recreate")} to recreate`,
     `${count("delete-orphan") + count("delete-retired")} to delete`,
+    ...(count("keep-orphan") > 0
+      ? [`${count("keep-orphan")} to leave in place`]
+      : []),
     `${count("noop")} unchanged`,
   ].join(", ");
 

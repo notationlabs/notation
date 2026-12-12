@@ -416,7 +416,7 @@ describe("a source that has left the code, whose class is not registered", () =>
     });
     await runtime.deploy("first", declareDependent(types));
     outside.calls.length = 0;
-    return { outside, runtime };
+    return { outside, runtime, types };
   }
 
   const skipped = (runtime: ReturnType<typeof createRuntime>) =>
@@ -446,12 +446,12 @@ describe("a source that has left the code, whose class is not registered", () =>
   });
 
   it("is planned as a delete before what it depends on", async () => {
-    const { runtime } = await deployed();
+    const { runtime, types } = await deployed();
 
     const { nodes } = await createPlan({
       resources: [],
       state: runtime.state,
-      registry: createResourceRegistry([]),
+      registry: createResourceRegistry([types.Secret]),
       app: "shop",
       stage: "prod",
     });

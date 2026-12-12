@@ -258,7 +258,7 @@ After planning all declared units, `createPlan` simulates the end-of-deploy swee
 
 - **Credential source fallback** – Records with `kind === "credential-source"` receive a synthetic `RecordedSource` class whose delete requires no provider package.
 - **Dependency retention** – If an orphan has no registered class, `keep` (`packages/reconciler/src/orphan-sweep.ts`) walks `edgesById` via `collectDependencies` and adds the orphan plus transitive swept dependencies to `kept`. It always emits a step with `keptDependencies` so every missing type surfaces.
-- **Plan visibility** – `createPlan` checks `assertOrphanDeleteAllowed` on registered orphans and skips `kept` registered steps during simulation. Un-swept orphans still appear at the end of `Plan.nodes` as `delete-orphan` nodes.
+- **Plan visibility** – `createPlan` checks `assertOrphanDeleteAllowed` on registered orphans and skips `kept` registered steps during simulation. An orphan that the sweep leaves in place gets a `keep-orphan` node. The exception is an orphan in `cascaded`: a delete-first replace may delete it before the sweep, so it stays `delete-orphan`.
 
 ### Retired Instance Nodes
 

@@ -20,6 +20,7 @@ export type PlanDecision =
   | "drift-replace"
   | "drift-recreate"
   | "delete-orphan"
+  | "keep-orphan"
   | "delete-retired"
   | "noop";
 
@@ -65,11 +66,11 @@ export type PlanNode = {
 `Plan.createdAt` is an ISO-8601 timestamp, and `Plan.nodes` lists planned actions in reconciliation order:
 
 - **Deployment units** – Declared resources appear in topological unit order, with `delete-retired` nodes placed immediately before any `delete-first` replacement of the same resource.
-- **Sweep nodes** – Remaining `delete-retired` instances and `delete-orphan` records appear at the end in deletion sweep order, followed by any unregistered orphans kept by the sweep.
+- **Sweep nodes** – Remaining `delete-retired` instances and `delete-orphan` records appear at the end in deletion sweep order, with a `keep-orphan` node for each orphan that the sweep leaves in place.
 
 ## Plan decisions
 
-Every `PlanNode` carries one of nine `PlanDecision` values:
+Every `PlanNode` carries one of ten `PlanDecision` values:
 
 | Decision | Description |
 | :--- | :--- |
@@ -80,10 +81,11 @@ Every `PlanNode` carries one of nine `PlanDecision` values:
 | `drift-replace` | Desired parameters match state, or can match it once unknown values resolve, but remote `read` detected drift on a replacement-forcing field |
 | `drift-recreate` | State holds a record, but remote `read` threw `ResourceNotFoundError` |
 | `delete-orphan` | Recorded resource is no longer declared in code |
+| `keep-orphan` | Recorded resource is no longer declared in code, but deploy leaves it in place, because its class is not available or an orphan whose class is not available depends on it |
 | `delete-retired` | Superseded instance retired by an earlier `create-first` replacement awaiting deletion |
 | `noop` | Desired parameters and remote state match |
 
-When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. Deploy then replaces the resource if that create made it, and only creates the new one if it did not. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, and `"drift-update"`, indicating that the existing resource instance and its credentials remain in place.
+When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. Deploy then replaces the resource if that create made it, and only creates the new one if it did not. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, `"drift-update"`, and `"keep-orphan"`, indicating that the existing resource instance and its credentials remain in place.
 
 ## Plan node fields
 
@@ -117,7 +119,7 @@ Field rules and defaults:
 - **`replaceOrder`** – Defaults to `"create-first"` when the resource has a `physicalName` param or `replaceCreatesFirst: true`, and `"delete-first"` otherwise or when forced by `replacedDependency`.
 - **`retiredAt` and `retiredIndex`** – Present only on `delete-retired` nodes.
 - **`instanceHash`** – Absent on `"creating"` records, orphans, and retired instances.
-- **`params`** – Holds persisted parameters on `delete-orphan` and `delete-retired` nodes.
+- **`params`** – Holds persisted parameters on `delete-orphan`, `keep-orphan`, and `delete-retired` nodes.
 
 ## Post-apply unknowns
 

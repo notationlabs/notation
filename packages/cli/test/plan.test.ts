@@ -302,6 +302,13 @@ it("prints the delete of a retired instance, and counts it in the summary", asyn
         params: {},
         dependsOn: [],
       },
+      {
+        id: "topic",
+        type: "test/plan/topic",
+        decision: "keep-orphan",
+        params: {},
+        dependsOn: [],
+      },
     ],
   });
   const lines: string[] = [];
@@ -313,7 +320,9 @@ it("prints the delete of a retired instance, and counts it in the summary", asyn
     "- delete-retired test/plan/role role",
     "    the instance that a replace retired at 2026-11-13T00:00:00.000Z, deleted at the end of the deploy",
     "- delete-orphan test/plan/queue queue",
-    "\nPlan: 0 to create, 0 to update, 0 to replace, 0 to recreate, 2 to delete, 1 unchanged.",
+    "! keep-orphan test/plan/topic topic",
+    "    not in the code, but left in place: deploy cannot find its class, or that of an orphan that depends on it",
+    "\nPlan: 0 to create, 0 to update, 0 to replace, 0 to recreate, 2 to delete, 1 to leave in place, 1 unchanged.",
   ]);
 });
 

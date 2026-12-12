@@ -627,6 +627,55 @@ const chainHidesPair = {
 } satisfies Scenario;
 
 describe("plan and deploy", () => {
+  it("show the delete of an orphan in a cascade that the sweep would keep", async () => {
+    // Deploy cannot find the class of o, so the sweep keeps o, d and k. But d
+    // blocks the delete of y, so the replace of y deletes d before the sweep.
+    const world = defineWorld({
+      Y: { blocks: [] },
+      D: { blocks: ["Y"] },
+      K: { blocks: [] },
+      O: { blocks: [] },
+    });
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy(
+      "old",
+      world.declare(
+        [
+          { id: "y", type: "Y", deps: [] },
+          { id: "d", type: "D", deps: [n("y")] },
+          { id: "k", type: "K", deps: [] },
+          { id: "o", type: "O", deps: [n("d"), n("k")] },
+        ],
+        {},
+      ),
+    );
+    const { type } = (await runtime.state.get("o"))!;
+    world.registry.delete(type as any);
+    world.calls.length = 0;
+    const next = () =>
+      world.declare([{ id: "y", type: "Y", deps: [] }], { y: "/new/" });
+
+    const plan = await createPlan({
+      resources: next(),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    await runtime.deploy("next", next());
+
+    expect(
+      plan.nodes.map(({ id, decision }) => `${decision} ${id}`).sort(),
+    ).toEqual([
+      "delete-orphan d",
+      "keep-orphan k",
+      "keep-orphan o",
+      "replace y",
+    ]);
+    expect(world.calls).toEqual(["delete d", "delete y", "create y"]);
+    runtime.close();
+  });
+
   it("replace the same resources when a producer's credential can rotate", async () => {
     // c2 moves away from c1 in code, and blocks c1's delete in state. Deploy
     // updates c2 before it replaces c1, and plan must say so.
