@@ -718,6 +718,32 @@ function lazyRefusals(error: unknown): string[] {
   return ResourceCycleError.is(cause) ? [cause.message] : [];
 }
 
+/**
+ * Whether a deploy that threw `error` failed only for replaces that the graph
+ * refuses because of retired instances that a failed deploy left: without
+ * those instances, the graph has an order for each of them. See "Known
+ * Limits" in `docs/internals/durable-execution.md`.
+ */
+function isRetiredRefusal(
+  error: Error,
+  { graph, opts }: (typeof builtGraphs)[number],
+): boolean {
+  const withoutRetired = buildApplyGraph({
+    ...opts,
+    records: opts.records.map((record) => ({ ...record, retired: undefined })),
+  });
+  const refusals = [...graph.unorderable]
+    .filter(([id]) => !withoutRetired.unorderable.has(id))
+    .map(([, { message }]) => message);
+  const messages =
+    error instanceof ResourcesFailedError
+      ? error.failed.map(({ message }) => message)
+      : [error.message];
+  return messages.every((message) =>
+    refusals.some((refusal) => message.includes(refusal)),
+  );
+}
+
 const rotated = (calls: string[]) =>
   calls.some((call) => call.startsWith("rotate "));
 
@@ -726,12 +752,14 @@ const rotated = (calls: string[]) =>
  * `retries` failed deploys, or no convergence after three. `left over`
  * means that a deploy succeeded but the cloud does not match the code, and
  * `known refusal` that the third deploy failed as `isKnownRefusal` says.
+ * `retired refusal` means that it failed as `isRetiredRefusal` says, and that
+ * the old code and then the next code converged after it.
  */
 type AfterFailure =
   | { kind: "skipped"; reason: string }
   | { kind: "converged"; retries: number }
   | {
-      kind: "stuck" | "left over" | "known refusal";
+      kind: "stuck" | "left over" | "known refusal" | "retired refusal";
       errors: string[];
       left: string[];
     };
@@ -791,20 +819,38 @@ async function runAfterFailure(
     }
     const errors: string[] = [];
     let knownRefusal = false;
+    let retiredRefusal = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       builtGraphs.length = 0;
       const error = await deploy(`again${attempt}`, scenario.next, paths);
       if (!error) break;
       const built = builtGraphs.at(-1);
       knownRefusal = built ? isKnownRefusal(error, scenario, built) : false;
+      retiredRefusal = built ? isRetiredRefusal(error, built) : false;
       expect(error.message).not.toContain("This is a bug in the reconciler");
       errors.push(error.message);
       await runtime.abandon(`again${attempt}`);
     }
     const left = world.mismatches(scenario.next, paths);
+    if (errors.length === 3 && !knownRefusal && retiredRefusal) {
+      // The way out that the error names. The deploy of the old code can fail
+      // too, and still delete the retired instance.
+      if (await deploy("back", scenario.old)) await runtime.abandon("back");
+      const error = await deploy("forward", scenario.next, paths);
+      retiredRefusal =
+        !error && world.mismatches(scenario.next, paths).length === 0;
+    }
     const outcome: AfterFailure =
       errors.length === 3
-        ? { kind: knownRefusal ? "known refusal" : "stuck", errors, left }
+        ? {
+            kind: knownRefusal
+              ? "known refusal"
+              : retiredRefusal
+                ? "retired refusal"
+                : "stuck",
+            errors,
+            left,
+          }
         : left.length > 0
           ? { kind: "left over", errors, left }
           : { kind: "converged", retries: errors.length };
@@ -1496,6 +1542,10 @@ describe("apply graph, random scenarios", () => {
 
       expect(counts.get("converged") ?? 0).toBeGreaterThan(0);
       expect(flagged).toEqual([]);
+      // An accepted limit, so a change that makes it common must fail here.
+      expect(counts.get("retired refusal") ?? 0).toBeLessThanOrEqual(
+        1 + AFTER_FAILURE_COUNT / 1000,
+      );
     },
     TIMEOUT,
   );
