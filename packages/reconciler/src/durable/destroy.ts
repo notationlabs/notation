@@ -2,7 +2,7 @@ import { findStronglyConnected, orderDeployUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
 import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
-import { getDependencyIds } from "../plan";
+import { getDependencyIds, recordedEdges, retiredEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
 import {
@@ -44,10 +44,11 @@ import type { DurableStep } from "./sdk";
  * `ResourceDeletion`.
  *
  * State cannot tell which instance of a record a dependent uses, so a loop
- * of records can hide an order of instances. Within a loop, a refused delete
- * does not stop the others, and a refused retired instance does not stop the
- * delete of its record's current instance. Each destroy then deletes what no
- * other resource uses, and a later destroy finishes.
+ * of records can hide an order of instances. Within a loop of the edges
+ * that state records, a refused delete does not stop the others, and a
+ * refused retired instance does not stop the delete of its record's current
+ * instance. Each destroy then deletes what no other resource uses, and a
+ * later destroy finishes.
  *
  * A delete that fails blocks the deletes of the records it depends on. Every
  * other delete runs, and destroy then throws for every failure and every
@@ -117,6 +118,14 @@ export async function* destroy(
         [...unit.members].reverse().map((member) => member.id),
       ),
     ];
+    // The edges that state records. A record written before edges were
+    // recorded takes the edges in code.
+    const recordedById = new Map(
+      persisted.map((node) => [
+        node.id,
+        [...recordedEdges(node, resourceById), ...retiredEdges(node)],
+      ]),
+    );
     const { ordered: deleted } = orderDeletes(
       order.filter((id) => !kept.has(id)),
       edgesById,
@@ -137,7 +146,7 @@ export async function* destroy(
       opts,
       unblockLoops(
         buildDeleteGraph(deleted, edgesById, (id) => unitOf.get(id)),
-        edgesById,
+        recordedById,
       ),
       async function* (id) {
         const resource = resourceById.get(id);
@@ -168,21 +177,26 @@ export async function* destroy(
 }
 
 /**
- * Makes the waits between records of the same loop of edges ordering-only.
- * State cannot tell which instance of a record a dependent uses, so a loop
- * of records can hide an order of instances. A delete in the loop that the
- * provider refuses then does not stop the others, and each destroy deletes
- * the instances that no other resource uses.
+ * Makes the waits between records of the same loop of recorded edges
+ * ordering-only. State cannot tell which instance of a record a dependent
+ * uses, so a loop of records can hide an order of instances. A delete in
+ * the loop that the provider refuses then does not stop the others, and
+ * each destroy deletes the instances that no other resource uses.
+ *
+ * The loops come from `recordedById`, the edges that state records, and
+ * not from the edges in code. An edge in code that no update reached the
+ * cloud with could otherwise join two records in a loop, and make a wait
+ * for a real dependency ordering-only.
  */
 function unblockLoops(
   graph: DeleteGraphNode[],
-  edgesById: ReadonlyMap<string, readonly string[]>,
+  recordedById: ReadonlyMap<string, readonly string[]>,
 ): DeleteGraphNode[] {
   const ids = graph.map(({ id }) => id);
   const present = new Set(ids);
   const loopOf = new Map<string, number>();
   findStronglyConnected(ids, (id) =>
-    (edgesById.get(id) ?? []).filter((other) => present.has(other)),
+    (recordedById.get(id) ?? []).filter((other) => present.has(other)),
   ).forEach((component, index) => {
     for (const id of component) loopOf.set(id, index);
   });

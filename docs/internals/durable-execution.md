@@ -111,7 +111,7 @@ The callers make their delete orders as they did when they deleted one record at
 | Caller | Records and edges | Order |
 | :--- | :--- | :--- |
 | `cleanup` (deploy) | Orphans with their own edges and the edges of their retired instances. Records in code that list retired instances, with only the edges of those instances | `sweepSteps`. Records in a loop of edges, and the records that depend on them, come first, ordered by `orderDeletes`: each after its dependents where the edges allow, and inside a loop, a record that no remaining record blocks the delete of (by `blocksDeleteOf`) goes next. Storage order breaks ties |
-| `destroy` | Every record, with the edges in code, the edges in the record and the edges of retired instances | The walk described in [Recovery](./recovery.md#destroy-traversal) |
+| `destroy` | Every record, with the edges in code, the edges in the record and the edges of retired instances | `orderDeletes`, as described in [Recovery](./recovery.md#delete-order) |
 
 In the graph, each delete waits for these deletes:
 

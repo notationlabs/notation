@@ -671,6 +671,59 @@ describe("deletes that deploy cannot order", () => {
   });
 });
 
+describe("destroy after a failed deploy", () => {
+  it("blocks the delete of a record after the delete of a dependent that state records fails, when only an edge in code closes the loop", async () => {
+    // B blocks the delete of A that it uses, so destroy deletes b first.
+    const types = { A: { blocks: [] }, B: { blocks: ["A"] } };
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    try {
+      await runtime.deploy(
+        "old",
+        world.declare(
+          [
+            { id: "a", type: "A", deps: [] },
+            { id: "b", type: "B", deps: [n("a")] },
+          ],
+          {},
+        ),
+      );
+      // The next code turns the edge around. b's update fails, so its
+      // record still depends on a, and a, which waits for b, is not
+      // updated. a's edge to b exists only in code.
+      const next = world.declare(
+        [
+          { id: "b", type: "B", deps: [] },
+          { id: "a", type: "A", deps: [n("b")] },
+        ],
+        {},
+      );
+      world.failing.add("update b");
+      await expect(runtime.deploy("next", next)).rejects.toThrow(
+        "update b failed",
+      );
+      await runtime.abandon("next");
+
+      // Before the delete of a was tried, which the cloud refused.
+      world.failing.add("delete b");
+      const error = await runtime
+        .destroy("destroy", next)
+        .catch((error: Error) => error.message);
+      expect(error).toContain("a (after b)");
+      expect(error).not.toContain("a is in use by b");
+      expect([...world.live.values()].map(({ rid }) => rid).sort()).toEqual([
+        "a",
+        "b",
+      ]);
+
+      await runtime.destroy("again", next);
+      expect(world.live.size).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+});
+
 describe("cycles that deploy refuses", () => {
   const cycle = (types: Record<string, TypeInfo>): Scenario => ({
     types,

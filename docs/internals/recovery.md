@@ -205,13 +205,15 @@ Before deleting anything, `destroy` identifies records whose type has no class i
 - **Type-mismatched declared records** – If `resource.type !== node.type` and `resolveRecordClass(registry, node)` is `undefined`, `keep(node, edgesById, kept)` marks the record and all transitive dependencies (including desired resources) in `kept`. It also emits `reconciler.orphan-deletion.skipped` with `workflow: "destroy"`.
 - **Unregistered orphans** – `sweepSteps` runs `keep` on unregistered orphans and emits `reconciler.orphan-deletion.skipped` for each. Records whose `node.type` has a registered class still delete via `instantiateRecord`, even when `node.type !== declared.type`.
 
-### Reverse Visit Order
+### Delete Order
 
 `destroy` constructs a base order from registered orphans in `sweepSteps` order followed by `orderDeployUnits(opts.resources).reverse()` with each unit's `members` reversed.
 
-It builds `dependentsById` while skipping intra-unit edges (`unitOfId(dependent) === unitOfId(id)`) so cycles tear down in exact reverse deploy order. A recursive walk visits unvisited `dependentsById` before deleting each target, breaking cross-unit loops by deleting the first-visited base-order record last:
+`orderDeletes` (`packages/reconciler/src/orphan-sweep.ts`), the sweep's function, orders the deletes by `edgesById`, each record before the records it depends on, with the base order to break ties. Where the edges form a loop, as they do for every cycle, the record taken next is one that no remaining record blocks the delete of by `blocksDeleteOf`, and an edge that state records counts for more than an edge in code.
 
 - **Declared resources** – Deleted under `notation:destroy:<encodedId>`.
 - **Orphans** – Instantiated from state via `instantiateRecord` and deleted under `notation:orphans:<encodedId>`.
 
-The walk gives the delete order. `destroy` then runs the deletes as the [cleanup graph](./durable-execution.md#cleanup-graph), with the members of each deploy unit chained. A delete that fails blocks only the deletes of the records it depends on. Every other delete runs, and `destroy` then reports every failure and every blocked record together.
+`destroy` then runs the deletes as the [cleanup graph](./durable-execution.md#cleanup-graph), with the members of each deploy unit chained. A delete that fails blocks only the deletes of the records it depends on. Every other delete runs, and `destroy` then reports every failure and every blocked record together.
+
+State cannot tell which instance of a record a dependent uses, so a loop of records can hide an order of instances. So the waits between records in the same loop are ordering-only: a refused delete in the loop does not stop the others, and each destroy deletes what no other resource uses. A later destroy finishes. `unblockLoops` finds the loops among the edges that state records, the records' `dependsOn` and the edges of their retired instances, and not among the edges in code. An edge in code that no update reached the cloud with, after a failed deploy, would otherwise join two records in a loop and make a wait for a real dependency ordering-only. A record written before edges were recorded has no `dependsOn`, and takes the edges in code instead, through `recordedEdges` (`packages/reconciler/src/plan.ts`), as deploy and plan do.
