@@ -36,7 +36,9 @@ stays quick. `pok test sweep` runs it at more seeds and counts, and takes
 30 to 60 minutes. Run it when you change `buildApplyGraph`, or the reconciler
 code that the deploys go through. It runs `SWEEP_JOBS` Vitest processes at
 once (default 3), and writes a log and a report of the counts for each seed
-under `tmp/sweep`.
+under `tmp/sweep`. A seed fails when a test fails, and also when no test
+that one of its `-t` filters matches passed, as Vitest skips the tests that
+`-t` does not match without failing.
 
 ### End-to-end tests
 
