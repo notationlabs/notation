@@ -83,6 +83,7 @@ import {
   unknownNames,
 } from "../physical-names";
 import {
+  addCredentialMarkers,
   credentialKey,
   findCredentialConsumers,
   getChangedCredentials,
@@ -173,10 +174,10 @@ export type DecideOptions = {
    */
   repeat?: boolean;
   /**
-   * Set for a refresh: the version that the params take for each
-   * credential, by `credentialKey`, in place of the version in the
-   * producer's output. A refresh gets no new value for the resource's
-   * own credentials.
+   * Set for a refresh or a repair: the version that the params take for
+   * each credential, by `credentialKey`, in place of the version in the
+   * producer's output. It is empty for a repair. Neither gets a new value
+   * for the resource's own credentials.
    */
   pinned?: Record<string, string>;
 };
@@ -246,7 +247,12 @@ export async function* decideResource(
   assertSameType(resource, session.node);
   const creating = isCreatingRecord(session.node);
   if (session.node && !creating) {
-    setRecordedOutput(resource, session.node.output);
+    // The outputs in a record that was not read back are incomplete. In a
+    // refresh or a repair, other resources can read the outputs that the
+    // resource has, so it keeps those until the read is finished.
+    if (!session.node.needsRead || !options.pinned) {
+      setRecordedOutput(resource, session.node.output);
+    }
     if (session.node.needsRead) {
       const { node, driftRead } = yield* finishRead(
         step.scope("unfinished"),
@@ -358,6 +364,17 @@ export async function* decideResource(
       if (drift.decision === "drift-replace") action = drift;
     }
     if (keepsResource(action.decision)) {
+      // The other members read the outputs before the second node of the
+      // placeholder runs, which would otherwise read a missing one.
+      if (findMissingOutputs(resource, session.node.output)) {
+        assertOutputsRecoverable(resource, session.node);
+        yield* recoverOutputs(step, opts, session as RecordedSession, {
+          resource,
+          resourceParams: session.node.params,
+          dependsOn: session.node.dependsOn ?? dependsOn,
+          maxOperationAttempts: opts.maxOperationAttempts,
+        });
+      }
       return { kind: "kept", resource, driftRead };
     }
   } else {
@@ -466,6 +483,7 @@ export async function* decideResource(
       maxOperationAttempts: opts.maxOperationAttempts,
       prior: session.node,
       recordedParams: comparedParams,
+      outputsInUse: Boolean(options.pinned),
     },
   };
   // Wrapped, as other nodes may have changed resources by now, unlike when
@@ -920,7 +938,10 @@ async function* recoverOutputs(
   step: DurableStepRunner,
   opts: DeployContext,
   session: Extract<ResourceStateSession, { node: StateNode }>,
-  shared: SharedParams,
+  shared: Pick<
+    SharedParams,
+    "resource" | "resourceParams" | "dependsOn" | "maxOperationAttempts"
+  >,
 ): AsyncGenerator<any, void, any> {
   const { resource } = shared;
   const readStep = step.scope("output-read");
@@ -932,17 +953,21 @@ async function* recoverOutputs(
     emit: durableEmitter(readStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
   });
-  setRecordedOutput(resource, { ...session.node.output, ...readResult });
+  const output = addCredentialMarkers(resource, {
+    ...session.node.output,
+    ...readResult,
+  });
 
-  const missing = findMissingOutputs(resource, resource.output);
+  const missing = findMissingOutputs(resource, output);
   if (!opts.dryRun) {
     yield* session.persist({
       ...toPersistedState(session.node, shared.dependsOn),
       ...declaredFields(resource),
-      output: resource.toState(resource.output),
+      output: resource.toState(output),
     });
   }
   if (missing) throw missing;
+  resource.setOutput(output);
 }
 
 /**

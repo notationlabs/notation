@@ -89,11 +89,14 @@ export async function* updateResourceOperation(
       ),
     };
 
-    params.resource.setOutput({
+    // The resource keeps its outputs from before the update until the read
+    // has every new one. Another resource can decide in the meantime, and a
+    // missing output could make it decide a replace.
+    let output: Record<string, unknown> = {
       ...getCredentialOutputs(params.resource),
       ...params.resource.key,
       ...params.resourceParams,
-    });
+    };
 
     // When a check fails, the update was still made, so it is recorded with
     // the outputs known at that point.
@@ -112,7 +115,7 @@ export async function* updateResourceOperation(
           deployLookup,
         ) as DurableObject,
         params: params.resource.toState(params.resourceParams),
-        output: params.resource.toState(params.resource.output),
+        output: params.resource.toState(output),
         dependsOn: params.dependsOn,
       }),
       [
@@ -120,28 +123,27 @@ export async function* updateResourceOperation(
           try {
             const readResult = yield* readResourceOperation(step, {
               resource: params.resource,
+              key: params.resource.keyOf(output),
               resourceParams: params.resourceParams,
               persistedOutput: params.persistedOutput,
               emit: params.emit,
               maxOperationAttempts: params.maxOperationAttempts,
             });
-            params.resource.setOutput({
-              ...params.resource.output,
-              ...readResult,
-            });
-            assertRequiredOutputs(params.resource, params.resource.output);
+            output = { ...output, ...readResult };
+            assertRequiredOutputs(params.resource, output);
             outputsRead = true;
+            params.resource.setOutput(output);
           } catch (error) {
             // The read that finishes the update later compares with these. An
             // incomplete read can have returned a changed immutable output,
             // which must not replace the value to compare with.
-            params.resource.setOutput({
-              ...definedOutputs(params.resource.output),
+            output = {
+              ...definedOutputs(output),
               ...immutableOutputs(params.resource, {
                 ...params.persistedOutput,
                 ...params.observedOutput,
               }),
-            });
+            };
             throw error;
           }
         },
@@ -154,7 +156,7 @@ export async function* updateResourceOperation(
           assertImmutableOutputs(
             params.resource,
             { ...params.persistedOutput, ...params.observedOutput },
-            params.resource.output,
+            output,
             "An update changed them, and state records the new values. The schema must not make this claim for an output that an update can change, as a resource that reads the output through ~state then reads a stale value",
           );
         },

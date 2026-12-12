@@ -169,6 +169,18 @@ A refresh node's step keys hold a hash of the versions that it updates to, so an
 
 Plan follows the same nodes. When it plans a consumer again for a late rotation, it also plans the readers of that consumer again (see [Planner](./planner.md#credential-planning)).
 
+**Other resources never see incomplete outputs.** A refresh of `a` runs at the same time as the decide nodes of the resources that read `a`, and so does the `full` node of a placeholder with the refreshes of the other members. An operation gets the new outputs in several steps: the params that it sent, the key that create returned, and then the read. If a resource decided between those steps, a missing output could make it decide a replace, and the `repair` node cannot undo the delete. So an operation builds the outputs in a local variable, and calls `setOutput` when the read has returned every required output:
+
+| Case | What the other resources see |
+| :--- | :--- |
+| An update, or a create after a replace, is running | The outputs from before it |
+| The operation or its read fails | The outputs from before it. The record gets the incomplete outputs, with `needsRead` |
+| A refresh or a repair finds a record with `needsRead`, from an earlier delivery | The outputs from before it, until `finishRead` has every output |
+| A refresh or a repair takes over a resource, and the read lacks a required output | The outputs from before it. The node fails, and the next deploy reads or updates the resource. In an `apply` node, deploy goes on with the takeover, as no other resource reads the outputs yet |
+| The first node of a placeholder keeps it, and its record lacks a required output | The outputs of a new read (`recoverOutputs`), as the other members read them before the second node runs |
+
+The outputs from before a change can be old, but the `repair` node of the reader runs after the change and decides again.
+
 **Replaces decided inside `apply`.** A takeover, a refresh or a repair can decide a delete-first replace after the cascade nodes have run. A credential is never in a param that forces a replace, as `assertNoReplaceOnlyCredential` refuses one, so a new version alone never makes a refresh replace. A refresh or a repair decides a replace when an output that the resource reads in such a param changed in an earlier refresh or repair, such as a computed output that the refresh's update of a dependency moved on. The node then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`). The next deploy decides the replace in `decide`, and its cascade deletes the blocking records first.
 
 After the graph, `throwIfFailed` reports the outcomes per resource, as for the cleanup graph below. Records that the cascades delete are instantiated with `instantiateRecord` before `step.dag` starts.

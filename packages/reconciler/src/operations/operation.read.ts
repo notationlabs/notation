@@ -88,7 +88,7 @@ export async function* readRemoteOperation(
             params.resource,
             params.resource.toResult(
               await params.resource.read!(
-                params.resource.key,
+                params.key ?? params.resource.key,
                 context,
                 params.resourceParams,
               ),

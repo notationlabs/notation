@@ -6,7 +6,7 @@ import {
   type RecordedOutputs,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
-import { setRecordedOutput } from "../credentials";
+import { addCredentialMarkers } from "../credentials";
 import { toPersistedState } from "../operations";
 import { READ_AFTER_CREATE_RETRY_MS } from "../operations/operation.create";
 import { readDriftOperation } from "../operations/operation.read";
@@ -43,6 +43,7 @@ export async function* finishRead(
     step,
     {
       resource,
+      key: resource.keyOf(node.output),
       resourceParams: node.params,
       persistedOutput: node.output,
       emit: durableEmitter(step, opts.emit),
@@ -58,7 +59,7 @@ export async function* finishRead(
 
   // The record can hold immutable outputs from before the update. They are
   // only compared below, so that one that the read lacks counts as missing.
-  setRecordedOutput(resource, {
+  const output = addCredentialMarkers(resource, {
     ...Object.fromEntries(
       Object.entries(node.output).filter(([name]) => {
         const item = resource.schema[name];
@@ -67,9 +68,10 @@ export async function* finishRead(
     ),
     ...driftRead.output,
   });
-  assertRequiredOutputs(resource, resource.output);
+  assertRequiredOutputs(resource, output);
+  resource.setOutput(output);
   const { needsRead: _, ...settled } = node;
-  const observed = { ...settled, output: resource.toState(resource.output) };
+  const observed = { ...settled, output: resource.toState(output) };
   if (!opts.dryRun) {
     yield* session.persist(
       toPersistedState(observed, node.dependsOn ?? []),
@@ -81,7 +83,7 @@ export async function* finishRead(
     assertImmutableOutputs(
       resource,
       node.output,
-      resource.output,
+      output,
       "An update changed them, and state records the new values. The schema must not make this claim for an output that an update can change, as a resource that reads the output through ~state then reads a stale value",
     );
   }
@@ -126,7 +128,6 @@ export async function* finishStateReads(
         "unfinished",
       );
       const session = yield* openStateSession(scope, opts, resource);
-      setRecordedOutput(resource, session.node!.output);
       return yield* finishRead(
         scope,
         opts,

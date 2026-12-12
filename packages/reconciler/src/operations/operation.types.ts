@@ -143,6 +143,11 @@ export type ResourceOperationBaseParams = {
  * and update add their write.
  */
 export type ResolvedResourceParams = ResourceOperationBaseParams & {
+  /**
+   * The key of the resource to read, when it is not the key in the
+   * resource's outputs.
+   */
+  key?: Record<string, unknown>;
   /** Also delivers the warnings of a read. */
   emit: EmitStep<OperationEvent>;
   resourceParams: Record<string, unknown>;
@@ -171,6 +176,12 @@ export type CreateResourceParams = ResolvedResourceParams & {
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;
+  /**
+   * Set when other resources can read the resource's outputs while the
+   * create runs, as in a refresh or a repair. A takeover then fails if the
+   * read lacks a required output.
+   */
+  outputsInUse?: boolean;
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {

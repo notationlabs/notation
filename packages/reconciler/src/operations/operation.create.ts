@@ -51,9 +51,9 @@ import {
 import { recordMutation } from "./deferred-checks";
 import { distrustsInvalidValue } from "../plan";
 import {
+  addCredentialMarkers,
   getSentVersions,
   holdCreated,
-  setRecordedOutput,
   revealCredentials,
   withSentVersions,
 } from "../credentials";
@@ -219,7 +219,9 @@ export async function* createResourceOperation(
     // On a redelivery, the replayed effect returns the versions that the
     // first delivery sent, so the record holds those versions.
     const sentParams = withSentVersions(resourceParams, created.sent);
-    setRecordedOutput(resource, {
+    // Set on the resource once the read has every output. After a refresh or
+    // a repair replaced the resource, other resources can read it meanwhile.
+    let output = addCredentialMarkers(resource, {
       ...sentParams,
       ...Object.fromEntries(
         Object.entries(created.credentials ?? {}).map(([name, version]) => [
@@ -229,7 +231,7 @@ export async function* createResourceOperation(
       ),
     });
     if (computedPrimaryKey) {
-      resource.setOutput({ ...computedPrimaryKey, ...resource.output });
+      output = { ...computedPrimaryKey, ...output };
     }
 
     // The create result is checked before the read, because the read uses
@@ -240,13 +242,15 @@ export async function* createResourceOperation(
       resourceRecord(params, {
         lastOperation: "create",
         params: resource.toState(sentParams),
-        output: resource.toState(resource.output),
+        output: resource.toState(output),
       });
     // A read needs the whole key, which create may not have returned.
     const unread = () =>
       Boolean(resource.read) &&
       !outputsRead &&
-      Object.values(resource.key).every((value) => value !== undefined);
+      Object.values(resource.keyOf(output)).every(
+        (value) => value !== undefined,
+      );
     yield* recordMutation(
       params.persist,
       record,
@@ -287,6 +291,7 @@ export async function* createResourceOperation(
             step,
             {
               resource,
+              key: resource.keyOf(output),
               resourceParams: sentParams,
               persistedOutput: params.persistedOutput,
               emit: params.emit,
@@ -296,11 +301,12 @@ export async function* createResourceOperation(
               ? { retryNotFoundMs: READ_AFTER_CREATE_RETRY_MS }
               : undefined,
           );
-          resource.setOutput({ ...resource.output, ...readResult });
+          output = { ...output, ...readResult };
         },
         async function* () {
-          assertRequiredOutputs(resource, resource.output);
+          assertRequiredOutputs(resource, output);
           outputsRead = true;
+          resource.setOutput(output);
         },
       ],
       unread,
@@ -406,27 +412,28 @@ async function* takeOver(
   const { resource } = params;
   const resourceParams = withSentVersions(params.resourceParams, sent);
   if (!resource.read) throw noReadError(resource);
-  resource.setOutput({ ...resourceParams, ...key });
-  const { output, remote, invalidFields } = yield* readRemoteOperation(
-    step.scope("create:takeover"),
-    {
-      resource,
-      resourceParams,
-      emit: params.emit,
-      maxOperationAttempts: params.maxOperationAttempts,
-    },
-  );
+  const {
+    output: read,
+    remote,
+    invalidFields,
+  } = yield* readRemoteOperation(step.scope("create:takeover"), {
+    resource,
+    key: resource.keyOf({ ...resourceParams, ...key }),
+    resourceParams,
+    emit: params.emit,
+    maxOperationAttempts: params.maxOperationAttempts,
+  });
 
   // A resource that exists has no credential that deploy can read, so each
   // gets a marker with no version.
-  setRecordedOutput(resource, { ...key, ...output });
+  const output = addCredentialMarkers(resource, { ...key, ...read });
   // A read cannot report a credential's value. A marker in the read is the
   // marker of the params that the read received, so it shows only that the
   // field exists. Unless deploy sent a create, such a field counts as
   // unread. The update after the takeover then sends the value. No field that
   // only a replace changes takes a credential, as plan refuses one, so the
   // update can send every such field.
-  const read = Object.fromEntries(
+  const observed = Object.fromEntries(
     Object.entries(trustedValues(resource, remote ?? {}, invalidFields)).filter(
       ([, value]) => sent || findCredentialMarkers(value).length === 0,
     ),
@@ -437,14 +444,18 @@ async function* takeOver(
       {
         lastOperation: "create",
         params: resource.toState(
-          observedParams(resource, read, resourceParams),
+          observedParams(resource, observed, resourceParams),
         ),
-        output: resource.toState(resource.output),
+        output: resource.toState(output),
       },
       original,
     ),
     "taken-over",
   );
+  // The caller can update the resource, or read it again, to get a missing
+  // output. When that is not safe, the next deploy does it.
+  if (params.outputsInUse) assertRequiredOutputs(resource, output);
+  resource.setOutput(output);
   yield* emitLifecycleEvent(params, "create", "success", {
     reason: "taken-over",
   });
