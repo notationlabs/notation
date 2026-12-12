@@ -15,7 +15,12 @@ const jobs: Job[] = [
   ...[1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000].map(
     (seed) => ({
       name: `graphs-${seed}`,
-      filters: ["refuses no state", "credential chains", "retired"],
+      filters: [
+        "refuses no state",
+        "credential chains",
+        "retired",
+        "for a placeholder",
+      ],
       env: {
         APPLY_GRAPH_RANDOM_SEED: String(seed),
         APPLY_GRAPH_RANDOM_GRAPHS: "20000",
@@ -24,7 +29,7 @@ const jobs: Job[] = [
   ),
   ...[1000, 2000, 3000].map((seed) => ({
     name: `deploys-${seed}`,
-    filters: ["converges"],
+    filters: ["converges", "plans every delete"],
     env: {
       APPLY_GRAPH_RANDOM_SEED: String(seed),
       APPLY_GRAPH_RANDOM: "1500",
