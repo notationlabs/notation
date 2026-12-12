@@ -9,7 +9,11 @@ export default defineConfig({
     include: ["{packages,examples}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
     // End-to-end tests deploy to real provider accounts. `pok test e2e` and
     // `pok test e2e-slow` run them.
-    exclude: [...configDefaults.exclude, "**/*.e2e.test.ts"],
+    exclude: [
+      ...configDefaults.exclude,
+      "**/*.e2e.test.ts",
+      "**/*.e2e-slow.test.ts",
+    ],
     // The AWS provider requires a region to construct its clients, which the
     // unit tests mock. Some tests expect ARNs in this region.
     env: { AWS_REGION: "us-west-2" },
