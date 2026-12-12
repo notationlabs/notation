@@ -250,6 +250,36 @@ const scenarios: Record<string, Scenario> = {
     ],
     forced: ["x1", "x3"],
   },
+  // From the random graphs with credentials (seed 7000). `x1` is the
+  // placeholder of the cycle of `x1` and `x4`, and its edge to `x0` is
+  // stale. `x0` waits for `x4`, which waits for x1's apply node. When that
+  // node made `x1` count as applied, the delete of `x0` did not wait for x1's
+  // full node, which is what moves `x1` away. x4's chain puts x0's turn
+  // before that node, so the cloud refused the delete in every deploy.
+  "a placeholder with a stale edge to a resource that takes a credential of a member of its cycle":
+    {
+      types: {
+        T0: { blocks: [], producer: true },
+        T1: { blocks: ["T3"] },
+        T2: { blocks: ["T3"] },
+        T3: { blocks: [] },
+      },
+      old: [
+        { id: "x0", type: "T3", deps: [] },
+        { id: "x1", type: "T2", deps: [n("x0")] },
+        { id: "x2", type: "T1", deps: [n("x0")] },
+        { id: "x3", type: "T1", deps: [] },
+        { id: "x4", type: "T0", deps: [] },
+      ],
+      next: [
+        { id: "x1", type: "T2", deps: [{ ...n("x4"), credential: true }] },
+        { id: "x4", type: "T0", deps: [n("x1")] },
+        { id: "x3", type: "T1", deps: [n("x1")] },
+        { id: "x0", type: "T3", deps: [{ ...n("x4"), credential: true }] },
+        { id: "x2", type: "T1", deps: [n("x3")] },
+      ],
+      forced: ["x0"],
+    },
 };
 
 // A placeholder `p` replaced create-first, whose old instance uses `y`,
@@ -351,6 +381,32 @@ describe("apply graph", () => {
     );
   });
 
+  it("replaces a resource that joins the cycle of a placeholder that uses it, when the placeholder is replaced too", async () => {
+    // The apply node of `p` deletes the instance that uses `y`. The graph
+    // must not refuse y's replace for the state in which `p` is kept, where
+    // the delete of `y` fails (the known gap in
+    // `docs/internals/durable-execution.md`).
+    const scenario: Scenario = {
+      types: { Y: { blocks: [] }, P: { blocks: ["Y"] }, M: { blocks: [] } },
+      old: [
+        { id: "y", type: "Y", deps: [] },
+        { id: "p", type: "P", deps: [n("y")] },
+        { id: "m", type: "M", deps: [] },
+      ],
+      next: [
+        { id: "p", type: "P", deps: [n("m")] },
+        { id: "y", type: "Y", deps: [n("p")] },
+        { id: "m", type: "M", deps: [n("y")] },
+      ],
+      forced: ["p", "y"],
+    };
+    const { world, runtime, paths, error } = await deployScenario(scenario);
+
+    expect(error).toBeUndefined();
+    expect(world.mismatches(scenario.next, paths)).toEqual([]);
+    runtime.close();
+  });
+
   it("updates a dependent that code moves away from a resource replaced delete-first, before the delete, and does not delete it", async () => {
     const { world, runtime, error } = await deployScenario({
       types: real,
@@ -385,7 +441,7 @@ describe("apply graph", () => {
     runtime.close();
   });
 
-  it("deletes the retired instance of a placeholder that blocks a delete-first replace before the placeholder's second phase", async () => {
+  it("deletes the retired instance of a placeholder that blocks a delete-first replace, and runs the placeholder's second phase, without a conflict on its record", async () => {
     // `p` is replaced create-first, and its retired instance still uses
     // `y`. `y` waits only for `m`, so the delete of that instance and the
     // second phase of `p` both follow `p`'s apply node, and both write
@@ -1482,7 +1538,7 @@ describe("buildApplyGraph", () => {
   it("deletes the retired instances of a placeholder before its second phase, which reads and writes the same record", () => {
     const graph = graphOf(placeholderRetired.types, placeholderRetired.next, {
       y: { type: "Y", edges: [] },
-      p: { type: "P", edges: ["y", "m"] },
+      p: { type: "P", edges: ["m"], retired: [["y"]] },
       m: { type: "M", edges: ["p"] },
     });
 
@@ -1491,6 +1547,42 @@ describe("buildApplyGraph", () => {
       id: "del-for:p:y",
       kind: "ordering",
     });
+  });
+
+  it("deletes a resource only after the second phase of a placeholder whose current instance has a stale edge to it", () => {
+    // `y` waits for `m`, and so for p's apply node, which keeps `p` as it is.
+    const graph = graphOf(placeholderRetired.types, placeholderRetired.next, {
+      y: { type: "Y", edges: [] },
+      p: { type: "P", edges: ["y", "m"] },
+      m: { type: "M", edges: ["p"] },
+    });
+
+    expect(cascadeOf(graph, "y")).toEqual([{ id: "p", retiredOnly: true }]);
+    expect(waitsFor(graph, "replace-delete:y", "full:p")).toBe(true);
+  });
+
+  it("does not refuse the replace of a resource that joins the cycle of a placeholder with a stale edge to it, and leaves its delete unordered with the placeholder's second phase", () => {
+    // Known gap. p's full node waits for y's apply node, so the delete of `y`
+    // cannot wait for it, and the cloud refuses the delete if `p` is kept.
+    // When the deploy replaces `p` too, the delete works. The graph is built
+    // before any decision, so it must not refuse the replace.
+    const graph = graphOf(
+      { Y: { blocks: [] }, P: { blocks: ["Y"] }, M: { blocks: [] } },
+      [
+        { id: "p", type: "P", deps: [n("m")] },
+        { id: "y", type: "Y", deps: [n("p")] },
+        { id: "m", type: "M", deps: [n("y")] },
+      ],
+      {
+        y: { type: "Y", edges: [] },
+        p: { type: "P", edges: ["y"] },
+        m: { type: "M", edges: [] },
+      },
+    );
+
+    expect([...graph.unorderable.keys()]).toEqual([]);
+    expect(waitsFor(graph, "replace-delete:y", "apply:p")).toBe(true);
+    expect(waitsFor(graph, "replace-delete:y", "full:p")).toBe(false);
   });
 
   it("applies a dependent with a stale edge before the delete, where deleting it first would make a loop", () => {
@@ -1614,64 +1706,57 @@ describe("buildApplyGraph", () => {
   });
 
   it("says that a loop through the turns of a credential chain goes through those turns when the search for pairs to switch gives up", () => {
-    // From the random graphs with credentials (seed 7000, with a cycle).
-    // x0's turn in x4's chain nests inside another, and the search switches
-    // a pair to remove the loop.
-    const old: CodeResource[] = [
-      { id: "x0", type: "T3", deps: [] },
-      {
-        id: "x1",
-        type: "T2",
-        deps: [
-          { ...n("x0"), credential: true },
-          { ...n("x4"), credential: true },
-        ],
-      },
-      { id: "x2", type: "T1", deps: [n("x0")] },
-      { id: "x3", type: "T1", deps: [{ ...n("x2"), credential: true }] },
-      { id: "x4", type: "T0", deps: [n("x1")] },
-      {
-        id: "x5",
-        type: "T1",
-        deps: [{ ...k("x0"), credential: true }, n("x1"), n("x4")],
-      },
-    ];
-    const next: CodeResource[] = [
-      { id: "x1", type: "T2", deps: [{ ...n("x4"), credential: true }] },
-      { id: "x4", type: "T0", deps: [n("x1")] },
-      { id: "x3", type: "T1", deps: [n("x1")] },
-      { id: "x0", type: "T3", deps: [{ ...n("x4"), credential: true }] },
-      {
-        id: "x5",
-        type: "T1",
-        deps: [{ ...k("x0"), credential: true }, n("x1"), n("x4")],
-      },
-      { id: "x2", type: "T1", deps: [{ ...n("x3"), credential: true }] },
-    ];
+    // `a` and the placeholder `p` take the key of `t`. p's second turn ends
+    // after a's turn starts: p's record blocks a's delete through `e`, so
+    // `del-for:p:a` follows `decide:a` and comes before `full-decide:p`. And
+    // a's turn ends after p's second turn: `q` moves away from `a` and uses
+    // `p`, so a's delete waits for `apply:q`, which waits for `full:p`.
     const types = {
-      T0: { blocks: ["T1"], createFirst: true, producer: true },
-      T1: { blocks: ["T1", "T2", "T3"], createFirst: false, producer: true },
-      T2: { blocks: ["T1", "T3"], createFirst: false },
-      T3: { blocks: ["T1", "T2"], createFirst: true, producer: true },
+      T: { blocks: [], producer: true },
+      A: { blocks: [] },
+      E: { blocks: ["A"] },
+      P: { blocks: ["E"] },
+      M: { blocks: [] },
+      Q: { blocks: ["A"] },
     };
+    const key = { ...n("t"), credential: true };
     const world = defineWorld(types);
     const build = (limit?: number) =>
       buildApplyGraph({
-        units: orderDeployUnits(world.declare(next, {})),
-        records: Object.entries(stateOf(old)).map(([id, { type, edges }]) =>
-          record(id, type, edges),
+        units: orderDeployUnits(
+          world.declare(
+            [
+              { id: "t", type: "T", deps: [] },
+              { id: "e", type: "E", deps: [] },
+              { id: "p", type: "P", deps: [key, n("e"), n("m")] },
+              { id: "m", type: "M", deps: [n("p")] },
+              { id: "a", type: "A", deps: [key, n("m")] },
+              { id: "q", type: "Q", deps: [n("p")] },
+            ],
+            {},
+          ),
         ),
-        registry: world.registry as ResourceRegistry,
-        credentials: [
-          { producer: "x4", consumers: ["x1", "x0"], rotates: true },
-          { producer: "x3", consumers: ["x2"], rotates: true },
-          { producer: "x0", consumers: ["x5"], rotates: true },
+        records: [
+          record("t", "T", []),
+          record("a", "A", ["t"]),
+          record("e", "E", ["a"]),
+          record("p", "P", ["t", "e", "m"]),
+          record("m", "M", ["p"]),
+          record("q", "Q", ["a"]),
         ],
+        registry: world.registry as ResourceRegistry,
+        credentials: [{ producer: "t", consumers: ["a", "p"], rotates: true }],
         fallbackSearchLimit: limit,
       });
 
-    expect([...build().unorderable.keys()]).toEqual([]);
-    expect(build(1).unorderable.get("x0")?.message).toContain(
+    const graph = build();
+    expect([...graph.unorderable.keys()]).toEqual([]);
+    // `q` is deleted first, which ends a's turn before p's second turn.
+    expect(cascadeOf(graph, "a")).toContainEqual({
+      id: "q",
+      retiredOnly: false,
+    });
+    expect(build(1).unorderable.get("a")?.message).toContain(
       "some of them take credentials that deploy can rotate, one at a time, and these turns form a loop with the deletes that their records in state block, and deploy gave up after it built 1 graph",
     );
   });

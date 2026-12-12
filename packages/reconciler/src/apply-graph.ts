@@ -177,6 +177,15 @@ export function applyNodeId(
  * already follows `D:full`, because both phases write D's record. When D is
  * not applied before `Y:decide`, `D:decide` comes after the node.
  *
+ * `P:apply` keeps an existing placeholder P as it is, so it does not make P
+ * count as applied when P's current instance has an edge that blocks a
+ * delete and that its code does not have. Only `P:full` does then. The
+ * exception is a Y that P reaches in code, such as a Y that joins P's cycle:
+ * `P:full` comes after `Y:apply`, so `P:apply` is enough, and
+ * `Y:replace-delete` can run while P still uses Y. The cloud then refuses
+ * the delete. This is a known gap. See "Placeholders" in
+ * `docs/internals/durable-execution.md`.
+ *
  * Code moves D away from Y when D is in code, blocks the delete of Y by
  * edges in state, directly or through other records, and does not reach Y
  * in code. Deploy handles such a D in one of these ways:
@@ -355,8 +364,8 @@ type ApplyGraphOptions = {
 /**
  * The error for a loop in the apply graph that no fallback removes. Apart
  * from `capped`, the random tests find one only in states where a record
- * keeps a retired instance that an earlier deploy did not delete. See
- * "Apply Graph" in `docs/internals/durable-execution.md`.
+ * keeps a retired instance that an earlier deploy did not delete, or where
+ * the replaced resource joins a cycle. See "Apply Graph" in `docs/internals/durable-execution.md`.
  *
  * @param refuses Deploy refuses before any change.
  * @param inTurns The loop goes through the turns of a credential chain.
@@ -503,6 +512,17 @@ function constructApplyGraph(
     ]),
   );
   const reachesInCode = reachability(resources);
+  // Whether the current instance of a placeholder has an edge that blocks a
+  // delete and that its code does not have. Its apply node keeps an existing
+  // placeholder as it is, so only its full node removes the edge.
+  const keepsStaleEdge = (placeholder: BaseResource) => {
+    const inCodeIds = getDependencyIds(placeholder);
+    return (currentEdges.get(placeholder.id) ?? []).some(
+      (dependency) =>
+        !inCodeIds.includes(dependency) &&
+        blocksDelete(placeholder.id, dependency),
+    );
+  };
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   // Only a resource with a record has an instance to delete, and only a
@@ -517,9 +537,18 @@ function constructApplyGraph(
         ...reached(applyNodeId("decide", replaced.id), earlierOf(nodes)),
       ].flatMap((id) => {
         const node = nodes.get(id);
-        return node && (node.kind === "apply" || node.kind === "full")
-          ? [node.resourceId]
-          : [];
+        if (node?.kind !== "apply" && node?.kind !== "full") return [];
+        const resource = resourceById.get(node.resourceId)!;
+        // Known gap: a placeholder whose code reaches Y counts as applied
+        // here although it can keep a stale edge. Its full node comes after
+        // Y's apply, so waiting for it would refuse Y's replace. The delete
+        // of Y can then run while the placeholder still uses Y.
+        const keepsEdge =
+          node.kind === "apply" &&
+          isPlaceholder(resource) &&
+          !reachesInCode.get(resource.id)!.has(replaced.id) &&
+          keepsStaleEdge(resource);
+        return keepsEdge ? [] : [node.resourceId];
       }),
     );
     // The records in code that the cascade of Y reaches, by edges in state,
