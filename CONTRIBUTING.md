@@ -27,6 +27,8 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
   temp directory, run the built CLI's `deploy` and `destroy` in it, and check
   the result in a real account with the provider. `pok test run` and the
   pre-commit hook leave them out. Run them with `pok test e2e`.
+- `<name>.e2e-slow.test.ts` holds end-to-end tests that take several minutes.
+  `pok test e2e` leaves them out. Run them with `pok test e2e-slow`.
 
 ### The sweep of the apply graph
 
@@ -55,8 +57,8 @@ variables from the environment:
 
 A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 
-`pok test e2e` leaves out the slow tests, which `vitest.e2e.config.ts` lists
-in `slow`. Each takes several minutes. Today they are the tests of the
+`pok test e2e` leaves out the slow tests, which are the files named
+`<name>.e2e-slow.test.ts`. Each takes several minutes. Today they are the tests of the
 Cloudflare container resources, which build and push images and wait for
 rollouts, and the `R2CustomDomain` test, which waits for a certificate. Run
 them with `pok test e2e-slow` when you change the code they test.

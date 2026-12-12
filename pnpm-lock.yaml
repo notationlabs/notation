@@ -5,7 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@notation/durable': link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
   lodash-es@<4.18.1: ^4.18.1
   js-yaml@3: ^3.15.2
   js-yaml@>=4 <4.3.2: ^4.3.2
@@ -182,8 +181,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@notation/durable':
-        specifier: link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
-        version: link:../../../durable-step-dag/packages/durable
+        specifier: 0.11.0
+        version: 0.11.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../../packages/reconciler
@@ -401,8 +400,8 @@ importers:
         specifier: workspace:*
         version: link:../cli
       '@notation/durable':
-        specifier: link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
-        version: link:../../../durable-step-dag/packages/durable
+        specifier: 0.11.0
+        version: 0.11.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -423,8 +422,8 @@ importers:
   packages/core:
     dependencies:
       '@notation/durable':
-        specifier: link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
-        version: link:../../../durable-step-dag/packages/durable
+        specifier: 0.11.0
+        version: 0.11.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -559,8 +558,8 @@ importers:
         specifier: ^0.2.0
         version: 0.2.0
       '@notation/durable':
-        specifier: link:/Users/coder/Repos/notation.dev/worktrees/durable-step-dag/packages/durable
-        version: link:../../../durable-step-dag/packages/durable
+        specifier: 0.11.0
+        version: 0.11.0
       '@notation/resource':
         specifier: workspace:*
         version: link:../resource
@@ -1866,6 +1865,9 @@ packages:
       react: ^19.3.0
       react-dom: ^19.3.0
       vite: '*'
+
+  '@notation/durable@0.11.0':
+    resolution: {integrity: sha512-qclZfh+3BUi286uOZBoMqKYYkUD70H7R7Yj8QHRjuJgmnZm/bcl8cUpP49dv+bVvkoOMgDm/K4hHTYgCW4YkUA==}
 
   '@oozcitak/dom@2.0.2':
     resolution: {integrity: sha512-GjpKhkSYC3Mj4+lfwEyI1dqnsKTgwGy48ytZEhm4A/xnH/8z9M3ZVXKr/YGQi3uCLs1AEBS+x5T2JPiueEDW8w==}
@@ -3600,6 +3602,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -4796,6 +4799,10 @@ packages:
 
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
+
+  uuid@11.1.1:
+    resolution: {integrity: sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==}
+    hasBin: true
 
   valibot@1.5.0:
     resolution: {integrity: sha512-nil6AkP2TChWL43Z5uJ6GTxX01CUA+g8LWUM+N/rB9NBbkUMaUsi9PUNzlUPgoKASgmx9f7eGOYpJ04/fSa6FQ==}
@@ -6467,6 +6474,12 @@ snapshots:
       - utf-8-validate
       - vitest
       - webpack
+
+  '@notation/durable@0.11.0':
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      pino: 9.14.0
+      uuid: 11.1.1
 
   '@oozcitak/dom@2.0.2':
     dependencies:
@@ -9130,6 +9143,8 @@ snapshots:
       react: 19.3.1
 
   util-deprecate@1.0.2: {}
+
+  uuid@11.1.1: {}
 
   valibot@1.5.0(typescript@7.0.2):
     optionalDependencies:
