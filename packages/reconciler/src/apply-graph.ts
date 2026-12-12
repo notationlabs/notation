@@ -190,8 +190,9 @@ export function applyNodeId(
  * of D and Y is "apply before", unless the fewest pairs that fall back to
  * "delete before" for a graph without a loop include it. The search for
  * them switches only pairs whose `del-for` node is on a loop, and gives up
- * after `FALLBACK_SEARCH_LIMIT` graphs: the loop of the graph with every
- * pair "apply before" then makes its cascades unorderable, as below.
+ * after `FALLBACK_SEARCH_LIMIT` graphs: the loop of the last graph it built
+ * whose loop has a pair on it then makes its cascades unorderable, as
+ * below.
  *
  * The producers of `credentials` that can rotate, and share a consumer,
  * directly or through other producers, have one chain. Each other producer
@@ -270,7 +271,7 @@ export function applyNodeId(
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
   const unorderable = new Map<string, ResourceCycleError>();
   for (;;) {
-    const { nodes, loop, capped } = fallBack(opts, unorderable);
+    const { nodes, loop, inTurns, capped } = fallBack(opts, unorderable);
     if (!loop) {
       return {
         nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
@@ -280,9 +281,11 @@ export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
     const replaced = unique(
       loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
     );
-    if (replaced.length === 0) throw loopError(nodes, loop, { refuses: true });
+    if (replaced.length === 0) {
+      throw loopError(nodes, loop, { refuses: true, inTurns });
+    }
     for (const id of replaced) {
-      unorderable.set(id, loopError(nodes, loop, { capped }));
+      unorderable.set(id, loopError(nodes, loop, { inTurns, capped }));
     }
   }
 }
@@ -297,33 +300,47 @@ export const FALLBACK_SEARCH_LIMIT = 1000;
 /**
  * Finds the fewest pairs to fall back to "delete before" so that the graph
  * has no loop. Returns the first graph without a loop, or else a loop whose
- * cascades `buildApplyGraph` leaves out: a loop with no pair on it, or the
- * first graph's loop if the search builds `capped` graphs, its limit.
+ * cascades `buildApplyGraph` leaves out: a loop with no pair on it, or, if
+ * the search builds `capped` graphs, its limit, the loop of the last graph
+ * it built that has a pair on its loop.
+ * `inTurns` says that the loop goes through the turns of a credential chain.
  */
 function fallBack(
   opts: ApplyGraphOptions,
   unorderable: ReadonlyMap<string, unknown>,
-): { nodes: Map<string, ApplyGraphNode>; loop?: string[]; capped?: number } {
+): {
+  nodes: Map<string, ApplyGraphNode>;
+  loop?: string[];
+  inTurns?: boolean;
+  capped?: number;
+} {
   // Breadth first, from the graph with every pair "apply before": each
   // graph's children switch one more pair, for each pair on its loop. So
   // the first graph without a loop has the fewest switched pairs of the
   // graphs that the search reaches. A greedy search that keeps its first
   // switch can reach a loop with no pair where another switch removes it.
-  const limit = opts.fallbackSearchLimit ?? FALLBACK_SEARCH_LIMIT;
+  const limit = Math.max(1, opts.fallbackSearchLimit ?? FALLBACK_SEARCH_LIMIT);
   const queue: string[][] = [[]];
   const seen = new Set([""]);
-  let first: ReturnType<typeof constructApplyGraph> | undefined;
+  // The last graph built whose loop has a pair on it.
+  let last: ReturnType<typeof constructApplyGraph> | undefined;
   let stuck: ReturnType<typeof constructApplyGraph> | undefined;
   for (const [index, switched] of queue.entries()) {
-    // The first graph's loop has a pair on it, so it goes through a cascade.
-    if (index === limit) return { ...first!, capped: limit };
+    // At the limit, the search leaves out the cascades on the loop of the
+    // last graph it built whose loop has a pair on it, which therefore goes
+    // through a cascade. That graph is one of the deepest, so its switches
+    // removed the loops of the graphs before it, and its loop is one that
+    // the search had not got past. The first graph's loop can be one that
+    // a switch removes, while a loop elsewhere that no switch removes keeps
+    // every graph within the limit from having none.
+    if (index === limit) return { ...last!, capped: limit };
     const graph = constructApplyGraph(opts, new Set(switched), unorderable);
-    first ??= graph;
     if (!graph.loop) return graph;
     const pairs = unique(
       graph.loop.flatMap((id) => graph.applyBefore.get(id) ?? []),
     );
     if (pairs.length === 0) stuck ??= graph;
+    else last = graph;
     for (const pair of pairs) {
       const next = [...switched, pair].sort();
       if (seen.has(next.join())) continue;
@@ -351,28 +368,36 @@ type ApplyGraphOptions = {
  * "Apply Graph" in `docs/internals/durable-execution.md`.
  *
  * @param refuses Deploy refuses before any change.
+ * @param inTurns The loop goes through the turns of a credential chain.
  * @param capped The number of graphs after which the search for pairs to
  *   switch gave up, so the loop may have an order that it did not find.
  */
 function loopError(
   nodes: Map<string, ApplyGraphNode>,
   loop: string[],
-  { refuses = false, capped }: { refuses?: boolean; capped?: number },
+  {
+    refuses = false,
+    inTurns = false,
+    capped,
+  }: { refuses?: boolean; inTurns?: boolean; capped?: number },
 ): ResourceCycleError {
   const list = (ids: string[]) => listIds(ids.map((id) => ({ id })));
   const ids = unique(loop.map((id) => nodes.get(id)!.resourceId));
   const replaced = unique(loop.flatMap((id) => nodes.get(id)!.replaced ?? []));
   const subject = `Deploy cannot order the changes to ${list(ids)}${replaced.length > 0 ? ` for a delete-first replace of ${list(replaced)}` : ""}: `;
+  const cause = inTurns
+    ? "they take credentials that deploy can rotate in turns, one at a time, and these turns form a loop with the deletes that their records in state block"
+    : `by their records in state${capped === undefined ? ", which include their retired instances," : ","} they block each other's deletes in a loop`;
   if (capped !== undefined) {
     return new ResourceCycleError(
       subject +
-        `by their records in state, they block each other's deletes in a loop, and deploy gave up after it built ${capped} graphs without finding the resources to delete and create again that remove it. ` +
+        `${cause}, and deploy gave up after it built ${capped} ${capped === 1 ? "graph" : "graphs"} without finding the resources to delete and create again that remove it. ` +
         `Deploy a version of the code that changes fewer of these resources, then deploy this version.`,
     );
   }
   return new ResourceCycleError(
     subject +
-      `by their records in state, which include their retired instances, they block each other's deletes in a loop.${refuses ? " Nothing was changed." : ""} ` +
+      `${cause}.${refuses ? " Nothing was changed." : ""} ` +
       `If a retired instance is left from an earlier deploy, deploy the previous version of the code to delete it, then deploy this version.`,
   );
 }
@@ -382,7 +407,8 @@ function loopError(
  * of a dependent and a replaced resource in `deleteBefore`, and without the
  * cascades of the resources in `unorderable`. Returns the
  * graph, the pair of each `del-for` node that is "apply before", and the
- * nodes of a loop if the graph has one.
+ * nodes of a loop if the graph has one, with `inTurns` if the loop goes
+ * through the turns of a credential chain.
  */
 function constructApplyGraph(
   opts: ApplyGraphOptions,
@@ -392,6 +418,7 @@ function constructApplyGraph(
   nodes: Map<string, ApplyGraphNode>;
   applyBefore: Map<string, string>;
   loop?: string[];
+  inTurns?: boolean;
 } {
   const { units, records, registry } = opts;
   const resources = units.flatMap((unit) => unit.members);
@@ -649,7 +676,9 @@ function constructApplyGraph(
   // "apply before" pair on it. The record chains would follow no order then,
   // and could close a loop through their own edges that hides that pair.
   const credentialLoop = findLoop(nodes);
-  if (credentialLoop) return { nodes, applyBefore, loop: credentialLoop };
+  if (credentialLoop) {
+    return { nodes, applyBefore, loop: credentialLoop, inTurns: true };
+  }
 
   // Chains the nodes that write a resource's record outside its decide,
   // replace-delete, apply and full nodes, so that they write it one at a
@@ -663,7 +692,8 @@ function constructApplyGraph(
     ]);
   }
   chain(nodes, [...writersOf.values()]);
-  return { nodes, applyBefore, loop: findLoop(nodes) };
+  const loop = findLoop(nodes);
+  return { nodes, applyBefore, ...(loop ? { loop, inTurns: true } : {}) };
 }
 
 const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });

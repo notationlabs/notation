@@ -299,8 +299,8 @@ function copies(scenario: Scenario, count: number): Scenario {
 // Ten copies of a state whose graph switches one pair to "delete before"
 // after the first graph has two on its loop. The search for the fewest
 // pairs switches one more pair at each level, so for these it builds 1,024
-// graphs, more than `FALLBACK_SEARCH_LIMIT`. Without the first copy's
-// cascades, it builds 512.
+// graphs, more than `FALLBACK_SEARCH_LIMIT`. Without one copy's cascades,
+// it builds 512.
 const overSearchLimit = copies(
   scenarios[
     "a chain of four whose edges reverse in code, two of them replaced"
@@ -826,9 +826,9 @@ describe("deletes that deploy cannot order", () => {
     runtime.close();
   });
 
-  it("fails the replace on the first loop when the search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
+  it("fails the replace on the loop that it reached last when the search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
     const message =
-      "Deploy cannot order the changes to c0x3, c0x5 and c0x1 for a delete-first replace of c0x3 and c0x1: " +
+      "Deploy cannot order the changes to c9x3, c9x5 and c9x1 for a delete-first replace of c9x3 and c9x1: " +
       "by their records in state, they block each other's deletes in a loop, and deploy gave up after it built 1000 graphs";
     const { types, old, next, forced } = overSearchLimit;
     const world = defineWorld(types);
@@ -849,26 +849,26 @@ describe("deletes that deploy cannot order", () => {
       .deploy("next", world.declare(next, paths))
       .catch((error: unknown) => error);
 
-    // c0x1 and c0x5 wait for c0x3, so they are left as they are.
+    // c9x1 and c9x5 wait for c9x3, so they are left as they are.
     expect(error).toMatchObject({
       name: "ResourcesFailedError",
       failed: [
-        { resourceId: "c0x3", message: expect.stringContaining(message) },
+        { resourceId: "c9x3", message: expect.stringContaining(message) },
       ],
       blocked: [
-        expect.objectContaining({ resourceId: "c0x1" }),
-        expect.objectContaining({ resourceId: "c0x5" }),
+        expect.objectContaining({ resourceId: "c9x1" }),
+        expect.objectContaining({ resourceId: "c9x5" }),
       ],
     });
-    expect(world.calls.filter((call) => call.includes(" c0"))).toEqual([
-      "update c0x6",
+    expect(world.calls.filter((call) => call.includes(" c9"))).toEqual([
+      "update c9x6",
     ]);
     expect(
       world
         .mismatches(next, paths)
-        .filter((problem) => !problem.startsWith("c0")),
+        .filter((problem) => !problem.startsWith("c9")),
     ).toEqual([]);
-    // The other copies have converged, so the search for c0's pairs stays
+    // The other copies have converged, so the search for c9's pairs stays
     // within its limit.
     await runtime.abandon("next");
     await runtime.deploy("again", world.declare(next, paths));
@@ -1541,7 +1541,7 @@ describe("buildApplyGraph", () => {
     ]);
   });
 
-  it('gives up the search for pairs to switch at its limit, and leaves out the cascades on the loop of the graph with every pair "apply before"', () => {
+  it("gives up the search for pairs to switch at its limit, and leaves out the cascades on the loop of the last graph that it built", () => {
     const build = (scenario: Scenario, limit?: number) => {
       const world = defineWorld(scenario.types);
       return buildApplyGraph({
@@ -1564,16 +1564,123 @@ describe("buildApplyGraph", () => {
     const capped = build(scenario, 1).unorderable;
     expect([...capped.keys()].sort()).toEqual(["x1", "x3"]);
     expect(capped.get("x1")?.message).toContain(
-      "deploy gave up after it built 1 graphs",
+      "by their records in state, they block each other's deletes in a loop, and deploy gave up after it built 1 graph without",
     );
+    // A limit below one builds the first graph all the same.
+    expect([...build(scenario, 0).unorderable.keys()].sort()).toEqual([
+      "x1",
+      "x3",
+    ]);
     // Without a limit given, the search gives up after
     // `FALLBACK_SEARCH_LIMIT` graphs, which eight copies stay within.
     expect(FALLBACK_SEARCH_LIMIT).toBe(1000);
     expect([...build(copies(scenario, 8)).unorderable.keys()]).toEqual([]);
     expect([...build(overSearchLimit).unorderable.keys()].sort()).toEqual([
-      "c0x1",
-      "c0x3",
+      "c9x1",
+      "c9x3",
     ]);
+  });
+
+  it("leaves out, at the limit of the search, the cascade of a replace whose blocking records block each other's delete through a retired instance, and not that of a replace that the search can order", () => {
+    // Nine copies of the chain of four, which the search orders within its
+    // limit, and the retired instance of the test below, whose loop no
+    // switch removes. `findLoop` reports a copy's loop first, so the search
+    // switches a pair of each copy before it reaches the loop of y's
+    // cascade in a graph, and switches that pair only after its limit.
+    const scenario = copies(
+      scenarios[
+        "a chain of four whose edges reverse in code, two of them replaced"
+      ]!,
+      9,
+    );
+    const types = {
+      ...scenario.types,
+      Y: { blocks: [] },
+      D: { blocks: ["Y", "E"], createFirst: true },
+      E: { blocks: ["D"] },
+    };
+    const graph = graphOf(
+      types,
+      [
+        ...scenario.next,
+        { id: "y", type: "Y", deps: [] },
+        { id: "d", type: "D", deps: [] },
+      ],
+      {
+        ...stateOf(scenario.old),
+        y: { type: "Y", edges: [] },
+        d: { type: "D", edges: [], retired: [["e", "y"]] },
+        e: { type: "E", edges: ["d"] },
+      },
+    );
+
+    expect([...graph.unorderable.keys()]).toEqual(["y"]);
+    expect(graph.unorderable.get("y")?.message).toContain(
+      "Deploy cannot order the changes to d and e for a delete-first replace of y",
+    );
+  });
+
+  it("says that a loop through the turns of a credential chain goes through those turns when the search for pairs to switch gives up", () => {
+    // From the random graphs with credentials (seed 7000, with a cycle).
+    // x0's turn in x4's chain nests inside another, and the search switches
+    // a pair to remove the loop.
+    const old: CodeResource[] = [
+      { id: "x0", type: "T3", deps: [] },
+      {
+        id: "x1",
+        type: "T2",
+        deps: [
+          { ...n("x0"), credential: true },
+          { ...n("x4"), credential: true },
+        ],
+      },
+      { id: "x2", type: "T1", deps: [n("x0")] },
+      { id: "x3", type: "T1", deps: [{ ...n("x2"), credential: true }] },
+      { id: "x4", type: "T0", deps: [n("x1")] },
+      {
+        id: "x5",
+        type: "T1",
+        deps: [{ ...k("x0"), credential: true }, n("x1"), n("x4")],
+      },
+    ];
+    const next: CodeResource[] = [
+      { id: "x1", type: "T2", deps: [{ ...n("x4"), credential: true }] },
+      { id: "x4", type: "T0", deps: [n("x1")] },
+      { id: "x3", type: "T1", deps: [n("x1")] },
+      { id: "x0", type: "T3", deps: [{ ...n("x4"), credential: true }] },
+      {
+        id: "x5",
+        type: "T1",
+        deps: [{ ...k("x0"), credential: true }, n("x1"), n("x4")],
+      },
+      { id: "x2", type: "T1", deps: [{ ...n("x3"), credential: true }] },
+    ];
+    const types = {
+      T0: { blocks: ["T1"], createFirst: true, producer: true },
+      T1: { blocks: ["T1", "T2", "T3"], createFirst: false, producer: true },
+      T2: { blocks: ["T1", "T3"], createFirst: false },
+      T3: { blocks: ["T1", "T2"], createFirst: true, producer: true },
+    };
+    const world = defineWorld(types);
+    const build = (limit?: number) =>
+      buildApplyGraph({
+        units: orderDeployUnits(world.declare(next, {})),
+        records: Object.entries(stateOf(old)).map(([id, { type, edges }]) =>
+          record(id, type, edges),
+        ),
+        registry: world.registry as ResourceRegistry,
+        credentials: [
+          { producer: "x4", consumers: ["x1", "x0"], rotates: true },
+          { producer: "x3", consumers: ["x2"], rotates: true },
+          { producer: "x0", consumers: ["x5"], rotates: true },
+        ],
+        fallbackSearchLimit: limit,
+      });
+
+    expect([...build().unorderable.keys()]).toEqual([]);
+    expect(build(1).unorderable.get("x0")?.message).toContain(
+      "they take credentials that deploy can rotate in turns, one at a time, and these turns form a loop with the deletes that their records in state block, and deploy gave up after it built 1 graph",
+    );
   });
 
   it("leaves out the cascade of a replace whose blocking records block each other's delete through a retired instance, and plan refuses the replace", async () => {
