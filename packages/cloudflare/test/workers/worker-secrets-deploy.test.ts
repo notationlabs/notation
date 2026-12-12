@@ -22,6 +22,7 @@ import * as std from "@notation/std/resources";
 import * as cloudflare from "src/resources";
 import { $worker } from "src/workers";
 import { loads, sourceValues, TestSource } from "../fixtures/test-source";
+import { forgetCreate } from "../fixtures/unrecorded-create";
 
 const compatibilityDate = "2026-10-12";
 const scope = { app: "shop", stage: "dev" };
@@ -678,9 +679,27 @@ describe("reads that lag behind a deploy", () => {
 });
 
 describe("a create that stopped after Cloudflare made the Worker", () => {
-  it("takes the Worker over on the next deploy and updates it, though Cloudflare refuses to create it again", async () => {
-    // The read after create fails, so deploy has made the Worker and its
-    // version and not recorded them. The wait after the create takes the
+  it("finishes the read on the next deploy, without another upload, when only the read failed", async () => {
+    const refused = () => fail(403, 10000, "Authentication error");
+    lagging.set("v1", [refused, refused]);
+    await expect(deploy("first")).rejects.toThrow("Authentication error");
+    expect(await runtime.state.get("worker:api")).toMatchObject({
+      lastOperation: "create",
+      needsRead: true,
+    });
+    const name = onlyWorker();
+    log = [];
+
+    await deploy("second");
+
+    expect(log).toEqual([]);
+    expect(onlyWorker()).toBe(name);
+    expect((await runtime.state.get("worker:api"))!.needsRead).toBeUndefined();
+    expect((await decisions())["worker:api"]).toBe("noop");
+  });
+
+  it("takes the Worker over on the next deploy if the create was not recorded, and updates it, though Cloudflare refuses to create it again", async () => {
+    // The read after create fails, and the create is not recorded. The wait after the create takes the
     // first refusal as a read it can't wait on, and the read the second.
     const refused = () => fail(403, 10000, "Authentication error");
     lagging.set("v1", [refused, refused]);
@@ -692,9 +711,9 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
       `upload ${name} with ADMIN,API_KEY`,
     ]);
     expect(await runtime.state.get("worker:api")).toMatchObject({
-      lastOperation: "creating",
       params: { ScriptName: name },
     });
+    await forgetCreate(runtime, "worker:api");
     log = [];
 
     await deploy("second");
@@ -732,6 +751,7 @@ describe("a takeover after a secret's source value changed", () => {
     lagging.set("v1", [refused, refused]);
     await expect(deploy("first")).rejects.toThrow("Authentication error");
     const name = onlyWorker();
+    await forgetCreate(runtime, "worker:api");
     setValue("API_KEY", "sk_rotated");
 
     await deploy("second");

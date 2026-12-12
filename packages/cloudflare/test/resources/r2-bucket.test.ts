@@ -17,6 +17,7 @@ import {
 } from "@notation/resource";
 import { errorMetadata } from "@notation/blueprints-core";
 import { R2Bucket } from "src/resources/r2/r2-bucket";
+import { forgetCreate } from "../fixtures/unrecorded-create";
 
 type Call = {
   method: string;
@@ -499,7 +500,11 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
     );
   }
 
-  it("takes the bucket over on the next deploy, though the create refuses an existing bucket", async () => {
+  /**
+   * Answers as Cloudflare does, with a create that succeeds. The read after
+   * it fails, and so does the first deploy.
+   */
+  async function deployWithFailedRead() {
     let exists = false;
     let refusedReads = 0;
     mockFetch((call) => {
@@ -516,14 +521,37 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
         : noSuchBucket();
     });
 
-    // The check that the name is free, and the create, pass. The read after
-    // create fails.
+    // The check that the name is free, and the create, pass.
     refusedReads = 1;
     await expect(deploy("first", [])).rejects.toThrow("Authentication error");
-    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
-      lastOperation: "creating",
-    });
     calls = [];
+  }
+
+  it("finishes the read on the next deploy, and does not create or take over the bucket", async () => {
+    await deployWithFailedRead();
+    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
+      lastOperation: "create",
+      needsRead: true,
+    });
+
+    const events: ReconcilerEvent[] = [];
+    await deploy("second", events);
+
+    expect(new Set(calls.map((call) => call.method))).toEqual(new Set(["GET"]));
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ operation: "create" }),
+    );
+    const record = await runtime.state.get("bucket:uploads");
+    expect(record).toMatchObject({
+      lastOperation: "create",
+      params: { BucketName: params.BucketName, StorageClass: "Standard" },
+    });
+    expect(record!.needsRead).toBeUndefined();
+  });
+
+  it("takes the bucket over on the next deploy if the create was not recorded, though the create refuses an existing bucket", async () => {
+    await deployWithFailedRead();
+    await forgetCreate(runtime, "bucket:uploads");
 
     const events: ReconcilerEvent[] = [];
     await deploy("second", events);
