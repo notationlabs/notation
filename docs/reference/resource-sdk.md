@@ -407,6 +407,8 @@ Use `ResolvedDependency<MyResourceInstance>` when typing standalone helper funct
 
 `.defineOperations(opts)` implements required and optional lifecycle handlers along with change guards. Several handlers accept an optional `ResourceOperationContext` (`Readonly<DurableObject>`), which receives `callbackContext` from a previous `ResourceOperationPendingError`.
 
+Handlers of different resources run at the same time, unless one resource depends on the other. A handler that reads an object which other resources also write, and then writes it back, must wait for their handlers itself (see [Operations that run at once](../authoring/resources.md#operations-that-run-at-once)).
+
 ### `create`
 
 Required. Provisions the remote resource and returns `CreateResult<S>` (any computed `primaryKey` fields and all `"credential"` properties, or `void` when neither exists):
