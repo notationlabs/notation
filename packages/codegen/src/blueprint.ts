@@ -3,8 +3,6 @@ import type {
   Blueprint,
   Call,
   CallRef,
-  CallRefs,
-  Calls,
   Condition,
   Error as BlueprintError,
   ErrorRef,
@@ -18,8 +16,6 @@ export type {
   BlueprintError,
   Call,
   CallRef,
-  CallRefs,
-  Calls,
   Condition,
   ErrorRef,
   Field,
@@ -37,34 +33,20 @@ export function loadBlueprint(filePath: string): Blueprint {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-export function callList(calls: Calls | null | undefined): string[] {
-  if (calls === null || calls === undefined) return [];
-  return typeof calls === "string" ? [calls] : calls;
-}
-
-/**
- * The calls that a field's `changeCall` or `readCall`, or a refusal's `calls`,
- * name, each by its name or as a call of another blueprint of the service.
- */
-export function callRefList(calls: CallRefs | null | undefined): CallRef[] {
-  if (calls === null || calls === undefined) return [];
-  return Array.isArray(calls) ? calls : [calls];
-}
-
 /**
  * The call's name, or, for a call that another blueprint lists, its name and
  * that blueprint, such as `TagResource of aws/apigatewayv2/api`.
  */
 export function callRefName(ref: CallRef): string {
-  return typeof ref === "string" ? ref : `${ref.call} of ${ref.blueprint}`;
+  return typeof ref === "string" ? ref : `${ref.call} of ${ref.blueprintId}`;
 }
 
 /**
  * True if the calls name the call of the blueprint itself. A call of another
  * blueprint is never one of them, even when it has the same name.
  */
-export function namesCall(calls: CallRefs | null | undefined, call: string) {
-  return callRefList(calls).includes(call);
+export function namesCall(calls: CallRef[] | undefined, call: string) {
+  return calls?.includes(call) ?? false;
 }
 
 /** The error's code, or status, and kind, such as `10052 already exists`. */
@@ -176,8 +158,8 @@ function containerOf(path: string, field: Field): string {
 }
 
 /** True if the call refuses a request that leaves out the field. */
-export function requiredBy(field: Field, call: string): boolean {
-  return field.required?.some((entry) => entry.call === call) ?? false;
+export function isRequiredBy(field: Field, call: string): boolean {
+  return field.requiredBy?.some((entry) => entry.call === call) ?? false;
 }
 
 /**
@@ -427,9 +409,9 @@ export function describeCondition(condition: Condition): string {
 export function jsDocOf(field: Field, indent: string): string {
   const lines: string[] = [];
   if (field.description) lines.push(field.description);
-  if (field.constraint) lines.push(`Constraint: ${field.constraint}`);
+  if (field.constraints) lines.push(`Constraint: ${field.constraints}`);
 
-  const fallback = field.default;
+  const fallback = field.readWhenNeverSet;
   if (fallback?.value !== undefined) {
     lines.push(`Default: \`${fallback.value}\`.`);
   } else if (fallback?.assigned) {

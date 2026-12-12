@@ -272,7 +272,7 @@ describe("an update whose steps don't change a param", () => {
       (operation) => operation.name === "update",
     )!;
     update.steps = [
-      { call: "DisassociateKmsKey", when: "kmsKeyId is removed" },
+      { oneOfCalls: ["DisassociateKmsKey"], when: "kmsKeyId is removed" },
     ];
     const resource = draft(blueprint, options()).code;
 
@@ -290,8 +290,8 @@ describe("a step with alternative calls", () => {
     (operation) => operation.name === "update",
   )!;
   update.steps = [
-    { call: ["AssociateKmsKey", "PutRetentionPolicy"] },
-    { call: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
+    { oneOfCalls: ["AssociateKmsKey", "PutRetentionPolicy"] },
+    { oneOfCalls: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
   ];
   const resource = draft(blueprint, options()).code;
 
@@ -319,10 +319,11 @@ describe("a blueprint without calls", () => {
   });
 });
 
-describe("a blueprint of another provider than AWS with a call without a function", () => {
+describe("a blueprint of another provider than AWS with a call without a clientFunction", () => {
   const withoutFunction = (name: string) => {
     const blueprint: Blueprint = structuredClone(customDomain);
-    delete blueprint.calls.find((call) => call.function === name)!.function;
+    delete blueprint.calls.find((call) => call.clientFunction === name)!
+      .clientFunction;
     return blueprint;
   };
 
@@ -330,7 +331,7 @@ describe("a blueprint of another provider than AWS with a call without a functio
     const blueprint = withoutFunction("createCustomDomain");
 
     expect(() => draft(blueprint, options())).toThrow(
-      `The call ${blueprint.calls[0]!.name} has no function in the blueprint, so the client of R2 has no method for it`,
+      `The call ${blueprint.calls[0]!.name} has no clientFunction in the blueprint, so the client of R2 has no method for it`,
     );
   });
 
@@ -464,8 +465,8 @@ describe("a create that sends fields inside an object", () => {
     const localUploads = blueprint.fields.find(
       (field) => field.name === "localUploads",
     )!;
-    localUploads.fields!.find((field) => field.name === "enabled")!.changeCall =
-      patch;
+    localUploads.fields!.find((field) => field.name === "enabled")!.updatedBy =
+      [patch];
     const { code } = draft(blueprint, options());
 
     expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
@@ -533,7 +534,7 @@ describe("the client of a service", () => {
 function readReturns(returns: (path: string) => string) {
   const blueprint: Blueprint = structuredClone(customDomain);
   const read = blueprint.calls.find(
-    (call) => call.function === "getCustomDomain",
+    (call) => call.clientFunction === "getCustomDomain",
   )!;
   read.returns = read.returns.map((entry) => ({
     ...entry,
@@ -678,19 +679,20 @@ describe("writeDraft", () => {
 
 describe("a field that names a call of another blueprint of its service", () => {
   const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
-  const other = { blueprint: "cloudflare/r2/other", call: patch };
+  const other = { blueprintId: "cloudflare/r2/other", call: patch };
   const blueprint: Blueprint = structuredClone(bucket);
   const field = (name: string) =>
     blueprint.fields.find((entry) => entry.name === name)!;
-  field("location").changeCall = [other];
-  field("jurisdiction").refuses![0]!.calls = [
+  const location = field("location");
+  delete location.createOnly;
+  location.updatedBy = [other];
+  field("jurisdiction").rejectedInputs![0]!.calls = [
     "POST /accounts/{account_id}/r2/buckets",
     other,
   ];
-  field("cors").changeCall = {
-    blueprint: "cloudflare/r2/other",
-    call: "PutCors",
-  };
+  field("cors").updatedBy = [
+    { blueprintId: "cloudflare/r2/other", call: "PutCors" },
+  ];
   // The TODOs as one line, without the comment markers that wrap them.
   const todos = draft(blueprint, options()).code.replace(
     /\s*\n\s*\/\/\s*/g,
@@ -704,7 +706,7 @@ describe("a field that names a call of another blueprint of its service", () => 
     expect(todos).toMatch(/Location: \{[^}]*immutable: true/);
   });
 
-  it("names the other blueprint in a refusal's calls", () => {
+  it("names the other blueprint in a rejected input's calls", () => {
     expect(todos).toContain(
       `refuses in POST /accounts/{account_id}/r2/buckets, ${patch} of cloudflare/r2/other with`,
     );

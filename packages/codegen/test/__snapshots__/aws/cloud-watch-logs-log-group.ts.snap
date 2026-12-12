@@ -91,7 +91,7 @@ const cloudWatchLogsLogGroupItems = {
   // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
   //   input: an empty string, in a response that lists the pattern error first.
   // TODO: The service lists the two errors for an empty name in either order,
-  //   so each order has an entry in `refuses`.
+  //   so each order has an entry in `rejectedInputs`.
   /**
    * The log group's name.
    *

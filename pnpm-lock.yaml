@@ -412,8 +412,8 @@ importers:
   packages/codegen:
     dependencies:
       '@notation/blueprints-schema':
-        specifier: ^1.7.0
-        version: 1.7.0
+        specifier: github:notationlabs/blueprints#952a16b6de86d6a58115070db31d4405ee3de969&path:/schema
+        version: https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema
     devDependencies:
       '@types/node':
         specifier: ^22.20.5
@@ -1849,11 +1849,12 @@ packages:
   '@notation/blueprints-core@0.2.0':
     resolution: {integrity: sha512-W0aJ9xax8r6wfAVmVB93/wCagDxvK/pW4Q+/z8qpGe5AOkl3qOhhmweaYDyfxnG4wMA6spgn6jUVKNrq1neZBQ==}
 
-  '@notation/blueprints-schema@1.5.0':
-    resolution: {integrity: sha512-rk52Tm7PR+cH3/42kjKFrsvDLJFR+eSDwQNHtp33ptYrMbhWmiU9lQ1aEq4PfbblI5B8JyWlWBH5Gd4IVOOAkg==}
-
   '@notation/blueprints-schema@1.7.0':
     resolution: {integrity: sha512-WWTVBRDXN/fAk2jmBJ6hG2fdfMAXrkFMuGZ41WiEMGGMJjFRLAyTfEe6xB2LDeE2NWAKc45+pqhLmXbtqFBhJQ==}
+
+  '@notation/blueprints-schema@https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema':
+    resolution: {gitHosted: true, integrity: sha512-eHzisGtGx1e/E1cw6rgt4ixebDvY8nfnQoa+E0PB7ai52VaN8NVHVt89BLG8pWjYIz4pN0tPqNyMsYS/EGJfPA==, path: /schema, tarball: https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969}
+    version: 1.7.0
 
   '@notation/docs@git+ssh://git@github.com/djgrant/docs.git#946af3ccfd527c6b83e2299c187169feabca07ef&path:/packages/docs':
     resolution: {commit: 946af3ccfd527c6b83e2299c187169feabca07ef, path: /packages/docs, repo: git@github.com:djgrant/docs.git, type: git}
@@ -6409,14 +6410,14 @@ snapshots:
 
   '@notation/blueprints-core@0.2.0':
     dependencies:
-      '@notation/blueprints-schema': 1.5.0
+      '@notation/blueprints-schema': 1.7.0
 
-  '@notation/blueprints-schema@1.5.0':
+  '@notation/blueprints-schema@1.7.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
-  '@notation/blueprints-schema@1.7.0':
+  '@notation/blueprints-schema@https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
