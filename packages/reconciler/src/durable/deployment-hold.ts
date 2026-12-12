@@ -45,6 +45,13 @@ export type DeploymentHoldLease = {
    */
   assertHeld(): Promise<void>;
   /**
+   * True once this process knows that the execution no longer holds the
+   * deployment: after `release`, or after a renewal found another holder. It
+   * does not read the hold, so a hold that another execution took can still
+   * be false here.
+   */
+  readonly lost: boolean;
+  /**
    * Stops the renewal, and waits for a renewal that is in flight. The hold
    * stays with this execution until its lease expires.
    */
@@ -60,9 +67,10 @@ export type DeploymentHoldLease = {
 };
 
 /**
- * Thrown before a cloud operation of an execution that no longer holds its
- * deployment, for example after its process slept past the end of its lease
- * and another execution took the hold. It fails the execution.
+ * Thrown before a cloud operation or a state write of an execution that no
+ * longer holds its deployment, for example after its process slept past the
+ * end of its lease and another execution took the hold. It fails the
+ * execution.
  */
 export class DeploymentHoldLostError extends Error {
   readonly _tag = "DeploymentHoldLostError" as const;
@@ -176,6 +184,9 @@ export function keepDeploymentHold(params: {
     },
     get released() {
       return released;
+    },
+    get lost() {
+      return isLost();
     },
     async release() {
       clearInterval(timer);
@@ -325,6 +336,9 @@ export async function* withDeploymentHold(
  * runs inside the step, so a step that replays its recorded result skips it.
  * Event delivery is left out, so that a run that lost the hold still reports
  * the failure of the operation that found it.
+ *
+ * Store writes do not go through `run`, so the writes of resource records
+ * check `lease.lost` themselves. See `persistResourceState`.
  */
 function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
   const run = ((key: unknown, fn: () => unknown, ...rest: unknown[]) => {
@@ -347,6 +361,17 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
       perform: async (effectId) => {
         await lease.assertHeld();
         return descriptor.perform(effectId);
+      },
+      lookup: async (effectId) => {
+        try {
+          await lease.assertHeld();
+        } catch (error) {
+          if (!DeploymentHoldLostError.is(error)) throw error;
+          // Returned, because durable looks the effect up again later when
+          // the lookup throws, and the execution would not stop.
+          return { status: "failed", error };
+        }
+        return descriptor.lookup(effectId);
       },
     });
 

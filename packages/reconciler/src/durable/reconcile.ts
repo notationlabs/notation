@@ -1604,6 +1604,10 @@ function stateKey(
  * Create and update take the same path. For a new resource the snapshot has
  * `null` state, so a writer that created the record first causes a version
  * conflict.
+ *
+ * The hold can be lost while a provider call runs, so a write checks the
+ * lease again. The record then stays as the last write left it, and the next
+ * deploy recovers from it.
  */
 function persistResourceState(
   step: DurableStepRunner,
@@ -1624,7 +1628,11 @@ function persistResourceState(
     const result = yield* store.updateFrom(
       stateKey(step, "persist", resource, stage),
       current,
-      () => withoutEmptyRetired(record),
+      // Does not run for a write that an earlier delivery made.
+      () => {
+        if (opts.lease.lost) throw holdLost(opts);
+        return withoutEmptyRetired(record);
+      },
     );
     if (!result.updated) {
       throw new VersionConflict(
@@ -1641,6 +1649,11 @@ function persistResourceState(
   };
 }
 
+function holdLost({ lease }: DurableWorkflowOptions): DeploymentHoldLostError {
+  return new DeploymentHoldLostError(lease.deploymentId, lease.executionId);
+}
+
+/** Like `persistResourceState`, checks the lease before it changes state. */
 function removeResourceState(
   step: DurableStepRunner,
   opts: DurableWorkflowOptions,
@@ -1653,6 +1666,18 @@ function removeResourceState(
     });
     const { current } = ref;
     assertNoRetired(resource, current);
+    // A removal has no callback to check the lease in. If the record has
+    // moved, an earlier delivery removed it, or another execution wrote it,
+    // and `deleteFrom` then changes nothing.
+    if (opts.lease.lost) {
+      const now = await opts.state.snapshot(resource.id);
+      if (
+        now.instanceId === current.instanceId &&
+        now.version === current.version
+      ) {
+        throw holdLost(opts);
+      }
+    }
     const result = yield* store.deleteFrom(
       stateKey(step, "delete", resource),
       current,

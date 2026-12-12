@@ -246,6 +246,8 @@ export function createRuntime(
     state,
     stores: sqliteRuntime.stores,
     events,
+    /** The lease that the process of the execution keeps. */
+    leaseOf,
     deploy,
     destroy(executionId: string, declared: BaseResource[]) {
       clearHeldCredentials();

@@ -104,6 +104,7 @@ An update can change the resource without its outcome being recorded, for exampl
 
 - **Every update writes it** – This includes an update that leaves the dependencies as they are. A resource can depend on two others in both versions of the code, and an update can change which of them a field names.
 - **Failed updates** – An update that fails leaves `pendingUpdate` in the record, as the provider may have applied it. If several updates fail, `pendingUpdate` collects the dependencies and fields of all of them.
+- **A lost hold** – If the execution knows that it lost the deployment hold when the provider returns, it does not write the result. A create then leaves the `"creating"` record, an update leaves `pendingUpdate`, a read leaves `needsRead`, and a delete leaves the record as it was. See [Durable Execution](./durable-execution.md#conditional-state-sessions).
 - **Possible edges** – `possibleEdges(node)` returns the dependencies of the record and of `pendingUpdate` together. Deletes, cascades and placeholder checks use it, so no delete removes a resource that either version may use. `retiredInstance` also records these edges, as a replace does not show which version was live.
 - **The next deploy** – `decideAction` treats each field in `pendingUpdate.fields` as changed, also when the code has gone back to the value in the record. The update also receives the values of credentials in those fields.
 

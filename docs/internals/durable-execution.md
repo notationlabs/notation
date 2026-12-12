@@ -211,6 +211,7 @@ After the graph, `throwIfFailed` reports the outcomes. If a single delete failed
 `openStateSession` (`packages/reconciler/src/durable/reconcile.ts`) reads `opts.state.snapshot(resource.id)` under `persisted-record`. It returns a `ResourceStateSession` whose `persist` and `remove` generators mutate `resourceStateStore` against a mutable `SnapshotRef`:
 
 - **Compare-and-set writes** – `persist` calls `store.updateFrom` and `remove` calls `store.deleteFrom` against `ref.current` (`instanceId` + `version`). Each write updates `ref.current` and throws `VersionConflict` if `!result.updated` or `!result.deleted`.
+- **No write after a lost hold** – `persist` and `remove` throw `DeploymentHoldLostError` if `lease.lost` is true. The hold can be lost while the provider call before the write runs, and the version check does not show that. A write that an earlier delivery made is replayed and not checked: `persist` checks the lease in the updater, which does not run again, and `remove` first reads whether the record is still at the version it would remove. The effect of a create checks the lease before its lookup as well as before the create. If it has been lost, the lookup settles the effect as failed, because durable would otherwise look it up again later.
 - **Retired record preservation** – `persist` keeps `current.state?.retired` when `next.retired === undefined` and strips empty arrays via `withoutEmptyRetired`. `assertNoRetired` rejects any `null` write or `remove` while retired instances exist.
 
 ### Registered Error Classes
