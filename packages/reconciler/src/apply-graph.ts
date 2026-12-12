@@ -177,8 +177,9 @@ export function applyNodeId(
  * already follows `D:full`, because both phases write D's record. When D is
  * not applied before `Y:decide`, `D:decide` comes after the node.
  *
- * D has a stale edge to Y when its edges in state include Y and D does not
- * reach Y in code. Deploy handles such a D in code in one of these ways:
+ * Code moves D away from Y when D is in code, blocks the delete of Y by
+ * edges in state, directly or through other records, and does not reach Y
+ * in code. Deploy handles such a D in one of these ways:
  *
  * - "Apply before": deploy applies D before it deletes Y, which moves D
  *   away from Y. `D:del-for-Y` deletes only D's retired instances, after
@@ -186,9 +187,11 @@ export function applyNodeId(
  * - "Delete before": deploy deletes D and creates it again.
  *
  * Neither way alone gives a graph without a loop for every state. Each pair
- * of D and Y is "apply before", unless its `del-for` node is on a loop. Then
- * the pair falls back to "delete before", one pair at a time, until the
- * graph has no loop.
+ * of D and Y is "apply before", unless the fewest pairs that fall back to
+ * "delete before" for a graph without a loop include it. The search for
+ * them switches only pairs whose `del-for` node is on a loop, and gives up
+ * after `FALLBACK_SEARCH_LIMIT` graphs: the loop of the graph with every
+ * pair "apply before" then makes its cascades unorderable, as below.
  *
  * The producers of `credentials` that can rotate, and share a consumer,
  * directly or through other producers, have one chain. Each other producer
@@ -265,38 +268,70 @@ export function applyNodeId(
  * a pair throws the error.
  */
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
-  const deleteBefore = new Set<string>();
   const unorderable = new Map<string, ResourceCycleError>();
   for (;;) {
-    const { nodes, applyBefore, loop } = constructApplyGraph(
-      opts,
-      deleteBefore,
-      unorderable,
-    );
+    const { nodes, loop, capped } = fallBack(opts, unorderable);
     if (!loop) {
       return {
         nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
         unorderable,
       };
     }
-    const pairs = loop.flatMap((id) => applyBefore.get(id) ?? []);
-    if (pairs.length === 0) {
-      const replaced = unique(
-        loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
-      );
-      if (replaced.length === 0) throw loopError(nodes, loop, true);
-      for (const id of replaced) unorderable.set(id, loopError(nodes, loop));
-      // A pair switched for a loop through a cascade that is now left out
-      // may need no switch, so the fallback starts again. Each pass leaves
-      // out more cascades, so this ends.
-      deleteBefore.clear();
-      continue;
+    const replaced = unique(
+      loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
+    );
+    if (replaced.length === 0) throw loopError(nodes, loop, { refuses: true });
+    for (const id of replaced) {
+      unorderable.set(id, loopError(nodes, loop, { capped }));
     }
-    // Fall back for a single pair, and then look for a loop again. The
-    // fallback of a single pair can remove the loop, and the fallback of
-    // every pair on the loop can create a new loop.
-    deleteBefore.add(pairs.sort()[0]!);
   }
+}
+
+/**
+ * The most graphs that the search for pairs to switch builds before it
+ * gives up. Its worst case grows exponentially with the pairs on the
+ * loops, and no random state has needed more than a few hundred.
+ */
+export const FALLBACK_SEARCH_LIMIT = 1000;
+
+/**
+ * Finds the fewest pairs to fall back to "delete before" so that the graph
+ * has no loop. Returns the first graph without a loop, or else a loop whose
+ * cascades `buildApplyGraph` leaves out: a loop with no pair on it, or the
+ * first graph's loop if the search builds `capped` graphs, its limit.
+ */
+function fallBack(
+  opts: ApplyGraphOptions,
+  unorderable: ReadonlyMap<string, unknown>,
+): { nodes: Map<string, ApplyGraphNode>; loop?: string[]; capped?: number } {
+  // Breadth first, from the graph with every pair "apply before": each
+  // graph's children switch one more pair, for each pair on its loop. So
+  // the first graph without a loop has the fewest switched pairs of the
+  // graphs that the search reaches. A greedy search that keeps its first
+  // switch can reach a loop with no pair where another switch removes it.
+  const limit = opts.fallbackSearchLimit ?? FALLBACK_SEARCH_LIMIT;
+  const queue: string[][] = [[]];
+  const seen = new Set([""]);
+  let first: ReturnType<typeof constructApplyGraph> | undefined;
+  let stuck: ReturnType<typeof constructApplyGraph> | undefined;
+  for (const [index, switched] of queue.entries()) {
+    // The first graph's loop has a pair on it, so it goes through a cascade.
+    if (index === limit) return { ...first!, capped: limit };
+    const graph = constructApplyGraph(opts, new Set(switched), unorderable);
+    first ??= graph;
+    if (!graph.loop) return graph;
+    const pairs = unique(
+      graph.loop.flatMap((id) => graph.applyBefore.get(id) ?? []),
+    );
+    if (pairs.length === 0) stuck ??= graph;
+    for (const pair of pairs) {
+      const next = [...switched, pair].sort();
+      if (seen.has(next.join())) continue;
+      seen.add(next.join());
+      queue.push(next);
+    }
+  }
+  return stuck!;
 }
 
 type ApplyGraphOptions = {
@@ -305,26 +340,39 @@ type ApplyGraphOptions = {
   registry: ResourceRegistry;
   /** The consumers of the credentials of each producer in code. */
   credentials?: CredentialConsumers[];
+  /** Overrides `FALLBACK_SEARCH_LIMIT`, for tests. */
+  fallbackSearchLimit?: number;
 };
 
 /**
- * The error for a loop in the apply graph that no fallback removes. The
- * random tests find one only in states where a record keeps a retired
- * instance that an earlier deploy did not delete. See "Apply Graph" in
- * `docs/internals/durable-execution.md`. `refusesDeploy` is set when deploy
- * refuses before any change.
+ * The error for a loop in the apply graph that no fallback removes. Apart
+ * from `capped`, the random tests find one only in states where a record
+ * keeps a retired instance that an earlier deploy did not delete. See
+ * "Apply Graph" in `docs/internals/durable-execution.md`.
+ *
+ * @param refuses Deploy refuses before any change.
+ * @param capped The number of graphs after which the search for pairs to
+ *   switch gave up, so the loop may have an order that it did not find.
  */
 function loopError(
   nodes: Map<string, ApplyGraphNode>,
   loop: string[],
-  refusesDeploy = false,
+  { refuses = false, capped }: { refuses?: boolean; capped?: number },
 ): ResourceCycleError {
   const list = (ids: string[]) => listIds(ids.map((id) => ({ id })));
   const ids = unique(loop.map((id) => nodes.get(id)!.resourceId));
   const replaced = unique(loop.flatMap((id) => nodes.get(id)!.replaced ?? []));
+  const subject = `Deploy cannot order the changes to ${list(ids)}${replaced.length > 0 ? ` for a delete-first replace of ${list(replaced)}` : ""}: `;
+  if (capped !== undefined) {
+    return new ResourceCycleError(
+      subject +
+        `by their records in state, they block each other's deletes in a loop, and deploy gave up after it built ${capped} graphs without finding the resources to delete and create again that remove it. ` +
+        `Deploy a version of the code that changes fewer of these resources, then deploy this version.`,
+    );
+  }
   return new ResourceCycleError(
-    `Deploy cannot order the changes to ${list(ids)}${replaced.length > 0 ? ` for a delete-first replace of ${list(replaced)}` : ""}: ` +
-      `by their records in state, which include their retired instances, they block each other's deletes in a loop.${refusesDeploy ? " Nothing was changed." : ""} ` +
+    subject +
+      `by their records in state, which include their retired instances, they block each other's deletes in a loop.${refuses ? " Nothing was changed." : ""} ` +
       `If a retired instance is left from an earlier deploy, deploy the previous version of the code to delete it, then deploy this version.`,
   );
 }
@@ -467,18 +515,25 @@ function constructApplyGraph(
           : [];
       }),
     );
-    // The dependents with a stale edge to the replaced resource that are
-    // applied before its delete ("apply before"), unless their pair fell back
-    // to "delete before".
+    // The records in code that the cascade of Y reaches, by edges in state,
+    // and that code does not reach Y from. Deploy applies them before it
+    // deletes Y, which moves them away from Y ("apply before"), unless
+    // their pair fell back to "delete before". A record whose code reaches
+    // Y is applied after Y, so it can only be deleted before.
     const movedAway = new Set(
-      records
-        .map(({ id }) => id)
-        .filter(
-          (id) =>
-            !applied.has(id) &&
-            !deleteBefore.has(pairKey(id, replaced.id)) &&
-            staleBlockingEdge(stateEdges, id, replaced.id),
-        ),
+      collectDependents(
+        replaced.id,
+        stateEdges,
+        (dependent, dependency) =>
+          stateEdges.get(dependent)!.includes(dependency) &&
+          blocksDelete(dependent, dependency),
+      ).filter(
+        (id) =>
+          resourceById.has(id) &&
+          !applied.has(id) &&
+          !reachesInCode.get(id)!.has(replaced.id) &&
+          !deleteBefore.has(pairKey(id, replaced.id)),
+      ),
     );
     for (const id of movedAway) applied.add(id);
     const edgesAt = (id: string): string[] => {

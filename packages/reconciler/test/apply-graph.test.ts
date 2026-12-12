@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyNodeId,
   buildApplyGraph,
+  FALLBACK_SEARCH_LIMIT,
   type CredentialConsumers,
 } from "../src/apply-graph";
 import { ResourceCycleError, orderDeployUnits } from "../src/cycles";
@@ -201,6 +202,54 @@ const scenarios: Record<string, Scenario> = {
       ["a", "b"],
       { A: { blocks: [] }, B: { blocks: ["A"] }, C: { blocks: ["B"] } },
     ),
+  // From the random graphs (seed 8005, index 16006), reduced. `x5` blocks
+  // x2's delete only through `x3`, which code removes, and `x2` blocks x0's
+  // delete only through `x1`. When only a record that uses the replaced
+  // resource directly could be applied before its delete, `x5` was deleted
+  // first, which closed a loop with no pair to switch, and deploy refused
+  // x2's replace. An order exists: update `x1`, then delete `x0`.
+  "records that block deletes through a removed resource, whose edges reverse in code":
+    {
+      types: { T1: { blocks: ["T1"] } },
+      old: [
+        { id: "x0", type: "T1", deps: [] },
+        { id: "x1", type: "T1", deps: [n("x0")] },
+        { id: "x2", type: "T1", deps: [n("x1")] },
+        { id: "x3", type: "T1", deps: [n("x2")] },
+        { id: "x5", type: "T1", deps: [n("x3")] },
+      ],
+      next: [
+        { id: "x2", type: "T1", deps: [] },
+        { id: "x5", type: "T1", deps: [] },
+        { id: "x0", type: "T1", deps: [n("x5")] },
+        { id: "x1", type: "T1", deps: [] },
+      ],
+      forced: ["x0", "x2"],
+    },
+  // From the random graphs (seed 1019, index 2525), reduced. When the
+  // fallback switched the first pair on a loop in sorted order and kept it,
+  // it switched `[x3, x1]`, which left a loop with no pair, and deploy
+  // refused x1's replace. Switching only `[x5, x3]` leaves no loop.
+  "a chain of four whose edges reverse in code, two of them replaced": {
+    types: {
+      T1: { blocks: ["T2", "T3"] },
+      T2: { blocks: [] },
+      T3: { blocks: ["T1"] },
+    },
+    old: [
+      { id: "x1", type: "T2", deps: [] },
+      { id: "x3", type: "T1", deps: [n("x1")] },
+      { id: "x5", type: "T3", deps: [n("x3")] },
+      { id: "x6", type: "T1", deps: [n("x5")] },
+    ],
+    next: [
+      { id: "x3", type: "T1", deps: [] },
+      { id: "x6", type: "T1", deps: [] },
+      { id: "x1", type: "T2", deps: [n("x6")] },
+      { id: "x5", type: "T3", deps: [n("x1")] },
+    ],
+    forced: ["x1", "x3"],
+  },
 };
 
 // A placeholder `p` replaced create-first, whose old instance uses `y`,
@@ -223,6 +272,41 @@ const placeholderRetired: Scenario = {
   ],
   forced: ["y"],
 };
+
+/**
+ * `count` copies of a scenario side by side, with the IDs of copy i
+ * prefixed with `c<i>`.
+ */
+function copies(scenario: Scenario, count: number): Scenario {
+  const copy = (code: CodeResource[], index: number) =>
+    code.map((resource) => ({
+      ...resource,
+      id: `c${index}${resource.id}`,
+      deps: resource.deps.map((dep) => ({ ...dep, id: `c${index}${dep.id}` })),
+    }));
+  const all = (code: CodeResource[]) =>
+    Array.from({ length: count }, (_, index) => copy(code, index)).flat();
+  return {
+    types: scenario.types,
+    old: all(scenario.old),
+    next: all(scenario.next),
+    forced: Array.from({ length: count }, (_, index) =>
+      scenario.forced.map((id) => `c${index}${id}`),
+    ).flat(),
+  };
+}
+
+// Ten copies of a state whose graph switches one pair to "delete before"
+// after the first graph has two on its loop. The search for the fewest
+// pairs switches one more pair at each level, so for these it builds 1,024
+// graphs, more than `FALLBACK_SEARCH_LIMIT`. Without the first copy's
+// cascades, it builds 512.
+const overSearchLimit = copies(
+  scenarios[
+    "a chain of four whose edges reverse in code, two of them replaced"
+  ]!,
+  10,
+);
 
 describe("apply graph", () => {
   describe("deploys each scenario of the models in one deploy", () => {
@@ -315,14 +399,15 @@ describe("apply graph", () => {
   });
 });
 
-// A producer's chain that nests one consumer's turn inside another's, from
-// the random scenarios (graphs seed 19). In state, `d` uses `e` and `e` uses
-// `y`, and every `T` blocks the delete of a `T`. In code, neither uses the
-// other, and `y` and `d` take p's key. `d` reaches `y` only through `e`, so
-// it is deleted for y's replace after `decide:y`, and `replace-delete:y`
-// waits for `apply:e`, which waits for `apply:d` ("apply before" for the
-// stale edge from `d` to `e`). So d's turn lies inside y's turn, and either
-// order of the turns makes a loop.
+// From the random scenarios (graphs seed 19). In state, `d` uses `e` and
+// `e` uses `y`, and every `T` blocks the delete of a `T`. In code, neither
+// uses the other, and `y` and `d` take p's key. `d` reaches `y` in state
+// only through `e`. When only a record that uses `y` directly could be
+// applied before y's delete, `d` was deleted for y's replace after
+// `decide:y`, and `replace-delete:y` waited for `apply:e`, which waited for
+// `apply:d`. So p's chain nested d's turn inside y's turn, and the fallback
+// deleted `d` first. Now `d` is applied before y's delete, as y's cascade
+// reaches it and its code does not reach `y`, and the turns do not nest.
 const nestedTurns = {
   types: {
     P: { blocks: [], createFirst: false, producer: true },
@@ -346,11 +431,16 @@ const nestedTurns = {
 // Nested turns whose loop the chains of record writers hid, from the random
 // graphs with credentials (seed 1019, index 6994, as the generator drew them
 // before sources), reduced. `x4` moves away from `x3` in code, so it is
-// applied before x3's delete, and x2's chain nests x4's turn inside x3's.
-// The graph with that loop has no topological order, so the chain of x1's
-// record writers, `del-for:x1:x0` and `obtain:x1:x2`, followed no order and
-// closed a second loop with no "apply before" pair on it. The build then
-// left out x0's cascade, and deploy failed x0's replace.
+// applied before x3's delete. When only a record that uses `x3` directly
+// could be applied before its delete, `x5` was deleted first, and x2's
+// chain nested x4's turn inside x3's. The graph with that loop has no
+// topological order, so the chain of x1's record writers, `del-for:x1:x0`
+// and `obtain:x1:x2`, followed no order and closed a second loop with no
+// "apply before" pair on it. The build then left out x0's cascade, and
+// deploy failed x0's replace. Once the record writers were chained after
+// the loop check, the fallback deleted `x4` first as well. Now `x5`, which
+// reaches `x3` in state through `x4`, is applied before x3's delete too,
+// and the turns do not nest.
 const chainHidesPair = {
   types: {
     T0: { blocks: ["T2"], producer: true },
@@ -418,7 +508,7 @@ describe("plan and deploy", () => {
     runtime.close();
   });
 
-  it("replace the same resources when a producer's chain makes deploy delete a dependent first", async () => {
+  it("replace the same resources when a consumer of a producer's chain reaches the replaced resource in state only through another record", async () => {
     const { types, old, next } = nestedTurns;
     const paths = { y: "/new/" };
     const world = defineWorld(types);
@@ -439,10 +529,11 @@ describe("plan and deploy", () => {
         .filter(({ decision }) => decision === "replace")
         .map(({ id }) => id)
         .sort(),
-    ).toEqual(["d", "y"]);
+    ).toEqual(["y"]);
     expect(world.calls).toEqual(
-      expect.arrayContaining(["delete d", "create d", "delete y", "create y"]),
+      expect.arrayContaining(["update d", "delete y", "create y"]),
     );
+    expect(world.calls).not.toContain("delete d");
     expect(world.mismatches(next, paths)).toEqual([]);
     runtime.close();
   });
@@ -734,6 +825,56 @@ describe("deletes that deploy cannot order", () => {
     expect(world.calls).toEqual([]);
     runtime.close();
   });
+
+  it("fails the replace on the first loop when the search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
+    const message =
+      "Deploy cannot order the changes to c0x3, c0x5 and c0x1 for a delete-first replace of c0x3 and c0x1: " +
+      "by their records in state, they block each other's deletes in a loop, and deploy gave up after it built 1000 graphs";
+    const { types, old, next, forced } = overSearchLimit;
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    const paths = Object.fromEntries(forced.map((id) => [id, "/new/"]));
+    await runtime.deploy("old", world.declare(old, {}));
+    world.calls.length = 0;
+    await expect(
+      createPlan({
+        resources: world.declare(next, paths),
+        state: runtime.state,
+        app: "shop",
+        stage: "prod",
+        registry: world.registry,
+      }),
+    ).rejects.toThrow(message);
+    const error = await runtime
+      .deploy("next", world.declare(next, paths))
+      .catch((error: unknown) => error);
+
+    // c0x1 and c0x5 wait for c0x3, so they are left as they are.
+    expect(error).toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [
+        { resourceId: "c0x3", message: expect.stringContaining(message) },
+      ],
+      blocked: [
+        expect.objectContaining({ resourceId: "c0x1" }),
+        expect.objectContaining({ resourceId: "c0x5" }),
+      ],
+    });
+    expect(world.calls.filter((call) => call.includes(" c0"))).toEqual([
+      "update c0x6",
+    ]);
+    expect(
+      world
+        .mismatches(next, paths)
+        .filter((problem) => !problem.startsWith("c0")),
+    ).toEqual([]);
+    // The other copies have converged, so the search for c0's pairs stays
+    // within its limit.
+    await runtime.abandon("next");
+    await runtime.deploy("again", world.declare(next, paths));
+    expect(world.mismatches(next, paths)).toEqual([]);
+    runtime.close();
+  }, 120_000);
 });
 
 // States that a failed deploy leaves, from the random scenarios of the
@@ -1378,6 +1519,63 @@ describe("buildApplyGraph", () => {
     expect(waitsFor(graph, "replace-delete:d", "apply:e")).toBe(true);
   });
 
+  it('switches the fewest pairs to "delete before", where switching the first pair in sorted order leaves a loop with no pair', () => {
+    const { types, old, next } =
+      scenarios[
+        "a chain of four whose edges reverse in code, two of them replaced"
+      ]!;
+    const graph = graphOf(types, next, stateOf(old));
+
+    expect([...graph.unorderable.keys()]).toEqual([]);
+    // Only `[x5, x3]` is switched. `[x3, x1]`, first in sorted order, stays
+    // "apply before". `x5` reaches `x1` in code, so it is deleted for x1's
+    // replace in any case.
+    expect(cascadeOf(graph, "x3")).toEqual([
+      { id: "x5", retiredOnly: false },
+      { id: "x6", retiredOnly: true },
+    ]);
+    expect(cascadeOf(graph, "x1")).toEqual([
+      { id: "x3", retiredOnly: true },
+      { id: "x5", retiredOnly: false },
+      { id: "x6", retiredOnly: true },
+    ]);
+  });
+
+  it('gives up the search for pairs to switch at its limit, and leaves out the cascades on the loop of the graph with every pair "apply before"', () => {
+    const build = (scenario: Scenario, limit?: number) => {
+      const world = defineWorld(scenario.types);
+      return buildApplyGraph({
+        units: orderDeployUnits(world.declare(scenario.next, {})),
+        records: Object.entries(stateOf(scenario.old)).map(
+          ([id, { type, edges }]) => record(id, type, edges),
+        ),
+        registry: world.registry as ResourceRegistry,
+        fallbackSearchLimit: limit,
+      });
+    };
+    const scenario =
+      scenarios[
+        "a chain of four whose edges reverse in code, two of them replaced"
+      ]!;
+
+    // The graph with every pair "apply before" has a loop, so the search
+    // builds a second graph.
+    expect([...build(scenario, 2).unorderable.keys()]).toEqual([]);
+    const capped = build(scenario, 1).unorderable;
+    expect([...capped.keys()].sort()).toEqual(["x1", "x3"]);
+    expect(capped.get("x1")?.message).toContain(
+      "deploy gave up after it built 1 graphs",
+    );
+    // Without a limit given, the search gives up after
+    // `FALLBACK_SEARCH_LIMIT` graphs, which eight copies stay within.
+    expect(FALLBACK_SEARCH_LIMIT).toBe(1000);
+    expect([...build(copies(scenario, 8)).unorderable.keys()]).toEqual([]);
+    expect([...build(overSearchLimit).unorderable.keys()].sort()).toEqual([
+      "c0x1",
+      "c0x3",
+    ]);
+  });
+
   it("leaves out the cascade of a replace whose blocking records block each other's delete through a retired instance, and plan refuses the replace", async () => {
     // d's retired instance uses e, and e uses d. A replace of y must delete
     // both first, and neither can go first.
@@ -1744,22 +1942,25 @@ describe("buildApplyGraph", () => {
     expect(waitsFor(graph, "decide:c1", "apply:c2")).toBe(true);
   });
 
-  it("falls back to \"delete before\" for a pair when a producer's chain nests one consumer's turn inside another's", () => {
+  it("applies before a delete a record that reaches the replaced resource in state only through another record, so that a producer's chain nests no turn", () => {
     const { types, old, next } = nestedTurns;
     const graph = graphOf(types, next, stateOf(old), [
       { producer: "p", consumers: ["y", "d"], rotates: true },
     ]);
 
-    // Without the chain, `d` is applied before e's delete. With it, `d` is
-    // deleted first, which removes the loop.
-    expect(cascadeOf(graphOf(types, next, stateOf(old)), "e")).toEqual([
+    // `d` uses `y` only through `e`, and moves away from both.
+    expect(cascadeOf(graph, "y")).toEqual([
       { id: "d", retiredOnly: true },
+      { id: "e", retiredOnly: true },
     ]);
-    expect(cascadeOf(graph, "e")).toEqual([{ id: "d", retiredOnly: false }]);
-    expect(waitsFor(graph, "decide:d", "del-for:d:e")).toBe(true);
+    expect(cascadeOf(graph, "e")).toEqual([{ id: "d", retiredOnly: true }]);
+    expect(cascadeOf(graphOf(types, next, stateOf(old)), "y")).toEqual(
+      cascadeOf(graph, "y"),
+    );
+    expect(waitsFor(graph, "replace-delete:y", "apply:d")).toBe(true);
   });
 
-  it("falls back for nested turns before it chains the nodes that write a record", () => {
+  it("applies before a delete a record that reaches the replaced resource through another one, where nested turns once hid a pair behind a chain of record writers", () => {
     const { types, old, next } = chainHidesPair;
     const graph = graphOf(types, next, stateOf(old), [
       { producer: "x1", consumers: ["x2"], rotates: true },
@@ -1769,8 +1970,8 @@ describe("buildApplyGraph", () => {
     expect([...graph.unorderable.keys()]).toEqual([]);
     expect(cascadeOf(graph, "x0")).toEqual([{ id: "x1", retiredOnly: true }]);
     expect(cascadeOf(graph, "x3")).toEqual([
-      { id: "x4", retiredOnly: false },
-      { id: "x5", retiredOnly: false },
+      { id: "x4", retiredOnly: true },
+      { id: "x5", retiredOnly: true },
     ]);
   });
 
