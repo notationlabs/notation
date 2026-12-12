@@ -69,6 +69,7 @@ import {
   possibleEdges,
   recordedEdges,
   retiredEdges,
+  updatableParams,
   type DriftRead,
   type ResourceAction,
 } from "../plan";
@@ -1074,6 +1075,25 @@ function retiredInstance(
 }
 
 /**
+ * The `pendingUpdate` for a retired instance that becomes the current one. An
+ * update of the instance may have been interrupted before it was retired. The
+ * list of retired instances does not say so, as it keeps only the possible
+ * edges. So the next deploy must send every param that an update can change,
+ * also those that the record does not have.
+ *
+ * Returns undefined if no update can change the resource. An uncertain param
+ * would then force a replace.
+ */
+function uncertainUpdate(
+  resource: BaseResource,
+  instance: RetiredInstance,
+): StateNode["pendingUpdate"] {
+  const fields = updatableParams(resource);
+  if (fields.length === 0) return undefined;
+  return { dependsOn: instance.dependsOn, fields };
+}
+
+/**
  * The first half of a delete-first replace: deletes the retired instances
  * that the record lists, and then the resource. The records that block the
  * delete must already be deleted.
@@ -1317,7 +1337,7 @@ export async function* deleteResource(
                 ...toPersistedState(
                   {
                     ...node,
-                    pendingUpdate: undefined,
+                    pendingUpdate: uncertainUpdate(resource, promoted),
                     needsRead: undefined,
                     lastOperation: "create",
                     config: promoted.config,

@@ -110,6 +110,19 @@ An update can change the resource without its outcome being recorded, for exampl
 
 Possible edges can make deploy refuse a delete-first replace that would have worked with the edges that the resource really has. A deploy that updates the resource successfully removes the uncertainty.
 
+### Promoted Instances
+
+An entry in `retired` has no `pendingUpdate`. If an update was interrupted before its instance was retired, the entry keeps only the possible edges, and its `params` can differ from what is live. This does not matter while the instance only waits to be deleted. But when destroy [promotes a retired instance](#retired-instance-cleanup) to current, a later deploy compares the code with those `params`.
+
+So the write that promotes an instance (`state:persist:<id>:promoted`) always adds a `pendingUpdate`:
+
+- `dependsOn` has the possible edges of the instance.
+- `fields` has every param that an update can change (`updatableParams` in `packages/reconciler/src/plan.ts`). This includes optional params that the record does not have, as the interrupted update may have added one. It leaves out params that force a replace, and `volatile` and `hidden` params, which are never compared.
+
+If no param can be updated, for example because the class has no `update`, the write leaves `pendingUpdate` out. No update can have been interrupted then, and an uncertain param would force a replace.
+
+**This costs one update that may not be needed.** State does not show whether an update was interrupted, so the next deploy that keeps a promoted instance updates it even if nothing was lost. That update sends every param, and it receives the value of each credential in them. So deploy can rotate a credential, or load it from its source again. If a credential cannot be issued again, deploy stops before any change with `UnobtainableCredentialError`, as for any other resource that needs the value. `plan` shows the update. The deploy after it changes nothing.
+
 ## Acknowledged Creates
 
 When the provider answers a create, and the class has `read`, `createResourceOperation` records the result before it starts the read. This write, `state:persist:<id>:created`, has:
@@ -133,7 +146,7 @@ The read can take minutes for a provider that applies changes slowly. If the pro
 
 After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. It does the same when the read succeeds but lacks an output that the schema requires. A class with no `read` gets no `needsRead`, as no later read could finish it. For an update, the record also keeps the outputs that only a replace can change, with the values from before the update, even if an incomplete read returned other values. The read that finishes the update is compared with them.
 
-The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code. After a create of a class with `readLagsCreate`, it reads again while the provider reports the resource as not found, as the read in the create does. Otherwise it could create a resource that already exists.
+The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code. After a create of a class with `readLagsCreate`, it reads again while the provider reports the resource as not found, as the read in the create does. Otherwise it could create a resource that already exists. The classes are `WorkerScript`, `WorkerSubdomain` and `ContainerApplication`. It reads up to 30 times (`maxOperationAttempts`), 2 seconds apart, so if the resource is really gone, deploy waits about a minute before it creates it again.
 
 Until a read succeeds, no resource can use the outputs:
 
@@ -223,7 +236,7 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 
 - **Per-instance slicing** – After `deleteResourceOperation` deletes instance `index` (passing `readRetiredDeletion` if `deleteTakesDependents` is set), its `remove` callback calls `session.persist({ ...toPersistedState(node, node.dependsOn!), retired: [...kept, ...instances.slice(index + 1)] }, "retired:<index>")`, where `kept` holds the earlier instances that the provider refused to delete.
 - **Past a refusal** – A refused instance stays retired, and the later instances are still deleted. State cannot tell which instance of a record a dependent uses, so the refused instance can be one that a later instance of another record uses, while this record's later instances are free.
-- **Error attribution** – State-write errors (`writing === true`, such as `VersionConflict`), `InfrastructureError`, and `WorkflowCancelledError` rethrow as-is. After the last instance, the provider refusals are thrown as one `retiredDeleteError`, which names each refusal, has the first as its cause, and names the dependent resources declared in code during `"deploy"`. During `"destroy"`, `deleteResource` deletes the current instance anyway and promotes the oldest retired instance that is left. It then throws the refusal, with a sentence that says whether the current instance was deleted, or with the current instance's error as well when that delete also failed. In that case the record stays with the instances that are left, as the later retired instances may have been deleted.
+- **Error attribution** – State-write errors (`writing === true`, such as `VersionConflict`), `InfrastructureError`, and `WorkflowCancelledError` rethrow as-is. After the last instance, the provider refusals are thrown as one `retiredDeleteError`, which names each refusal, has the first as its cause, and names the dependent resources declared in code during `"deploy"`. During `"destroy"`, `deleteResource` deletes the current instance anyway and promotes the oldest retired instance that is left (see [Promoted Instances](#promoted-instances)). It then throws the refusal, with a sentence that says whether the current instance was deleted, or with the current instance's error as well when that delete also failed. In that case the record stays with the instances that are left, as the later retired instances may have been deleted.
 
 ### Delete-First Replacement
 

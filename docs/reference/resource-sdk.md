@@ -448,7 +448,7 @@ update?: (
 ) => Promise<void>;
 ```
 
-`patch` holds changed comparable params, `params` holds all desired params, and `state` holds the prior state record. Referenced credentials appear in `patch` and `params` only when their version changed relative to `state` (and are `undefined` otherwise), so omit `undefined` credential fields before sending full payloads. Omitting `update` turns any comparable param change into a replacement.
+`patch` holds changed comparable params, `params` holds all desired params, and `state` holds the prior state record. Referenced credentials appear in `patch` and `params` only when their version changed relative to `state` (and are `undefined` otherwise), so omit `undefined` credential fields before sending full payloads. `patch` can also have a param with the value `undefined` that the resource never had, because deploy sends every param that an update can change when it does not know what an earlier update did. So `update` must accept `undefined` for any optional param, also one that the provider refuses for this resource. Omitting `update` turns any comparable param change into a replacement.
 
 ### `delete`
 

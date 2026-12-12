@@ -303,6 +303,25 @@ function previousParams(stateNode: StateNode): Record<string, unknown> {
 }
 
 /**
+ * Returns the names of the params that an update of `resource` can change and
+ * that deploy compares, whether or not they are set. Returns none for a class
+ * with no update.
+ */
+export function updatableParams(resource: BaseResource): string[] {
+  // With every param unknown before, each one that is compared has changed.
+  const { changed, replaceFields } = diffParams(
+    resource.schema,
+    Object.fromEntries(
+      Object.keys(resource.schema).map((name) => [name, UNKNOWN_AFTER_APPLY]),
+    ),
+    {},
+    { canUpdate: Boolean(resource.update) },
+  );
+  const replacing = new Set(replaceFields.map(({ name }) => name));
+  return changed.filter((name) => !replacing.has(name));
+}
+
+/**
  * Returns the params with which deploy changes nothing in the resource, if
  * each param that is unknown until apply gets the value in the record.
  * Returns undefined if deploy changes the resource whatever those values are.

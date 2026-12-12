@@ -349,6 +349,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |
 | `state:persist:<id>:restored` | Restored record or `null` after failed create |
 | `state:persist:<id>:retired:<n>` | Removal of retired instance `<n>` from `retired[]` |
+| `state:persist:<id>:promoted` | Retired instance that takes the place of the current one, which destroy deleted |
 | `state:persist:<id>:credential:<version>` | Recorded new credential version marker |
 | `state:delete:<id>` | Conditional store deletion |
 | `state:<write>:<id>[:<stage>]:full` | Write by a placeholder's `full-decide` or `full` node |
