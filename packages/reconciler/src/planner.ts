@@ -52,6 +52,7 @@ import {
   paramsWithoutChange,
   recordedEdges,
   retiredEdges,
+  withDrift,
   withPossibleDrift,
   type Plan,
   type PlanNode,
@@ -309,9 +310,18 @@ export async function createPlan({
       decided.decision === "update"
         ? paramsWithoutChange(resource, stateNode!, params)
         : undefined;
+    // Deploy reads a cycle's placeholder before it updates it, as the other
+    // members refer to it. If the read finds it gone, or with drift that
+    // forces a replace, deploy creates it again before any update.
+    const updatesPlaceholder =
+      decided.decision === "update" &&
+      Boolean(cycle?.placeholders.includes(resource));
     const detected = await runOperation(
       applyDriftDetection(createStepRunner(), {
-        action: unchangedParams ? { decision: "noop" } : decided,
+        action:
+          unchangedParams || updatesPlaceholder
+            ? { decision: "noop" }
+            : decided,
         // A requested replace creates the resource again, so a read of it
         // would change nothing.
         driftDetection: replaceOverride ? false : detectDrift,
@@ -322,10 +332,14 @@ export async function createPlan({
         maxOperationAttempts,
       }),
     );
-    const action: ResourceAction =
-      unchangedParams && decided.decision === "update"
-        ? withPossibleDrift(decided, detected)
-        : detected;
+    const replacesPlaceholder =
+      updatesPlaceholder && !keepsResource(detected.decision);
+    let action: ResourceAction = detected;
+    if (decided.decision === "update") {
+      if (replacesPlaceholder) action = withDrift(decided, detected);
+      else if (unchangedParams) action = withPossibleDrift(decided, detected);
+      else action = decided;
+    }
 
     // As deploy does before it reaches the resources that take a credential
     // of this one. See `mintNeededCredentials`. A resource that deploy
@@ -362,7 +376,9 @@ export async function createPlan({
     // Deploy updates the resource in place of this replace if one of the
     // unknown params changes.
     const updateInstead =
-      unchangedParams !== undefined && action.decision === "drift-replace";
+      unchangedParams !== undefined &&
+      !replacesPlaceholder &&
+      action.decision === "drift-replace";
     if (
       replaced && !recovers
         ? certain ||

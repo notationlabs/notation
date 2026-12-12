@@ -168,6 +168,8 @@ Intersecting with `pick` prevents false drift when `read` omits a param or retur
 
 **A resource that is gone gets new outputs.** Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
 
+**A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder with a known update does not show, as deploy repairs it in a later deploy.
+
 **Plan also reads a resource that may turn out not to change.** An `update` can depend only on params that are unknown until apply. If they get the values in the record, deploy finds no change, and then reads the resource for drift. `paramsWithoutChange` returns the params for that case, or `undefined` if a known difference makes the update certain. With those params, plan runs the same drift detection, and `withPossibleDrift` combines the result with the update:
 
 | Drift | Planned node |

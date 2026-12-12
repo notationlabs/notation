@@ -339,21 +339,33 @@ export function withPossibleDrift(
   update: Extract<ResourceAction, { decision: "update" }>,
   drift: ResourceAction,
 ): ResourceAction {
-  if (drift.decision === "drift-update" || drift.decision === "drift-replace") {
-    const merged = {
-      ...drift,
-      patch: { ...drift.patch, ...update.patch },
-      diff: mergeDiffs(drift.diff, update.diff),
-    };
-    if (merged.decision === "drift-update") return merged;
-    return {
-      ...merged,
-      replaceFields: merged.replaceFields.map((field) =>
-        field.requested ? field : { ...field, known: false },
-      ),
-    };
+  if (drift.decision === "noop") return update;
+  const merged = withDrift(update, drift);
+  if (merged.decision !== "drift-replace") return merged;
+  return {
+    ...merged,
+    replaceFields: merged.replaceFields.map((field) =>
+      field.requested ? field : { ...field, known: false },
+    ),
+  };
+}
+
+/**
+ * What deploy does for drift, with the changes of `update` added to those
+ * that it makes for the drift.
+ */
+export function withDrift(
+  update: Extract<ResourceAction, { decision: "update" }>,
+  drift: ResourceAction,
+): ResourceAction {
+  if (drift.decision !== "drift-update" && drift.decision !== "drift-replace") {
+    return drift;
   }
-  return drift.decision === "noop" ? update : drift;
+  return {
+    ...drift,
+    patch: { ...drift.patch, ...update.patch },
+    diff: mergeDiffs(drift.diff, update.diff),
+  };
 }
 
 /** Both diffs, with the fields of `second` in place of those of `first`. */

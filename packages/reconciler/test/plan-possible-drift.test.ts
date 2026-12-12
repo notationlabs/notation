@@ -285,6 +285,66 @@ it("shows that a resource that is gone is created again", async () => {
   runtime.close();
 });
 
+// `p` takes a contribution that reads `m`, and `m` takes the arn of `p` in a
+// param that forces a replace, so `p` is the placeholder of their cycle.
+// Deploy reads a placeholder before the rest of its cycle, whatever it
+// decides for it.
+it.each([
+  {
+    drift: "a param that forces a replace",
+    expected: { p: "drift-replace", m: "replace" },
+    deployed: ["delete p", "create p", "delete m", "create m", "update p"],
+  },
+  {
+    drift: "a gone resource",
+    expected: { p: "drift-recreate", m: "replace" },
+    deployed: ["create p", "delete m", "create m", "update p"],
+  },
+  {
+    drift: "none",
+    expected: { p: "update", m: "noop" },
+    deployed: ["update p"],
+  },
+])(
+  "shows what drift of a cycle's placeholder does beside a known update: $drift",
+  async ({ drift, expected, deployed }) => {
+    const { Item, ...world } = createWorld();
+    const runtime = createRuntime({
+      registry: world.registry,
+      driftDetection: true,
+    });
+    const declare = (label: string) => {
+      const p: any = new Item("p", {
+        config: { name: "p", label, from: "constant" } as any,
+      });
+      const m: any = new Item("m", {
+        config: { name: "m", label: "1", from: p.outputRef("arn") } as any,
+      });
+      p.contribute({ links: [m.outputRef("name")] });
+      return [p, m] as any as Declared;
+    };
+    await runtime.deploy("initial", declare("1"));
+    if (drift === "a gone resource") world.live.delete("p");
+    else if (drift !== "none") world.live.get("p")!.from = "changed";
+
+    const { nodes, calls } = await planAndDeploy(
+      { Item, ...world },
+      runtime,
+      () => declare("2"),
+    );
+
+    expect({ p: nodes.p!.decision, m: nodes.m!.decision }).toEqual(expected);
+    if (drift === "a param that forces a replace") {
+      expect(nodes.p).toMatchObject({
+        replaceFields: [{ name: "from", known: true }],
+        diff: { updated: { from: "constant", label: "2" } },
+      });
+    }
+    expect(calls).toEqual(deployed);
+    runtime.close();
+  },
+);
+
 it("shows what deploy does with the resources that use a resource that is gone", async () => {
   const { world, runtime } = await start({});
   // `d` takes the label of `b`, and `e` the name, which the new `b` keeps.
