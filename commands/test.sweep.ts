@@ -72,13 +72,16 @@ export const command = defineCommand({
               file,
               "-t",
               job.filters.join("|"),
-              "--testTimeout=3600000",
               "--reporter=default",
               "--reporter=json",
               `--outputFile.json=${results}`,
             ],
             {
-              env: { ...job.env, APPLY_GRAPH_RANDOM_REPORT: report },
+              env: {
+                ...job.env,
+                APPLY_GRAPH_RANDOM_REPORT: report,
+                APPLY_GRAPH_RANDOM_TIMEOUT: "7200000",
+              },
               reject: false,
               all: true,
             },

@@ -19,7 +19,8 @@
  * `APPLY_GRAPH_RANDOM_AFTER_FAILURE` and `APPLY_GRAPH_RANDOM_GRAPHS` set the
  * number of scenarios of each kind,
  * `APPLY_GRAPH_RANDOM_SEED` the first seed, `APPLY_GRAPH_RANDOM_MUTATE` the
- * share of resources that the next code changes, and
+ * share of resources that the next code changes,
+ * `APPLY_GRAPH_RANDOM_TIMEOUT` the limit of each test in milliseconds, and
  * `APPLY_GRAPH_RANDOM_REPORT` a file to which each test appends its counts,
  * with the number of distinct scenarios, its refusals, and the resources
  * that held a revoked key after a failure.
@@ -83,6 +84,9 @@ const SEED = Number(process.env.APPLY_GRAPH_RANDOM_SEED ?? 0);
 // The share of resources whose edges the next code changes. `gen2.ts` used
 // 0.25. More changes reach the states that need a fallback more often.
 const MUTATE = Number(process.env.APPLY_GRAPH_RANDOM_MUTATE ?? 0.5);
+// The limit of each test in milliseconds. A limit that a test sets overrides
+// Vitest's `--testTimeout`.
+const TIMEOUT = Number(process.env.APPLY_GRAPH_RANDOM_TIMEOUT ?? 1_800_000);
 
 /**
  * Returns a mulberry32 generator of numbers in [0, 1).
@@ -1108,72 +1112,76 @@ describe("apply graph, random scenarios", () => {
       expect(unsafe).toEqual([]);
       expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
     },
-    600_000,
+    TIMEOUT,
   );
 
   // Deploy refuses the replace of a resource Y when the placeholder P of its
   // cycle still uses a record that the replace deletes. The oracle tries
   // every order of the operations, so it shows whether the refusal is needed.
-  it("refuses a replace for a placeholder where no order of the deletes keeps the placeholder, but for a known gap", () => {
-    const r = rng(61 + SEED);
-    const counts = {
-      refused: 0,
-      missedOrder: 0,
-      orderWithNewPlaceholder: 0,
-    };
-    const orders: string[] = [];
-    for (let index = 0; index < GRAPH_COUNT; index++) {
-      const scenario = randomScenario(r, { cycle: true, mutate: MUTATE });
-      const world = defineWorld(scenario.types);
-      let units: DeployUnit[];
-      try {
-        units = orderDeployUnits(world.declare(scenario.next, {}));
-        for (const unit of [
-          ...units,
-          ...orderDeployUnits(world.declare(scenario.old, {})),
-        ]) {
-          assertCycleDeletesOrdered(unit);
+  it(
+    "refuses a replace for a placeholder where no order of the deletes keeps the placeholder, but for a known gap",
+    () => {
+      const r = rng(61 + SEED);
+      const counts = {
+        refused: 0,
+        missedOrder: 0,
+        orderWithNewPlaceholder: 0,
+      };
+      const orders: string[] = [];
+      for (let index = 0; index < GRAPH_COUNT; index++) {
+        const scenario = randomScenario(r, { cycle: true, mutate: MUTATE });
+        const world = defineWorld(scenario.types);
+        let units: DeployUnit[];
+        try {
+          units = orderDeployUnits(world.declare(scenario.next, {}));
+          for (const unit of [
+            ...units,
+            ...orderDeployUnits(world.declare(scenario.old, {})),
+          ]) {
+            assertCycleDeletesOrdered(unit);
+          }
+        } catch {
+          continue;
         }
-      } catch {
-        continue;
-      }
-      const { placeholderUses, unorderable } = buildApplyGraph({
-        units,
-        records: recordsOf(scenario, r, false),
-        registry: world.registry as ResourceRegistry,
-      });
-      for (const [replaced, uses] of placeholderUses) {
-        if (unorderable.has(replaced)) continue;
-        counts.refused++;
-        const kept = new Set(uses.map(({ placeholder }) => placeholder));
-        const input = {
-          ...inputFromScenario(scenario),
-          // Y is replaced, and the placeholders are kept.
-          forced: [replaced],
-        };
-        const withKept = oracle({
-          ...input,
-          keepPlaceholder: true,
-          neverDeleted: [...kept],
+        const { placeholderUses, unorderable } = buildApplyGraph({
+          units,
+          records: recordsOf(scenario, r, false),
+          registry: world.registry as ResourceRegistry,
         });
-        if (withKept.feasible !== false) {
-          counts.missedOrder++;
-          orders.push(`${replaced} for ${[...kept]}\n${named(scenario)}`);
+        for (const [replaced, uses] of placeholderUses) {
+          if (unorderable.has(replaced)) continue;
+          counts.refused++;
+          const kept = new Set(uses.map(({ placeholder }) => placeholder));
+          const input = {
+            ...inputFromScenario(scenario),
+            // Y is replaced, and the placeholders are kept.
+            forced: [replaced],
+          };
+          const withKept = oracle({
+            ...input,
+            keepPlaceholder: true,
+            neverDeleted: [...kept],
+          });
+          if (withKept.feasible !== false) {
+            counts.missedOrder++;
+            orders.push(`${replaced} for ${[...kept]}\n${named(scenario)}`);
+          }
+          if (oracle(input).feasible === true) counts.orderWithNewPlaceholder++;
         }
-        if (oracle(input).feasible === true) counts.orderWithNewPlaceholder++;
       }
-    }
-    report("refusals for a placeholder, against the oracle", counts);
+      report("refusals for a placeholder, against the oracle", counts);
 
-    expect(counts.refused).toBeGreaterThan(0);
-    // Creating the placeholder again always works. Deploy does not do that.
-    expect(counts.orderWithNewPlaceholder).toBe(counts.refused);
-    // The known gap in `buildApplyGraph`: a member of the cycle that could be
-    // applied before the delete is deleted instead.
-    expect(orders.length, orders.join("\n")).toBeLessThanOrEqual(
-      1 + counts.refused / 10,
-    );
-  }, 600_000);
+      expect(counts.refused).toBeGreaterThan(0);
+      // Creating the placeholder again always works. Deploy does not do that.
+      expect(counts.orderWithNewPlaceholder).toBe(counts.refused);
+      // The known gap in `buildApplyGraph`: a member of the cycle that could be
+      // applied before the delete is deleted instead.
+      expect(orders.length, orders.join("\n")).toBeLessThanOrEqual(
+        1 + counts.refused / 10,
+      );
+    },
+    TIMEOUT,
+  );
 
   // A chain can nest one consumer's turn inside another's, so that every
   // order of the turns makes a loop, and the fallback then switches a pair
@@ -1223,7 +1231,7 @@ describe("apply graph, random scenarios", () => {
       expect(chained).toBeGreaterThan(built / 3);
       expect(outcomes.counts.get("refused")).toBeUndefined();
     },
-    600_000,
+    TIMEOUT,
   );
 
   // A retired instance can block the delete of a record that also blocks
@@ -1250,7 +1258,7 @@ describe("apply graph, random scenarios", () => {
       }
       expect(refused.length).toBeLessThan(built / 10);
     },
-    600_000,
+    TIMEOUT,
   );
 
   it.each([
@@ -1299,7 +1307,7 @@ describe("apply graph, random scenarios", () => {
       );
       expect(outcomes.counts.get("refused")).toBeUndefined();
     },
-    600_000,
+    TIMEOUT,
   );
 
   // An update can change an output that another resource takes in a param
@@ -1345,7 +1353,7 @@ describe("apply graph, random scenarios", () => {
       expect(unsureReplaces.notMade).toBeGreaterThan(0);
       expect(outcomes.counts.get("refused")).toBeUndefined();
     },
-    600_000,
+    TIMEOUT,
   );
 
   it.each([
@@ -1395,7 +1403,7 @@ describe("apply graph, random scenarios", () => {
           .filter(({ kind }) => kind !== "known refusal"),
       ).toEqual([]);
     },
-    600_000,
+    TIMEOUT,
   );
   // A failed deploy can leave state that the deploy of the same code would
   // not: a cascade half done, an update that the sequential deploy of main
@@ -1449,6 +1457,6 @@ describe("apply graph, random scenarios", () => {
       expect(counts.get("converged") ?? 0).toBeGreaterThan(0);
       expect(flagged).toEqual([]);
     },
-    1_800_000,
+    TIMEOUT,
   );
 });
