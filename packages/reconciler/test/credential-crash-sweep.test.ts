@@ -721,10 +721,47 @@ async function once(
   }
 }
 
+/**
+ * Names the known issue that explains a crash point whose redelivery failed
+ * or left a revoked value, or returns `undefined`.
+ */
+function knownIssue(row: Row): string | undefined {
+  // The redelivery of a deploy that crashed after its last steps fails on
+  // replay. This is not caused by credentials.
+  if (
+    (row.key === "notation:hold:release" ||
+      row.key === "$$workflow-result$$") &&
+    row.redelivery.includes(
+      "no longer reaches its recorded outcome on replay",
+    ) &&
+    row.stale.length === 0
+  ) {
+    return "replay after the last steps";
+  }
+  // `w` is left on a revoked value also without a crash. See the cascade
+  // case in credential-graph.test.ts.
+  if (row.scenario === "watcher bound, replaced through a cascade") {
+    return "watcher replaced through a cascade";
+  }
+  // KNOWN HAZARD. The refresh nodes after a turn run at the same time as the
+  // create of the turn's consumer. A crash in a refresh leaves that create
+  // pending, the redelivery holds no value and rotates again, and the create
+  // begins its effect with the new version. The redelivery fails, and the
+  // consumer keeps the value that the second rotation revoked.
+  if (
+    /:refresh:/.test(row.key) &&
+    row.redelivery.includes("was begun with a different operation or input") &&
+    row.stale.length === 1
+  ) {
+    return "create in flight at a crash in a refresh";
+  }
+  return undefined;
+}
+
 describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
   "crash sweep: $name",
   (scenario) => {
-    it("records every crash point", async () => {
+    it("converges in the next deploy after a crash at every step, and in the redelivery but for known issues", async () => {
       const keys: string[] = [];
       const rows = [await once(scenario, undefined, keys)];
       for (const key of new Set(keys)) rows.push(await once(scenario, key));
@@ -734,6 +771,25 @@ describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
           rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
         );
       }
+
+      expect(
+        rows.filter((row) => row.key !== "(none)" && !row.crashed),
+      ).toEqual([]);
+      expect(
+        rows.filter(
+          (row) =>
+            row.third !== "ok" ||
+            row.thirdStale.length > 0 ||
+            row.fourthCalls.length > 0,
+        ),
+      ).toEqual([]);
+      expect(
+        rows.filter(
+          (row) =>
+            (row.redelivery !== "ok" || row.stale.length > 0) &&
+            !knownIssue(row),
+        ),
+      ).toEqual([]);
     }, 1_800_000);
   },
 );
