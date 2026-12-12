@@ -28,6 +28,7 @@ import {
 import { withDeploymentHold } from "./deployment-hold";
 import { cleanup } from "./cleanup";
 import { apply } from "./apply";
+import { finishStateReads } from "./unfinished-read";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -56,11 +57,12 @@ export async function* deploy(
         return null;
       });
     }
+    const finished = yield* finishStateReads(step, opts);
     // Read once, inside the hold, so that every `~state` ref reads the
     // records as they were at the start of the deploy, and a redelivery
     // reads the same ones.
     const recordedOutputs = yield* step.run("notation:recorded-outputs", () =>
-      readRecordedOutputs(opts.resources, opts.state),
+      readRecordedOutputs(opts.resources, opts.state, finished),
     );
     // What `prefetch` returns is kept in memory only.
     let prefetching: Promise<PrefetchedValues> | undefined;

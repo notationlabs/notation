@@ -1460,14 +1460,20 @@ describe("buildApplyGraph", () => {
 
   /**
    * Builds the graph of `code`, with records whose edges are those of
-   * `state`.
+   * `state`. `pending` has the edges of an update whose outcome was not
+   * recorded.
    */
   function graphOf(
     types: Record<string, TypeInfo>,
     code: CodeResource[],
     state: Record<
       string,
-      { type: string; edges: string[]; retired?: string[][] }
+      {
+        type: string;
+        edges: string[];
+        retired?: string[][];
+        pending?: string[];
+      }
     >,
     credentials?: CredentialConsumers[],
   ) {
@@ -1475,8 +1481,13 @@ describe("buildApplyGraph", () => {
     const resources = world.declare(code, {});
     return buildApplyGraph({
       units: orderDeployUnits(resources),
-      records: Object.entries(state).map(([id, { type, edges, retired }]) =>
-        record(id, type, edges, retired),
+      records: Object.entries(state).map(
+        ([id, { type, edges, retired, pending }]) => ({
+          ...record(id, type, edges, retired),
+          ...(pending && {
+            pendingUpdate: { dependsOn: pending, fields: ["link"] },
+          }),
+        }),
       ),
       registry: world.registry as ResourceRegistry,
       credentials,
@@ -1984,6 +1995,32 @@ describe("buildApplyGraph", () => {
       const graph = graphOf(types, code, {
         x: { type: "A", edges: [], retired: [["w"]] },
         y: { type: "B", edges: ["x"] },
+        w: { type: "A", edges: [] },
+      });
+
+      expect(afterOf(graph, "decide:x")).toContainEqual(held);
+    });
+
+    it.each([
+      { outcome: "added", edges: [], pending: ["w"] },
+      { outcome: "removed", edges: ["w"], pending: [] },
+    ])(
+      "holds back a dependency that an update may have $outcome, as it is not known whether the current instance has it",
+      ({ edges, pending }) => {
+        const graph = graphOf(types, code, {
+          x: { type: "A", edges, pending },
+          y: { type: "B", edges: ["x"] },
+          w: { type: "A", edges: [] },
+        });
+
+        expect(afterOf(graph, "decide:x")).toContainEqual(held);
+      },
+    );
+
+    it("holds back a dependency because of an edge that an update of the other record may have added", () => {
+      const graph = graphOf(types, code, {
+        x: { type: "A", edges: [] },
+        y: { type: "B", edges: [], pending: ["x"] },
         w: { type: "A", edges: [] },
       });
 

@@ -854,7 +854,7 @@ export abstract class Resource<
     { recordedOutputs, onOutputRead }: OutputReads,
   ): unknown {
     const lookup: OutputLookup = plan ? planLookup : deployLookup;
-    const lookupRecorded = recordedLookup(recordedOutputs);
+    const lookupRecorded = recordedLookup(recordedOutputs, { plan });
     return resolveOutputRefs(value, (token) => {
       if (isStateRef(token)) return lookupRecorded(token);
       if (isOwnNameRef(this, token)) {

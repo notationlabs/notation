@@ -91,6 +91,7 @@ import {
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials } from "./credentials";
 import { DeploymentHoldLostError } from "./deployment-hold";
+import { finishRead } from "./unfinished-read";
 import { reconcileSource } from "./source";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import {
@@ -244,34 +245,15 @@ export async function* decideResource(
   if (session.node && !creating) {
     setRecordedOutput(resource, session.node.output);
     if (session.node.needsRead) {
-      if (!resource.read)
-        throw new Error(
-          `Cannot finish the read of ${resource.id}: its class no longer has a read operation.`,
-        );
-      const read = step.scope("unfinished");
-      const result = yield* readDriftOperation(read, {
+      const { node, driftRead } = yield* finishRead(
+        step.scope("unfinished"),
+        opts,
         resource,
-        resourceParams: session.node.params,
-        persistedOutput: session.node.output,
-        emit: durableEmitter(read, opts.emit),
-        maxOperationAttempts: opts.maxOperationAttempts,
-      });
-      options = { ...options, driftRead: result };
-      if (result.kind === "present") {
-        setRecordedOutput(resource, {
-          ...session.node.output,
-          ...result.output,
-        });
-        assertRequiredOutputs(resource, resource.output);
-        const { needsRead: _, ...observed } = session.node;
-        const node = { ...observed, output: resource.toState(resource.output) };
-        if (!opts.dryRun) {
-          yield* session.persist(
-            toPersistedState(node, node.dependsOn ?? []),
-            "observed",
-          );
-        }
-        session = { ...session, node };
+        session as RecordedSession,
+      );
+      session = { ...session, node } as RecordedSession;
+      if (driftRead.kind === "absent" || (opts.driftDetection ?? true)) {
+        options = { ...options, driftRead };
       }
     }
   }
@@ -330,7 +312,14 @@ export async function* decideResource(
   // The params that an update compares credentials with: it receives the
   // value of each credential whose version they do not hold. Read before
   // `mintNeededCredentials`, which records the versions that it makes.
-  const recordedParams = session.node?.params;
+  // An unrecorded update may have sent any version of the credentials in its
+  // fields, so the update that follows it receives their values again.
+  const unsure = new Set(session.node?.pendingUpdate?.fields);
+  const recordedParams =
+    session.node &&
+    Object.fromEntries(
+      Object.entries(session.node.params).filter(([name]) => !unsure.has(name)),
+    );
   let action = decideAction({
     resource,
     stateNode: session.node,
@@ -694,13 +683,12 @@ async function* applyAction(
     }
     case "update":
     case "drift-update":
-      // A later destroy may see entirely different code. Preserve both
-      // possible sets of uses until this update has a recorded outcome.
-      if (
-        !opts.dryRun &&
-        session.node &&
-        (!hasSameEdges(session.node, dependsOn) || session.node.pendingUpdate)
-      ) {
+      // Written before the call, as a later deploy or destroy, perhaps of
+      // other code, must know what this update may have changed if its
+      // outcome is never recorded. The dependencies alone do not show it: a
+      // resource can depend on two others in both versions of the code, and
+      // an update can point it from one to the other.
+      if (!opts.dryRun && session.node) {
         const prior = session.node;
         yield* session.persist(
           {

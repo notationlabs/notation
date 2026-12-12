@@ -1,0 +1,132 @@
+import {
+  SchemaStructureError,
+  assertImmutableOutputs,
+  assertRequiredOutputs,
+  type BaseResource,
+  type DurableObject,
+} from "@notation/resource";
+import type { StateNode } from "@notation/state";
+import { setRecordedOutput } from "../credentials";
+import { toPersistedState } from "../operations";
+import { readDriftOperation } from "../operations/operation.read";
+import type { DriftRead } from "../plan";
+import { settle } from "./graph";
+import { openStateSession, type ResourceStateSession } from "./reconcile";
+import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
+import type { DurableStep } from "./sdk";
+import type { DurableDeployOptions } from "./types";
+
+/**
+ * Finishes a create or update whose record has `needsRead`: the provider
+ * accepted it, and the read that follows it failed. Reads the resource by the
+ * recorded key and params, never repeats the mutation, and records the
+ * outputs. Also runs with drift detection off.
+ *
+ * Throws when the read fails, or when a required output is still missing. The
+ * record then keeps `needsRead`. An absent resource keeps it too, until the
+ * resource is created again.
+ */
+export async function* finishRead(
+  step: DurableStepRunner,
+  opts: DurableDeployOptions,
+  resource: BaseResource,
+  session: ResourceStateSession & { node: StateNode },
+): AsyncGenerator<any, { node: StateNode; driftRead: DriftRead }, any> {
+  const { node } = session;
+  if (!resource.read) {
+    throw new Error(
+      `Cannot finish the read of ${resource.id}: its class no longer has a read operation.`,
+    );
+  }
+  const driftRead = yield* readDriftOperation(step, {
+    resource,
+    resourceParams: node.params,
+    persistedOutput: node.output,
+    emit: durableEmitter(step, opts.emit),
+    maxOperationAttempts: opts.maxOperationAttempts,
+  });
+  if (driftRead.kind === "absent") return { node, driftRead };
+
+  setRecordedOutput(resource, { ...node.output, ...driftRead.output });
+  assertRequiredOutputs(resource, resource.output);
+  const { needsRead: _, ...settled } = node;
+  const observed = { ...settled, output: resource.toState(resource.output) };
+  if (!opts.dryRun) {
+    yield* session.persist(
+      toPersistedState(observed, node.dependsOn ?? []),
+      "observed",
+    );
+  }
+  // As after an update: the record has the new values before this throws.
+  if (node.lastOperation === "update") {
+    assertImmutableOutputs(
+      resource,
+      node.output,
+      resource.output,
+      "An update changed them, and state records the new values. The schema must not make this claim for an output that an update can change, as a resource that reads the output through ~state then reads a stale value",
+    );
+  }
+  return { node: observed, driftRead };
+}
+
+/** What `finishStateReads` found, by the ID of the target. */
+export type FinishedReads = {
+  /** The outputs of each target, or null for one that no longer exists. */
+  outputs: Record<string, DurableObject | null>;
+  /** Why the read of a target failed. */
+  failed: Record<string, string>;
+};
+
+/**
+ * Finishes the reads of the targets of `~state` refs, before deploy takes
+ * the snapshot that the refs read. A `~state` ref is no edge in the graph, so
+ * its target can depend on its reader. If the read waited for the target's
+ * decide node, that reader would wait for the read, and neither would ever
+ * run. A read that fails here does not stop the deploy: only the readers of
+ * the target fail, and the resources that wait for them are blocked.
+ */
+export async function* finishStateReads(
+  step: DurableStep,
+  opts: DurableDeployOptions,
+): AsyncGenerator<any, FinishedReads, any> {
+  const found: FinishedReads = { outputs: {}, failed: {} };
+  const targets = opts.resources.filter((r) => r.isStateRefTarget());
+  if (targets.length === 0) return found;
+  const unread = yield* step.run("notation:unfinished-reads", async () => {
+    const ids: string[] = [];
+    for (const { id } of targets) {
+      if ((await opts.state.get(id))?.needsRead) ids.push(id);
+    }
+    return ids;
+  });
+  for (const id of unread) {
+    const resource = targets.find((target) => target.id === id)!;
+    const result = yield* settle(async function* () {
+      const scope = scopeStep(
+        step,
+        `notation:unfinished:${encodeURIComponent(id)}`,
+        "unfinished",
+      );
+      const session = yield* openStateSession(scope, opts, resource);
+      setRecordedOutput(resource, session.node!.output);
+      return yield* finishRead(
+        scope,
+        opts,
+        resource,
+        session as ResourceStateSession & { node: StateNode },
+      );
+    });
+    if ("status" in result) {
+      const { error } = result;
+      // The record is settled when only this check fails. See `finishRead`.
+      found.failed[id] =
+        error instanceof Error || SchemaStructureError.is(error)
+          ? (error as Error).message
+          : String(error);
+    } else {
+      found.outputs[id] =
+        result.driftRead.kind === "absent" ? null : result.node.output;
+    }
+  }
+  return found;
+}

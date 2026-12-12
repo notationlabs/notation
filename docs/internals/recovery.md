@@ -68,7 +68,11 @@ When an existing resource matches the target identity, `takeOver` adopts it into
 | Effect lookup settlement | `getLookupFunction` settles an indeterminate create with `created.lookedUp === true` |
 | Already-exists error | `createAttempt` throws `ResourceAlreadyExistsError` and `existingKey` resolves the key |
 
-Pre-create `find` covers missing records, `"creating"` records, and `drift-recreate`. On `ResourceAlreadyExistsError`, `existingKey` resolves the key via `find` under `create:existing` or returns `{}` when `params` holds the entire primary key.
+Pre-create `find` covers missing records, `"creating"` records, and `drift-recreate`.
+
+The code can change between the deploy that started a create and the deploy that recovers it. So for a `"creating"` record, the lookup first uses the params in the record, which are the ones that the create sent. A resource found there is taken over with the config and dependencies of the record, and `reconcileTakenOver` then compares it with the new code. Only if the lookup finds no resource, and the params changed, does `find` run again with the new params, under `create:desired-find`. If the resource has no lookup and its key changed in code, the deploy fails, as a second create would leave the first resource without a record.
+
+ On `ResourceAlreadyExistsError`, `existingKey` resolves the key via `find` under `create:existing` or returns `{}` when `params` holds the entire primary key.
 
 ### Observed Parameter Mapping
 
@@ -93,6 +97,38 @@ When `createResourceOperation` returns `{ tookOver: true }`, `applyAction` calls
 
 - **Fresh state session** – Opens a new `openStateSession` under scope `taken-over` with `stateKey` `:after-takeover`. This prevents collisions with `state:persist:<id>:taken-over`.
 - **No repeat drift read** – Runs `decideAction` directly against the newly read record and emits `reconciler.deploy.decision`. It then invokes `applyAction` inline with `executionId: "${shared.executionId}/taken-over"`, so a delete-first replace that it decides fails if a record blocks the delete (see [Delete-First Replacement](#delete-first-replacement)).
+
+## Unknown Update Outcomes
+
+An update can change the resource without its outcome being recorded, for example when the reply is lost or the process stops. So before each update, `applyAction` writes `pendingUpdate` to the record under `state:persist:<id>:updating`. It has the dependencies in the code of that update, and the names of the fields that the update sends. The record's `params` and `dependsOn` stay as they were. The write that records a successful update removes `pendingUpdate`.
+
+- **Every update writes it** – This includes an update that leaves the dependencies as they are. A resource can depend on two others in both versions of the code, and an update can change which of them a field names.
+- **Failed updates** – An update that fails leaves `pendingUpdate` in the record, as the provider may have applied it. If several updates fail, `pendingUpdate` collects the dependencies and fields of all of them.
+- **Possible edges** – `possibleEdges(node)` returns the dependencies of the record and of `pendingUpdate` together. Deletes, cascades and placeholder checks use it, so no delete removes a resource that either version may use. `retiredInstance` also records these edges, as a replace does not show which version was live.
+- **The next deploy** – `decideAction` treats each field in `pendingUpdate.fields` as changed, also when the code has gone back to the value in the record. The update also receives the values of credentials in those fields.
+
+Possible edges can make deploy refuse a delete-first replace that would have worked with the edges that the resource really has. A deploy that updates the resource successfully removes the uncertainty.
+
+## Unfinished Reads
+
+After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. For an update, the record also keeps the outputs that only a replace can change.
+
+The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code.
+
+Until a read succeeds, no resource can use the outputs:
+
+| Reader | Behavior |
+| :--- | :--- |
+| Dependent in code | The resource itself fails in its decide node, so its dependents are blocked |
+| `~state` ref | The resource with the ref fails when its params are computed |
+| `plan` | The outputs are `UNKNOWN_AFTER_APPLY` |
+| `destroy` | Deletes the resource by its recorded key, without the read |
+
+**`~state` targets are read before the snapshot.** A `~state` ref is not an edge of the apply graph, so a target can depend on its reader. If the target were read only in its decide node, the target would wait for its reader, and the reader would wait for the outputs of the target, in every deploy. So `finishStateReads` reads these targets inside the deployment hold, before `notation:recorded-outputs`. If such a read fails, the deploy goes on, and `readRecordedOutputs` puts an `UnreadOutputs` entry in the snapshot. A resource with a ref to that target then fails with the error of the read. Resources that use neither are deployed.
+
+If the read finds no resource, the record keeps `needsRead`, `~state` refs to it resolve to `undefined`, and the decide node creates it again.
+
+If the read finds that an update changed an output that the schema calls immutable, deploy records the new value and fails once, as it does when the read right after the update finds it.
 
 ## Takeover Guards
 
@@ -126,7 +162,8 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 
 | Outcome | State |
 | :--- | :--- |
-| Unknown outcome or failed read | Keeps the `"creating"` record intact for recovery |
+| Unknown outcome | Keeps the `"creating"` record intact for recovery |
+| Failed read after the create | Writes the `"create"` record with `needsRead` (see [Unfinished Reads](#unfinished-reads)) |
 | Pending after the last attempt, which carried a `callbackContext` | Unknown outcome: keeps the `"creating"` record |
 | Pending after the last attempt, which carried no `callbackContext` | Restores `params.prior` or clears the `"creating"` record to `null` |
 | Replacement takeover guard failure | Restores `params.replaces ?? params.prior` so the next deploy replaces |
@@ -136,10 +173,10 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 
 ### Deferred Validation Checks
 
-Some provider APIs apply changes asynchronously before their read endpoint reflects them, or return incomplete metadata after succeeding. `createResourceOperation` and `updateResourceOperation` handle both via `readLagsCreate` and `firstDeferredError` (`packages/reconciler/src/operations/deferred-checks.ts`):
+Some provider APIs apply changes asynchronously before their read endpoint reflects them, or return incomplete metadata after succeeding. `createResourceOperation` and `updateResourceOperation` handle both via `readLagsCreate` and `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`):
 
 - **`readLagsCreate` 2s retry** – When `resource.readLagsCreate` is set, `createResourceOperation` passes `{ retryNotFoundMs: 2_000 }` (`READ_AFTER_CREATE_RETRY_MS`) to `readResourceOperation`. This converts `ResourceNotFoundError` into `ResourceOperationPendingError` while preserving `callbackContext`.
-- **Deferred error persistence** – `firstDeferredError` checks credential validity/presence, `assertComputedFields`, `readResourceOperation`, and `assertRequiredOutputs` in order, capturing the first `ValueValidationError` or `SchemaStructureError`. The caller persists `"create"` or `"update"` before throwing so state tracks the live resource; any other error throws immediately (`updateResourceOperation` restores `{ ...params.persistedOutput, ...params.resource.output }` if the read fails).
+- **Deferred error persistence** – `recordMutation` checks credential validity/presence, `assertComputedFields`, `readResourceOperation`, and `assertRequiredOutputs` in order, and stops at the first error. It persists the `"create"` or `"update"` record before it throws, so state tracks the live resource. For an error other than `ValueValidationError` and `SchemaStructureError`, the record has `needsRead` (see [Unfinished Reads](#unfinished-reads)). Errors that stop the workflow, such as `InfrastructureError`, are thrown without a write, and the redelivery continues from the journal.
 
 ## Replacement Strategies
 

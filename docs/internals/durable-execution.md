@@ -13,7 +13,7 @@ Before acquiring the deployment hold, `deploy` runs two checks:
 - **Dependency presence** – `assertDependenciesPresent(opts.resources)` verifies that every dependency is in the deployment or already has an output.
 - **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Later deliveries of the execution replay the step, so they skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
 
-Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), runs the [apply graph](#apply-graph), and finishes with the [cleanup graph](#cleanup-graph). A failure in the apply graph throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
+Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It finishes the reads of `~state` targets whose record has `needsRead` (see [Recovery](./recovery.md#unfinished-reads)). It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), runs the [apply graph](#apply-graph), and finishes with the [cleanup graph](#cleanup-graph). A failure in the apply graph throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
 
 ### Apply Graph
 
@@ -75,6 +75,8 @@ In `apply-graph-random.test.ts`, the graphs built from states without retired in
 The same tests check the graphs of these states for unsafe deletes (`unsafeDeletes` in `packages/reconciler/test/unsafe-deletes.ts`). An unsafe delete is one that some schedule of the graph runs while another record still uses the deleted instance and blocks its delete. The deploy tests find such a delete only when its timing or its state is unlucky. The check allows an unsafe delete only if `placeholderUses` lists the use, as `decide:Y` then refuses the replace while the placeholder still has the edge (see Placeholders below). The tests report the number of these graphs as `checked`. In the deploy tests, a deploy that fails only with that refusal counts as `known refusal` and not as a failure. The check does not cover deletes that a retired instance blocks.
 
 **A new dependency waits for a record whose stale edge blocks its delete.** Take a resource X whose code has a dependency that X's current instance lacks, and a record Y in code whose current instance has a stale edge that blocks X's delete, directly or through the current instances of other records. If the new dependency reaches Y, by edges in code or of current instances in state, updating X before Y is applied closes a loop of blocking edges in the cloud, and no order of deletes can then break it. So `decide:X` waits for `apply:Y` with a `sequence` edge, unless `apply:Y` already waits for `decide:X`, or Y is a dependency of X. If Y fails, X is blocked, as it would be in a sequential deploy that stops at Y.
+
+If the outcome of an update of X was not recorded (`pendingUpdate`), X's current instance can have the dependencies of either version. Then no dependency counts as one that X already has, so every dependency of X in code is treated as new. The edges that decide what a dependency reaches, and which records block X's delete, include the possible ones.
 
 Only current instances count. A retired instance is never updated, so a dependency that only X's retired instance has is still new to X's current instance. And `apply:Y` does not remove an edge of Y's retired instance, so waiting for it would protect nothing, and would block X if Y fails. The edge is a `sequence` edge, as Y is not a dependency of X: with a `dependency` edge, a decide node whose record a cascade deleted would create X again against Y's record, as if X took Y's outputs.
 
@@ -237,6 +239,8 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:providers:<package>:emit` | Provider package load failure warning |
 | `notation:validate` | Pre-hold overrides and known-param check |
 | `notation:overrides` | Post-hold override re-validation |
+| `notation:unfinished-reads` | Which `~state` targets have a record with `needsRead` |
+| `notation:unfinished:<id>:*` | The read of such a target |
 | `notation:recorded-outputs` | Initial `~state` reference snapshot |
 | `notation:hold:inspect:<n>` | Read of the hold record in acquire attempt `<n>` |
 | `notation:hold:now:<n>` | Clock reading in acquire attempt `<n>` |
@@ -268,6 +272,8 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:drift-read:*` | Drift-check read scope |
 | `*:output-read:*` | Post-noop missing-output read scope |
 | `*:create:find` | Pre-create find lookup |
+| `*:create:desired-find` | Find lookup with the params in code, after the lookup with the params of a `"creating"` record found no resource |
+| `*:unfinished:*` | Read that an earlier deploy did not finish, in the decide node |
 | `*:create:existing` | Existing key lookup after `ResourceAlreadyExistsError` |
 | `*:create:remote:sent:<n>` | Credential versions in the params of a create attempt's first delivery, which the effect's input names |
 | `*:create:remote:effect:<n>` | Single create attempt effect |
@@ -305,6 +311,8 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | :--- | :--- |
 | `state:persist:<id>` | Conditional create or update |
 | `state:persist:<id>:creating` | Pre-create `"creating"` record write |
+| `state:persist:<id>:updating` | `pendingUpdate`, before an update |
+| `state:persist:<id>:observed` | Outputs of a read that an earlier deploy did not finish |
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |
 | `state:persist:<id>:restored` | Restored record or `null` after failed create |
 | `state:persist:<id>:retired:<n>` | Removal of retired instance `<n>` from `retired[]` |

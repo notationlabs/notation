@@ -5,6 +5,7 @@ import {
   diffParams,
   fillPhysicalNames,
   findCredentialMarkers,
+  isCredentialMarker,
   isCredentialSource,
   validateParams,
   type BaseCredentialSource,
@@ -653,9 +654,36 @@ async function loadOutput(
   // A "creating" record holds no outputs, so dependents plan against unknown
   // outputs, as for a resource with no record.
   if (stateNode && !isCreatingRecord(stateNode)) {
-    setRecordedOutput(resource, stateNode.output);
+    setRecordedOutput(
+      resource,
+      stateNode.needsRead
+        ? unreadOutputs(resource, stateNode)
+        : stateNode.output,
+    );
   }
   return stateNode;
+}
+
+/**
+ * The outputs in the record of `node`, whose last create or update was not
+ * read back. The params that were sent, the key and the credentials are
+ * known. Every other output is unknown.
+ */
+function unreadOutputs(
+  resource: BaseResource,
+  node: StateNode,
+): Record<string, unknown> {
+  const unknown = Object.entries(resource.schema).filter(
+    ([name, item]) =>
+      node.output[name] === undefined ||
+      (item.propertyType === "computed" &&
+        !item.primaryKey &&
+        !isCredentialMarker(node.output[name])),
+  );
+  return {
+    ...node.output,
+    ...Object.fromEntries(unknown.map(([name]) => [name, UNKNOWN_AFTER_APPLY])),
+  };
 }
 
 /**

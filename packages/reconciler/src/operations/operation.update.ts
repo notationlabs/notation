@@ -2,7 +2,9 @@ import {
   assertImmutableOutputs,
   assertRequiredOutputs,
   deployLookup,
+  onlyReplaceChanges,
   resolveOutputRefs,
+  type BaseResource,
   type DurableObject,
 } from "@notation/resource";
 import {
@@ -114,13 +116,26 @@ export async function* updateResourceOperation(
       }),
       [
         async function* () {
-          const readResult = yield* readResourceOperation(step, {
-            resource: params.resource,
-            resourceParams: params.resourceParams,
-            persistedOutput: params.persistedOutput,
-            emit: params.emit,
-            maxOperationAttempts: params.maxOperationAttempts,
-          });
+          let readResult;
+          try {
+            readResult = yield* readResourceOperation(step, {
+              resource: params.resource,
+              resourceParams: params.resourceParams,
+              persistedOutput: params.persistedOutput,
+              emit: params.emit,
+              maxOperationAttempts: params.maxOperationAttempts,
+            });
+          } catch (error) {
+            // The read that finishes the update later compares with these.
+            params.resource.setOutput({
+              ...immutableOutputs(params.resource, {
+                ...params.persistedOutput,
+                ...params.observedOutput,
+              }),
+              ...params.resource.output,
+            });
+            throw error;
+          }
           params.resource.setOutput({
             ...params.resource.output,
             ...readResult,
@@ -150,4 +165,21 @@ export async function* updateResourceOperation(
     yield* emitErrorEvent(params, "update", err);
     throw err;
   }
+}
+
+/** The values in `output` of the outputs that only a replace changes. */
+function immutableOutputs(
+  resource: BaseResource,
+  output: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(resource.schema)
+      .filter(
+        ([name, item]) =>
+          item.propertyType === "computed" &&
+          onlyReplaceChanges(item) &&
+          output[name] !== undefined,
+      )
+      .map(([name]) => [name, output[name]]),
+  );
 }

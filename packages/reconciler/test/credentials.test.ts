@@ -46,6 +46,8 @@ type Provider = {
   /** The state that the last update of a secret received. */
   updateState?: unknown;
   failSecret?: string;
+  /** Makes each update of a secret throw after it has taken effect. */
+  loseReply?: boolean;
 };
 
 function createProvider(): Provider {
@@ -144,6 +146,7 @@ function defineResources(
         if (patch.Value !== undefined) {
           provider.secrets.set(key.name, patch.Value);
         }
+        if (provider.loseReply) throw new Error("lost reply");
       },
       delete: async (key) => {
         provider.calls.push(`delete ${key.name}`);
@@ -595,7 +598,12 @@ describe("a resource that is replaced and takes a credential", () => {
     } finally {
       delete process.env.TEST_TOKEN_VALUE;
     }
-    expect(provider.calls).toEqual(["update a", "delete b", "create b2"]);
+    // The two secrets do not depend on each other.
+    expect(provider.calls.filter((call) => call !== "update a")).toEqual([
+      "delete b",
+      "create b2",
+    ]);
+    expect(provider.calls).toHaveLength(3);
     expect(provider.secrets.get("a")).toBe("passed-value");
     expect(provider.secrets.get("b2")).toBe("passed-value");
     const after = await runtime.state.get("token");
@@ -2123,4 +2131,44 @@ describe("credentialVariable", () => {
       "_1PASSWORD_TOKEN_VALUE",
     );
   });
+});
+
+it("sends a credential again after an update whose outcome was not recorded, when the code goes back to the credential in the record", async () => {
+  const provider = createProvider();
+  const types = defineResources(provider, { rotate: true });
+  const runtime = createRuntime();
+  const declare = (source: "one" | "two") => {
+    const tokens = {
+      one: new types.Token("one", { config: { scope: "one" } }),
+      two: new types.Token("two", { config: { scope: "two" } }),
+    };
+    return [
+      tokens.one,
+      tokens.two,
+      new types.Secret("secret", {
+        config: {
+          name: "a",
+          Value: (tokens[source] as any).credentials.Value,
+        },
+      }),
+    ];
+  };
+  await runtime.deploy("first", declare("one"));
+  const held = provider.secrets.get("a");
+  provider.loseReply = true;
+  await expect(runtime.nextProcess("second", declare("two"))).rejects.toThrow(
+    "lost reply",
+  );
+  expect(provider.secrets.get("a")).not.toBe(held);
+  await runtime.abandon("second");
+  provider.loseReply = false;
+  await runtime.nextProcess("third", declare("one"));
+
+  const one = (await runtime.state.get("one"))!.output.id as string;
+  expect(provider.secrets.get("a")).toBe(provider.tokens.get(one));
+  expect((await runtime.state.get("secret"))!.pendingUpdate).toBeUndefined();
+  provider.calls.length = 0;
+  await runtime.nextProcess("quiet", declare("one"));
+  expect(provider.calls).toEqual([]);
+  runtime.close();
 });

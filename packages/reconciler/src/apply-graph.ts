@@ -748,7 +748,16 @@ function constructApplyGraph(
     currentEdges.get(dependent)!.includes(dependency) &&
     blocksDelete(dependent, dependency) &&
     !reachesInCode.get(dependent)!.has(dependency);
-  holdBackNewEdges(nodes, resources, currentEdges, (id) => {
+  // The edges that each current instance certainly has. After an update
+  // whose outcome was not recorded, either version of the edges can exist,
+  // and more than one such update can have run, so no edge is certain.
+  const certainEdges = new Map(
+    records.map((node) => [
+      node.id,
+      node.pendingUpdate ? [] : currentEdges.get(node.id)!,
+    ]),
+  );
+  holdBackNewEdges(nodes, resources, currentEdges, certainEdges, (id) => {
     const blocking = [
       id,
       ...collectDependents(
@@ -835,12 +844,17 @@ const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
  * dependency is new if X's current instance lacks it, and `Y:apply` does
  * not remove an edge of Y's retired instance.
  *
+ * @param currentEdges The edges that each current instance can have, which
+ *   decide what a dependency reaches.
+ * @param certainEdges The edges that it has for certain. Only these make a
+ *   dependency of X not new.
  * @param staleBlockers The records Y of a resource X.
  */
 function holdBackNewEdges(
   nodes: Map<string, ApplyGraphNode>,
   resources: BaseResource[],
   currentEdges: ReadonlyMap<string, readonly string[]>,
+  certainEdges: ReadonlyMap<string, readonly string[]>,
   staleBlockers: (id: string) => ReadonlySet<string>,
 ): void {
   const edges = new Map(currentEdges);
@@ -853,7 +867,7 @@ function holdBackNewEdges(
   const reachedFrom = (id: string) =>
     reached(id, (other) => edges.get(other) ?? []).add(id);
   for (const resource of resources) {
-    const recorded = currentEdges.get(resource.id);
+    const recorded = certainEdges.get(resource.id);
     if (!recorded) continue;
     const added = getDependencyIds(resource).filter(
       (id) => !recorded.includes(id),

@@ -2271,8 +2271,9 @@ describe("conditional state persistence", () => {
       name: "VersionConflict",
     });
     // The losing write left the other writer's record intact.
+    // Version 3 is the deploy's own write before the update.
     expect(await runtime.state.get("raced")).toMatchObject({
-      version: 3,
+      version: 4,
       lastOperationAt: "1999-01-01T00:00:00.000Z",
     });
     runtime.close();
@@ -2356,11 +2357,12 @@ describe("conditional state persistence", () => {
     await expect(runtime.run("deploy-2")).rejects.toMatchObject({
       name: "VersionConflict",
     });
-    // The version alone would have let the write through.
+    // The version alone would have let the write through: it is the one that
+    // the deploy's own write before the update left.
     const current = await runtime.state.snapshot("recreated");
     expect(current).toMatchObject({
       instanceId: recreatedInstanceId,
-      version: original!.version,
+      version: original!.version + 1,
       state: { lastOperationAt: "1999-01-01T00:00:00.000Z" },
     });
     expect(current!.instanceId).not.toBe(original!.instanceId);

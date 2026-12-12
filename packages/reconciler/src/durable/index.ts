@@ -15,6 +15,9 @@
  *                              `--credential` overrides,
  *                              inside the deployment hold, only with
  *                              overrides
+ *   notation:unfinished-reads  which targets of `~state` refs have an
+ *                              unfinished read
+ *   notation:unfinished:<id>:* that read, before the snapshot below
  *   notation:recorded-outputs  the outputs that `~state` refs read, from
  *                              state at the start of the deploy
  *   notation:apply             the `step.dag` of deploy's apply graph
@@ -85,10 +88,11 @@
  *                              record
  *   state:persist:<id>:creating   conditional write of the "creating"
  *                              record, before a create is attempted
- *   state:persist:<id>:updating   possible edges and fields of an update
- *                              whose outcome is not yet recorded
- *   state:persist:<id>:observed   completion of a failed read-back
- *   *:unfinished:*             read-back of an acknowledged mutation
+ *   state:persist:<id>:updating   the dependencies and fields that an
+ *                              update may change, before the update
+ *   state:persist:<id>:observed   the outputs that such a read found
+ *   *:unfinished:*             the read of a resource whose last create or
+ *                              update was not read back
  *   *:create:desired-find      lookup of changed params after the original
  *                              create's lookup reported absence
  *   state:persist:<id>:taken-over conditional write of the record of a
