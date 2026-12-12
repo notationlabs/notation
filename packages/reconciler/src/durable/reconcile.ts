@@ -1220,7 +1220,7 @@ export async function* deleteResource(
     // Both errors are reported, the refusal first, as it came first.
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `${refused.error.message} Destroy then failed to delete the current instance: ${reason}. The record and its instances stay in state, and the next destroy tries to delete them again.`,
+      `${refused.error.message} Destroy then failed to delete the current instance: ${reason}. The record stays in state with its instances that are left, and the next destroy tries to delete them again.`,
       { cause: error },
     );
   }
@@ -1323,8 +1323,9 @@ async function* readRetiredDeletion(
  * instances are still deleted. State cannot tell which instance of a record
  * a dependent uses, so the refused instance can be one that a later
  * instance of another record uses, while this record's later instances are
- * free. Deploy then throws the first refusal. Destroy gets it back, with
- * the instances that are left, and goes on to the current instance.
+ * free. Deploy then throws one error that names every refusal. Destroy gets
+ * it back, with the instances that are left, and goes on to the current
+ * instance.
  */
 async function* deleteRetiredInstances(
   step: DurableStepRunner,
@@ -1340,7 +1341,7 @@ async function* deleteRetiredInstances(
   const { node } = session;
   const instances = node.retired ?? [];
   const kept: RetiredInstance[] = [];
-  let refusal: Error | undefined;
+  const refusals: unknown[] = [];
   for (const [index, instance] of instances.entries()) {
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
@@ -1374,10 +1375,11 @@ async function* deleteRetiredInstances(
       // and the graphs of deploy and destroy act on.
       if (writing || mustPropagate(error)) throw error;
       kept.push(instance);
-      refusal ??= retiredDeleteError(opts, node.id, error, workflow);
+      refusals.push(error);
     }
   }
-  if (!refusal) return undefined;
+  if (refusals.length === 0) return undefined;
+  const refusal = retiredDeleteError(opts, node.id, refusals, workflow);
   // Destroy goes on to the current instance. See `deleteResource`.
   if (workflow === "destroy") return { error: refusal, remaining: kept };
   throw refusal;
@@ -1397,19 +1399,30 @@ function mustPropagate(error: unknown): boolean {
   );
 }
 
+/**
+ * The error for the refused deletes of a record's retired instances, which
+ * names each refusal. Its cause is the first refusal.
+ */
 function retiredDeleteError(
   opts: DurableWorkflowOptions,
   id: string,
-  error: unknown,
+  errors: unknown[],
   workflow: "deploy" | "destroy",
 ): Error {
-  const reason = error instanceof Error ? error.message : String(error);
+  const [error] = errors;
+  const reason = errors
+    .map((each) => (each instanceof Error ? each.message : String(each)))
+    .join("; ");
+  const what =
+    errors.length === 1
+      ? "a retired instance"
+      : `${errors.length} retired instances`;
   // Destroy has deleted every record that depends on the record before it
   // reaches the record, except the other members of its cycle. It then
   // deletes the current instance, and `deleteResource` adds the outcome of
   // that delete to this message.
   if (workflow === "destroy") {
-    return new Error(`Cannot delete a retired instance of ${id}: ${reason}.`, {
+    return new Error(`Cannot delete ${what} of ${id}: ${reason}.`, {
       cause: error,
     });
   }
@@ -1421,10 +1434,14 @@ function retiredDeleteError(
     .sort();
   const named =
     dependents.length > 0
-      ? ` These resources in code depend on ${id}, and deploy treats them as using its replacement: ${dependents.join(", ")}. If one of them still uses the retired instance, change it so that deploy updates it.`
+      ? ` These resources in code depend on ${id}, and deploy treats them as using its replacement: ${dependents.join(", ")}. If one of them still uses ${errors.length === 1 ? "the retired instance" : "a retired instance"}, change it so that deploy updates it.`
       : "";
+  const stays =
+    errors.length === 1
+      ? "The instance stays retired, and the next deploy tries to delete it"
+      : "The instances stay retired, and the next deploy tries to delete them";
   return new Error(
-    `Cannot delete a retired instance of ${id}: ${reason}.${named} The instance stays retired, and the next deploy tries to delete it again.`,
+    `Cannot delete ${what} of ${id}: ${reason}.${named} ${stays} again.`,
     { cause: error },
   );
 }

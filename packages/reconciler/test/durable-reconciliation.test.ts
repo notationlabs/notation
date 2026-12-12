@@ -8710,6 +8710,95 @@ describe("create-first replacement", () => {
     runtime.close();
   });
 
+  /**
+   * Deploys the bus three times, with the update of the function failing
+   * after the first, so that the bus keeps two retired instances, bus#1 and
+   * bus#2, and the function still uses bus#1.
+   */
+  async function keepTwoRetired(world: NamedWorld, executionId: string) {
+    const resources = declareBus(world, "/");
+    const runtime = createRuntime(resources, executionId);
+    await runtime.run("deploy-1");
+    world.control.failUpdate = () => new Error("update rejected");
+    for (const [index, path] of ["/2/", "/3/"].entries()) {
+      resources.splice(0, resources.length, ...declareBus(world, path));
+      await expect(runtime.run(`deploy-${index + 2}`)).rejects.toThrow(
+        "update rejected",
+      );
+      await runtime.abandon(`deploy-${index + 2}`);
+    }
+    world.control.failUpdate = undefined;
+    expect(await retiredNames(runtime, world, "bus")).toEqual([
+      "bus#1",
+      "bus#2",
+    ]);
+    world.calls.length = 0;
+    return runtime;
+  }
+
+  it("deletes a later retired instance after the provider refuses to delete an earlier one, and keeps the refused one retired", async () => {
+    const world = defineNamedWorld();
+    const runtime = await keepTwoRetired(world, "cbd-refused-first");
+
+    world.control.failDelete = (label) =>
+      label === "bus#1" ? new Error("bus#1 is still in use") : undefined;
+    await expect(runtime.run("deploy-4")).rejects.toThrow(
+      "Cannot delete a retired instance of bus: bus#1 is still in use.",
+    );
+    // A refused delete makes no call.
+    expect(world.calls).toEqual(["update fn#1", "delete bus#2"]);
+    expect(await retiredNames(runtime, world, "bus")).toEqual(["bus#1"]);
+
+    await runtime.abandon("deploy-4");
+    world.control.failDelete = undefined;
+    await runtime.run("deploy-5");
+    expect(await runtime.state.get("bus")).not.toHaveProperty("retired");
+    runtime.close();
+  });
+
+  it("names every retired instance that the provider refuses to delete", async () => {
+    const world = defineNamedWorld();
+    const runtime = await keepTwoRetired(world, "cbd-refused-both");
+
+    world.control.failDelete = (label) =>
+      label === "bus#1" || label === "bus#2"
+        ? new Error(`${label} is still in use`)
+        : undefined;
+    await expect(runtime.run("deploy-4")).rejects.toThrow(
+      "Cannot delete 2 retired instances of bus: bus#1 is still in use; bus#2 is still in use. These resources in code depend on bus, and deploy treats them as using its replacement: fn. If one of them still uses a retired instance, change it so that deploy updates it. The instances stay retired, and the next deploy tries to delete them again.",
+    );
+    expect(await retiredNames(runtime, world, "bus")).toEqual([
+      "bus#1",
+      "bus#2",
+    ]);
+    runtime.close();
+  });
+
+  it("deletes a later retired instance in destroy after the provider refuses to delete an earlier one, and then the current one", async () => {
+    const world = defineNamedWorld();
+    const runtime = await keepTwoRetired(world, "cbd-destroy-refused-first");
+
+    world.control.failDelete = (label) =>
+      label === "bus#1" ? new Error("bus#1 is still in use") : undefined;
+    await expect(runtime.destroy("destroy-1")).rejects.toThrow(
+      "Cannot delete a retired instance of bus: bus#1 is still in use. Destroy deleted the current instance, and the record keeps the retired instance as its current one. The next destroy tries to delete it again.",
+    );
+    expect(world.calls).toEqual([
+      "delete fn#1",
+      "delete bus#2",
+      "delete bus#3",
+    ]);
+    const record = await runtime.state.get("bus");
+    expect(world.label(record!.params.name as string)).toBe("bus#1");
+    expect(await retiredNames(runtime, world, "bus")).toEqual([]);
+
+    await runtime.abandon("destroy-1");
+    world.control.failDelete = undefined;
+    await runtime.destroy("destroy-2");
+    expect(await runtime.state.values()).toEqual([]);
+    runtime.close();
+  });
+
   it("fails with the version conflict when another writer moves the record during the delete of a retired resource", async () => {
     const world = defineNamedWorld();
     const resources = declareBus(world, "/");
@@ -8920,7 +9009,7 @@ describe("create-first replacement", () => {
           ? new Error("bus#2 delete rejected")
           : undefined;
     await expect(runtime.destroy("destroy-1")).rejects.toThrow(
-      "Cannot delete a retired instance of bus: bus#1 is still in use. Destroy then failed to delete the current instance: bus#2 delete rejected. The record and its instances stay in state, and the next destroy tries to delete them again.",
+      "Cannot delete a retired instance of bus: bus#1 is still in use. Destroy then failed to delete the current instance: bus#2 delete rejected. The record stays in state with its instances that are left, and the next destroy tries to delete them again.",
     );
     const record = await runtime.state.get("bus");
     expect(world.label(record!.params.name as string)).toBe("bus#2");
