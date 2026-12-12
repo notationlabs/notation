@@ -198,10 +198,14 @@ export function applyNodeId(
  * Each turn starts after the last node of the turn before it, as it reads
  * the versions of credentials that an earlier `obtain` node can change.
  * `P:obtain@Ci` waits for the last node of every earlier turn with an
- * `obtain` node of P, so that it knows whether one of them failed. When the
- * producers can rotate, a refresh node `Ck:refresh@Ci` follows every
- * `obtain` node of Ci's turn and the last node of `Ck`'s last turn so far,
- * for each consumer `Ck` that has no turn left in the chain and takes a
+ * `obtain` node of P, or of another producer of Ci's turn, so that it knows
+ * whether one of them failed. After such a failure, no `obtain` node of
+ * the turn rotates: a rotation would revoke the value that the failed
+ * consumer uses, or leave Ci blocked by a sibling `obtain` node that may
+ * not rotate, with a value that this one revoked. When the producers can
+ * rotate, a refresh node `Ck:refresh@Ci` follows every `obtain` node of
+ * Ci's turn and the last node of `Ck`'s last turn so far, for each
+ * consumer `Ck` that has no turn left in the chain and takes a
  * credential that the turn obtains: a placeholder's full node takes the
  * version that the `obtain` nodes before its turn left. So a refresh
  * updates `Ck` once per turn, with the versions of every credential that
@@ -752,8 +756,13 @@ function addCredentialNodes(
             producer,
             [
               after(start, "sequence"),
+              // The earlier turns of every producer of this turn, not only
+              // of `producer`: a sibling that may not rotate leaves the
+              // consumer blocked, so this node must not rotate either.
               ...earlier
-                .filter((other) => other.producers.includes(producer))
+                .filter((other) =>
+                  other.producers.some((id) => producers.includes(id)),
+                )
                 .map((other) => after(other.end, "ordering")),
               ...refreshes.map((id) => after(id, "ordering")),
             ],

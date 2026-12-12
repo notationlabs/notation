@@ -530,10 +530,10 @@ describe("credentials of producers that share a consumer", () => {
     expect(result.mismatches).toEqual([]);
   });
 
-  it("refreshes an earlier consumer with the key that a turn rotated, when another producer of the turn rotates nothing", async () => {
+  it("rotates nothing for a consumer whose turn has a producer with an earlier consumer that failed, and leaves the consumer blocked", async () => {
     // The update of `a` fails, so p1's obtain node in b's turn may not
-    // rotate and is blocked. p2's obtain node in that turn rotates, which
-    // revokes the key that `d` holds, so `d` must still be refreshed.
+    // rotate. A rotation of p2 in that turn would revoke the key that `b`
+    // still holds, while `b` stays blocked by p1.
     const old: CodeResource[] = [
       { id: "p1", type: "P", deps: [] },
       { id: "p2", type: "P", deps: [] },
@@ -555,13 +555,43 @@ describe("credentials of producers that share a consumer", () => {
       world.failing.add("update a");
       await expect(
         runtime.nextProcess("next", world.declare(next, paths)),
+      ).rejects.toThrow("b (after a)");
+
+      expect(world.calls).not.toContain("rotate p1");
+      expect(world.calls).not.toContain("rotate p2");
+      expect(world.revokedHeld(next, new Set())).toEqual([]);
+
+      await runtime.nextProcess("again", world.declare(next, paths));
+      expect(world.mismatches(next, paths)).toEqual([]);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("refreshes an earlier consumer with the key that a turn rotated, when another obtain node of the turn fails", async () => {
+    // Both keys rotate in b's turn, and p1's rotation fails while p2's
+    // runs. p2's rotation revokes the key that `d` holds, so `d` must
+    // still be refreshed.
+    const code: CodeResource[] = [
+      { id: "p1", type: "P", deps: [] },
+      { id: "p2", type: "P", deps: [] },
+      { id: "d", type: "T", deps: [takes("p2")] },
+      { id: "b", type: "T", deps: [takes("p1"), takes("p2")] },
+    ];
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    const paths = { b: "/new/" };
+    try {
+      await runtime.deploy("old", world.declare(code, {}));
+      world.calls.length = 0;
+      world.failing.add("rotate p1");
+      await expect(
+        runtime.nextProcess("next", world.declare(code, paths)),
       ).rejects.toThrow();
 
       expect(world.calls).toContain("rotate p2");
       expect(world.calls).not.toContain("rotate p1");
-      expect(
-        world.mismatches(next, paths).filter((line) => line.startsWith("d ")),
-      ).toEqual([]);
+      expect(world.revokedHeld(code, new Set(["b"]))).toEqual([]);
     } finally {
       runtime.close();
     }

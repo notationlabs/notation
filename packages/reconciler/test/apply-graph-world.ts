@@ -56,7 +56,7 @@ type Live = {
   secrets: string[];
 };
 
-export type Op = "create" | "update" | "delete";
+export type Op = "create" | "update" | "delete" | "rotate";
 
 /** A fake cloud for the types of a scenario, keyed by physical name. */
 export function defineWorld(types: Record<string, TypeInfo>) {
@@ -177,6 +177,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
                     if (!live.has(key.name)) {
                       throw new Error(`${key.name} does not exist`);
                     }
+                    fail("rotate", live.get(key.name)!.rid);
                     calls.push(`rotate ${live.get(key.name)!.rid}`);
                     return issue(key.name);
                   },

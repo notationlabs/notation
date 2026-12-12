@@ -452,7 +452,9 @@ function obtainBlocked(earlier: Earlier): ApplyOutcome | undefined {
  * deploy does not already have in memory. It rotates nothing when an earlier
  * consumer of the producer failed or was blocked, because a rotation would
  * revoke the value that that consumer still uses. If this consumer needs a
- * rotation, it is then blocked.
+ * rotation, it is then blocked. The same holds for an earlier consumer of
+ * another producer of the turn: that producer's `obtain` node may not
+ * rotate, and would leave this consumer blocked with a revoked value.
  */
 async function* obtainNode(
   step: DurableStepRunner,
@@ -469,8 +471,8 @@ async function* obtainNode(
   // would create.
   if (!decided) return done;
   // The apply and full nodes before this node are the last nodes of the
-  // earlier consumers. The producer's own earlier writes, such as its
-  // refresh nodes, do not stop a rotation.
+  // earlier consumers of every producer of the turn. The producer's own
+  // earlier writes, such as its refresh nodes, do not stop a rotation.
   const failedBefore = unfinished(
     earlier.filter(({ node }) => node.kind === "apply" || node.kind === "full"),
   );
@@ -522,12 +524,12 @@ async function* refreshNode(
       other.resourceId === node.resourceId,
   )!.outcome;
   if (own.status !== "done" || opts.dryRun) return done;
-  // The `obtain` nodes of a turn do not stop each other, so one can rotate
-  // while another is blocked or fails. A blocked one rotated nothing, so
-  // the consumer keeps its version of that producer's credentials, which is
-  // still live. A failed one rotated nothing either, unless its producer
-  // has several credentials and a rotation after the first failed. That
-  // case leaves the consumer with a revoked value until the next deploy.
+  // The `obtain` nodes of a turn see the same earlier failures, so when
+  // one is blocked the others rotated nothing. One can still rotate while
+  // another fails, as they run at once. A failed one rotated nothing
+  // either, unless its producer has several credentials and a rotation
+  // after the first failed. That case leaves the consumer with a revoked
+  // value until the next deploy.
   const versions: Record<string, string> = {};
   let rotated = false;
   for (const { node: other, outcome } of earlier) {
