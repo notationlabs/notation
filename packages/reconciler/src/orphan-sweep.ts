@@ -41,6 +41,16 @@ export function sweepSteps(
     swept.map(({ node }) => node),
     registry,
   );
+  // Every record to keep is known before the first delete is listed. In a
+  // cycle, the order can put a dependency of an orphan with no class before
+  // the orphan.
+  const keptDependencies = new Map(
+    swept.flatMap(({ node, orphan }) =>
+      orphan && !resolveRecordClass(registry, node)
+        ? [[node.id, keep(node, edgesById, kept)] as const]
+        : [],
+    ),
+  );
   for (const { unordered, ...record } of orderSweep(
     swept,
     edgesById,
@@ -56,7 +66,7 @@ export function sweepSteps(
       steps.push({
         ...record,
         unordered,
-        keptDependencies: keep(node, edgesById, kept),
+        keptDependencies: keptDependencies.get(node.id)!,
       });
       continue;
     }

@@ -39,6 +39,8 @@ import { instanceHash, type Overrides } from "../src/overrides";
 import { findReportedError } from "../src/reported-error";
 import { markError } from "@notation/blueprints-core/internal";
 import { createProcessCrash, type ProcessCrash } from "@notation/test-utils";
+import { defineWorld } from "./apply-graph-world";
+import { createRuntime as createCredentialsRuntime } from "./credentials-runtime";
 
 const logger = pino({ level: "silent" });
 
@@ -3824,6 +3826,55 @@ describe("dependency edges in state", () => {
     );
     runtime.close();
   });
+
+  // The sweep takes the records of a cycle in storage order, so the order
+  // puts each member before the other in one of the cases.
+  it.each([
+    { missing: "a", other: "b" },
+    { missing: "b", other: "a" },
+  ])(
+    "keeps the dependencies of an orphan it cannot delete that is in a cycle, when $missing has no class",
+    async ({ missing, other }) => {
+      const use = (id: string) => ({ id, key: false });
+      const code = [
+        { id: "tail", type: "Tail", deps: [] },
+        { id: "a", type: "A", deps: [use("b"), use("tail")] },
+        { id: "b", type: "B", deps: [use("a"), use("tail")] },
+        { id: "free", type: "Free", deps: [] },
+        { id: "user", type: "Free", deps: [use("a")] },
+      ];
+      for (const command of ["deploy", "destroy"] as const) {
+        const world = defineWorld({
+          A: { blocks: [] },
+          B: { blocks: [] },
+          Tail: { blocks: [] },
+          Free: { blocks: [] },
+        });
+        const runtime = createCredentialsRuntime({ registry: world.registry });
+        await runtime.deploy("old", world.declare(code, {}));
+        world.registry.delete(
+          `test/apply-graph/${missing.toUpperCase()}` as ResourceType,
+        );
+        await runtime[command]("remove", []);
+
+        expect([...world.live.keys()].sort()).toEqual(["a", "b", "tail"]);
+        expect(
+          (await runtime.state.values()).map((node) => node.id).sort(),
+        ).toEqual(["a", "b", "tail"]);
+        expect(
+          runtime.events.filter(
+            (event) => event.event === "reconciler.orphan-deletion.skipped",
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            resourceId: missing,
+            keptDependencies: [other, "tail"],
+          }),
+        ]);
+        runtime.close();
+      }
+    },
+  );
 
   it("names a shared dependency in the warning of every orphan that keeps it", async () => {
     const deleted: string[] = [];

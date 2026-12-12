@@ -197,7 +197,7 @@ After planning all declared units, `createPlan` simulates the end-of-deploy swee
 
 ### Unregistered Types
 
-For each swept record in delete order, `sweepSteps` resolves a class with `resolveRecordClass` (`packages/reconciler/src/resource-registry.ts`):
+`sweepSteps` resolves the class of each swept record with `resolveRecordClass` (`packages/reconciler/src/resource-registry.ts`). It first finds every record to keep, and only then lists the deletes. In a cycle, the delete order can put a dependency of an unregistered orphan before the orphan.
 
 - **Credential source fallback** – Records with `kind === "credential-source"` receive a synthetic `RecordedSource` class whose delete requires no provider package.
 - **Dependency retention** – If an orphan has no registered class, `keep` (`packages/reconciler/src/orphan-sweep.ts`) walks `edgesById` via `collectDependencies` and adds the orphan plus transitive swept dependencies to `kept`. It always emits a step with `keptDependencies` so every missing type surfaces.
