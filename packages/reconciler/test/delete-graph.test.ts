@@ -115,8 +115,9 @@ describe("unblockLoops", () => {
   it("finds the loops among the recorded edges, and not the edges of the graph", () => {
     // In the graph, b waits for a, but state records no loop.
     const ordered = buildDeleteGraph(["a", "b"], edges({ a: ["b"] }));
-    expect(
-      afterOf(unblockLoops(ordered, edges({ a: ["b"], b: [] }))),
-    ).toEqual({ a: [], b: [{ id: "a", blocks: true }] });
+    expect(afterOf(unblockLoops(ordered, edges({ a: ["b"], b: [] })))).toEqual({
+      a: [],
+      b: [{ id: "a", blocks: true }],
+    });
   });
 });

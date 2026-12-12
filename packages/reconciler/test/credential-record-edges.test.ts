@@ -27,9 +27,7 @@ function defineWorld() {
     resource({
       type: `test/record-edges/${name}`,
       provider: "test",
-      blocksDeleteOf: blocksDeleteOf.map(
-        (type) => `test/record-edges/${type}`,
-      ),
+      blocksDeleteOf: blocksDeleteOf.map((type) => `test/record-edges/${type}`),
     } as any)
       .defineSchema({
         name: {

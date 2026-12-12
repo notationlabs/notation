@@ -407,6 +407,9 @@ type Scenario = {
   setup?: (live: Live) => void;
 };
 
+/** The name of the scenario whose second deploy fails. See `asExpected`. */
+const WATCHER = "watcher bound, replaced through a cascade";
+
 const secrets = (types: Types, specs: SecretSpec[]) =>
   declare(types, specs).all;
 
@@ -527,7 +530,7 @@ const scenarios: Scenario[] = [
     expected: { a: "Value", b2: "Value" },
   },
   {
-    name: "watcher bound, replaced through a cascade",
+    name: WATCHER,
     old: (t) => watched(t, "b"),
     next: (t) => watched(t, "b2"),
     expected: { a: "Value", b2: "Value", w: "Value" },
@@ -722,34 +725,37 @@ async function once(
 }
 
 /**
- * Names the known issue that explains a crash point whose redelivery failed
- * or left a revoked value, or returns `undefined`.
+ * Whether the redelivery of `row` did what is expected.
+ *
+ * In the scenario `WATCHER`, the rotate for `b` updates `a`, which moves the
+ * revision that `w` takes, so the refresh of `w` decides a replace after the
+ * cascade nodes have run. The deploy must fail for `w`, also without a crash,
+ * and leave only `w` on the revoked value. The next deploy replaces it. Every
+ * other redelivery must succeed and leave no revoked value.
+ *
+ * The exception is a crash after the last steps of a deploy. Its redelivery
+ * can fail on replay, when it has nothing left to do.
  */
-function knownIssue(row: Row): string | undefined {
-  // The redelivery of a deploy that crashed after its last steps fails on
-  // replay. This is not caused by credentials.
+function asExpected(row: Row): boolean {
+  const left = row.scenario === WATCHER ? ["w=Value-1"] : [];
+  if (JSON.stringify(row.stale) !== JSON.stringify(left)) return false;
   if (
-    (row.key === "notation:hold:release" ||
-      row.key === "$$workflow-result$$") &&
-    row.redelivery.includes(
-      "no longer reaches its recorded outcome on replay",
-    ) &&
-    row.stale.length === 0
+    ["notation:hold:release", "$$workflow-result$$"].includes(row.key) &&
+    row.redelivery.includes("no longer reaches its recorded outcome on replay")
   ) {
-    return "replay after the last steps";
+    return true;
   }
-  // `w` is left on a revoked value also without a crash. See the cascade
-  // case in credential-graph.test.ts.
-  if (row.scenario === "watcher bound, replaced through a cascade") {
-    return "watcher replaced through a cascade";
-  }
-  return undefined;
+  return row.scenario === WATCHER
+    ? row.redelivery.startsWith(
+        "failed: Cannot replace w in this deploy: it is replaced by deleting it first, and binding blocks that delete.",
+      )
+    : row.redelivery === "ok";
 }
 
 describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
   "crash sweep: $name",
   (scenario) => {
-    it("converges in the next deploy after a crash at every step, and in the redelivery but for known issues", async () => {
+    it("converges in the next deploy after a crash at every step, and does what is expected in the redelivery", async () => {
       const keys: string[] = [];
       const rows = [await once(scenario, undefined, keys)];
       for (const key of new Set(keys)) rows.push(await once(scenario, key));
@@ -771,13 +777,7 @@ describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
             row.fourthCalls.length > 0,
         ),
       ).toEqual([]);
-      expect(
-        rows.filter(
-          (row) =>
-            (row.redelivery !== "ok" || row.stale.length > 0) &&
-            !knownIssue(row),
-        ),
-      ).toEqual([]);
+      expect(rows.filter((row) => !asExpected(row))).toEqual([]);
     }, 1_800_000);
   },
 );
