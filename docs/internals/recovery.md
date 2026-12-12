@@ -38,10 +38,11 @@ Each create attempt inside `retryPending` runs through `@notation/durable`'s `st
 - **`MAX_CREATE_LOOKUP_ATTEMPTS = 10`** – Upper cap on lookup retries (`Math.min(params.maxOperationAttempts ?? DEFAULT_MAX_OPERATION_ATTEMPTS, MAX_CREATE_LOOKUP_ATTEMPTS)`).
 - **`failsOn` predicate** – Treats errors as terminal for the effect when `lookup === undefined || !ResourceCreationUnknownError.is(error)`. `ResourceAlreadyExistsError` routes to takeover, while `ResourceOperationPendingError` advances `retryPending` with a new `effectId` and `callbackContext`. A pending error with no `callbackContext` means the attempt made nothing; one with a context means the provider's call applied and the next attempt only waits or checks.
 - **Credential stripping** – `perform` calls `holdCreated(resource, ...)` to extract and hold credentials in memory. Only `key`, credential versions, and `invalid` names are journaled in the effect result.
+- **Credential versions in the input** – Before the effect, the step `create:remote:sent:<attempt>` records the credential versions in the params. The effect's input names those versions, not the current ones. A redelivery holds no credential values, so it can rotate a credential again, and its params then name a newer version. If the input named the newer version, durable would refuse to continue the effect that the first delivery began, with `EFFECT_REQUEST_MISMATCH`. With the recorded versions, the redelivery continues that effect. `perform` always sends the values that the delivery holds, and reports their versions.
 
 ### Effect Lookup Functions
 
-`getLookupFunction(resource, resourceParams)` selects how `step.effect` probes the provider after an indeterminate attempt:
+`getLookupFunction(resource, resourceParams, sent)` selects how `step.effect` probes the provider after an indeterminate attempt:
 
 | Capability | Behavior |
 | :--- | :--- |
@@ -49,7 +50,9 @@ Each create attempt inside `retryPending` runs through `@notation/durable`'s `st
 | Read without computed key | Calls `read` and treats `ResourceNotFoundError` as `not-found` |
 | No lookup operation | Returns `undefined` and keeps the `"creating"` record |
 
-For `resource.find`, a match returns `{ status: "settled", result: { key, lookedUp: true } }` and `null` returns `{ status: "not-found" }`. For `resource.read`, success or a non-throttled `ResourceOperationPendingError` returns `settled()`, while other errors – including `error.throttled` – rethrow so the effect retries later. When no lookup is available, the `"creating"` record stays in state on `ResourceCreationUnknownError` or `EFFECT_OUTCOME_UNKNOWN`.
+For `resource.find`, a match returns `{ status: "settled", result: { key, lookedUp: true, sent } }` and `null` returns `{ status: "not-found" }`. For `resource.read`, success or a non-throttled `ResourceOperationPendingError` returns `settled()`, while other errors – including `error.throttled` – rethrow so the effect retries later. When no lookup is available, the `"creating"` record stays in state on `ResourceCreationUnknownError` or `EFFECT_OUTCOME_UNKNOWN`.
+
+A lookup cannot tell which delivery's create made the resource. So `sent` is the set of versions that the first delivery recorded, which is the oldest that the resource can have. The takeover records those versions, and the consumer's `refresh` node then sends the current value. If the lookup reported the newer versions, a resource that still has a revoked value would look up to date. This is safe only because the lookup's answer does not depend on credential values. `find` and `read` receive params with credential markers, not values. Only `create` and `update` receive values, through `revealCredentials`. A credential cannot be in a key field, because `assertNoReplaceOnlyCredential` refuses a credential in a param that forces a replace.
 
 ## Resource Takeovers
 

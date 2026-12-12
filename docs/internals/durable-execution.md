@@ -234,6 +234,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:output-read:*` | Post-noop missing-output read scope |
 | `*:create:find` | Pre-create find lookup |
 | `*:create:existing` | Existing key lookup after `ResourceAlreadyExistsError` |
+| `*:create:remote:sent:<n>` | Credential versions in the params of a create attempt's first delivery, which the effect's input names |
 | `*:create:remote:effect:<n>` | Single create attempt effect |
 | `*:create:takeover:read:*` | Remote read during resource takeover |
 | `*:taken-over:*` | Post-takeover decision and reconciliation |

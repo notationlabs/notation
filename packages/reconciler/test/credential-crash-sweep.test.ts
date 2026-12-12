@@ -743,18 +743,6 @@ function knownIssue(row: Row): string | undefined {
   if (row.scenario === "watcher bound, replaced through a cascade") {
     return "watcher replaced through a cascade";
   }
-  // KNOWN HAZARD. The refresh nodes after a turn run at the same time as the
-  // create of the turn's consumer. A crash in a refresh leaves that create
-  // pending, the redelivery holds no value and rotates again, and the create
-  // begins its effect with the new version. The redelivery fails, and the
-  // consumer keeps the value that the second rotation revoked.
-  if (
-    /:refresh:/.test(row.key) &&
-    row.redelivery.includes("was begun with a different operation or input") &&
-    row.stale.length === 1
-  ) {
-    return "create in flight at a crash in a refresh";
-  }
   return undefined;
 }
 
