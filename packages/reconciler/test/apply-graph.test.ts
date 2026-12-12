@@ -11,7 +11,7 @@ import {
   buildApplyGraph,
   type CredentialConsumers,
 } from "../src/apply-graph";
-import { orderDeployUnits } from "../src/cycles";
+import { ResourceCycleError, orderDeployUnits } from "../src/cycles";
 import { createPlan } from "../src/planner";
 import type { ResourceRegistry } from "../src/resource-registry";
 import {
@@ -664,6 +664,10 @@ describe("deletes that deploy cannot order", () => {
       .deploy("v2", next())
       .catch((error: unknown) => error);
 
+    // Not the class with which the graph refuses a whole deploy, as deploy
+    // fails only the replace, but that error is the cause.
+    expect(ResourceCycleError.is(error)).toBe(false);
+    expect(ResourceCycleError.is((error as Error).cause)).toBe(true);
     expect((error as Error).message).toContain(message);
     expect(world.calls).toEqual([]);
     runtime.close();

@@ -443,8 +443,10 @@ export async function* decideResource(
       recordedParams: comparedParams,
     },
   };
-  // Not the error itself: a `ResourceCycleError` tells the caller that
-  // deploy changed nothing.
+  // Wrapped, as other nodes may have changed resources by now, unlike when
+  // the graph refuses the whole deploy with the same class. The class alone
+  // does not say that nothing changed: a placeholder's second phase and the
+  // cycle check of the params step also throw it from a node.
   if (deletesFirst(decided) && options.unorderable) {
     throw new Error(options.unorderable.message, {
       cause: options.unorderable,

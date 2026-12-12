@@ -392,6 +392,13 @@ async function run(
         expect((planError as Error | undefined)?.message).toBe(error.message);
         return error;
       }
+      if (ResourceCycleError.is(planError)) {
+        // A replace whose cascade has no order: plan refuses it, and deploy
+        // fails that resource, with the error as the cause, after it may
+        // have changed others.
+        expect(lazyRefusals(error)).toContain(planError.message);
+        return planError;
+      }
       expect(planError).toBeUndefined();
       expect(planGraphs).toHaveLength(1);
       expect(deployGraphs.length).toBeGreaterThan(0);
@@ -461,6 +468,18 @@ function notApplied(error: unknown): Set<string> {
   const resourceId = reported ?? named;
   if (!resourceId) throw error;
   return new Set([resourceId]);
+}
+
+/**
+ * The messages of the `ResourceCycleError`s with which a deploy that threw
+ * `error` failed a resource whose delete-first replace has no order.
+ */
+function lazyRefusals(error: unknown): string[] {
+  if (error instanceof ResourcesFailedError) {
+    return error.failed.map(({ message }) => message);
+  }
+  const { cause } = (error ?? {}) as { cause?: unknown };
+  return ResourceCycleError.is(cause) ? [cause.message] : [];
 }
 
 const rotated = (calls: string[]) =>
@@ -682,9 +701,9 @@ const cascadesOf = (graph: ApplyGraph) =>
  * Builds the apply graphs of random states, and checks that each graph is in
  * a topological order. With `credentials`, it builds the graph with the
  * chains of the producers as deploy and plan do, and also without them.
- * Returns how many it built and how many it refused, and the scenarios in
- * which the chains change a choice between "apply before" and "delete
- * before".
+ * Returns how many it built, a message for each graph that it refused or
+ * that leaves out a cascade with no order, and the scenarios in which the
+ * chains change a choice between "apply before" and "delete before".
  */
 function buildRandomGraphs(opts: {
   cycle: boolean;
@@ -752,6 +771,10 @@ function buildRandomGraphs(opts: {
         `\nScenario: ${JSON.stringify(scenario)}\nRecords: ${JSON.stringify(records)}`;
       throw error;
     }
+    // A graph that leaves out a cascade with no order refuses the replace,
+    // if deploy decides one, so it counts as refused.
+    const [unorderable] = graph.unorderable.values();
+    if (unorderable) refused.push(unorderable.message);
     const placed = new Set<string>();
     for (const node of graph.nodes) {
       for (const { id } of node.after) expect(placed.has(id)).toBe(true);
@@ -847,7 +870,7 @@ describe("apply graph, random scenarios", () => {
 
   // A retired instance can block the delete of a record that also blocks
   // the retired instance's delete. No order of the deletes allows this, so
-  // the graph refuses it.
+  // the graph refuses it, or leaves out the cascade and refuses the replace.
   it.each([
     { name: "without cycles", cycle: false, seed: 9, mutate: 0.5 },
     { name: "with a cycle", cycle: true, seed: 9, mutate: 0.5 },
