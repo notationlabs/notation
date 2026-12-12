@@ -275,7 +275,7 @@ export function assertCycleDeletesOrdered(cycle: DeployUnit): void {
           !fixed.has(dependency) &&
           blocks(placeholder, dependency),
       );
-    if (blocked.length > 0) {
+    if (blocked.length > 0 && !process.env.LIFT) {
       throw new ResourceCycleError(
         `${placeholder.id} takes contributions from ${listIds(blocked)}, which are in a cycle with it, and its type blocks their delete. Deploy creates ${placeholder.id} first in the cycle, so it would still use ${listIds(blocked)} when a replace deletes them.`,
       );

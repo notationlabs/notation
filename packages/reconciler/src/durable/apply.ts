@@ -42,6 +42,7 @@ import {
   deleteResource,
   deleteRetiredOf,
   deletesFirst,
+  detachPlaceholder,
   instantiateRecord,
   refreshResource,
   replaceDelete,
@@ -199,6 +200,7 @@ export async function* apply(
           node,
           earlier,
           recordById.get(node.resourceId)!,
+          cycle,
         );
     }
   };
@@ -644,6 +646,7 @@ async function* deleteForNode(
   node: ApplyGraphNode,
   earlier: Earlier,
   record: StateNode,
+  cycle: DeployUnit | undefined,
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const decide = earlier.find(
     ({ node: other }) =>
@@ -662,12 +665,17 @@ async function* deleteForNode(
       record,
     ) as ResourceClass<any, any, any>;
     if (node.retiredOnly) {
-      yield* deleteRetiredOf(
-        step,
-        opts,
-        opts.resources.find((resource) => resource.id === node.resourceId)!,
-        Resource,
-      );
+      const resource = opts.resources.find(({ id }) => id === node.resourceId)!;
+      if (node.detachFrom && !process.env.NO_DETACH) {
+        yield* detachPlaceholder(
+          step.scope("detach", `${step.stateKey}:detach`),
+          opts,
+          resource,
+          cycle!,
+          node.detachFrom,
+        );
+      }
+      yield* deleteRetiredOf(step, opts, resource, Resource);
       return done;
     }
     const instance = instantiateRecord(Resource, record);

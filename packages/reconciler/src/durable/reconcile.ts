@@ -174,6 +174,11 @@ export type DecideOptions = {
    * own credentials.
    */
   pinned?: Record<string, string>;
+  /**
+   * With `placeholder`, updates a placeholder that has a record and exists
+   * to its params without contributions, in place of keeping it.
+   */
+  detach?: boolean;
 };
 
 /**
@@ -332,7 +337,7 @@ export async function* decideResource(
       const drift = decideDriftAction({ resource, params, driftRead });
       if (drift.decision === "drift-replace") action = drift;
     }
-    if (keepsResource(action.decision)) {
+    if (keepsResource(action.decision) && !options.detach) {
       return { kind: "kept", resource, driftRead };
     }
   } else {
@@ -612,6 +617,45 @@ export async function* refreshResource(
   // A delete-first replace runs here only when no record blocks the
   // delete. See `assertNoBlockingDependents`.
   yield* applyDecided(step, opts, decided, { inline: true });
+}
+
+/**
+ * Updates a placeholder to its params without the contributions from its
+ * cycle, when its record still has an edge to one of `dependencies`. The
+ * first phase of the placeholder left it as it was, and its second phase
+ * waits for a member that cannot be deleted while the edge exists. `step`
+ * must already be scoped to the delete that needs it.
+ */
+export async function* detachPlaceholder(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  placeholder: BaseResource,
+  cycle: DeployUnit,
+  dependencies: readonly string[],
+): AsyncGenerator<any, void, any> {
+  const recorded = yield* step.run("recorded-versions", async () => {
+    const record = await opts.state.get(placeholder.id);
+    if (!record || isCreatingRecord(record)) return null;
+    if (!dependencies.some((id) => record.dependsOn?.includes(id))) return null;
+    return getSentVersions(record.params);
+  });
+  if (!recorded) return;
+  const decided = yield* decideResource(
+    step,
+    placeholder,
+    { ...opts, driftDetection: false },
+    { cycle, placeholder: true, detach: true, repeat: true, pinned: recorded },
+  );
+  if (decided.kind !== "action") return;
+  // An update sets the output without the computed outputs until its read
+  // returns. Members of the cycle can read the output at the same time, so
+  // the update sets it on a copy.
+  const resource: BaseResource = Object.create(placeholder);
+  yield* applyDecided(step, opts, {
+    ...decided,
+    resource,
+    shared: { ...decided.shared, resource },
+  });
 }
 
 async function* emitDecision(

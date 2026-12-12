@@ -81,6 +81,14 @@ export type ApplyGraphNode = {
    */
   retiredOnly?: boolean;
   /**
+   * For `del-for` with `retiredOnly`, for a placeholder in the cycle of
+   * `replaced`: the resources that the cascade deletes, and that only the
+   * current instance of the placeholder still uses. The node updates the
+   * placeholder to its params without contributions, which removes these
+   * edges.
+   */
+  detachFrom?: string[];
+  /**
    * For `obtain`: the consumer whose operation receives the credentials.
    * For `refresh`: the consumer whose turn's `obtain` nodes it follows.
    */
@@ -503,6 +511,19 @@ function constructApplyGraph(
     ]),
   );
   const reachesInCode = reachability(resources);
+  // Whether the current instance of a placeholder has an edge that blocks a
+  // delete and that its code does not have. Its apply node keeps an existing
+  // placeholder as it is, so only its full node removes the edge.
+  const keepsStaleEdge = (placeholder: BaseResource) => {
+    const inCodeIds = getDependencyIds(placeholder);
+    return currentEdges
+      .get(placeholder.id)
+      ?.some(
+        (dependency) =>
+          !inCodeIds.includes(dependency) &&
+          blocksDelete(placeholder.id, dependency),
+      );
+  };
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   // Only a resource with a record has an instance to delete, and only a
@@ -517,9 +538,17 @@ function constructApplyGraph(
         ...reached(applyNodeId("decide", replaced.id), earlierOf(nodes)),
       ].flatMap((id) => {
         const node = nodes.get(id);
-        return node && (node.kind === "apply" || node.kind === "full")
-          ? [node.resourceId]
-          : [];
+        if (node?.kind !== "apply" && node?.kind !== "full") return [];
+        const resource = resourceById.get(node.resourceId)!;
+        // The full node of a placeholder whose code reaches Y comes after
+        // Y, so its `del-for` node removes the edge instead. See `detachFrom`.
+        return node.kind === "apply" &&
+          !process.env.OLD_RULE &&
+          isPlaceholder(resource) &&
+          !reachesInCode.get(resource.id)!.has(replaced.id) &&
+          keepsStaleEdge(resource)
+          ? []
+          : [node.resourceId];
       }),
     );
     // The records in code that the cascade of Y reaches, by edges in state,
@@ -572,7 +601,24 @@ function constructApplyGraph(
 
     const decide = applyNodeId("decide", replaced.id);
     const replaceDelete = applyNodeId("replace-delete", replaced.id);
+    const deletedIds = [
+      replaced.id,
+      ...cascade.flatMap(({ id, retiredOnly }) => (retiredOnly ? [] : [id])),
+    ];
     for (const { id, retiredOnly } of cascade) {
+      const placeholder =
+        retiredOnly && !movedAway.has(id) && isPlaceholder(resourceById.get(id)!)
+          ? resourceById.get(id)!
+          : undefined;
+      const kept = placeholder ? [...decidesAfter.get(id)!] : [];
+      const detachFrom = placeholder
+        ? deletedIds.filter(
+            (other) =>
+              currentEdges.get(id)!.includes(other) &&
+              !kept.includes(other) &&
+              blocksDelete(id, other),
+          )
+        : [];
       const node = add(
         "del-for",
         id,
@@ -600,7 +646,11 @@ function constructApplyGraph(
               ]
             : []),
         ],
-        { replaced: replaced.id, ...(retiredOnly ? { retiredOnly } : {}) },
+        {
+          replaced: replaced.id,
+          ...(retiredOnly ? { retiredOnly } : {}),
+          ...(detachFrom.length > 0 ? { detachFrom } : {}),
+        },
       );
       waitFor(nodes, replaceDelete, after(node.id, "sequence"));
       if (movedAway.has(id)) applyBefore.set(node.id, pairKey(id, replaced.id));
