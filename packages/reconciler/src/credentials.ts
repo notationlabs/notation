@@ -200,13 +200,13 @@ export async function holdCreated(
 
 /**
  * Copies a value, with the held value in place of each credential marker.
- * Throws for a marker whose value is not held: the error that
- * `deferUnobtainable` set, if any. `taker` is the resource whose operation
- * receives the copy.
+ * `taker` is the resource whose operation receives the copy. For a marker
+ * whose value is not held, it throws the error that `deferUnobtainable` set
+ * for `taker`, or a generic one.
  *
- * With `recorded`, a marker that `recorded` holds at the same path is
- * `undefined` in the copy: the record of `taker` shows that it already has
- * that version there.
+ * With `recorded`, a marker that is also at the same path in `recorded` is
+ * `undefined` in the copy, as the record of `taker` shows that it already
+ * has that version there.
  */
 export function revealCredentials<T>(
   value: T,
@@ -228,8 +228,8 @@ export function revealCredentials<T>(
 }
 
 /**
- * The credential markers in `value` that `recorded` does not hold at the
- * same path.
+ * The credential markers in `value` that are not at the same path in
+ * `recorded`.
  */
 export function getChangedCredentials(
   value: unknown,
@@ -309,9 +309,10 @@ export function assertNoHiddenCredential(resource: BaseResource): void {
  * config or from a contribution. Such a param is `immutable`, `primaryKey`
  * or `secondaryKey`, or any param of a resource with no `update`. Each new
  * value of the credential would replace the resource, and a rotation for
- * any other consumer makes one, so deploy could destroy the resource and
- * its data without warning. `params` are the params that plan knows, which
- * hold a marker for a credential that a function contribution gives.
+ * any other consumer gives the credential a new value. Deploy could then
+ * destroy the resource and its data without warning. `params` are the
+ * params that plan knows, which have a marker for a credential that a
+ * function contribution gives.
  */
 export function assertNoReplaceOnlyCredential(
   resource: BaseResource,
@@ -442,7 +443,8 @@ export function getCredentialVersions(
  * there. After a rotation, the params and the patch hold the new version.
  * The record of the update holds the params, so a field that takes the
  * rotated credential and is not in the patch would be recorded with a
- * version that the remote never received, while it keeps the revoked value.
+ * version that the remote never received, while the remote keeps the
+ * revoked value.
  *
  * No field that only a replace changes takes a credential, as plan refuses
  * one (see `assertNoReplaceOnlyCredential`), so every field here can be sent
@@ -512,8 +514,8 @@ export function getConsumerNeed(
 
 /**
  * The credentials of `producer` that need a new value, each with the first
- * resource that needs it and the reason. A resource takes the credential,
- * and one of these holds:
+ * resource that needs it and the reason. A credential needs a new value
+ * when a resource takes it and one of these is true:
  *
  * 1. The output in the producer's record has no version for it.
  * 2. A resource that takes it has no record, or a "creating" record.
@@ -597,8 +599,9 @@ export function findCredentialConsumers(
 
 /**
  * The resources in code that take a credential of each resource in code.
- * Only a producer with a `rotate` operation can change a version that a
- * consumer has taken, so only its consumers are refreshed.
+ * `rotates` is set for a producer with a `rotate` operation. Only such a
+ * producer can change a version that a consumer has taken, so only its
+ * consumers get `refresh` nodes.
  */
 export function credentialConsumers(
   resources: BaseResource[],

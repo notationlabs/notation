@@ -50,9 +50,9 @@ type RecordedSession = Extract<ResourceStateSession, { node: StateNode }>;
  *    `rotate` fails the deploy.
  *
  * The new version is recorded at once, as a rotation revokes the value
- * before it. The record keeps its edges: the resource holds them until its
- * operation succeeds, which writes the edges in code. A dry run changes
- * nothing.
+ * before it. The write keeps the edges that the record has. The operation
+ * of the resource writes its edges in code once it succeeds. A dry run
+ * changes nothing.
  *
  * Returns the session with the record that these writes left.
  */
@@ -62,9 +62,9 @@ export async function* mintNeededCredentials(
   session: RecordedSession,
   resource: BaseResource,
   /**
-   * Set when deploy has applied the flags of the resource before, as the
-   * second node of a placeholder that its first node did not keep has. Each
-   * flag sets the value once.
+   * Set when an earlier node of this deploy has applied the `--credential`
+   * flags of the resource, as for the `full-decide` node of a placeholder
+   * that its first node did not keep. Each flag sets the value once.
    */
   repeat: boolean,
 ): AsyncGenerator<any, RecordedSession, any> {
@@ -161,17 +161,16 @@ function holdsRecordedVersion(
  *
  * 1. A source's credential is loaded with `loadCredential`. Its version
  *    stays the same.
- * 2. A credential with a `rotate` operation is rotated, if `mayRotate`,
- *    and the new version is written to the record of its resource. The
- *    resources that took the credential before are updated by their
- *    `refresh` nodes. Without `mayRotate`, it returns at the first such
- *    credential.
+ * 2. A credential with a `rotate` operation is rotated, and the new version
+ *    is written to the record of its resource. The resources that took the
+ *    credential before are updated by their `refresh` nodes.
  *
  * Any other credential fails the operation that receives it, when the
  * operation runs. See `deferUnobtainable`.
  *
- * Returns whether a credential needed a rotation, which it did only if
- * `mayRotate`.
+ * Returns whether a credential needed a rotation. Without `mayRotate`, it
+ * rotates nothing, and returns `true` at the first credential that needs a
+ * rotation.
  */
 export async function* obtainCredentials(
   step: DurableStepRunner,
@@ -348,7 +347,7 @@ async function* rotateStep(
 /**
  * Writes the credential's version to the record of its resource. The write
  * comes before the resource's operation, which can fail, so the record keeps
- * the edges that it holds. A record written before edges were recorded
+ * the edges that it has. A record written before edges were recorded
  * takes the edges in code.
  */
 async function* recordCredential(

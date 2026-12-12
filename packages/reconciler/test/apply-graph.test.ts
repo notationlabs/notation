@@ -673,7 +673,8 @@ describe("deletes that deploy cannot order", () => {
 
 describe("destroy after a failed deploy", () => {
   it("blocks the delete of a record after the delete of a dependent that state records fails, when only an edge in code closes the loop", async () => {
-    // B blocks the delete of A that it uses, so destroy deletes b first.
+    // A B blocks the delete of the A that it uses, so destroy deletes b
+    // before a.
     const types = { A: { blocks: [] }, B: { blocks: ["A"] } };
     const world = defineWorld(types);
     const runtime = createRuntime({ registry: world.registry });
@@ -704,7 +705,8 @@ describe("destroy after a failed deploy", () => {
       );
       await runtime.abandon("next");
 
-      // Before the delete of a was tried, which the cloud refused.
+      // The delete of b fails, so the delete of a must be blocked and not
+      // tried. The cloud would refuse it, as b still uses a.
       world.failing.add("delete b");
       const error = await runtime
         .destroy("destroy", next)

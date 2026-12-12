@@ -15,6 +15,11 @@ import type { ReconcilerEvent } from "../src/events";
 import type { Overrides } from "../src/overrides";
 import type { ResourceRegistry } from "../src/resource-registry";
 
+/**
+ * Throws once, after the first write that completes a matching step. This
+ * is what happens when a process stops after a step is recorded and before
+ * the workflow goes on.
+ */
 class CrashAfterWriteHeap implements HeapClient {
   #crashed = false;
 
@@ -231,7 +236,11 @@ export function createRuntime(
       clearHeldCredentials();
       return deliver("destroy", executionId, declared);
     },
-    /** Deploys as a new process does, which holds no credential. */
+    /**
+     * Delivers a deploy as a newly started process does, with no credential
+     * values in memory. The execution is admitted if it is new, and
+     * redelivered otherwise, as after `abandon`.
+     */
     nextProcess(
       executionId: string,
       declared: BaseResource[],

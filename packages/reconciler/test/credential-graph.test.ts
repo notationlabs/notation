@@ -1,9 +1,8 @@
 /**
  * Credential rotation in the apply graph: the `obtain` node of a producer
  * for each consumer, and the `refresh` nodes that update the consumers that
- * took an older value. The first scenarios come from the investigation of
- * rotation in the graph. A rotate revokes the value before it, and a
- * scenario fails when a secret stores a value that is not live.
+ * took an older value. A rotate revokes the value before it, and a scenario
+ * fails when a secret stores a value that is not live.
  */
 import * as v from "valibot";
 import { ResourceNotFoundError, resource } from "@notation/resource";
@@ -337,8 +336,8 @@ function declare(types: Types, secrets: SecretSpec[]) {
 }
 
 /**
- * Lists the secrets that store a value other than the live value of the
- * credential they take.
+ * Lists the secrets in `expected` that are missing, or that store a value
+ * other than the live value of the credential they take.
  */
 function stale(live: Live, expected: Record<string, Credential>): string[] {
   return Object.entries(expected)
@@ -616,8 +615,8 @@ describe("the refresh nodes of a consumer", () => {
 
   // A credential cannot be in a param that forces a replace, so a refresh
   // replaces only because of another param. Here `w` reads the revision of
-  // `a`, which the refresh of `a` moves on. `w` comes before `b`, so it is
-  // refreshed after the `obtain` node of `b2`.
+  // `a`, which the refresh of `a` moves on. `b` depends on `w`, so `w` is
+  // refreshed after the `obtain` node of `b`'s turn, when `b` is renamed.
   const watched = (types: Types, b: string, { bound = false } = {}) => {
     const { token, all, secrets } = declare(types, [
       { id: "a" },
@@ -738,11 +737,11 @@ describe("a consumer replaced through a cascade", () => {
 });
 
 describe("a cycle whose members take a credential", () => {
-  // `p` takes a contribution from `m`, which reads `p`'s name, so `p` is the
-  // placeholder. Both take the token's value.
-  // With `keys`, `m`'s contribution also gives `p` that credential of the
-  // token, which `p` then takes only through the contribution. `c` takes
-  // `cTakes`.
+  // `m` depends on `p`, and `p` takes a contribution that reads `m`'s name,
+  // so the two form a cycle whose placeholder is `p`. Both take the token's
+  // `Value`. With `keys`, the contribution also gives `p` that credential of
+  // the token, which `p` then takes only through the contribution. `c` is
+  // outside the cycle and takes `cTakes`.
   const declared = (
     types: Types,
     {
@@ -1056,7 +1055,8 @@ describe("a producer that is also a consumer", () => {
         label: secrets[0]!.outputRef("name"),
       },
     });
-    // The relay comes before `s`, so that it is refreshed after `s`.
+    // The relay comes before `s`, so that it is refreshed after the turn of
+    // `s`.
     return [all[0]!, relay, ...all.slice(1), key];
   };
 

@@ -40,10 +40,11 @@ import type { ResourceRegistry } from "./resource-registry";
  *   the `decide` of `consumer`, or its `full-decide` with `full`. It
  *   rotates the credential, which writes the resource's record, or loads
  *   the value of a source.
- * - `refresh`: updates the resource when its record holds an older
- *   version of a credential than the one that the `obtain` nodes of the
- *   turn of `consumer`, and `full`, left. It updates every such credential
- *   at once.
+ * - `refresh`: runs after the `obtain` nodes of the turn of `consumer`, in
+ *   its `full-decide` phase when `full` is set. It updates the resource
+ *   when its record has an older version of a credential than the one that
+ *   those `obtain` nodes left, with the new versions of all of them in the
+ *   same update.
  */
 export type ApplyNodeKind =
   | "decide"
@@ -197,23 +198,27 @@ export function applyNodeId(
  *
  * Each turn starts after the last node of the turn before it, as it reads
  * the versions of credentials that an earlier `obtain` node can change.
- * `P:obtain@Ci` waits for the last node of every earlier turn with an
- * `obtain` node of P, or of another producer of Ci's turn, so that it knows
- * whether one of them failed. After such a failure, no `obtain` node of
- * the turn rotates: a rotation would revoke the value that the failed
- * consumer uses, or leave Ci blocked by a sibling `obtain` node that may
- * not rotate, with a value that this one revoked. When the producers can
- * rotate, a refresh node `Ck:refresh@Ci` follows every `obtain` node of
- * Ci's turn and the last node of `Ck`'s last turn so far, for each
- * consumer `Ck` that has no turn left in the chain and takes a
- * credential that the turn obtains: a placeholder's full node takes the
- * version that the `obtain` nodes before its turn left. So a refresh
- * updates `Ck` once per turn, with the versions of every credential that
- * the turn obtained, and never with a version that another `obtain` node
- * of the turn revoked. The refresh after a consumer's own last turn checks
- * its record even when nothing rotated. The `obtain` nodes of each turn
- * wait for the refresh nodes after the turn before, so that a rotation
- * never revokes a version that one of them is about to send.
+ * `P:obtain@Ci` also waits for the last node of every earlier turn that has
+ * an `obtain` node of P, or of another producer of Ci's turn, so that it
+ * knows whether one of those turns failed. After such a failure, no
+ * `obtain` node of Ci's turn rotates. A rotation would revoke the value
+ * that the failed consumer uses. It could also leave Ci blocked by a
+ * sibling `obtain` node that may not rotate, with a value that this node
+ * revoked.
+ *
+ * When the producers can rotate, Ci's turn is followed by a refresh node
+ * `Ck:refresh@Ci` for each consumer Ck that takes a credential that the
+ * turn obtains and has no turn left in the chain. A consumer with a turn
+ * left, such as a placeholder whose full node has not run yet, takes the
+ * new version in that turn instead. The refresh node waits for every
+ * `obtain` node of Ci's turn and for the last node of Ck's last turn so
+ * far. So it updates Ck once per turn, with the versions of every
+ * credential that the turn obtained, and never with a version that another
+ * `obtain` node of the turn revoked. The refresh after a consumer's own
+ * last turn checks its record even when nothing rotated. The `obtain`
+ * nodes of each turn wait for the refresh nodes after the turn before, so
+ * that a rotation never revokes a version that one of them is about to
+ * send.
  *
  * The chains can nest one turn inside another in a way that every order of
  * the turns makes a loop. The fallback to "delete before" then removes the
@@ -733,8 +738,9 @@ function addCredentialNodes(
     });
     const turns = chainOrder(nodes, consumerTurns);
     const rotates = group.some((entry) => entry.rotates);
-    // The end of the last turn of each consumer so far. A consumer whose
-    // last turn is behind it is refreshed after each later turn.
+    // The end node of each consumer whose last turn in the chain has been
+    // added. Such a consumer is refreshed after each later turn that
+    // obtains a credential it takes.
     const ended = new Map<string, string>();
     // The last refresh node of each consumer so far, after which its next
     // one runs, so that none takes the record back to an older version.
@@ -756,9 +762,10 @@ function addCredentialNodes(
             producer,
             [
               after(start, "sequence"),
-              // The earlier turns of every producer of this turn, not only
-              // of `producer`: a sibling that may not rotate leaves the
-              // consumer blocked, so this node must not rotate either.
+              // The earlier turns with an `obtain` node of any producer of
+              // this turn, not only of `producer`. A sibling `obtain` node
+              // that may not rotate leaves the consumer blocked, so this
+              // node must not rotate either.
               ...earlier
                 .filter((other) =>
                   other.producers.some((id) => producers.includes(id)),
@@ -867,11 +874,12 @@ function chainGroups(
  * Orders the turns of a chain by the graph as it is before the chain is
  * added. Each turn starts after the end of the turn before it, so a turn
  * goes after every turn whose start its end waits for. Among the turns that
- * can go next, the one whose start comes first goes first. When none can,
- * as when a cascade nests one turn inside another so that each ends after
- * the other starts, every order makes a loop that the graph without the
- * chain does not have, and the fallback to "delete before" removes it as
- * any other.
+ * can go next, the one whose start comes first in a topological order goes
+ * first. When none can, the turn whose start comes first goes next anyway.
+ * This happens when a cascade nests one turn inside another so that each
+ * ends after the other starts. Every order then makes a loop that the graph
+ * without the chain does not have, and the fallback to "delete before"
+ * removes it as any other.
  */
 function chainOrder<T extends { start: string; end: string }>(
   nodes: Map<string, ApplyGraphNode>,

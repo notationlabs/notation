@@ -1366,8 +1366,9 @@ async function* deleteRetiredInstances(
 }
 
 /**
- * Whether an error from a delete must reach the runtime, the deployment
- * hold or the graph with its class: an infrastructure error, a lost hold
+ * Whether an error from a delete must be rethrown as it is, so that the
+ * runtime, the deployment hold and the graphs of deploy and destroy can act
+ * on its class. This is the case for an infrastructure error, a lost hold
  * and a cancellation.
  */
 function mustPropagate(error: unknown): boolean {
@@ -1387,7 +1388,8 @@ function retiredDeleteError(
   const reason = error instanceof Error ? error.message : String(error);
   // Destroy has deleted every record that depends on the record before it
   // reaches the record, except the other members of its cycle. It then
-  // deletes the current instance, and `deleteResource` says how that went.
+  // deletes the current instance, and `deleteResource` adds the outcome of
+  // that delete to this message.
   if (workflow === "destroy") {
     return new Error(`Cannot delete a retired instance of ${id}: ${reason}.`, {
       cause: error,

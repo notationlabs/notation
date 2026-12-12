@@ -522,7 +522,9 @@ describe("a resource that is replaced and takes a credential", () => {
     await runtime.deploy("first", declare(types, { secrets: ["a", "b"] }));
     provider.calls.length = 0;
 
-    // The id is the same, so the token cannot tell that "b" needs a value.
+    // Only the name of `b` changes, so its record still has the current
+    // version. The token's own decide node does not see that `b` needs a
+    // value. The `obtain` node after the decide node of `b` rotates it.
     const [token, a] = declare(types, { secrets: ["a"] });
     const b = new types.Secret("secret:b", {
       config: { name: "b2", Value: (token as any).credentials.Value },

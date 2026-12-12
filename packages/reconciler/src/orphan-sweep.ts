@@ -171,8 +171,9 @@ export function orderDeletes(
       remaining.find((id) =>
         dependentsOf(id).every((dependent) => !blocksDelete(dependent, id)),
       ) ??
-      // Only destroy passes edges from code, so for the sweep this finds
-      // what the line above found.
+      // Only destroy passes edges from code in `edgesById`. The sweep
+      // passes no `recordedEdgesById`, which is then `edgesById`, so for
+      // the sweep this finds what the search above found.
       remaining.find((id) =>
         dependentsOf(id).every(
           (dependent) =>

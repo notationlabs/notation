@@ -452,9 +452,10 @@ function obtainBlocked(earlier: Earlier): ApplyOutcome | undefined {
  * deploy does not already have in memory. It rotates nothing when an earlier
  * consumer of the producer failed or was blocked, because a rotation would
  * revoke the value that that consumer still uses. If this consumer needs a
- * rotation, it is then blocked. The same holds for an earlier consumer of
- * another producer of the turn: that producer's `obtain` node may not
- * rotate, and would leave this consumer blocked with a revoked value.
+ * rotation, it is then blocked. It also rotates nothing when an earlier
+ * consumer of another producer of the turn failed or was blocked. That
+ * producer's `obtain` node may not rotate, so a rotation here would leave
+ * this consumer blocked with a revoked value.
  */
 async function* obtainNode(
   step: DurableStepRunner,
@@ -502,13 +503,15 @@ async function* obtainNode(
 }
 
 /**
- * A `refresh` node: updates a consumer whose record has an older version of
- * a credential than the version that the `obtain` nodes of the turn before
- * it returned, with the new versions of all those that finished at once. A refresh node
- * comes after the consumer's own last turn, which covers an operation that
- * a redelivery replayed with an older version. A refresh node can also come
- * after a later turn, and then acts only if one of its `obtain` nodes
- * rotated.
+ * The `refresh` node of a consumer after a turn. It updates the consumer
+ * when its record has an older version of a credential than the `obtain`
+ * nodes of the turn returned, and sends the versions of every `obtain` node
+ * that finished in the same update. After the consumer's own last turn
+ * (`taken`), it reads the record even when nothing rotated, for an
+ * operation that a redelivery replayed from the journal with an older
+ * version. After a later turn, it acts only if one of the turn's `obtain`
+ * nodes rotated. It does nothing in a dry run, or when the consumer's last
+ * apply or full node did not finish.
  */
 async function* refreshNode(
   step: DurableStep,
@@ -527,9 +530,10 @@ async function* refreshNode(
   // The `obtain` nodes of a turn see the same earlier failures, so when
   // one is blocked the others rotated nothing. One can still rotate while
   // another fails, as they run at once. A failed one rotated nothing
-  // either, unless its producer has several credentials and a rotation
-  // after the first failed. That case leaves the consumer with a revoked
-  // value until the next deploy.
+  // either, unless its producer has several credentials and it rotated one
+  // before a later rotation failed. A failed node returns no versions, so
+  // that case leaves the consumer with a revoked value until the next
+  // deploy.
   const versions: Record<string, string> = {};
   let rotated = false;
   for (const { node: other, outcome } of earlier) {
