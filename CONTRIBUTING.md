@@ -11,6 +11,7 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test watch`    | Re-run tests on change                                      |
 | `pok test e2e`      | Build, then run the end-to-end tests, except the slow tests |
 | `pok test e2e-slow` | Build, then run the slow end-to-end tests                   |
+| `pok test sweep`    | Run the random tests of the apply graph at more seeds       |
 | `pok typecheck`     | Type-check every package                                    |
 | `pok format`        | Format the repository                                       |
 
@@ -26,6 +27,16 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
   temp directory, run the built CLI's `deploy` and `destroy` in it, and check
   the result in a real account with the provider. `pok test run` and the
   pre-commit hook leave them out. Run them with `pok test e2e`.
+
+### The sweep of the apply graph
+
+`packages/reconciler/test/apply-graph-random.test.ts` builds and deploys
+random states. `pok test run` runs it at a single seed, so that the suite
+stays quick. `pok test sweep` runs it at more seeds and counts, and takes
+about an hour. Run it when you change `buildApplyGraph`, or the reconciler
+code that the deploys go through. It runs `SWEEP_JOBS` Vitest processes at
+once (default 3), and writes a log and a report of the counts for each seed
+under `tmp/sweep`.
 
 ### End-to-end tests
 
