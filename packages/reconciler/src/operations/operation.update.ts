@@ -132,13 +132,15 @@ export async function* updateResourceOperation(
             assertRequiredOutputs(params.resource, params.resource.output);
             outputsRead = true;
           } catch (error) {
-            // The read that finishes the update later compares with these.
+            // The read that finishes the update later compares with these. An
+            // incomplete read can have returned a changed immutable output,
+            // which must not replace the value to compare with.
             params.resource.setOutput({
+              ...definedOutputs(params.resource.output),
               ...immutableOutputs(params.resource, {
                 ...params.persistedOutput,
                 ...params.observedOutput,
               }),
-              ...definedOutputs(params.resource.output),
             });
             throw error;
           }

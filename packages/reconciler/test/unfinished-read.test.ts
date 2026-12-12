@@ -262,6 +262,38 @@ it("fails once when the read of an update finds that an immutable output changed
   runtime.close();
 });
 
+it("fails once when an incomplete read returned the changed immutable output first", async () => {
+  const world = createWorld();
+  const runtime = createRuntime({ registry: world.registry });
+  await runtime.deploy("first", world.declare("1"));
+  await runtime.deploy("second", world.declare("1"));
+  world.live.get("app")!.arn = "arn:app:changed";
+  world.replies.set("app", { revision: undefined });
+  for (const id of ["third", "fourth"]) {
+    await expect(runtime.deploy(id, world.declare("2"))).rejects.toThrow(
+      "revision",
+    );
+    await runtime.abandon(id);
+    expect(await runtime.state.get("app")).toMatchObject({
+      needsRead: true,
+      output: { arn: "arn:app:1" },
+    });
+  }
+
+  world.replies.clear();
+  await expect(runtime.deploy("fifth", world.declare("2"))).rejects.toThrow(
+    "The schema must not make this claim",
+  );
+  await runtime.abandon("fifth");
+  const record = await runtime.state.get("app");
+  expect(record!.needsRead).toBeUndefined();
+  expect(record!.output.arn).toBe("arn:app:changed");
+  expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+  await runtime.deploy("sixth", world.declare("2"));
+  expect(world.live.get("p")!.sources).toEqual(["arn:app:changed"]);
+  runtime.close();
+});
+
 describe("a protected reader that a change of the unread output would replace", () => {
   async function withProtectedReader() {
     const world = createWorld("app", { protect: true });

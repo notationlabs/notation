@@ -112,7 +112,7 @@ Possible edges can make deploy refuse a delete-first replace that would have wor
 
 ## Unfinished Reads
 
-After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. It does the same when the read succeeds but lacks an output that the schema requires. A class with no `read` gets no `needsRead`, as no later read could finish it. For an update, the record also keeps the outputs that only a replace can change.
+After a create or update, the operation reads the resource to get its outputs. If that read fails, the change was still made. `recordMutation` (`packages/reconciler/src/operations/deferred-checks.ts`) then records the new params, dependencies and key, with `needsRead: true`, and throws the error of the read. It does the same when the read succeeds but lacks an output that the schema requires. A class with no `read` gets no `needsRead`, as no later read could finish it. For an update, the record also keeps the outputs that only a replace can change, with the values from before the update, even if an incomplete read returned other values. The read that finishes the update is compared with them.
 
 The next deploy finishes the read with `finishRead` (`packages/reconciler/src/durable/unfinished-read.ts`). It reads the resource by the recorded key, checks the outputs, and writes them under `state:persist:<id>:observed`. It does not repeat the create or update, and it runs with drift detection off too. In that case, deploy does not compare the params that it read with the code.
 
