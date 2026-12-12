@@ -590,6 +590,12 @@ function constructApplyGraph(
     sameUnit: (a, b) => unitOf.get(a) === unitOf.get(b),
   });
 
+  // A chain can nest one turn inside another, which makes a loop with an
+  // "apply before" pair on it. The record chains would follow no order then,
+  // and could close a loop through their own edges that hides that pair.
+  const credentialLoop = findLoop(nodes);
+  if (credentialLoop) return { nodes, applyBefore, loop: credentialLoop };
+
   // Chains the nodes that write a resource's record outside its decide,
   // replace-delete, apply and full nodes, so that they write it one at a
   // time.
@@ -810,6 +816,9 @@ function addCredentialNodes(
   }
 
   for (const group of chainGroups(credentials, resourceById)) {
+    // The turns of a group are ordered by a topological order, which a loop
+    // made by an earlier group leaves without some of its nodes.
+    if (findLoop(nodes)) return;
     // The producers of the group whose credentials each consumer takes.
     const producersOf = new Map<string, string[]>();
     for (const { producer, consumers } of group) {

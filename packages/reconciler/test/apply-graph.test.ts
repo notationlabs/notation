@@ -343,6 +343,39 @@ const nestedTurns = {
   forced: ["y"],
 } satisfies Scenario;
 
+// Nested turns whose loop the chains of record writers hid, from the random
+// graphs with credentials (seed 1019, index 6994, as the generator drew them
+// before sources), reduced. `x4` moves away from `x3` in code, so it is
+// applied before x3's delete, and x2's chain nests x4's turn inside x3's.
+// The graph with that loop has no topological order, so the chain of x1's
+// record writers, `del-for:x1:x0` and `obtain:x1:x2`, followed no order and
+// closed a second loop with no "apply before" pair on it. The build then
+// left out x0's cascade, and deploy failed x0's replace.
+const chainHidesPair = {
+  types: {
+    T0: { blocks: ["T2"], producer: true },
+    T1: { blocks: [], producer: true },
+    T2: { blocks: ["T0"] },
+  },
+  old: [
+    { id: "x0", type: "T2", deps: [] },
+    { id: "x1", type: "T0", deps: [n("x0")] },
+    { id: "x2", type: "T1", deps: [] },
+    { id: "x3", type: "T0", deps: [] },
+    { id: "x4", type: "T2", deps: [n("x3")] },
+    { id: "x5", type: "T0", deps: [n("x4")] },
+  ],
+  next: [
+    { id: "x1", type: "T0", deps: [] },
+    { id: "x2", type: "T1", deps: [{ ...k("x1"), credential: true }] },
+    { id: "x5", type: "T0", deps: [] },
+    { id: "x3", type: "T0", deps: [{ ...n("x2"), credential: true }] },
+    { id: "x0", type: "T2", deps: [n("x3")] },
+    { id: "x4", type: "T2", deps: [{ ...k("x2"), credential: true }] },
+  ],
+  forced: ["x0"],
+} satisfies Scenario;
+
 describe("plan and deploy", () => {
   it("replace the same resources when a producer's credential can rotate", async () => {
     // c2 moves away from c1 in code, and blocks c1's delete in state. Deploy
@@ -409,6 +442,35 @@ describe("plan and deploy", () => {
     ).toEqual(["d", "y"]);
     expect(world.calls).toEqual(
       expect.arrayContaining(["delete d", "create d", "delete y", "create y"]),
+    );
+    expect(world.mismatches(next, paths)).toEqual([]);
+    runtime.close();
+  });
+
+  it("replace the same resources when nested turns sit beside a chain of record writers", async () => {
+    const { types, old, next } = chainHidesPair;
+    const paths = { x0: "/new/" };
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("old", world.declare(old, {}));
+    const plan = await createPlan({
+      resources: world.declare(next, paths),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+    });
+    world.calls.length = 0;
+    await runtime.nextProcess("next", world.declare(next, paths));
+
+    expect(
+      plan.nodes
+        .filter(({ decision }) => decision === "replace")
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(["x0", "x2", "x4"]);
+    expect(world.calls).toEqual(
+      expect.arrayContaining(["delete x0", "create x0", "delete x4"]),
     );
     expect(world.mismatches(next, paths)).toEqual([]);
     runtime.close();
@@ -1695,6 +1757,21 @@ describe("buildApplyGraph", () => {
     ]);
     expect(cascadeOf(graph, "e")).toEqual([{ id: "d", retiredOnly: false }]);
     expect(waitsFor(graph, "decide:d", "del-for:d:e")).toBe(true);
+  });
+
+  it("falls back for nested turns before it chains the nodes that write a record", () => {
+    const { types, old, next } = chainHidesPair;
+    const graph = graphOf(types, next, stateOf(old), [
+      { producer: "x1", consumers: ["x2"], rotates: true },
+      { producer: "x2", consumers: ["x3", "x4"], rotates: true },
+    ]);
+
+    expect([...graph.unorderable.keys()]).toEqual([]);
+    expect(cascadeOf(graph, "x0")).toEqual([{ id: "x1", retiredOnly: true }]);
+    expect(cascadeOf(graph, "x3")).toEqual([
+      { id: "x4", retiredOnly: false },
+      { id: "x5", retiredOnly: false },
+    ]);
   });
 
   describe("in a cycle", () => {
