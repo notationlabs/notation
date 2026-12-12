@@ -38,6 +38,7 @@ import { ResourceCycleError } from "../src/cycles";
 import { instanceHash, type Overrides } from "../src/overrides";
 import { findReportedError } from "../src/reported-error";
 import { markError } from "@notation/blueprints-core/internal";
+import { createProcessCrash, type ProcessCrash } from "@notation/test-utils";
 
 const logger = pino({ level: "silent" });
 
@@ -10581,19 +10582,30 @@ function createRuntime(
   const sqliteRuntime = new SqliteRuntime(database, {
     clock: () => Date.now() + skew,
   });
+  // Each delivery runs as a process of its own, and a simulated crash stops
+  // the whole process, not only the branch of the graph that crashed.
+  const processes = createProcessCrash();
   const runtime: Runtime = {
     clock: sqliteRuntime.clock,
-    executions: sqliteRuntime.executions,
-    effects: options.failSettle
-      ? failSettle(sqliteRuntime.effects, options.failSettle)
-      : sqliteRuntime.effects,
-    heap: options.crashAfterStep
-      ? new CrashAfterWriteHeap(sqliteRuntime.heap, options.crashAfterStep)
-      : sqliteRuntime.heap,
-    stores: sqliteRuntime.stores,
-    joins: sqliteRuntime.joins,
+    executions: processes.wrap(sqliteRuntime.executions),
+    effects: processes.wrap(
+      options.failSettle
+        ? failSettle(sqliteRuntime.effects, options.failSettle, processes)
+        : sqliteRuntime.effects,
+    ),
+    heap: processes.wrap(
+      options.crashAfterStep
+        ? new CrashAfterWriteHeap(
+            sqliteRuntime.heap,
+            options.crashAfterStep,
+            processes,
+          )
+        : sqliteRuntime.heap,
+    ),
+    stores: processes.wrap(sqliteRuntime.stores),
+    joins: processes.wrap(sqliteRuntime.joins),
   };
-  const storeClient = sqliteRuntime.stores;
+  const storeClient = runtime.stores;
   const state = new durable.DurableStateBackend(storeClient, deploymentId);
   const leaseDuration =
     options.leaseDuration ?? durable.DEPLOYMENT_HOLD_LEASE_DURATION;
@@ -10602,8 +10614,9 @@ function createRuntime(
   const leaseOf = (executionId: string) => {
     let lease = leases.get(executionId);
     if (!lease) {
+      // The lease outlives a crash until `abandon` stops it.
       lease = durable.keepDeploymentHold({
-        storeClient,
+        storeClient: sqliteRuntime.stores,
         deploymentId,
         executionId,
         duration: leaseDuration,
@@ -10674,9 +10687,11 @@ function createRuntime(
 
     let outcome;
     try {
-      outcome = await runner.run(
-        { workflowId, executionId, params: {}, context: new Map() },
-        { lease, signal: new AbortController().signal },
+      outcome = await processes.run(() =>
+        runner.run(
+          { workflowId, executionId, params: {}, context: new Map() },
+          { lease, signal: new AbortController().signal },
+        ),
       );
     } catch (error) {
       await runtime.executions.release({ lease });
@@ -10724,13 +10739,14 @@ function createRuntime(
   };
 }
 
-/** Throws after the named step is recorded, as if the process died there. */
+/** Crashes the process after the named step is recorded. */
 class CrashAfterWriteHeap implements HeapClient {
   #crashed = false;
 
   constructor(
     private readonly inner: HeapClient,
     private readonly crashAfterStep: string,
+    private readonly crash: ProcessCrash,
   ) {}
 
   readStep(params: { executionId: string; stepKey: string }) {
@@ -10749,13 +10765,18 @@ class CrashAfterWriteHeap implements HeapClient {
       params.done
     ) {
       this.#crashed = true;
-      throw new Error("simulated process crash");
+      throw this.crash.crash();
     }
     return result;
   }
 }
 
-function failSettle(inner: EffectClient, nth: number): EffectClient {
+/** Crashes the process at the effect settle with this number, from 1. */
+function failSettle(
+  inner: EffectClient,
+  nth: number,
+  crash: ProcessCrash,
+): EffectClient {
   let settles = 0;
   return {
     begin: (request) => inner.begin(request),
@@ -10764,7 +10785,7 @@ function failSettle(inner: EffectClient, nth: number): EffectClient {
     settle(request) {
       settles += 1;
       if (settles !== nth) return inner.settle(request);
-      return Promise.reject(new Error("simulated process crash"));
+      return Promise.reject(crash.crash());
     },
   };
 }

@@ -29,6 +29,7 @@ import {
   type DeploymentHoldLease,
 } from "@notation/reconciler/durable";
 import { collectResourceGraph, declaredIn, text } from "@notation/resource";
+import { createProcessCrash, type ProcessCrash } from "@notation/test-utils";
 import * as std from "@notation/std/resources";
 import * as cloudflare from "src/resources";
 import { $worker, addBindings, type Bindings } from "src/workers";
@@ -278,15 +279,18 @@ function fakeCloudflare() {
 }
 
 /**
- * Stops the delivery once, right after the journal records the step that
- * `pattern` matches, as a process does that stops there. The steps after it,
- * such as the state write after a provider call, don't run.
+ * Crashes the process once, right after the journal records the step that
+ * `pattern` matches. The steps after it, such as the state write after a
+ * provider call, don't run, in any branch of the deploy.
  */
 class CrashAfterStep implements HeapClient {
   /** The key of the step to crash after, or a pattern that matches it. */
   pattern: RegExp | undefined;
 
-  constructor(private readonly inner: HeapClient) {}
+  constructor(
+    private readonly inner: HeapClient,
+    private readonly crash: ProcessCrash,
+  ) {}
 
   readStep(params: Parameters<HeapClient["readStep"]>[0]) {
     return this.inner.readStep(params);
@@ -300,7 +304,7 @@ class CrashAfterStep implements HeapClient {
     const result = await this.inner.writeStep(params);
     if (params.done && this.pattern?.test(params.stepKey)) {
       this.pattern = undefined;
-      throw new Error("simulated process crash");
+      throw this.crash.crash();
     }
     return result;
   }
@@ -329,16 +333,19 @@ function createHost() {
   const sqlite = new SqliteRuntime(database, {
     clock: () => Date.now() + skew,
   });
-  const heap = new CrashAfterStep(sqlite.heap);
+  // Each delivery runs as a process of its own, and a crash stops the whole
+  // process, not only the branch of the graph that crashed.
+  const processes = createProcessCrash();
+  const heap = new CrashAfterStep(sqlite.heap, processes);
   const runtime: Runtime = {
     clock: sqlite.clock,
-    executions: sqlite.executions,
-    effects: sqlite.effects,
-    heap,
-    stores: sqlite.stores,
-    joins: sqlite.joins,
+    executions: processes.wrap(sqlite.executions),
+    effects: processes.wrap(sqlite.effects),
+    heap: processes.wrap(heap),
+    stores: processes.wrap(sqlite.stores),
+    joins: processes.wrap(sqlite.joins),
   };
-  const state = new DurableStateBackend(sqlite.stores, deploymentId);
+  const state = new DurableStateBackend(runtime.stores, deploymentId);
   const leases = new Map<string, DeploymentHoldLease>();
   const leaseOf = (executionId: string) => {
     let lease = leases.get(executionId);
@@ -388,9 +395,11 @@ function createHost() {
       if (!lease) throw new Error(`Execution ${executionId} is not due`);
       let outcome;
       try {
-        outcome = await runner.run(
-          { workflowId: "deploy", executionId, params, context: new Map() },
-          { lease, signal: new AbortController().signal },
+        outcome = await processes.run(() =>
+          runner.run(
+            { workflowId: "deploy", executionId, params, context: new Map() },
+            { lease, signal: new AbortController().signal },
+          ),
         );
       } catch (error) {
         await runtime.executions.release({ lease });

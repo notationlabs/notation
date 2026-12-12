@@ -8,6 +8,7 @@ import {
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
 import { createWorkflowRouter, workflow } from "@notation/durable";
 import type { BaseResource } from "@notation/resource";
+import { createProcessCrash, type ProcessCrash } from "@notation/test-utils";
 import pino from "pino";
 import { clearHeldCredentials } from "../src/credentials";
 import * as durable from "../src/durable";
@@ -16,9 +17,9 @@ import type { Overrides } from "../src/overrides";
 import type { ResourceRegistry } from "../src/resource-registry";
 
 /**
- * Throws once, after the first write that completes a matching step. This
- * is what happens when a process stops after a step is recorded and before
- * the workflow goes on.
+ * Crashes the process once, after the first write that completes a matching
+ * step. This is what happens when a process stops after a step is recorded
+ * and before the workflow goes on.
  */
 class CrashAfterWriteHeap implements HeapClient {
   #crashed = false;
@@ -26,6 +27,7 @@ class CrashAfterWriteHeap implements HeapClient {
   constructor(
     private readonly inner: HeapClient,
     private readonly crashAfterStep: string | RegExp,
+    private readonly crash: ProcessCrash,
   ) {}
 
   readStep(params: { executionId: string; stepKey: string }) {
@@ -46,16 +48,16 @@ class CrashAfterWriteHeap implements HeapClient {
       params.done
     ) {
       this.#crashed = true;
-      throw new Error("simulated process crash");
+      throw this.crash.crash();
     }
     return result;
   }
 }
 
 /**
- * Fails the settle of one effect once. This is what happens when a process
- * stops after the provider call of the effect and before its result is
- * recorded. The effect stays pending.
+ * Crashes the process once, at the settle of one effect. This is what
+ * happens when a process stops after the provider call of the effect and
+ * before its result is recorded. The effect stays pending.
  */
 class CrashBeforeSettleEffects implements EffectClient {
   #crashed = false;
@@ -63,6 +65,7 @@ class CrashBeforeSettleEffects implements EffectClient {
   constructor(
     private readonly inner: EffectClient,
     private readonly crashBeforeSettle: string,
+    private readonly crash: ProcessCrash,
   ) {}
 
   begin(params: Parameters<EffectClient["begin"]>[0]) {
@@ -72,7 +75,7 @@ class CrashBeforeSettleEffects implements EffectClient {
   async settle(params: Parameters<EffectClient["settle"]>[0]) {
     if (!this.#crashed && params.effectId === this.crashBeforeSettle) {
       this.#crashed = true;
-      throw new Error("simulated process crash");
+      throw this.crash.crash();
     }
     return this.inner.settle(params);
   }
@@ -88,7 +91,10 @@ class CrashBeforeSettleEffects implements EffectClient {
 
 /**
  * A durable runtime in memory, for tests of credentials. Each deploy runs as
- * the deploy of the app `shop` to the stage `prod`.
+ * the deploy of the app `shop` to the stage `prod`. Each delivery runs as a
+ * process of its own, and a simulated crash stops the whole process: the
+ * branches of the deploy's graph that run at the same time as the one that
+ * crashed record nothing more.
  */
 export function createRuntime(
   options: {
@@ -108,25 +114,32 @@ export function createRuntime(
   const sqliteRuntime = new SqliteRuntime(database, {
     clock: () => Date.now() + skew,
   });
+  const processes = createProcessCrash();
   const runtime: Runtime = {
     clock: sqliteRuntime.clock,
-    executions: sqliteRuntime.executions,
-    effects: options.crashBeforeSettle
-      ? new CrashBeforeSettleEffects(
-          sqliteRuntime.effects,
-          options.crashBeforeSettle,
-        )
-      : sqliteRuntime.effects,
-    heap: options.crashAfterStep
-      ? new CrashAfterWriteHeap(sqliteRuntime.heap, options.crashAfterStep)
-      : sqliteRuntime.heap,
-    stores: sqliteRuntime.stores,
-    joins: sqliteRuntime.joins,
+    executions: processes.wrap(sqliteRuntime.executions),
+    effects: processes.wrap(
+      options.crashBeforeSettle
+        ? new CrashBeforeSettleEffects(
+            sqliteRuntime.effects,
+            options.crashBeforeSettle,
+            processes,
+          )
+        : sqliteRuntime.effects,
+    ),
+    heap: processes.wrap(
+      options.crashAfterStep
+        ? new CrashAfterWriteHeap(
+            sqliteRuntime.heap,
+            options.crashAfterStep,
+            processes,
+          )
+        : sqliteRuntime.heap,
+    ),
+    stores: processes.wrap(sqliteRuntime.stores),
+    joins: processes.wrap(sqliteRuntime.joins),
   };
-  const state = new durable.DurableStateBackend(
-    sqliteRuntime.stores,
-    "credentials",
-  );
+  const state = new durable.DurableStateBackend(runtime.stores, "credentials");
   let resources: BaseResource[] = [];
   let currentOverrides: Overrides | undefined;
   const events: ReconcilerEvent[] = [];
@@ -213,9 +226,11 @@ export function createRuntime(
     if (!lease) throw new Error(`Execution ${executionId} is not due`);
     let outcome;
     try {
-      outcome = await runner.run(
-        { workflowId, executionId, params: {}, context: new Map() },
-        { lease, signal: new AbortController().signal },
+      outcome = await processes.run(() =>
+        runner.run(
+          { workflowId, executionId, params: {}, context: new Map() },
+          { lease, signal: new AbortController().signal },
+        ),
       );
     } catch (error) {
       await runtime.executions.release({ lease });
