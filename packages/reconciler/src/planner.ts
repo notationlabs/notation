@@ -724,9 +724,11 @@ async function loadOutput(
 
 /**
  * The outputs of a resource after an update with `params`, as far as plan
- * knows them. `current` holds its outputs before the update. A computed
- * output that the schema does not call immutable is unknown, as the provider
- * can change it in any update.
+ * knows them. `current` holds its outputs before the update. An output that
+ * only a replace changes keeps its value. Any other output is unknown, as the
+ * provider can change it in any update. This includes a param: the output is
+ * what the provider returns for it, which can differ from what deploy sent,
+ * for example in the case of its letters.
  */
 function outputsAfterUpdate(
   resource: BaseResource,
@@ -735,15 +737,18 @@ function outputsAfterUpdate(
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(resource.schema).map(([name, item]) => {
-      if (item.propertyType === "param" && params[name] !== undefined) {
+      if (item.propertyType === "credential" || onlyReplaceChanges(item)) {
+        return [name, current[name] ?? params[name]];
+      }
+      // Without a read, the output of a param is the value that was sent.
+      if (
+        item.propertyType === "param" &&
+        !resource.read &&
+        params[name] !== undefined
+      ) {
         return [name, params[name]];
       }
-      return [
-        name,
-        item.propertyType === "credential" || onlyReplaceChanges(item)
-          ? current[name]
-          : UNKNOWN_AFTER_APPLY,
-      ];
+      return [name, UNKNOWN_AFTER_APPLY];
     }),
   );
 }

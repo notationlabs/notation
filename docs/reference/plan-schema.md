@@ -128,8 +128,9 @@ export const UNKNOWN_AFTER_APPLY = { $unknown: "after-apply" } as const;
 export type UnknownAfterApply = typeof UNKNOWN_AFTER_APPLY;
 ```
 
-Three sources produce `{ "$unknown": "after-apply" }` during planning:
+These sources produce `{ "$unknown": "after-apply" }` during planning:
 
+- **Updated dependencies** – Outputs that an update can change. This includes parameters that the dependency's `read` returns, as the provider can return another value than the one sent. Outputs that only a replacement changes stay known.
 - **Uncreated or replaced dependencies** – `OutputRef` and `Derived` values pointing to a dependency being created, replaced, or lacking a required output in state.
 - **Generated physical names** – Every `physicalName` parameter on a resource being created or replaced.
 - **Rotated or passed credentials** – Credential outputs on kept resources listed in `rotates`.

@@ -241,6 +241,146 @@ describe("a resource that takes an output of a resource that gets an update", ()
   });
 });
 
+describe("a resource that takes a param of a resource that gets an update", () => {
+  /** With `readable`, the read returns `label` and `region` in capitals. */
+  function declareWorld(readable: boolean) {
+    const live = new Map<string, Record<string, string>>();
+    const calls: string[] = [];
+    const Item = resource({ type: "test/normalized/item", provider: "test" })
+      // Cast, as a resource without API types accepts no named key.
+      .defineSchema({
+        name: {
+          propertyType: "param",
+          presence: "required",
+          primaryKey: true,
+          value: v.string(),
+        },
+        label: {
+          propertyType: "param",
+          presence: "optional",
+          value: v.string(),
+        },
+        region: {
+          propertyType: "param",
+          presence: "optional",
+          immutable: true,
+          value: v.string(),
+        },
+        from: {
+          propertyType: "param",
+          presence: "optional",
+          immutable: true,
+          value: v.string(),
+        },
+      } as any)
+      .defineOperations({
+        create: async (params: any) => {
+          calls.push(`create ${params.name}`);
+          live.set(params.name, { ...params });
+        },
+        ...(readable
+          ? {
+              read: async ({ name }: any) => {
+                const { label, region, ...rest } = live.get(name)!;
+                return {
+                  ...rest,
+                  ...(label ? { label: label.toUpperCase() } : {}),
+                  ...(region ? { region: region.toUpperCase() } : {}),
+                } as any;
+              },
+            }
+          : {}),
+        update: async ({ name }: any, _patch: any, { label }: any) => {
+          calls.push(`update ${name}`);
+          live.get(name)!.label = label;
+        },
+        delete: async ({ name }: any) => {
+          calls.push(`delete ${name}`);
+          live.delete(name);
+        },
+      } as any);
+    /** `from` is the param of `a` that `b` takes, or a value. */
+    const declare = (label: string, from: { param: string } | string) => {
+      const a: any = new Item("a", {
+        config: { name: "a", label, region: "eu" } as any,
+      });
+      const b = new Item("b", {
+        config: {
+          name: "b",
+          from: typeof from === "string" ? from : a.outputRef(from.param),
+        } as any,
+      });
+      return [a, b];
+    };
+    return { calls, declare, registry: createResourceRegistry([Item]) };
+  }
+
+  async function run(options: {
+    readable: boolean;
+    first: { param: string } | string;
+    next: { param: string };
+  }) {
+    const { calls, declare, registry } = declareWorld(options.readable);
+    const runtime = createRuntime({ registry });
+    await runtime.deploy("first", declare("old", options.first));
+    calls.length = 0;
+    const plan = await createPlan({
+      resources: declare("blue", options.next),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry,
+      driftDetection: false,
+    });
+    await runtime.deploy("second", declare("blue", options.next));
+    runtime.close();
+    return { b: plan.nodes.find(({ id }) => id === "b"), calls };
+  }
+
+  it.each([
+    { first: "blue", deployed: ["update a", "delete b", "create b"] },
+    { first: "BLUE", deployed: ["update a"] },
+  ])(
+    "is planned as a possible replace, as the provider can return another value than the one sent, from $first",
+    async ({ first, deployed }) => {
+      const { b, calls } = await run({
+        readable: true,
+        first,
+        next: { param: "label" },
+      });
+
+      expect(b).toMatchObject({
+        decision: "replace",
+        replaceFields: [{ name: "from", known: false }],
+      });
+      expect(calls).toEqual(deployed);
+    },
+  );
+
+  it("is planned with the value sent when the resource has no read", async () => {
+    const { b, calls } = await run({
+      readable: false,
+      first: "blue",
+      next: { param: "label" },
+    });
+
+    expect(b).toMatchObject({ decision: "noop" });
+    expect(calls).toEqual(["update a"]);
+  });
+
+  it("is planned with the value in state of a param that only a replace changes", async () => {
+    const region = { param: "region" };
+    const { b, calls } = await run({
+      readable: true,
+      first: region,
+      next: region,
+    });
+
+    expect(b).toMatchObject({ decision: "noop", params: { from: "EU" } });
+    expect(calls).toEqual(["update a"]);
+  });
+});
+
 describe("a protected resource that takes an output of a resource that gets an update", () => {
   function declareWorld(moves: boolean) {
     const live = new Map<string, { label: string; version: number }>();
@@ -336,10 +476,10 @@ describe("a protected resource that takes an output of a resource that gets an u
         child: "replace?",
         reader: "update",
       });
-      // The update sends the label, so plan knows it.
-      expect(plan.nodes.find(({ id }) => id === "reader")!.params.label).toBe(
-        "2",
-      );
+      // The provider can return another label than the one that deploy sends.
+      expect(
+        plan.nodes.find(({ id }) => id === "reader")!.params.label,
+      ).toEqual({ $unknown: "after-apply" });
       const deploy = runtime.deploy("second", declare("2"));
       if (moves) await expect(deploy).rejects.toThrow("it holds data");
       else await deploy;

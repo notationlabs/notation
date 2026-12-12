@@ -124,11 +124,12 @@ The provider can change the outputs of a resource in an update. Another resource
 
 | Output | Planned value |
 | :--- | :--- |
-| Param that the resource sets | The planned param |
-| Param left unset | Unknown, or the recorded value if only a replace can change it |
-| Computed output with `immutable` or `primaryKey` | The recorded value, or the value that the drift read found |
+| Param or computed output that only a replace can change (`onlyReplaceChanges`) | The recorded value, or the value that the drift read found |
 | Credential | The recorded marker |
-| Any other computed output | Unknown |
+| Any other param of a resource with no `read` | The planned param |
+| Any other output | Unknown |
+
+The output of a param is the value that the read after the update returns. A provider can return another value than the one that was sent, such as the same name in capitals. So plan does not use the planned param as the output, unless the resource has no `read`.
 
 A resource that takes an unknown output in a param that forces a replace is planned as `replace`, and its `ReplaceField` has `known: false`. `notation plan` prints this as "unknown, may force replacement". The outputs of that resource are then unknown too, so the plan also shows the replaces that can follow from it. Deploy makes the replace only if the value really changes.
 
