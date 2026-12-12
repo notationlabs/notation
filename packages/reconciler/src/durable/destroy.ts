@@ -1,7 +1,7 @@
-import { findStronglyConnected, orderDeployUnits } from "../cycles";
+import { orderDeployUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
-import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
+import { buildDeleteGraph, unblockLoops } from "../delete-graph";
 import { getDependencyIds, recordedEdges, retiredEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
@@ -174,37 +174,4 @@ export async function* destroy(
       "a resource that depends on them was not deleted",
     );
   });
-}
-
-/**
- * Makes the waits between records of the same loop of recorded edges
- * ordering-only. State cannot tell which instance of a record a dependent
- * uses, so a loop of records can hide an order of instances. A delete in
- * the loop that the provider refuses then does not stop the others, and
- * each destroy deletes the instances that no other resource uses.
- *
- * The loops come from `recordedById`, the edges that state records, and
- * not from the edges in code. An edge in code that no update reached the
- * cloud with could otherwise join two records in a loop, and make a wait
- * for a real dependency ordering-only.
- */
-function unblockLoops(
-  graph: DeleteGraphNode[],
-  recordedById: ReadonlyMap<string, readonly string[]>,
-): DeleteGraphNode[] {
-  const ids = graph.map(({ id }) => id);
-  const present = new Set(ids);
-  const loopOf = new Map<string, number>();
-  findStronglyConnected(ids, (id) =>
-    (recordedById.get(id) ?? []).filter((other) => present.has(other)),
-  ).forEach((component, index) => {
-    for (const id of component) loopOf.set(id, index);
-  });
-  return graph.map(({ id, after }) => ({
-    id,
-    after: after.map((earlier) => ({
-      ...earlier,
-      blocks: earlier.blocks && loopOf.get(earlier.id) !== loopOf.get(id),
-    })),
-  }));
 }

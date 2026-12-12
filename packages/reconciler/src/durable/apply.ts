@@ -157,6 +157,7 @@ export async function* apply(
           cascade: records.filter(({ id }) =>
             cascades.get(node.resourceId)?.has(id),
           ),
+          unorderable: graph.unorderable.get(node.resourceId),
         });
       case "replace-delete":
         return replaceDeleteNode(own, opts, earlier);
@@ -324,6 +325,7 @@ async function* decideNode(
     cycle?: DeployUnit;
     placeholder: boolean;
     cascade: StateNode[];
+    unorderable?: Error;
   },
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const dependencies = earlier.filter(({ kind }) => kind === "dependency");

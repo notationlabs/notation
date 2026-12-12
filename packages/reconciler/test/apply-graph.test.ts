@@ -599,7 +599,7 @@ describe("credentials of producers that share a consumer", () => {
 });
 
 describe("deletes that deploy cannot order", () => {
-  it("refuses, before any change, records that block each other's delete through a retired instance that an earlier deploy left", async () => {
+  it("fails, before any change, the replace of a resource whose blocking records block each other's delete through a retired instance that an earlier deploy left", async () => {
     const types = {
       Y: { blocks: [] },
       D: { blocks: ["Y", "E"], createFirst: true },
@@ -664,7 +664,6 @@ describe("deletes that deploy cannot order", () => {
       .deploy("v2", next())
       .catch((error: unknown) => error);
 
-    expect(error).toMatchObject({ name: "ResourceCycleError" });
     expect((error as Error).message).toContain(message);
     expect(world.calls).toEqual([]);
     runtime.close();
@@ -1050,7 +1049,7 @@ describe("buildApplyGraph", () => {
     expect(waitsFor(graph, "replace-delete:d", "apply:e")).toBe(true);
   });
 
-  it("refuses, before any change, records that block each other's delete through a retired instance", async () => {
+  it("leaves out the cascade of a replace whose blocking records block each other's delete through a retired instance, and plan refuses the replace", async () => {
     // d's retired instance uses e, and e uses d. A replace of y must delete
     // both first, and neither can go first.
     const types = {
@@ -1073,7 +1072,9 @@ describe("buildApplyGraph", () => {
     const message =
       "Deploy cannot order the changes to d and e for a delete-first replace of y";
 
-    expect(() => graphOf(types, code, state)).toThrow(message);
+    const graph = graphOf(types, code, state);
+    expect(cascadeOf(graph, "y")).toEqual([]);
+    expect(graph.unorderable.get("y")?.message).toContain(message);
     const world = defineWorld(types);
     await expect(
       createPlan({

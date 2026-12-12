@@ -3,7 +3,12 @@
  * run as a `step.dag`.
  */
 import type { DagNode } from "@notation/durable";
-import { buildDeleteGraph, type DeleteGraphNode } from "../delete-graph";
+import {
+  buildDeleteGraph,
+  unblockLoops,
+  type DeleteGraphNode,
+} from "../delete-graph";
+import { createBlocksDelete } from "../delete-cascade";
 import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import { assertOrphanDeleteAllowed } from "../plan";
 import { workflowRegistry } from "../resource-registry";
@@ -89,7 +94,11 @@ export async function* runDeleteGraph(
  *
  * Records whose edges form a loop, and the records that depend on them,
  * cannot be ordered. They are deleted first, one at a time, in storage
- * order.
+ * order. Within a loop, a refused delete does not stop a later one that it
+ * blocks by `blocksDeleteOf`, as the provider refuses that later delete
+ * while it is in use. State cannot tell which instance of a record a
+ * dependent uses, so a loop of records can hide an order of instances, and
+ * each deploy then deletes the instances that no other resource uses.
  *
  * A state node whose type has no registry entry is left in place and surfaced
  * as a warning, because deleting it would need a resource class we cannot
@@ -129,8 +138,14 @@ export async function* cleanup(
   const deletes = new Map(
     steps.flatMap((sweep) => (sweep.Resource ? [[sweep.node.id, sweep]] : [])),
   );
-  const graph = buildDeleteGraph([...deletes.keys()], edgesById, (id) =>
-    deletes.get(id)!.unordered ? "unordered" : undefined,
+  // Inside a loop, a wait on an edge that blocks the delete adds nothing:
+  // the provider refuses that delete while the earlier record uses it.
+  const graph = unblockLoops(
+    buildDeleteGraph([...deletes.keys()], edgesById, (id) =>
+      deletes.get(id)!.unordered ? "unordered" : undefined,
+    ),
+    edgesById,
+    createBlocksDelete(persisted, registry),
   );
 
   const outcomes = yield* runDeleteGraph(

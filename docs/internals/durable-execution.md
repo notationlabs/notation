@@ -44,14 +44,27 @@ Neither way gives a graph without a loop for every state. For example, take a re
 
 **The fallback switches one pair per build.** `buildApplyGraph` first builds the graph with every pair as "apply before". If the graph has a loop, it takes the "apply before" pairs on that loop, switches only the first of them in sorted key order (`[dependent, replaced]`) to "delete before", and builds again, until no loop is left. Switching one pair can be enough to remove the loop, and switching every pair on it can create a new loop, because each "delete before" adds an edge from `del-for:D:Y` to `decide:D`. The graph is built from records that a step has recorded, and the pair is picked by sorted key, so every delivery picks the same pairs.
 
-**The graph refuses a loop that has no "apply before" pair.** Deploy and plan then fail with `ResourceCycleError` before any change. The message names the resources on the loop and the replaced resource, and says to deploy the previous version of the code to delete a retired instance left from an earlier deploy, and then to deploy this version. Both states that reach the refusal need a retired instance or an orphan that the cleanup graph would have deleted, so they follow only a deploy whose cleanup was skipped, after a failed apply, or failed:
+**A loop that has no "apply before" pair makes its cascade unorderable.** No fallback can remove such a loop. The states that reach one need a retired instance or an orphan that the cleanup graph would have deleted, so they follow only a deploy whose cleanup was skipped, after a failed apply, or failed:
 
 | State | Why no order works |
 | :--- | :--- |
 | In Y's cascade, D's retired instance uses a record E, and E uses D's live instance | D's retired instance must be deleted before E, and E before D's live instance. The graph deletes a record in one node, `del-for:D:Y`, so no order of the nodes works |
 | In a cycle, records with stale edges to orphans, in two cascades | "Apply before" covers only a dependent whose record uses Y directly. A dependent that reaches Y through an orphan is deleted before, so the loop has no pair to switch |
 
-The test `refuses, before any change, records that block each other's delete through a retired instance that an earlier deploy left` in `apply-graph.test.ts` reaches the first state: `d` is replaced create-first and `e` moves to the replacement, but a failed create skips the cleanup, so `d`'s retired instance still uses `e` when a later deploy replaces `y`. In `apply-graph-random.test.ts`, the graphs built from states without retired instances refuse nothing, and with retired instances the tests refuse fewer graphs than a tenth of those they build. The second state could be covered by extending "apply before" to a dependent that reaches Y through an orphan, which is not built.
+The graph is built before any `decide` node runs, so it plans a cascade for every resource with a record, including the many that the deploy will not replace. Refusing the deploy for any unorderable cascade would leave a failed deploy stuck on a replace that the next deploy does not make. For example, a failed cleanup that keeps `x3`'s retired instance can close a loop in the cascade of `x0`, although `x0` is the same in both versions of the code. So the refusal is lazy:
+
+- `buildApplyGraph` records a `ResourceCycleError` in `ApplyGraph.unorderable` for each replaced resource of the loop, and builds the graph again without those cascades.
+- `decideResource` throws the error only when the decision is a delete-first replace. That resource and the resources that need it fail, and the rest of the deploy runs.
+- `createPlan` throws it only when it plans a delete-first replace of that resource.
+- A loop that goes through no cascade still refuses the whole deploy and plan before any change.
+
+The message names the resources on the loop and the replaced resource, and says to deploy the previous version of the code to delete a retired instance left from an earlier deploy, and then to deploy this version. Deploying the same code again also works, as the cleanup of the deploy that skipped the replace deletes the retired instance.
+
+The test `fails, before any change, the replace of a resource whose blocking records block each other's delete through a retired instance that an earlier deploy left` in `apply-graph.test.ts` reaches the first state: `d` is replaced create-first and `e` moves to the replacement, but a failed create skips the cleanup, so `d`'s retired instance still uses `e` when a later deploy replaces `y`. This replace is an accepted limit: an order of instances exists, as `e` uses only `d`'s live instance, but state does not say which instance of `d` `e` uses. In `apply-graph-random.test.ts`, the graphs built from states without retired instances refuse nothing, and with retired instances the tests refuse fewer graphs than a tenth of those they build. The second state could be covered by extending "apply before" to a dependent that reaches Y through an orphan, which is not built.
+
+**A new dependency waits for a record whose stale edge blocks its delete.** Take a resource X whose code adds a dependency, and a record Y in code whose edge in state to X is stale and blocks X's delete. If the new dependency reaches Y, by edges in code or in state, updating X before Y is applied closes a loop of blocking edges in the cloud, and no order of deletes can then break it. So `decide:X` waits for `apply:Y` with a `dependency` edge, unless `apply:Y` already waits for `decide:X`. If Y fails, X is blocked, as it would be in a sequential deploy that stops at Y.
+
+For example, `x2` uses `x0`, and its type blocks `x0`'s delete. The next code replaces `x2` delete-first, drops its edge to `x0`, and makes `x0` use `x4`, which reaches `x2`. If `x2`'s delete fails and `x0` is updated anyway, the cloud holds the loop `x0 -> x4 -> x3 -> x2 -> x0`, and every later deploy fails to delete `x0` for `x2`'s cascade. With the wait, `x0` stays as it was until `x2` is applied.
 
 Edges come in three kinds, which differ in what a failure of the earlier node does:
 
@@ -117,6 +130,11 @@ In the graph, each delete waits for these deletes:
 
 - **The deletes of its dependents** – A record that has an edge to it and comes earlier in the order. An edge that points back in the order belongs to a loop that the order has already broken, and is left out. So every edge points forward in the order, and the graph has no cycle.
 - **The previous delete of its chain** – The deploy cleanup chains the records that it cannot order. `destroy` chains the members of each deploy unit. The members of a chain are deleted one at a time, in the order.
+
+State cannot tell which instance of a record a dependent uses, so a loop of records can hide an order of instances. For example, `x5`'s first retired instance uses `x3`'s first, and `x3`'s second uses `x5`'s second: the instances can be deleted in the order `x5`#1, `x3`#1, `x3`#2, `x5`#2, but by records, `x3` and `x5` block each other. `unblockLoops` (`packages/reconciler/src/delete-graph.ts`) makes some waits between two records of the same loop of recorded edges ordering-only, so that a refused delete in the loop does not stop the others:
+
+- The deploy cleanup does this only when the earlier record's class blocks the later one's delete. The provider then refuses the later delete while the earlier record still uses it, so the wait adds no protection. A wait on an edge that does not block still holds, and keeps the record that a failed delete still uses.
+- `destroy` does this for every wait in the loop. See [Recovery](./recovery.md#delete-order).
 
 A failure travels along these edges differently:
 

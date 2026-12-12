@@ -156,6 +156,11 @@ export type DecideOptions = {
    */
   cascade?: readonly StateNode[];
   /**
+   * Set when no order deletes the records that block a delete-first replace
+   * of the resource. Deciding such a replace fails with this error.
+   */
+  unorderable?: Error;
+  /**
    * Set when deploy has acted on a decision of the resource before: in the
    * second node of a placeholder that the first node did not keep, or in a
    * refresh. A `--replace` and a `--credential` of the resource then do not
@@ -438,6 +443,13 @@ export async function* decideResource(
       recordedParams: comparedParams,
     },
   };
+  // Not the error itself: a `ResourceCycleError` tells the caller that
+  // deploy changed nothing.
+  if (deletesFirst(decided) && options.unorderable) {
+    throw new Error(options.unorderable.message, {
+      cause: options.unorderable,
+    });
+  }
   if (deletesFirst(decided) && options.cascade?.length) {
     yield* assertCascadeAllowed(
       step.scope("replace:dependents"),
@@ -1306,8 +1318,13 @@ async function* readRetiredDeletion(
  * 2. Remove the instance from the list, with a write against the record that
  *    the previous step left.
  *
- * When the provider refuses a delete, the instance stays retired, and the
- * error names the resources in code that depend on the resource.
+ * When the provider refuses a delete, the instance stays retired, the error
+ * names the resources in code that depend on the resource, and the later
+ * instances are still deleted. State cannot tell which instance of a record
+ * a dependent uses, so the refused instance can be one that a later
+ * instance of another record uses, while this record's later instances are
+ * free. Deploy then throws the first refusal. Destroy gets it back, with
+ * the instances that are left, and goes on to the current instance.
  */
 async function* deleteRetiredInstances(
   step: DurableStepRunner,
@@ -1322,6 +1339,8 @@ async function* deleteRetiredInstances(
 > {
   const { node } = session;
   const instances = node.retired ?? [];
+  const kept: RetiredInstance[] = [];
+  let refusal: Error | undefined;
   for (const [index, instance] of instances.entries()) {
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
@@ -1342,7 +1361,7 @@ async function* deleteRetiredInstances(
               // Every record that lists retired instances was written by
               // code that records edges.
               ...toPersistedState(node, node.dependsOn!),
-              retired: instances.slice(index + 1),
+              retired: [...kept, ...instances.slice(index + 1)],
             },
             `retired:${index}`,
           );
@@ -1354,15 +1373,14 @@ async function* deleteRetiredInstances(
       // cancellation keep their class, which the runtime, the deployment hold
       // and the graphs of deploy and destroy act on.
       if (writing || mustPropagate(error)) throw error;
-      const refusal = retiredDeleteError(opts, node.id, error, workflow);
-      // Destroy goes on to the current instance. See `deleteResource`.
-      if (workflow === "destroy") {
-        return { error: refusal, remaining: instances.slice(index) };
-      }
-      throw refusal;
+      kept.push(instance);
+      refusal ??= retiredDeleteError(opts, node.id, error, workflow);
     }
   }
-  return undefined;
+  if (!refusal) return undefined;
+  // Destroy goes on to the current instance. See `deleteResource`.
+  if (workflow === "destroy") return { error: refusal, remaining: kept };
+  throw refusal;
 }
 
 /**

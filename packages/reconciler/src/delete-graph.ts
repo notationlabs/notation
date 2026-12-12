@@ -1,3 +1,5 @@
+import { findStronglyConnected } from "./cycles";
+
 /** A delete in the graph that `buildDeleteGraph` makes. */
 export type DeleteGraphNode = {
   id: string;
@@ -64,4 +66,42 @@ export function buildDeleteGraph(
         .map(([id, blocks]) => ({ id, blocks })),
     };
   });
+}
+
+/**
+ * Makes the waits between records of the same loop of `recordedById`
+ * ordering-only, for each pair that `unblocks` accepts, by default every
+ * pair. State cannot tell which instance of a record a dependent uses, so a
+ * loop of records can hide an order of instances. A delete in the loop that
+ * the provider refuses then does not stop the others, and each run deletes
+ * the instances that no other resource uses.
+ *
+ * The loops come from `recordedById`, the edges that state records, and
+ * not from the edges in code. An edge in code that no update reached the
+ * cloud with could otherwise join two records in a loop, and make a wait
+ * for a real dependency ordering-only.
+ */
+export function unblockLoops(
+  graph: DeleteGraphNode[],
+  recordedById: ReadonlyMap<string, readonly string[]>,
+  unblocks: (earlier: string, later: string) => boolean = () => true,
+): DeleteGraphNode[] {
+  const ids = graph.map(({ id }) => id);
+  const present = new Set(ids);
+  const loopOf = new Map<string, number>();
+  findStronglyConnected(ids, (id) =>
+    (recordedById.get(id) ?? []).filter((other) => present.has(other)),
+  ).forEach((component, index) => {
+    for (const id of component) loopOf.set(id, index);
+  });
+  return graph.map(({ id, after }) => ({
+    id,
+    after: after.map((earlier) => ({
+      ...earlier,
+      blocks:
+        earlier.blocks &&
+        (loopOf.get(earlier.id) !== loopOf.get(id) ||
+          !unblocks(earlier.id, id)),
+    })),
+  }));
 }
