@@ -186,10 +186,11 @@ export function decideAction(opts: {
    */
   partial?: boolean;
   /**
-   * Set by plan when a param that is unknown until apply can still get the
-   * value in the record, as only updates come before it. A replace that only
-   * such params force is then not checked with `rejectChange`. Deploy checks
-   * it with the real values.
+   * Set when a param that is unknown until apply can still get the value in
+   * the record, as no dependency is created again. Plan sets it, and so does
+   * deploy's check before any change. A replace that only such params force is
+   * then not checked with `rejectChange`. Deploy checks it with the real
+   * values before it deletes anything.
    */
   mayKeep?: boolean;
 }): ResourceAction {

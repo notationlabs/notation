@@ -26,8 +26,12 @@ type Live = {
   revision: string;
 };
 
-/** `appId` is the ID of the resource that the tests call `app`. */
-function createWorld(appId = "app") {
+/**
+ * `appId` is the ID of the resource that the tests call `app`. With
+ * `protect`, a change of `from` replaces a resource, and every replace is
+ * refused.
+ */
+function createWorld(appId = "app", { protect = false } = {}) {
   const live = new Map<string, Live>();
   const calls: string[] = [];
   /** The names whose read fails. */
@@ -46,7 +50,12 @@ function createWorld(appId = "app") {
         value: v.string(),
       },
       label: { propertyType: "param", presence: "required", value: v.string() },
-      from: { propertyType: "param", presence: "optional", value: v.string() },
+      from: {
+        propertyType: "param",
+        presence: "optional",
+        ...(protect ? { immutable: true } : {}),
+        value: v.string(),
+      },
       sources: {
         propertyType: "param",
         presence: "optional",
@@ -73,6 +82,8 @@ function createWorld(appId = "app") {
       },
     } as any)
     .defineOperations({
+      rejectChange: (_previous: any, _desired: any, { replace }: any) =>
+        protect && replace ? "it holds data" : undefined,
       create: async ({ name, label, from = "", sources = [] }: any) => {
         calls.push(`create ${name}`);
         made.set(name, (made.get(name) ?? 0) + 1);
@@ -249,6 +260,80 @@ it("fails once when the read of an update finds that an immutable output changed
   expect(record!.needsRead).toBeUndefined();
   expect(record!.output.arn).toBe("arn:app:changed");
   runtime.close();
+});
+
+describe("a protected reader that a change of the unread output would replace", () => {
+  async function withProtectedReader() {
+    const world = createWorld("app", { protect: true });
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("first", world.declare("1"));
+    world.unreadable.add("app");
+    await expect(runtime.deploy("second", world.declare("2"))).rejects.toThrow(
+      "cannot read app",
+    );
+    await runtime.abandon("second");
+    world.unreadable.clear();
+    world.calls.length = 0;
+    return { world, runtime };
+  }
+
+  it("is updated when the read finds that the output did not change", async () => {
+    const { world, runtime } = await withProtectedReader();
+    world.live.get("app")!.revision = "app-1";
+    const { nodes } = await plan(world, runtime, world.declare("2", "new"));
+    expect(nodes.find(({ id }) => id === "child")).toMatchObject({
+      decision: "replace",
+      replaceFields: [{ name: "from", known: false }],
+    });
+    await runtime.deploy("third", world.declare("2", "new"));
+
+    expect([...world.calls].sort()).toEqual([
+      "update child",
+      "update other",
+      "update p",
+    ]);
+    runtime.close();
+  });
+
+  it("is refused when the read finds that the output changed, and the other resources are deployed", async () => {
+    const { world, runtime } = await withProtectedReader();
+    await expect(
+      runtime.deploy("third", world.declare("2", "new")),
+    ).rejects.toThrow("child: it holds data");
+
+    expect([...world.calls].sort()).toEqual(["update other", "update p"]);
+    expect((await runtime.state.get("app"))!.needsRead).toBeUndefined();
+    expect(world.live.get("child")!.from).toBe("app-1");
+    await runtime.abandon("third");
+    // Every value is known now, so deploy refuses before it changes anything.
+    world.calls.length = 0;
+    await expect(
+      runtime.deploy("fourth", world.declare("2", "newer")),
+    ).rejects.toThrow("child: it holds data");
+    expect(world.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("is refused before any change when the code replaces the unread resource", async () => {
+    const { world, runtime } = await withProtectedReader();
+    const resources = () => {
+      const app = new world.Item("app", {
+        config: { name: "app2", label: "2" },
+      });
+      const child = new world.Item("child", {
+        config: { name: "child", label: "1", from: app.outputRef("revision") },
+      });
+      const other = new world.Item("other", {
+        config: { name: "other", label: "new" },
+      });
+      return [app, child, other];
+    };
+    await expect(runtime.deploy("third", resources())).rejects.toThrow(
+      "it holds data",
+    );
+    expect(world.calls).toEqual([]);
+    runtime.close();
+  });
 });
 
 it("plans the readers with unknown outputs, and reads nothing from the old record", async () => {

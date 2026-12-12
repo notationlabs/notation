@@ -12,7 +12,9 @@ import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import {
   assertOrphanDeleteAllowed,
   decideAction,
+  getDependencyIds,
   keepsResource,
+  type ResourceAction,
 } from "../plan";
 import { loadUnit, planKnownParams } from "../planner";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
@@ -129,6 +131,11 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * A credential without `rotate` that deploy needs and cannot get is checked
  * here as plan checks it, from the decisions without drift. As in plan, the
  * error lists every such credential.
+ *
+ * A param can be unknown here because the last create or update of a
+ * dependency was not read back. Only this deploy can finish that read, so a
+ * replace that depends only on such params is not refused here. The decide
+ * node checks it again with the values that the read returns.
  */
 async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
@@ -138,6 +145,9 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   // The credentials that get a new value before deploy reaches the resources
   // that take them, by the ID of their resource.
   const renewed = new Map<string, readonly string[]>();
+  // The resources that deploy creates, or creates again, as in plan. Their
+  // outputs change, so a replace that takes one of them is not only possible.
+  const recreated = new Set<string>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
     const members = await loadUnit(unit, opts.state);
@@ -151,14 +161,22 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
       );
       // A source is never replaced, so no change to it is checked.
       if (isCredentialSource(resource)) continue;
-      const decision = stateNode
-        ? decideAction({
-            resource,
-            stateNode,
-            params,
-            replaceOverride: findReplaceOverride(opts.overrides, resource.id),
-          }).decision
-        : "create";
+      const afterRecreated = getDependencyIds(resource).some((id) =>
+        recreated.has(id),
+      );
+      const action: ResourceAction = decideAction({
+        resource,
+        stateNode,
+        params,
+        replaceOverride: findReplaceOverride(opts.overrides, resource.id),
+        mayKeep: !afterRecreated,
+      });
+      const { decision } = action;
+      const onlyPossible =
+        !afterRecreated &&
+        "replaceFields" in action &&
+        !action.replaceFields.some(({ known }) => known);
+      if (!keepsResource(decision) && !onlyPossible) recreated.add(resource.id);
       renewed.set(
         resource.id,
         stateNode && !isCreatingRecord(stateNode) && keepsResource(decision)
@@ -185,7 +203,8 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
           params,
           records,
           renewed,
-          unobtainable,
+          // Deploy needs the value only if it creates the resource again.
+          onlyPossible ? [] : unobtainable,
         );
       }
     }
