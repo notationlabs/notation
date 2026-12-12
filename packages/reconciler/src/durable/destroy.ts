@@ -1,4 +1,4 @@
-import { orderDeployUnits } from "../cycles";
+import { orderDestroyUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
 import { buildDeleteGraph, unblockLoops } from "../delete-graph";
@@ -30,7 +30,8 @@ import type { DurableStep } from "./sdk";
  * 2. Keep each record whose type has no class, with a warning, and every
  *    record that it depends on. A source's record needs no class.
  * 3. Make the base order: the orphans in the order of deploy's sweep, then
- *    the resources in code in the reverse of their deploy order.
+ *    the resources in code in the reverse of their deploy order. A cycle
+ *    that deploy refuses does not stop destroy. See `orderDestroyUnits`.
  * 4. Order the deletes with `orderDeletes`, each before the records it
  *    depends on, with the base order to break ties.
  * 5. Run the deletes as a graph, each after the deletes of the records that
@@ -110,7 +111,7 @@ export async function* destroy(
       );
     }
 
-    const units = orderDeployUnits(opts.resources).reverse();
+    const units = orderDestroyUnits(opts.resources);
     const unitOf = new Map<string, string>();
     for (const unit of units) {
       const [first] = unit.members;

@@ -49,6 +49,26 @@ export class ResourceCycleError extends Error {
  * a cycle has no member that can be created as a placeholder.
  */
 export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
+  return orderUnits(resources, "throw");
+}
+
+/**
+ * Orders resources for destroy, as the reverse of a deploy. Unlike
+ * `orderDeployUnits`, it accepts a cycle that deploy cannot create, and keeps
+ * the members that it cannot order in their input order. Such a cycle can
+ * exist only in code, as deploy refuses it before any change, so it must not
+ * stop the delete of what an earlier deploy created. Destroy takes the order
+ * of the deletes that block each other from state. See `orderDeletes`.
+ */
+export function orderDestroyUnits(resources: BaseResource[]): DeployUnit[] {
+  return orderUnits(resources, "keep").reverse();
+}
+
+/** `unresolvable` says what to do with a cycle that deploy cannot create. */
+function orderUnits(
+  resources: BaseResource[],
+  unresolvable: "throw" | "keep",
+): DeployUnit[] {
   const ids = new Set<string>();
   for (const { id } of resources) {
     if (ids.has(id)) throw new Error(`Duplicate resource id: ${id}`);
@@ -86,7 +106,7 @@ export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
   return levels.flat().map((index): DeployUnit => {
     const members = components[index]!;
     if (!isLoop(members, edgesOf)) return { members, placeholders: [] };
-    return resolveCycle(members);
+    return resolveCycle(members, unresolvable);
   });
 }
 
@@ -94,11 +114,16 @@ export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
  * Picks the placeholders of a cycle. While the members still form a loop,
  * the first member of the loop, in input order, that can be a placeholder
  * and whose contributions close the loop becomes one. Its contributions no
- * longer count as edges.
+ * longer count as edges. With `unresolvable` "keep", a loop in which no
+ * member can be a placeholder stays a loop.
  */
-function resolveCycle(members: BaseResource[]): DeployUnit {
+function resolveCycle(
+  members: BaseResource[],
+  unresolvable: "throw" | "keep",
+): DeployUnit {
   const inCycle = new Set(members);
   const placeholders = new Set<BaseResource>();
+  const kept = new Set<BaseResource>();
   const edgesOf = (resource: BaseResource) =>
     (placeholders.has(resource)
       ? resource.getFixedDependencies()
@@ -109,7 +134,11 @@ function resolveCycle(members: BaseResource[]): DeployUnit {
     // With no loop left, each component has one member, and the components
     // come after the components they depend on.
     const components = findStronglyConnected(members, edgesOf);
-    const loops = components.filter((component) => isLoop(component, edgesOf));
+    const loops = components.filter(
+      (component) =>
+        isLoop(component, edgesOf) &&
+        !component.every((member) => kept.has(member)),
+    );
     if (loops.length === 0) {
       const ordered = components.flat();
       return {
@@ -125,6 +154,10 @@ function resolveCycle(members: BaseResource[]): DeployUnit {
           blocker: placeholderBlocker(member, loop, inCycle),
         }));
       const chosen = candidates.find(({ blocker }) => !blocker);
+      if (!chosen && unresolvable === "keep") {
+        for (const member of loop) kept.add(member);
+        continue;
+      }
       if (!chosen) {
         throw unresolvableCycleError(
           loop,

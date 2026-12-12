@@ -248,7 +248,7 @@ Before deleting anything, `destroy` identifies records whose type has no class i
 
 ### Delete Order
 
-`destroy` constructs a base order from registered orphans in `sweepSteps` order followed by `orderDeployUnits(opts.resources).reverse()` with each unit's `members` reversed.
+`destroy` constructs a base order from registered orphans in `sweepSteps` order followed by `orderDestroyUnits(opts.resources)` with each unit's `members` reversed. This is the reverse of the deploy order. The code can declare a cycle that deploy refuses, as no member can be created first. Deploy then made no change, so the cloud has what an earlier deploy created. `orderDestroyUnits` does not throw for such a cycle. It keeps the members in their input order, and `orderDeletes` orders the deletes that block each other by the edges in state.
 
 `orderDeletes` (`packages/reconciler/src/orphan-sweep.ts`), the sweep's function, orders the deletes by `edgesById`, each record before the records it depends on, with the base order to break ties. Where the edges form a loop, as they do for every cycle, the record taken next is one that no remaining record blocks the delete of by `blocksDeleteOf`, and an edge that state records counts for more than an edge in code.
 
