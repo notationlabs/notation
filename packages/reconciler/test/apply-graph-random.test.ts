@@ -703,6 +703,12 @@ const cascadesOf = (graph: ApplyGraph) =>
     .sort();
 
 /**
+ * Names a scenario in a refusal, so that a refusal found at a seed that
+ * no one runs by default can be rebuilt without the generator.
+ */
+const named = (scenario: Scenario) => `Scenario: ${JSON.stringify(scenario)}`;
+
+/**
  * Builds the apply graphs of random states, and checks that each graph is in
  * a topological order. With `credentials`, it builds the graph with the
  * chains of the producers as deploy and plan do, and also without them.
@@ -769,7 +775,7 @@ function buildRandomGraphs(opts: {
       }
     } catch (error) {
       if (ResourceCycleError.is(error)) {
-        refused.push(error.message);
+        refused.push(`${error.message}\n${named(scenario)}`);
         continue;
       }
       (error as Error).message +=
@@ -779,7 +785,7 @@ function buildRandomGraphs(opts: {
     // A graph that leaves out a cascade with no order refuses the replace,
     // if deploy decides one, so it counts as refused.
     const [unorderable] = graph.unorderable.values();
-    if (unorderable) refused.push(unorderable.message);
+    if (unorderable) refused.push(`${unorderable.message}\n${named(scenario)}`);
     const placed = new Set<string>();
     for (const node of graph.nodes) {
       for (const { id } of node.after) expect(placed.has(id)).toBe(true);
