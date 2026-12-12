@@ -912,8 +912,31 @@ const cascadesOf = (graph: ApplyGraph) =>
 const named = (scenario: Scenario) => `Scenario: ${JSON.stringify(scenario)}`;
 
 /**
+ * Two nodes of the same resource that neither waits for the other, if any.
+ * Every node of a resource can write its record.
+ */
+function overlappingWriters(graph: ApplyGraph): [string, string] | undefined {
+  // The graph is in a topological order, so the nodes before each are known.
+  const earlier = new Map<string, Set<string>>();
+  const writers = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    const before = new Set<string>();
+    for (const { id } of node.after) {
+      before.add(id);
+      for (const other of earlier.get(id)!) before.add(other);
+    }
+    earlier.set(node.id, before);
+    const others = writers.get(node.resourceId) ?? [];
+    const overlap = others.find((id) => !before.has(id));
+    if (overlap) return [overlap, node.id];
+    writers.set(node.resourceId, [...others, node.id]);
+  }
+  return undefined;
+}
+
+/**
  * Builds the apply graphs of random states, and checks that each graph is in
- * a topological order. With `credentials`, it builds the graph with the
+ * a topological order, and that no two nodes can write a record at once. With `credentials`, it builds the graph with the
  * chains of the producers as deploy and plan do, and also without them.
  * Returns how many it built, a message for each graph that it refused or
  * that leaves out a cascade with no order, and the scenarios in which the
@@ -994,6 +1017,12 @@ function buildRandomGraphs(opts: {
       (error as Error).message +=
         `\nScenario: ${JSON.stringify(scenario)}\nRecords: ${JSON.stringify(records)}`;
       throw error;
+    }
+    const overlap = overlappingWriters(graph);
+    if (overlap) {
+      throw new Error(
+        `${overlap.join(" and ")} can run at once\n${named(scenario)}\nRecords: ${JSON.stringify(records)}`,
+      );
     }
     // A graph that leaves out a cascade with no order refuses the replace,
     // if deploy decides one, so it counts as refused.

@@ -15,6 +15,7 @@ import {
 } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
 import { collectDependents } from "./dependency-graph";
+import { replaceOrder } from "./physical-names";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
 import type { ResourceRegistry } from "./resource-registry";
 
@@ -198,7 +199,8 @@ export function applyNodeId(
  *   `X:full-decide` follows `X:apply` and the `apply` of every other member
  *   of its cycle, and `X:full` follows `X:full-decide`.
  *
- * Let Y be a resource that has a record. A record D blocks the delete of Y
+ * Let Y be a resource that has a record and that a replace deletes first. A
+ * record D blocks the delete of Y
  * when D's edges in state, or the edges of D's retired instances, point at
  * Y, directly or through other records that block the delete of Y. For each
  * such D there is a node `D:del-for-Y`. It comes after `Y:decide`, and after
@@ -575,6 +577,10 @@ function constructApplyGraph(
     if (!recordById.has(replaced.id) || unorderable.has(replaced.id)) {
       continue;
     }
+    // A create-first replace deletes no record before it. The cleanup deletes
+    // the replaced instance after every resource is applied. A cascade here
+    // would only make other resources wait, and could close a loop.
+    if (replaceOrder(replaced) === "create-first") continue;
     const earlier = reached(
       applyNodeId("decide", replaced.id),
       earlierOf(nodes),

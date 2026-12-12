@@ -5,7 +5,7 @@
  * through a durable deploy against the fake cloud of `apply-graph-world`.
  */
 import { MemoryStateBackend, type StateNode } from "@notation/state";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyNodeId,
   buildApplyGraph,
@@ -1576,7 +1576,12 @@ describe("buildApplyGraph", () => {
   });
 
   it("chains the delete nodes of a record that blocks several resources, and deletes it after the records that block it", () => {
-    const graph = graphOf(real, apiCode, stateOf(apiCode));
+    // An Api that is replaced create-first has no cascade.
+    const graph = graphOf(
+      { ...real, Api: { blocks: [] } },
+      apiCode,
+      stateOf(apiCode),
+    );
 
     // r1 blocks api, int1 and auth, and int1 and auth block api.
     expect(cascadeOf(graph, "api").map(({ id }) => id)).toEqual([
@@ -1605,6 +1610,64 @@ describe("buildApplyGraph", () => {
         ]),
       );
     }
+  });
+
+  it("builds no cascade for a create-first replace, and does not refuse it", () => {
+    // `d` and `e` block each other's delete and that of `y`, as in the test
+    // of a retired instance below, where the replace of `y` has no order.
+    const types = {
+      Y: { blocks: [], createFirst: true },
+      D: { blocks: ["Y", "E"], createFirst: true },
+      E: { blocks: ["D"] },
+    };
+    const code: CodeResource[] = [
+      { id: "y", type: "Y", deps: [] },
+      { id: "d", type: "D", deps: [] },
+    ];
+    const graph = graphOf(types, code, {
+      y: { type: "Y", edges: [] },
+      d: { type: "D", edges: [], retired: [["e", "y"]] },
+      e: { type: "E", edges: ["d"] },
+    });
+
+    expect(graph.nodes.filter(({ kind }) => kind === "del-for")).toEqual([]);
+    expect([...graph.unorderable.keys()]).toEqual([]);
+  });
+
+  // The old code has `slow` use `y`, and its type blocks y's delete. The
+  // next code no longer does. `reader` uses `y` in both.
+  it("changes a resource that uses a create-first one while a resource that no longer uses it is still updating", async () => {
+    const types: Record<string, TypeInfo> = {
+      Y: { blocks: [], createFirst: true },
+      Slow: { blocks: ["Y"] },
+      R: { blocks: [] },
+    };
+    const code = (slow: string, reader: string): CodeResource[] => [
+      { id: "y", type: "Y", deps: [] },
+      { id: "z", type: "R", deps: [] },
+      { id: "slow", type: "Slow", deps: [n(slow)] },
+      {
+        id: "reader",
+        type: "R",
+        deps: [n("y"), ...(reader ? [n(reader)] : [])],
+      },
+    ];
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy("old", world.declare(code("y", ""), {}));
+    world.calls.length = 0;
+    let release!: () => void;
+    world.held.set("update slow", new Promise((done) => (release = done)));
+    const deploy = runtime.deploy("next", world.declare(code("z", "z"), {}));
+    try {
+      await vi.waitFor(() => expect(world.calls).toContain("update reader"));
+      expect(world.calls).not.toContain("update slow");
+    } finally {
+      release();
+      await deploy;
+      runtime.close();
+    }
+    expect(world.calls).toEqual(["update reader", "update slow"]);
   });
 
   it("follows the edges of a retired instance, and applies a record that code moved away before the delete", () => {

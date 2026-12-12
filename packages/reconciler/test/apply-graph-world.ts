@@ -94,6 +94,11 @@ export function defineWorld(types: Record<string, TypeInfo>) {
    * receives them.
    */
   const failing = new Set<string>();
+  /**
+   * Updates, as `"update <rid>"`, that the cloud makes only once their
+   * promise resolves.
+   */
+  const held = new Map<string, Promise<void>>();
   /** The live key of each producer, by its name. */
   const issued = new Map<string, string>();
   let count = 0;
@@ -295,6 +300,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             } as any;
           },
           update: async (key: any, patch: any, params: any) => {
+            await held.get(`update ${params.rid}`);
             fail("update", params.rid);
             const found = live.get(key.name);
             if (!found) throw new Error(`${key.name} does not exist`);
@@ -470,7 +476,16 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     return problems;
   }
 
-  return { live, calls, failing, registry, declare, mismatches, revokedHeld };
+  return {
+    live,
+    calls,
+    failing,
+    held,
+    registry,
+    declare,
+    mismatches,
+    revokedHeld,
+  };
 }
 
 /**
