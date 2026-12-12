@@ -959,6 +959,38 @@ describe("deploys after a failed deploy", () => {
     runtime.close();
   });
 
+  // `newEdgeToStale` with x2's stale edge to x0 going through z, which
+  // keeps its edge to x0 in code. Only x2's apply removes x2's edge to z.
+  const newEdgeThroughRecord: Scenario = {
+    types: {
+      ...newEdgeToStale.types,
+      T2: { blocks: ["T0", "T5"] },
+      T5: { blocks: ["T0"] },
+    },
+    old: [
+      ...newEdgeToStale.old.map((resource) =>
+        resource.id === "x2" ? { ...resource, deps: [n("z")] } : resource,
+      ),
+      { id: "z", type: "T5", deps: [n("x0")] },
+    ],
+    next: [...newEdgeToStale.next, { id: "z", type: "T5", deps: [n("x0")] }],
+    forced: newEdgeToStale.forced,
+  };
+
+  it("holds back the update of a resource to a new dependency that reaches a record whose stale edge blocks its delete through another record, so the deploy after a failure of that record converges", async () => {
+    // Updating x0 to use x4 after x2's delete fails would close the loop
+    // x0 -> x4 -> x3 -> x2 -> z -> x0.
+    const { world, runtime, paths, failed, errors } = await deployAfterFailure(
+      newEdgeThroughRecord,
+      { op: "delete", rid: "x2" },
+    );
+
+    expect(failed).not.toContain("update x0");
+    expect(errors).toEqual([]);
+    expect(world.mismatches(newEdgeThroughRecord.next, paths)).toEqual([]);
+    runtime.close();
+  });
+
   // Seed 2, #2119. The failed deploy's only failure is the cleanup's delete
   // of x3's retired instance, which uses x2. x2 uses x3's replacement, and
   // x3's replacement uses x0. So the cascade of a delete-first replace of x0
@@ -1745,6 +1777,26 @@ describe("buildApplyGraph", () => {
         y: { type: "B", edges: ["x"] },
         w: { type: "A", edges: [] },
       });
+
+      expect(afterOf(graph, "decide:x")).toContainEqual(held);
+    });
+
+    it("makes the resource decide after a record whose stale edge blocks its delete through another record", () => {
+      const graph = graphOf(
+        { ...types, C: { blocks: ["A"] }, D: { blocks: ["C"] } },
+        [
+          { id: "y", type: "D", deps: [] },
+          { id: "z", type: "C", deps: [n("x")] },
+          { id: "w", type: "A", deps: [n("y")] },
+          { id: "x", type: "A", deps: [n("w")] },
+        ],
+        {
+          x: { type: "A", edges: [] },
+          z: { type: "C", edges: ["x"] },
+          y: { type: "D", edges: ["z"] },
+          w: { type: "A", edges: [] },
+        },
+      );
 
       expect(afterOf(graph, "decide:x")).toContainEqual(held);
     });

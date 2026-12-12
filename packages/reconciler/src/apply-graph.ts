@@ -255,11 +255,11 @@ export function applyNodeId(
  * A resource X in code whose current instance lacks a dependency that its
  * code has is held back when that dependency reaches, by edges in code or
  * of current instances in state, a record Y in code whose current instance
- * has a stale edge to X that blocks X's delete. `X:decide` waits for
- * `Y:apply`, which removes that edge, with a `sequence` edge, unless
- * `Y:apply` already waits for `X:decide`. Updating X first would close, in
- * the cloud, a loop of edges that block deletes, which no later deploy
- * could undo if Y's apply fails.
+ * has a stale edge that blocks X's delete, directly or through the current
+ * instances of other records. `X:decide` waits for `Y:apply`, which removes
+ * that edge, with a `sequence` edge, unless `Y:apply` already waits for
+ * `X:decide`. Updating X first would close, in the cloud, a loop of edges
+ * that block deletes, which no later deploy could undo if Y's apply fails.
  *
  * A loop that has no "apply before" pair on it, but goes through the
  * cascade of a replace, makes that cascade unorderable: the graph is built
@@ -512,17 +512,6 @@ function constructApplyGraph(
     ]),
   );
   const reachesInCode = reachability(resources);
-  // Whether `dependent` is in code and has a stale edge in `edges` to
-  // `dependency` that blocks its delete: code no longer reaches it.
-  const staleBlockingEdge = (
-    edges: ReadonlyMap<string, readonly string[]>,
-    dependent: string,
-    dependency: string,
-  ) =>
-    resourceById.has(dependent) &&
-    (edges.get(dependent) ?? []).includes(dependency) &&
-    blocksDelete(dependent, dependency) &&
-    !reachesInCode.get(dependent)!.has(dependency);
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   // Only a resource with a record has an instance to delete, and only a
@@ -656,9 +645,32 @@ function constructApplyGraph(
     );
   }
 
-  holdBackNewEdges(nodes, resources, currentEdges, (dependent, dependency) =>
-    staleBlockingEdge(currentEdges, dependent, dependency),
-  );
+  // Whether `dependent` is in code and its current instance has a stale
+  // edge to `dependency` that blocks its delete: code no longer reaches it.
+  const staleBlockingEdge = (dependent: string, dependency: string) =>
+    resourceById.has(dependent) &&
+    currentEdges.get(dependent)!.includes(dependency) &&
+    blocksDelete(dependent, dependency) &&
+    !reachesInCode.get(dependent)!.has(dependency);
+  holdBackNewEdges(nodes, resources, currentEdges, (id) => {
+    const blocking = [
+      id,
+      ...collectDependents(
+        id,
+        currentEdges,
+        (dependent, dependency) =>
+          currentEdges.get(dependent)!.includes(dependency) &&
+          blocksDelete(dependent, dependency),
+      ),
+    ];
+    return new Set(
+      [...currentEdges.keys()].filter(
+        (other) =>
+          other !== id &&
+          blocking.some((blocked) => staleBlockingEdge(other, blocked)),
+      ),
+    );
+  });
 
   // The credential chains and the record chains follow a topological order,
   // which exists only for a graph without a loop.
@@ -702,17 +714,26 @@ const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
  * Makes the decide node of each resource X that takes a new dependency wait
  * for the apply node of each record Y that the dependency reaches, by edges
  * in code or of current instances in state, when Y's current instance has a
- * stale edge to X that blocks X's delete. See `buildApplyGraph`.
+ * stale edge that blocks X's delete, directly or through the current
+ * instances of other records. See `buildApplyGraph`.
+ *
+ * A Y that blocks X's delete only through a record Z needs the wait as much
+ * as one with an edge to X. If Z keeps its edge to X in code, nothing else
+ * holds X back, and the loop that X's update closes goes through Y's stale
+ * edge to Z, which only `Y:apply` removes. "Moves away" follows the same
+ * edges, for the same reason, but through retired instances too.
  *
  * Only current instances count: a retired instance is not updated, so X's
  * dependency is new if X's current instance lacks it, and `Y:apply` does
  * not remove an edge of Y's retired instance.
+ *
+ * @param staleBlockers The records Y of a resource X.
  */
 function holdBackNewEdges(
   nodes: Map<string, ApplyGraphNode>,
   resources: BaseResource[],
   currentEdges: ReadonlyMap<string, readonly string[]>,
-  staleBlockingEdge: (dependent: string, dependency: string) => boolean,
+  staleBlockers: (id: string) => ReadonlySet<string>,
 ): void {
   const edges = new Map(currentEdges);
   for (const resource of resources) {
@@ -732,14 +753,9 @@ function holdBackNewEdges(
     if (added.length === 0) continue;
     const reachable = new Set(added.flatMap((id) => [...reachedFrom(id)]));
     const decide = applyNodeId("decide", resource.id);
+    const blockers = staleBlockers(resource.id);
     for (const id of currentEdges.keys()) {
-      if (
-        id === resource.id ||
-        !reachable.has(id) ||
-        !staleBlockingEdge(id, resource.id)
-      ) {
-        continue;
-      }
+      if (!reachable.has(id) || !blockers.has(id)) continue;
       const apply = applyNodeId("apply", id);
       // X already waits for Y if Y is a dependency of X in code.
       if (
