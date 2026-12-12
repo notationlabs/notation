@@ -12,7 +12,7 @@ Before invoking `resource.create`, `createResourceOperation` (`packages/reconcil
 
 - **Recorded fields** – Stores `id`, `group`, `type`, `provider`, `lastOperationAt`, resolved `config`, `params` (with generated `physicalName` values), `dependsOn`, and `retired`. `output` stores `resource.toState(definedKey(resource, resourceParams))` for any key fields already in `params`.
 - **Name preservation** – `recordedNames` reads `physicalName` fields from `"creating"` records just like completed records. Retries and subsequent deploys attempt creation and lookup under the same generated name.
-- **Planner and output isolation** – `decideAction` treats `isCreatingRecord(stateNode)` as `"create"` and sets `PlanNode.mayTakeOver = true`. `loadOutput` and `readRecordedOutputs` suppress its `output` so dependents plan against unknown values.
+- **Planner and output isolation** – `decideAction` treats `isCreatingRecord(stateNode)` as `"create"`, and the plan sets `PlanNode.mayTakeOver = true`. If the code has changed a param that forces a replace since the create, the plan shows a possible `replace` (see [Planner](./planner.md)). `loadOutput` and `readRecordedOutputs` suppress its `output` so dependents plan against unknown values.
 
 ### Deleting Unfinished Creates
 

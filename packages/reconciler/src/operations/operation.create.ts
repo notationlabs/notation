@@ -859,6 +859,17 @@ function getLookupFunction(
 }
 
 /**
+ * Returns whether a create that starts from a "creating" record can look for
+ * the resource that the earlier create may have made, and take it over.
+ */
+export function canRecoverCreate(resource: BaseResource): boolean {
+  return (
+    Boolean(resource.read) &&
+    (Boolean(resource.find) || readsKeyFromParams(resource))
+  );
+}
+
+/**
  * Returns whether a resource has `read` and a key made only of params, so
  * that it can be read before deploy knows that it exists.
  */

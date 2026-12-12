@@ -83,7 +83,7 @@ Every `PlanNode` carries one of nine `PlanDecision` values:
 | `delete-retired` | Superseded instance retired by an earlier `create-first` replacement awaiting deletion |
 | `noop` | Desired parameters and remote state match |
 
-When `create` applies to an unfinished `"creating"` record, the node sets `mayTakeOver: true`. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, and `"drift-update"`, indicating that the existing resource instance and its credentials remain in place.
+When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. Deploy then replaces the resource if that create made it, and only creates the new one if it did not. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, and `"drift-update"`, indicating that the existing resource instance and its credentials remain in place.
 
 ## Plan node fields
 
@@ -104,7 +104,7 @@ Optional fields are omitted from JSON output unless applicable to the node:
 | `rotates` | Credential names receiving new values on a kept resource |
 | `cycle` | IDs of all other members in the same dependency cycle |
 | `placeholder` | Marks a cycle placeholder created before cross-cycle contributions |
-| `mayTakeOver` | Marks `create` when an unfinished `"creating"` record exists |
+| `mayTakeOver` | Marks `create` or `replace` when an unfinished `"creating"` record exists |
 | `instanceHash` | 8-character lowercase hex hash for declared resources with a completed record |
 | `params` | Resolved parameters with post-apply unknowns marked as `{ "$unknown": "after-apply" }` |
 | `dependsOn` | Sorted, deduplicated dependency IDs |

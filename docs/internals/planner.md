@@ -112,7 +112,9 @@ For a cycle unit, `loadUnit` first runs `loadOutput` on every member so later me
 | `update` | `patch` is non-empty and `replaceFields` is empty |
 | `noop` | Both `patch` and `replaceFields` are empty |
 
-When `isCreatingRecord(stateNode)` is true, `PlanNode.mayTakeOver` is set to `true`. `diffParams` runs with `{ canUpdate: Boolean(resource.update) }`, and `replaceOverride` appends `{ requested: true, known: true }` to `replaceFields`.
+When `isCreatingRecord(stateNode)` is true, `PlanNode.mayTakeOver` is set to `true`. If the class can look up the resource (`canRecoverCreate`), `createPlan` calls `decideRecovery` in place of `decideAction`. Deploy takes over the resource that the unfinished create made, and then replaces it if a param that forces a replace has changed since. So `decideRecovery` compares the params in the record with the new ones. If such a param differs, the node is a `replace`, and each `ReplaceField` has `known: false`, as the earlier create may have made nothing. Plan makes no lookup, and does not run `rejectChange` for this replace. It also shows no cascade, because deploy deletes no other records for a replace after a takeover, and fails it if one of them blocks the delete.
+
+`diffParams` runs with `{ canUpdate: Boolean(resource.update) }`, and `replaceOverride` appends `{ requested: true, known: true }` to `replaceFields`.
 
 Before returning, `decideAction` runs `assertReplaceAllowed` on known `replaceFields` with `rejectReplace`. Running this before `rejectChange` preserves param-level error messages. It then runs `assertChangeAllowed` unless `replaceOverride?.overrideLossProtection` is `true`.
 

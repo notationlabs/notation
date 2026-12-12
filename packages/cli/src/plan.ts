@@ -156,6 +156,16 @@ function retiredDeleteTime(result: Plan, id: string): string {
     : "deleted before the resource is replaced, or at the end of the deploy if it is not replaced";
 }
 
+/** Says how a changed field leads to the replace that the node shows. */
+function replaceReason(node: PlanNode, known: boolean): string {
+  if (known) return "forces replacement";
+  if (node.decision === "drift-replace") {
+    return "changed outside notation, may force replacement";
+  }
+  if (node.mayTakeOver) return "may force replacement";
+  return "unknown, may force replacement";
+}
+
 function printPlanSummary(
   result: Plan,
   logger: Logger,
@@ -206,13 +216,7 @@ function printPlanSummary(
         logger.info("    replaced by --replace");
         continue;
       }
-      logger.info(
-        field.known
-          ? `    ${field.name} forces replacement`
-          : node.decision === "drift-replace"
-            ? `    ${field.name} changed outside notation, may force replacement`
-            : `    ${field.name} unknown, may force replacement`,
-      );
+      logger.info(`    ${field.name} ${replaceReason(node, field.known)}`);
     }
     if (node.brokenDependents) {
       const certain = node.replaceFields?.some((field) => field.known);
@@ -222,7 +226,7 @@ function printPlanSummary(
     }
     if (node.mayTakeOver) {
       logger.info(
-        `    recovers a create that an earlier deploy did not finish`,
+        `    recovers a create that an earlier deploy did not finish${node.decision === "replace" ? ", and replaces the resource if that create made it" : ""}`,
       );
     }
     if (node.replacedDependency) {

@@ -35,12 +35,13 @@ import {
   takesCredential,
 } from "./credentials";
 import { toEmitStep, type ReconcilerEventEmitter } from "./events";
-import { applyDriftDetection } from "./operations";
+import { applyDriftDetection, canRecoverCreate } from "./operations";
 import { sweepSteps, sweptRecords } from "./orphan-sweep";
 import {
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   decideAction,
+  decideRecovery,
   getDependencyIds,
   keepsResource,
   mergeDiffs,
@@ -285,13 +286,18 @@ export async function createPlan({
     const dependsOn = getDependencyIds(resource);
     const afterRenewed = dependsOn.some((id) => renewed.has(id));
     const replaceOverride = findReplaceOverride(overrides, resource.id);
-    const decided = decideAction({
-      resource,
-      stateNode,
-      params,
-      replaceOverride,
-      mayKeep: !afterRenewed,
-    });
+    // Deploy creates the resource, or takes over what an earlier create made.
+    const recovers = isCreatingRecord(stateNode);
+    const decided =
+      recovers && canRecoverCreate(resource)
+        ? decideRecovery(resource, stateNode!, params)
+        : decideAction({
+            resource,
+            stateNode,
+            params,
+            replaceOverride,
+            mayKeep: !afterRenewed,
+          });
     // Deploy reads the resource for drift when it finds no change. If only
     // params that plan does not know can change the resource, deploy may find
     // no change, so plan reads it too.
@@ -354,7 +360,7 @@ export async function createPlan({
     const updateInstead =
       unchangedParams !== undefined && action.decision === "drift-replace";
     if (
-      replaced
+      replaced && !recovers
         ? certain ||
           (afterRenewed && !updateInstead) ||
           (replacedDependency !== undefined && renewed.has(replacedDependency))
@@ -375,8 +381,10 @@ export async function createPlan({
 
     // A create-first replace deletes no dependent in advance. A record that
     // deploy applies before it decides the replace loses only its retired
-    // instances, which the plan shows with the other retired instances.
-    if (replaceFields && order === "delete-first") {
+    // instances, which the plan shows with the other retired instances. After
+    // a takeover, deploy does not delete other records for the replace, and
+    // fails it if one of them blocks the delete.
+    if (replaceFields && order === "delete-first" && !recovers) {
       const unorderable = graph.unorderable.get(resource.id);
       if (unorderable && renewed.has(resource.id)) throw unorderable;
       // A placeholder is planned before the members that need its outputs. A
@@ -484,7 +492,9 @@ export async function createPlan({
     }
     const placeholder =
       cycle?.placeholders.includes(resource) &&
-      (action.decision === "create" || action.decision === "drift-recreate");
+      (action.decision === "create" ||
+        action.decision === "drift-recreate" ||
+        recovers);
     const decision = cascadeOnly ? "replace" : action.decision;
     return {
       id: resource.id,
@@ -504,9 +514,7 @@ export async function createPlan({
           }
         : {}),
       ...(placeholder ? { placeholder: true as const } : {}),
-      ...(decision === "create" && isCreatingRecord(stateNode)
-        ? { mayTakeOver: true as const }
-        : {}),
+      ...(recovers && !cascadeOnly ? { mayTakeOver: true as const } : {}),
       ...(deploymentId && stateNode && !isCreatingRecord(stateNode)
         ? { instanceHash: instanceHash(deploymentId, resource, stateNode) }
         : {}),

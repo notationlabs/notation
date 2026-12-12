@@ -105,9 +105,11 @@ export type PlanNode = {
    */
   placeholder?: true;
   /**
-   * Set for a create of a resource that has a "creating" record. An earlier
-   * deploy did not finish the create, so if the resource exists, deploy
-   * takes it over.
+   * Set for a resource that has a "creating" record. An earlier deploy did
+   * not finish the create, so if the resource exists, deploy takes it over.
+   * The decision is `create`, or `replace` if deploy then replaces the
+   * resource that it took over. If the resource does not exist, deploy only
+   * creates it.
    */
   mayTakeOver?: true;
   /**
@@ -257,6 +259,36 @@ export function decideAction(opts: {
   }
 
   return { decision: "noop" };
+}
+
+/**
+ * Decides what plan shows for a resource that has a "creating" record, and
+ * whose class can look up what the earlier create made. If that create made
+ * the resource, deploy takes it over with the params of the create, and then
+ * replaces it if a param that forces a replace has changed since. Such a
+ * replace is only possible, as the create may have made nothing.
+ *
+ * `rejectChange` is not checked, because deploy may have nothing to replace.
+ * Deploy checks it before it deletes the resource.
+ */
+export function decideRecovery(
+  resource: BaseResource,
+  stateNode: StateNode,
+  params: Record<string, unknown>,
+): ResourceAction {
+  const { patch, diff, replaceFields } = diffParams(
+    resource.schema,
+    stateNode.params,
+    params,
+    { canUpdate: Boolean(resource.update) },
+  );
+  if (replaceFields.length === 0) return { decision: "create" };
+  return {
+    decision: "replace",
+    patch,
+    diff,
+    replaceFields: replaceFields.map((field) => ({ ...field, known: false })),
+  };
 }
 
 /** The params that the resource can have now, as far as state knows them. */

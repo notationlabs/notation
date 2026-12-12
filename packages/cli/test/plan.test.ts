@@ -201,6 +201,44 @@ it("prints a replace because of drift that deploy may not make", async () => {
   ]);
 });
 
+it("prints what can happen to the resource of an unfinished create", async () => {
+  planApp.mockResolvedValueOnce({
+    createdAt: "",
+    nodes: [
+      {
+        id: "same",
+        type: "test/plan/worker",
+        decision: "create",
+        mayTakeOver: true,
+        params: {},
+        dependsOn: [],
+      },
+      {
+        id: "renamed",
+        type: "test/plan/worker",
+        decision: "replace",
+        replaceFields: [{ name: "name", known: false }],
+        replaceOrder: "delete-first",
+        mayTakeOver: true,
+        params: {},
+        dependsOn: [],
+      },
+    ],
+  });
+  const lines: string[] = [];
+  const logger = { ...console, info: (line: string) => lines.push(line) };
+
+  await plan(deployment, { logger });
+
+  expect(lines.slice(1, 6)).toEqual([
+    "+ create test/plan/worker same",
+    "    recovers a create that an earlier deploy did not finish",
+    "-/+ replace test/plan/worker renamed (delete, then create)",
+    "    name may force replacement",
+    "    recovers a create that an earlier deploy did not finish, and replaces the resource if that create made it",
+  ]);
+});
+
 it("prints the order of each replace", async () => {
   planApp.mockResolvedValueOnce({
     createdAt: "",
