@@ -1,18 +1,16 @@
 import {
   BlueprintEmitter,
   FieldIndex,
-  callList,
-  callRefList,
   callRefName,
   describeCondition,
   errorId,
   isMapped,
+  isRequiredBy,
   jsDocOf,
   namesCall,
   parseType,
   propertyAccess,
   requestType,
-  requiredBy,
   type Blueprint,
   type Call,
   type ErrorRef,
@@ -162,11 +160,11 @@ type Step = BlueprintOperation["steps"][number];
  * alternative calls, and the draft makes the call that the step names first.
  */
 function stepCall(step: Step): string {
-  return callList(step.call)[0]!;
+  return step.oneOfCalls[0];
 }
 
 function stepCalls(step: Step): string {
-  return callList(step.call).join(" or ");
+  return step.oneOfCalls.join(" or ");
 }
 
 /** What every part of the draft reads, worked out once. */
@@ -179,7 +177,7 @@ type Context = {
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
 
-  /** The fields of the identity key, in order. */
+  /** The fields of the blueprint's identity, in order. */
   identity: string[];
   operations: Map<Lifecycle, BlueprintOperation>;
 };
@@ -324,7 +322,7 @@ function draftContext(blueprint: Blueprint): Context {
     index: new FieldIndex(blueprint),
     paths,
     name: resourceName(blueprint),
-    identity: callList(blueprint.identity.key),
+    identity: blueprint.identity.fields,
     operations: new Map(
       blueprint.operations.map((operation) => [
         operation.name as Lifecycle,
@@ -357,9 +355,9 @@ type ClientWriter = {
   outputType(call: Call): string;
 };
 
-// A Blueprints client has a method for each call: a REST call's `function`,
-// or an AWS call's name in camelCase, such as `createLogGroup`. A REST call
-// without a function has no method.
+// A Blueprints client has a method for each call. The method of a REST call is
+// its `clientFunction`, and a REST call without one has no method. The method of
+// an AWS call is its name in camelCase, such as `createLogGroup`.
 function clientWriter(
   context: Context,
   // The calls that the draft makes.
@@ -367,11 +365,11 @@ function clientWriter(
 ): ClientWriter {
   const { blueprint, layout, paths } = context;
   const missing = used.find(
-    (call) => blueprint.provider !== "AWS" && call.function === undefined,
+    (call) => blueprint.provider !== "AWS" && call.clientFunction === undefined,
   );
   if (missing) {
     throw new Error(
-      `The call ${missing.name} has no function in the blueprint, so the client of ${blueprint.service} has no method for it`,
+      `The call ${missing.name} has no clientFunction in the blueprint, so the client of ${blueprint.service} has no method for it`,
     );
   }
 
@@ -379,7 +377,7 @@ function clientWriter(
   const className = blueprint.service.replace(/\s+/g, "");
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
-  const name = (call: Call) => call.function ?? lowerFirst(call.name);
+  const name = (call: Call) => call.clientFunction ?? lowerFirst(call.name);
   const type = (call: Call, suffix: string) =>
     `${name(call).charAt(0).toUpperCase()}${name(call).slice(1)}${suffix}`;
 
@@ -421,7 +419,7 @@ function draftOperation(
   const call = stepCall(step);
   const todos: string[] = [];
 
-  const alternatives = callList(step.call).slice(1);
+  const alternatives = step.oneOfCalls.slice(1);
   if (alternatives.length > 0) {
     todos.push(
       `${alternatives.join(" or ")} can make the step instead of ${call}`,
@@ -440,10 +438,10 @@ function draftOperation(
     );
   }
 
-  if (operation.whenExists) {
-    const { sameInput, otherInput, error } = operation.whenExists;
+  if (operation.onCreateIfExists) {
+    const { sameInput, differentInput, error } = operation.onCreateIfExists;
     todos.push(
-      `when the resource exists, ${blueprint.provider} answers a create with the same input with "${sameInput ?? "unknown"}" and one with other input with "${otherInput ?? "unknown"}"${error ? `, with ${refId(index, error)}` : ""}`,
+      `when the resource exists, ${blueprint.provider} answers a create with the same input with "${sameInput ?? "unknown"}" and one with other input with "${differentInput ?? "unknown"}"${error ? `, with ${refId(index, error)}` : ""}`,
     );
   }
 
@@ -592,8 +590,8 @@ function configAndComputedParams(
       params.push(configParam(context, path, create, update));
     } else {
       const calls = [
-        ...callList(field.createCall),
-        ...callRefList(field.changeCall).map(callRefName),
+        ...(field.setOnCreateBy ?? []),
+        ...(field.updatedBy ?? []).map(callRefName),
       ];
       todos.push(
         `${path} is not a param, since ${create.call.name} doesn't send it${calls.length > 0 ? `. It is set by ${calls.join(", ")}` : ""}`,
@@ -615,17 +613,17 @@ function configParam(
   const field = context.index.get(path);
   const todos: string[] = [];
 
-  let required = requiredBy(field, create.call.name);
-  if (update && requiredBy(field, update.call.name) && !required) {
+  let required = isRequiredBy(field, create.call.name);
+  if (update && isRequiredBy(field, update.call.name) && !required) {
     required = true;
     todos.push(
       `required, since ${update.call.name} refuses a request without it, though ${create.call.name} accepts one`,
     );
   }
 
-  const change = callRefList(field.changeCall);
+  const change = field.updatedBy ?? [];
   let immutable = true;
-  if (update && namesCall(field.changeCall, update.call.name)) {
+  if (update && namesCall(field.updatedBy, update.call.name)) {
     immutable = false;
   } else if (change.length > 0) {
     todos.push(
@@ -651,7 +649,7 @@ function configParam(
   }
   if (update && immutable) {
     const changed = outermostInside(context.index, path, (inside) =>
-      namesCall(context.index.get(inside).changeCall, update.call.name)
+      namesCall(context.index.get(inside).updatedBy, update.call.name)
         ? "take"
         : "descend",
     );
@@ -730,7 +728,7 @@ function dependenciesOf(
 ): WithTodos<Dependency[]> {
   const dependencies: Dependency[] = [];
   const todos: string[] = [];
-  for (const related of context.blueprint.related) {
+  for (const related of context.blueprint.referencedResources) {
     const other = options.related.get(related.id);
     const module = other && draftPaths(other).resource;
     if (!other || !module || !options.exists(module)) {
@@ -740,7 +738,7 @@ function dependenciesOf(
       continue;
     }
 
-    const otherIdentity = callList(other.identity.key);
+    const otherIdentity = other.identity.fields;
     const gives = new Map<string, string>();
     let blocksDelete: string | undefined;
 
@@ -782,7 +780,7 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
   for (const current of paths) {
     const field = index.get(current);
     const at = current === path ? "" : `${current}: `;
-    if (field.constraint) out.push(`${at}check: ${field.constraint}`);
+    if (field.constraints) out.push(`${at}check: ${field.constraints}`);
 
     if (field.role === "output" && current !== path) {
       const parent = index.ancestors(current)[0];
@@ -791,9 +789,9 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
       }
     }
 
-    for (const refusal of field.refuses ?? []) {
+    for (const rejected of field.rejectedInputs ?? []) {
       out.push(
-        `${at}${index.blueprint.provider} refuses${refusal.when ? ` when ${describeCondition(refusal.when)}` : ""}${refusal.calls ? ` in ${refusal.calls.map(callRefName).join(", ")}` : ""} with ${refId(index, refusal.error)}: ${refusal.input}`,
+        `${at}${index.blueprint.provider} refuses${rejected.when ? ` when ${describeCondition(rejected.when)}` : ""}${rejected.calls ? ` in ${rejected.calls.map(callRefName).join(", ")}` : ""} with ${refId(index, rejected.error)}: ${rejected.valueOrPattern}`,
       );
     }
 
@@ -816,14 +814,14 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
     if (field.precondition) {
       out.push(`${at}a precondition of ${field.precondition.calls.join(", ")}`);
     }
-    if (field.omittedEntries) {
+    if (field.onOmittedEntries) {
       const verb =
-        field.omittedEntries.entries === "removed" ? "removes" : "keeps";
+        field.onOmittedEntries.entries === "removed" ? "removes" : "keeps";
       out.push(`${at}a change ${verb} the entries that it leaves out`);
     }
-    if (field.blocks) {
+    if (field.blocksCalls) {
       out.push(
-        `${at}while ${field.blocks.values.join(" or ")}, blocks ${field.blocks.calls.join(", ")}`,
+        `${at}while ${field.blocksCalls.values.join(" or ")}, blocks ${field.blocksCalls.calls.join(", ")}`,
       );
     }
     if (field.references?.whenMissing) {
@@ -838,6 +836,7 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
     for (const note of field.notes) {
       out.push(`${at}${note.behaviour}`);
     }
+    if (field.immutable?.note) out.push(`${at}${field.immutable.note}`);
   }
 
   return out;
@@ -945,7 +944,7 @@ function handlesNotFound(context: Context, operation: DraftOperation) {
 // `mapToStandardCreateError` returns `ResourceAlreadyExistsError` for an
 // `already exists` error, which deploy answers by taking the resource over.
 function createTodos(context: Context, create: DraftOperation): string[] {
-  const exists = context.operations.get("create")?.whenExists?.error;
+  const exists = context.operations.get("create")?.onCreateIfExists?.error;
   const alreadyExists =
     context.index
       .errorsOf(create.call.name)
@@ -1101,7 +1100,7 @@ function schemaItems(
   const emitter = new BlueprintEmitter(
     index,
     excluded,
-    (path) => requiredBy(index.get(path), create.call.name),
+    (path) => isRequiredBy(index.get(path), create.call.name),
     context.layout.timestamp,
   );
 
@@ -1186,7 +1185,7 @@ function requestEntries(
     const expression = param && source(param);
     const inside = mappings.filter((entry) => entry.field !== top);
     if (!expression && param) {
-      if (fromKey && !requiredBy(param.field, call.name)) continue;
+      if (fromKey && !isRequiredBy(param.field, call.name)) continue;
       if (!fromKey && param.immutable && inside.length === mappings.length) {
         continue;
       }
@@ -1261,10 +1260,10 @@ function updateSource(update: DraftOperation) {
   return (param: Param) => {
     if (param.role) return `key.${param.name}`;
     if (param.immutable) return undefined;
-    const unset = param.field.unsetRequest?.value;
+    const unset = param.field.clearRequest?.value;
     if (
       unset !== undefined &&
-      callList(param.field.unsetCall).includes(update.call.name)
+      param.field.clearedBy?.includes(update.call.name)
     ) {
       return `params.${param.name} ?? ${unset}`;
     }
@@ -1390,7 +1389,7 @@ function pagingTodos(
         /\[\d+\]$/.test(entry.path) &&
         keys.some((param) => param.path === entry.field),
     );
-  if (read.call.pages && !asksForKey) {
+  if (read.call.pageParameter && !asksForKey) {
     todos.push(
       `${read.call.name} returns its result in pages, and the draft reads only the first page`,
     );

@@ -8,7 +8,7 @@
   "title": "R2 bucket",
   "summary": "An object storage bucket in one account and one jurisdiction.",
   "identity": {
-    "key": ["account_id", "jurisdiction", "name"],
+    "fields": ["account_id", "jurisdiction", "name"],
     "reuseDelay": {
       "seconds": 60,
       "error": { "code": "10073", "kind": "retry" },
@@ -25,6 +25,7 @@
     "notes": [
       {
         "behaviour": "Buckets with the same name can exist in the default and the `eu` jurisdiction at the same time.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -37,22 +38,22 @@
       }
     ]
   },
-  "related": [],
+  "referencedResources": [],
   "fields": [
     {
       "name": "account_id",
       "description": "The account that owns the bucket. It is a path parameter of every call.",
       "type": "string",
       "role": "input",
-      "required": [
+      "requiredBy": [
         { "call": "POST /accounts/{account_id}/r2/buckets" },
         { "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}" }
       ],
-      "createCall": [
+      "setOnCreateBy": [
         "POST /accounts/{account_id}/r2/buckets",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
       ],
-      "changeCall": null,
+      "createOnly": true,
       "notes": []
     },
     {
@@ -60,7 +61,7 @@
       "description": "The bucket's name. It is the {bucket_name} path parameter of every call on one bucket.",
       "type": "string",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "POST /accounts/{account_id}/r2/buckets",
           "error": {
@@ -80,19 +81,19 @@
         },
         { "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}" }
       ],
-      "constraint": "3 to 63 characters of a-z, 0-9 and -. The first and last characters are a letter or a digit.",
-      "createCall": [
+      "constraints": "3 to 63 characters of a-z, 0-9 and -. The first and last characters are a letter or a digit.",
+      "setOnCreateBy": [
         "POST /accounts/{account_id}/r2/buckets",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
       ],
-      "changeCall": null,
-      "readCall": [
+      "createOnly": true,
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
         "GET /accounts/{account_id}/r2/buckets"
       ],
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "fewer than 3 or more than 63 characters",
+          "valueOrPattern": "fewer than 3 or more than 63 characters",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10005",
@@ -111,7 +112,7 @@
           }
         },
         {
-          "input": "uppercase letters",
+          "valueOrPattern": "uppercase letters",
           "error": {
             "code": "10005",
             "kind": "invalid input",
@@ -133,7 +134,7 @@
           }
         },
         {
-          "input": "a leading or trailing hyphen",
+          "valueOrPattern": "a leading or trailing hyphen",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10005",
@@ -151,7 +152,7 @@
           }
         },
         {
-          "input": "an underscore or a dot",
+          "valueOrPattern": "an underscore or a dot",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10005",
@@ -169,7 +170,7 @@
           }
         },
         {
-          "input": "an empty string",
+          "valueOrPattern": "an empty string",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10005",
@@ -195,13 +196,13 @@
       "type": "enum",
       "values": ["default", "eu", "us", "fedramp", "fedramp-high"],
       "role": "input",
-      "createCall": [
+      "setOnCreateBy": [
         "POST /accounts/{account_id}/r2/buckets",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
       ],
-      "changeCall": null,
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "default": {
+      "createOnly": true,
+      "returnedBy": ["GET /accounts/{account_id}/r2/buckets/{bucket_name}"],
+      "readWhenNeverSet": {
         "value": "default",
         "proof": {
           "tests": [
@@ -213,9 +214,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "`fedramp`, on an account without access to FedRAMP",
+          "valueOrPattern": "`fedramp`, on an account without access to FedRAMP",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10003",
@@ -234,7 +235,7 @@
           }
         },
         {
-          "input": "a value outside the list, or a listed value in another case, such as `EU`",
+          "valueOrPattern": "a value outside the list, or a listed value in another case, such as `EU`",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "kind": "invalid input",
@@ -254,6 +255,7 @@
       "notes": [
         {
           "behaviour": "A call without the `cf-r2-jurisdiction` header, or with `default`, addresses only buckets in the default jurisdiction. A call on a bucket in another jurisdiction without the right header fails with status 404 and code 10006, and changes nothing. List without the header leaves out buckets in other jurisdictions.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -276,6 +278,7 @@
         },
         {
           "behaviour": "An empty header value creates a bucket in the default jurisdiction.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -294,10 +297,10 @@
       "type": "enum",
       "values": ["APAC", "EEUR", "ENAM", "WEUR", "WNAM", "OC", "auto"],
       "role": "input",
-      "createCall": "POST /accounts/{account_id}/r2/buckets",
-      "changeCall": null,
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "default": {
+      "setOnCreateBy": ["POST /accounts/{account_id}/r2/buckets"],
+      "createOnly": true,
+      "returnedBy": ["GET /accounts/{account_id}/r2/buckets/{bucket_name}"],
+      "readWhenNeverSet": {
         "assigned": true,
         "note": "The docs say that R2 chooses the closest available region to the create request.",
         "proof": {
@@ -311,9 +314,9 @@
           "source": "https://developers.cloudflare.com/r2/reference/data-location/"
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "a value that isn't in the list in any case, an empty string, or `AUTO`",
+          "valueOrPattern": "a value that isn't in the list in any case, an empty string, or `AUTO`",
           "error": {
             "code": "10044",
             "kind": "invalid input",
@@ -338,7 +341,8 @@
       "notes": [
         {
           "behaviour": "Create, get and PATCH return the location in uppercase, such as `WNAM`, though the API model lists lowercase values. The values list the regions in uppercase for this reason.",
-          "path": "values",
+          "appliesTo": "values",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -352,6 +356,7 @@
         },
         {
           "behaviour": "Create accepts a region hint in uppercase or in lowercase. For a new name in the default jurisdiction, the stored location is the hint, in uppercase.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -364,12 +369,14 @@
         },
         {
           "behaviour": "The hint is best effort, not a guarantee.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/reference/data-location/"
           }
         },
         {
           "behaviour": "When a bucket is created again with the name of a deleted bucket, it gets the location of the deleted bucket. Create accepts a different hint and ignores it.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -383,6 +390,7 @@
         },
         {
           "behaviour": "In the `eu` jurisdiction create accepts a hint outside the EU, such as `WNAM`, and ignores it. The bucket gets an EU location.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -395,6 +403,7 @@
         },
         {
           "behaviour": "PATCH ignores a `locationHint` in the body, and the location doesn't change.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -407,7 +416,8 @@
         },
         {
           "behaviour": "`auto` is not in the API model. Create accepts it, and R2 chooses one of the regions. The create response and the read call return that region, not `auto`.",
-          "path": "values",
+          "appliesTo": "values",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -426,13 +436,13 @@
       "type": "enum",
       "values": ["Standard", "InfrequentAccess"],
       "role": "input",
-      "createCall": [
+      "setOnCreateBy": [
         "POST /accounts/{account_id}/r2/buckets",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"
       ],
-      "changeCall": "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "default": {
+      "updatedBy": ["PATCH /accounts/{account_id}/r2/buckets/{bucket_name}"],
+      "returnedBy": ["GET /accounts/{account_id}/r2/buckets/{bucket_name}"],
+      "readWhenNeverSet": {
         "value": "Standard",
         "proof": {
           "tests": [
@@ -444,9 +454,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "a value outside the list, including a listed value in another case, such as `standard`",
+          "valueOrPattern": "a value outside the list, including a listed value in another case, such as `standard`",
           "calls": ["POST /accounts/{account_id}/r2/buckets"],
           "error": {
             "code": "10040",
@@ -464,7 +474,7 @@
           }
         },
         {
-          "input": "a value outside the list, including a listed value in another case",
+          "valueOrPattern": "a value outside the list, including a listed value in another case",
           "calls": ["PATCH /accounts/{account_id}/r2/buckets/{bucket_name}"],
           "error": {
             "code": "10062",
@@ -485,6 +495,7 @@
       "notes": [
         {
           "behaviour": "A change applies only to objects uploaded after it. Objects keep the class they were uploaded with.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -496,7 +507,7 @@
           }
         }
       ],
-      "required": [
+      "requiredBy": [
         {
           "call": "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}",
           "error": {
@@ -521,14 +532,15 @@
       "description": "The time the bucket was created.",
       "type": "string",
       "role": "output",
-      "constraint": "An ISO 8601 time in UTC with milliseconds, such as `2026-11-28T23:01:27.589Z`.",
-      "readCall": [
+      "constraints": "An ISO 8601 time in UTC with milliseconds, such as `2026-11-28T23:01:27.589Z`.",
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
         "GET /accounts/{account_id}/r2/buckets"
       ],
       "notes": [
         {
           "behaviour": "Create, get and list return the same value.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -546,11 +558,17 @@
       "description": "The bucket's CORS policy.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "unsetCall": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "unsetRequest": {
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+      ],
+      "updatedBy": ["PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+      ],
+      "clearedBy": [
+        "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+      ],
+      "clearRequest": {
         "removes": true,
         "proof": {
           "tests": [
@@ -565,13 +583,15 @@
       "notes": [
         {
           "behaviour": "R2 can take up to 30 seconds to apply new rules to object requests.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/cors/"
           }
         },
         {
           "behaviour": "The call succeeds when the bucket has no CORS policy.",
-          "path": "unsetCall",
+          "appliesTo": "clearedBy",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -589,10 +609,16 @@
           "description": "The CORS rules that R2 applies to browser requests for the bucket's objects.",
           "type": "list<object>",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
               "error": {
@@ -611,7 +637,7 @@
               }
             }
           ],
-          "omittedEntries": {
+          "onOmittedEntries": {
             "entries": "removed",
             "proof": {
               "tests": [
@@ -623,7 +649,7 @@
               ]
             }
           },
-          "default": {
+          "readWhenNeverSet": {
             "omitted": true,
             "note": "The read call fails with error 10059 instead of returning rules.",
             "proof": {
@@ -636,9 +662,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "an empty list",
+              "valueOrPattern": "an empty list",
               "error": {
                 "code": "10001",
                 "kind": "invalid input",
@@ -655,7 +681,7 @@
               }
             },
             {
-              "input": "a rule with a property that isn't in the model",
+              "valueOrPattern": "a rule with a property that isn't in the model",
               "error": {
                 "code": "10029",
                 "kind": "invalid input",
@@ -675,6 +701,7 @@
           "notes": [
             {
               "behaviour": "The read call returns the rules in the order sent, with the values as sent.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -692,10 +719,16 @@
               "description": "A name for the rule.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "default": {
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "readWhenNeverSet": {
                 "omitted": true,
                 "proof": {
                   "tests": [
@@ -714,10 +747,16 @@
               "description": "The origins, methods and headers that the rule allows.",
               "type": "object",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
                   "error": {
@@ -743,10 +782,16 @@
                   "description": "The origins that the rule allows, as values for `Access-Control-Allow-Origin`.",
                   "type": "list<string>",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
                       "error": {
@@ -765,10 +810,10 @@
                       }
                     }
                   ],
-                  "constraint": "At most one `*` in each origin.",
-                  "refuses": [
+                  "constraints": "At most one `*` in each origin.",
+                  "rejectedInputs": [
                     {
-                      "input": "an origin with more than one `*`",
+                      "valueOrPattern": "an origin with more than one `*`",
                       "error": {
                         "code": "10034",
                         "kind": "invalid input",
@@ -785,7 +830,7 @@
                       }
                     },
                     {
-                      "input": "an empty list",
+                      "valueOrPattern": "an empty list",
                       "error": {
                         "code": "10001",
                         "kind": "invalid input",
@@ -805,6 +850,7 @@
                   "notes": [
                     {
                       "behaviour": "The docs say an origin is `*` or `scheme://host[:port]`. The PUT accepts and stores an origin with a path, such as `https://example.com/x`.",
+                      "status": "verified",
                       "proof": {
                         "tests": [
                           {
@@ -824,10 +870,16 @@
                   "type": "list<enum>",
                   "values": ["GET", "PUT", "POST", "DELETE", "HEAD"],
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
                       "error": {
@@ -846,9 +898,9 @@
                       }
                     }
                   ],
-                  "refuses": [
+                  "rejectedInputs": [
                     {
-                      "input": "a method outside the list, or a method in lowercase",
+                      "valueOrPattern": "a method outside the list, or a method in lowercase",
                       "error": {
                         "code": "10040",
                         "kind": "invalid input",
@@ -865,7 +917,7 @@
                       }
                     },
                     {
-                      "input": "an empty list",
+                      "valueOrPattern": "an empty list",
                       "error": {
                         "code": "10001",
                         "kind": "invalid input",
@@ -889,10 +941,16 @@
                   "description": "The request headers that the rule allows, as values for `Access-Control-Allow-Headers`.",
                   "type": "list<string>",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-                  "default": {
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+                  ],
+                  "readWhenNeverSet": {
                     "omitted": true,
                     "proof": {
                       "tests": [
@@ -913,10 +971,16 @@
               "description": "The response headers that browser scripts can read.",
               "type": "list<string>",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "default": {
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "readWhenNeverSet": {
                 "omitted": true,
                 "proof": {
                   "tests": [
@@ -935,10 +999,16 @@
               "description": "The number of seconds that browsers can cache a preflight response.",
               "type": "integer",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-              "default": {
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+              ],
+              "readWhenNeverSet": {
                 "omitted": true,
                 "proof": {
                   "tests": [
@@ -953,6 +1023,7 @@
               "notes": [
                 {
                   "behaviour": "The PUT accepts and stores -1 and 86401. The docs give 86400 as the maximum.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -975,12 +1046,19 @@
       "description": "The bucket's lifecycle configuration.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+      ],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+      ],
       "notes": [
         {
           "behaviour": "There is no call that deletes the lifecycle configuration.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -993,6 +1071,7 @@
         },
         {
           "behaviour": "Objects are typically removed within 24 hours of their expiry. When rules both delete and transition an object within 24 hours, the delete takes precedence.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/object-lifecycles/"
           }
@@ -1004,10 +1083,16 @@
           "description": "The rules that delete objects, abort multipart uploads, or move objects to Infrequent Access.",
           "type": "list<object>",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
               "error": {
@@ -1026,7 +1111,7 @@
               }
             }
           ],
-          "omittedEntries": {
+          "onOmittedEntries": {
             "entries": "removed",
             "proof": {
               "tests": [
@@ -1038,8 +1123,10 @@
               ]
             }
           },
-          "unsetCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-          "unsetRequest": {
+          "clearedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
+          "clearRequest": {
             "value": "[]",
             "proof": {
               "tests": [
@@ -1051,7 +1138,7 @@
               ]
             }
           },
-          "default": {
+          "readWhenNeverSet": {
             "value": "[{\"id\":\"Default Multipart Abort Rule\",\"enabled\":true,\"conditions\":{},\"abortMultipartUploadsTransition\":{\"condition\":{\"type\":\"Age\",\"maxAge\":604800}}}]",
             "proof": {
               "tests": [
@@ -1083,9 +1170,9 @@
               }
             }
           ],
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "a rule without `deleteObjectsTransition`, `abortMultipartUploadsTransition` or `storageClassTransitions`",
+              "valueOrPattern": "a rule without `deleteObjectsTransition`, `abortMultipartUploadsTransition` or `storageClassTransitions`",
               "error": {
                 "code": "10061",
                 "kind": "invalid input",
@@ -1105,6 +1192,7 @@
           "notes": [
             {
               "behaviour": "The read call returns the rules sorted by id, not in the order sent.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1117,6 +1205,7 @@
             },
             {
               "behaviour": "The read call returns each date, in `deleteObjectsTransition` and in `storageClassTransitions`, as an ISO 8601 time in UTC with milliseconds. `2031-06-15` comes back as `2031-06-15T00:00:00.000Z`, and `2031-06-15T10:30:00+02:00` as `2031-06-15T08:30:00.000Z`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1139,10 +1228,16 @@
               "description": "The rule's identifier.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                   "error": {
@@ -1164,6 +1259,7 @@
               "notes": [
                 {
                   "behaviour": "The read call returns each id exactly as sent. Spaces are not trimmed, and Unicode is not normalised. Ids are compared as they are: `Logs` and `logs`, `a` and `a `, and a composed and a decomposed `é` are different ids.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -1190,10 +1286,10 @@
                   }
                 }
               ],
-              "constraint": "1 to 255 UTF-16 code units",
-              "refuses": [
+              "constraints": "1 to 255 UTF-16 code units",
+              "rejectedInputs": [
                 {
-                  "input": "an empty string",
+                  "valueOrPattern": "an empty string",
                   "error": {
                     "code": "10061",
                     "kind": "invalid input",
@@ -1210,7 +1306,7 @@
                   }
                 },
                 {
-                  "input": "more than 255 UTF-16 code units",
+                  "valueOrPattern": "more than 255 UTF-16 code units",
                   "error": {
                     "code": "10061",
                     "kind": "invalid input",
@@ -1238,10 +1334,16 @@
               "description": "Whether the rule is in effect.",
               "type": "boolean",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                   "error": {
@@ -1267,10 +1369,16 @@
               "description": "The conditions that apply to all transitions of the rule.",
               "type": "object",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                   "error": {
@@ -1296,10 +1404,16 @@
                   "description": "The key prefix of the objects and uploads that the rule applies to. An empty prefix applies to all of them.",
                   "type": "string",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "default": {
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "readWhenNeverSet": {
                     "omitted": true,
                     "proof": {
                       "tests": [
@@ -1315,6 +1429,7 @@
                   "notes": [
                     {
                       "behaviour": "An empty prefix is accepted and stored as `{ \"prefix\": \"\" }`. The read call returns it as sent, and keeps it apart from a rule with no prefix, which comes back as `{}`.",
+                      "status": "verified",
                       "proof": {
                         "tests": [
                           {
@@ -1334,9 +1449,15 @@
               "description": "When the rule deletes objects.",
               "type": "object",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
               "notes": [],
               "fields": [
                 {
@@ -1344,10 +1465,16 @@
                   "description": "An age in seconds or a date.",
                   "type": "object",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                       "error": {
@@ -1373,10 +1500,16 @@
                       "type": "enum",
                       "values": ["Age", "Date"],
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "required": [
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "requiredBy": [
                         {
                           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                           "error": {
@@ -1395,9 +1528,9 @@
                           }
                         }
                       ],
-                      "refuses": [
+                      "rejectedInputs": [
                         {
-                          "input": "a value outside the list",
+                          "valueOrPattern": "a value outside the list",
                           "error": {
                             "code": "10040",
                             "kind": "invalid input",
@@ -1421,9 +1554,15 @@
                       "description": "The age in seconds at which the rule deletes an object.",
                       "type": "integer",
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
                       "requiredWhen": {
                         "field": "lifecycle.rules[].deleteObjectsTransition.condition.type",
                         "is": ["Age"],
@@ -1440,6 +1579,7 @@
                       "notes": [
                         {
                           "behaviour": "The PUT accepts and stores a `maxAge` of 0 or less. R2 acts on such a rule: it deletes the objects in the same delete pass as objects under a rule with a `maxAge` of 1.",
+                          "status": "verified",
                           "proof": {
                             "tests": [
                               {
@@ -1462,9 +1602,15 @@
                       "description": "The date on which the rule deletes objects.",
                       "type": "string",
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
                       "requiredWhen": {
                         "field": "lifecycle.rules[].deleteObjectsTransition.condition.type",
                         "is": ["Date"],
@@ -1479,9 +1625,9 @@
                         }
                       },
                       "notes": [],
-                      "refuses": [
+                      "rejectedInputs": [
                         {
-                          "input": "a string that isn't a date, such as `not-a-date` or `2031-13-45`",
+                          "valueOrPattern": "a string that isn't a date, such as `not-a-date` or `2031-13-45`",
                           "error": {
                             "code": "10040",
                             "kind": "invalid input",
@@ -1508,9 +1654,15 @@
               "description": "When the rule aborts incomplete multipart uploads.",
               "type": "object",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
               "notes": [],
               "fields": [
                 {
@@ -1518,10 +1670,16 @@
                   "description": "An age in seconds.",
                   "type": "object",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                       "error": {
@@ -1547,10 +1705,16 @@
                       "type": "enum",
                       "values": ["Age"],
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "required": [
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "requiredBy": [
                         {
                           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                           "error": {
@@ -1569,9 +1733,9 @@
                           }
                         }
                       ],
-                      "refuses": [
+                      "rejectedInputs": [
                         {
-                          "input": "`Date`",
+                          "valueOrPattern": "`Date`",
                           "error": {
                             "code": "10040",
                             "kind": "invalid input",
@@ -1595,10 +1759,16 @@
                       "description": "The age in seconds at which the rule aborts an upload.",
                       "type": "integer",
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "required": [
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "requiredBy": [
                         {
                           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                           "error": {
@@ -1620,6 +1790,7 @@
                       "notes": [
                         {
                           "behaviour": "The PUT accepts and stores a `maxAge` of 0 or less. Whether R2 acts on such a rule is not known.",
+                          "status": "verified",
                           "proof": {
                             "tests": [
                               {
@@ -1641,18 +1812,26 @@
               "description": "When the rule moves objects to another storage class.",
               "type": "list<object>",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+              ],
               "notes": [
                 {
                   "behaviour": "An object in Infrequent Access can't be moved back to Standard by a lifecycle rule.",
+                  "status": "verified",
                   "proof": {
                     "source": "https://developers.cloudflare.com/r2/buckets/storage-classes/"
                   }
                 },
                 {
                   "behaviour": "An empty list is accepted, and the read call returns it as `[]`, not without the key.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -1665,6 +1844,7 @@
                 },
                 {
                   "behaviour": "A rule whose only transition is an empty `storageClassTransitions` list is accepted and stored, although a rule with no transition key is refused with 10061. Such a rule has no transition that acts on objects.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -1682,10 +1862,16 @@
                   "description": "An age in seconds or a date.",
                   "type": "object",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                       "error": {
@@ -1711,10 +1897,16 @@
                       "type": "enum",
                       "values": ["Age", "Date"],
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "required": [
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "requiredBy": [
                         {
                           "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                           "error": {
@@ -1733,9 +1925,9 @@
                           }
                         }
                       ],
-                      "refuses": [
+                      "rejectedInputs": [
                         {
-                          "input": "a value outside the list",
+                          "valueOrPattern": "a value outside the list",
                           "error": {
                             "code": "10040",
                             "kind": "invalid input",
@@ -1759,9 +1951,15 @@
                       "description": "The age in seconds at which the rule moves an object.",
                       "type": "integer",
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
                       "requiredWhen": {
                         "field": "lifecycle.rules[].storageClassTransitions[].condition.type",
                         "is": ["Age"],
@@ -1778,6 +1976,7 @@
                       "notes": [
                         {
                           "behaviour": "The PUT accepts and stores a `maxAge` of 0 or less. Whether R2 acts on such a rule is not known.",
+                          "status": "verified",
                           "proof": {
                             "tests": [
                               {
@@ -1795,9 +1994,15 @@
                       "description": "The date on which the rule moves objects.",
                       "type": "string",
                       "role": "input",
-                      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+                      "setOnCreateBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "updatedBy": [
+                        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
+                      "returnedBy": [
+                        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                      ],
                       "requiredWhen": {
                         "field": "lifecycle.rules[].storageClassTransitions[].condition.type",
                         "is": ["Date"],
@@ -1812,9 +2017,9 @@
                         }
                       },
                       "notes": [],
-                      "refuses": [
+                      "rejectedInputs": [
                         {
-                          "input": "a string that isn't a date, such as `not-a-date` or `2031-13-45`",
+                          "valueOrPattern": "a string that isn't a date, such as `not-a-date` or `2031-13-45`",
                           "error": {
                             "code": "10040",
                             "kind": "invalid input",
@@ -1840,10 +2045,16 @@
                   "type": "enum",
                   "values": ["InfrequentAccess"],
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
                       "error": {
@@ -1862,9 +2073,9 @@
                       }
                     }
                   ],
-                  "refuses": [
+                  "rejectedInputs": [
                     {
-                      "input": "`Standard`",
+                      "valueOrPattern": "`Standard`",
                       "error": {
                         "code": "10040",
                         "kind": "invalid input",
@@ -1884,10 +2095,10 @@
                   "notes": []
                 }
               ],
-              "constraint": "0 or 1 entries",
-              "refuses": [
+              "constraints": "0 or 1 entries",
+              "rejectedInputs": [
                 {
-                  "input": "two or more entries, in any order, including two identical entries",
+                  "valueOrPattern": "two or more entries, in any order, including two identical entries",
                   "error": {
                     "code": "10040",
                     "kind": "invalid input",
@@ -1924,11 +2135,17 @@
       "description": "The bucket's lock configuration.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "unsetCall": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "unsetRequest": {
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+      ],
+      "updatedBy": ["PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+      ],
+      "clearedBy": [
+        "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+      ],
+      "clearRequest": {
         "removes": true,
         "proof": {
           "tests": [
@@ -1943,13 +2160,15 @@
       "notes": [
         {
           "behaviour": "Lock rules take precedence over lifecycle rules. A lifecycle rule doesn't delete a locked object.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/bucket-locks/"
           }
         },
         {
           "behaviour": "A PUT of `{\"rules\": []}` also removes every rule.",
-          "path": "unsetCall",
+          "appliesTo": "clearedBy",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1962,7 +2181,8 @@
         },
         {
           "behaviour": "The SDK has no method for the delete call. The API model lists it.",
-          "path": "unsetCall",
+          "appliesTo": "clearedBy",
+          "status": "verified",
           "proof": {
             "source": "https://github.com/cloudflare/cloudflare-typescript/blob/main/src/resources/r2/buckets/locks.ts"
           }
@@ -1974,10 +2194,16 @@
           "description": "The rules that stop matching objects from being overwritten or deleted for a time, until a date, or forever.",
           "type": "list<object>",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
               "error": {
@@ -1996,7 +2222,7 @@
               }
             }
           ],
-          "omittedEntries": {
+          "onOmittedEntries": {
             "entries": "removed",
             "proof": {
               "tests": [
@@ -2008,7 +2234,7 @@
               ]
             }
           },
-          "default": {
+          "readWhenNeverSet": {
             "value": "[]",
             "proof": {
               "tests": [
@@ -2023,6 +2249,7 @@
           "notes": [
             {
               "behaviour": "The read call returns the rules sorted by id as strings, so `r10` comes before `r2`. It doesn't keep the order sent.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2035,6 +2262,7 @@
             },
             {
               "behaviour": "The PUT accepts two rules with the same id. Its response lists both, but the read call returns only the last one sent.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2047,6 +2275,7 @@
             },
             {
               "behaviour": "The read call returns each date as an ISO 8601 time in UTC with milliseconds.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2064,10 +2293,16 @@
               "description": "The rule's identifier.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
                   "error": {
@@ -2093,10 +2328,16 @@
               "description": "Whether the rule is in effect.",
               "type": "boolean",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
                   "error": {
@@ -2122,10 +2363,16 @@
               "description": "The key prefix of the objects that the rule applies to. A rule without a prefix applies to all objects.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "default": {
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "readWhenNeverSet": {
                 "omitted": true,
                 "proof": {
                   "tests": [
@@ -2140,6 +2387,7 @@
               "notes": [
                 {
                   "behaviour": "A rule sent with `prefix: \"\"` comes back with `\"prefix\": \"\"`.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -2157,10 +2405,16 @@
               "description": "How long the rule locks objects.",
               "type": "object",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
                   "error": {
@@ -2186,10 +2440,16 @@
                   "type": "enum",
                   "values": ["Age", "Date", "Indefinite"],
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "required": [
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "requiredBy": [
                     {
                       "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
                       "error": {
@@ -2208,9 +2468,9 @@
                       }
                     }
                   ],
-                  "refuses": [
+                  "rejectedInputs": [
                     {
-                      "input": "a value outside the list",
+                      "valueOrPattern": "a value outside the list",
                       "error": {
                         "code": "10040",
                         "kind": "invalid input",
@@ -2234,9 +2494,15 @@
                   "description": "The number of seconds for which the rule locks an object.",
                   "type": "integer",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
                   "requiredWhen": {
                     "field": "lock.rules[].condition.type",
                     "is": ["Age"],
@@ -2250,9 +2516,9 @@
                       ]
                     }
                   },
-                  "refuses": [
+                  "rejectedInputs": [
                     {
-                      "input": "0 or less",
+                      "valueOrPattern": "0 or less",
                       "error": {
                         "code": "10040",
                         "kind": "invalid input",
@@ -2276,9 +2542,15 @@
                   "description": "The date until which the rule locks objects.",
                   "type": "string",
                   "role": "input",
-                  "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-                  "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+                  "setOnCreateBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "updatedBy": [
+                    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
+                  "returnedBy": [
+                    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+                  ],
                   "requiredWhen": {
                     "field": "lock.rules[].condition.type",
                     "is": ["Date"],
@@ -2305,12 +2577,19 @@
       "description": "Public access to the bucket's objects through its r2.dev domain.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+      ],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+      ],
       "notes": [
         {
           "behaviour": "The r2.dev domain is rate-limited and meant for development. Custom domains are not affected by this setting.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/public-buckets/"
           }
@@ -2322,10 +2601,16 @@
           "description": "Whether anyone can read the bucket's objects through its r2.dev domain.",
           "type": "boolean",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
               "error": {
@@ -2344,7 +2629,7 @@
               }
             }
           ],
-          "default": {
+          "readWhenNeverSet": {
             "value": "false",
             "proof": {
               "tests": [
@@ -2356,9 +2641,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "a value that isn't a boolean",
+              "valueOrPattern": "a value that isn't a boolean",
               "error": {
                 "code": "10040",
                 "kind": "invalid input",
@@ -2378,6 +2663,7 @@
           "notes": [
             {
               "behaviour": "Public requests to the r2.dev domain start to succeed, or start to fail with status 401, within 60 seconds of the change.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2395,11 +2681,14 @@
           "description": "The bucket's r2.dev domain.",
           "type": "string",
           "role": "output",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-          "constraint": "`pub-<bucketId>.r2.dev`",
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
+          "constraints": "`pub-<bucketId>.r2.dev`",
           "notes": [
             {
               "behaviour": "Buckets in the `eu` jurisdiction have a domain of the same form.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2417,11 +2706,14 @@
           "description": "An identifier that Cloudflare gives the bucket. Only the managed domain calls return it.",
           "type": "string",
           "role": "output",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-          "constraint": "32 hexadecimal characters",
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
+          "constraints": "32 hexadecimal characters",
           "notes": [
             {
               "behaviour": "A bucket created with the name of a deleted bucket gets a new bucketId and a new r2.dev domain.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2434,6 +2726,7 @@
             },
             {
               "behaviour": "The `bucketId` and `domain` stay the same when public access is turned off and on again.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2453,12 +2746,19 @@
       "description": "The bucket's Local Uploads setting.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+      ],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+      ],
       "notes": [
         {
           "behaviour": "The SDK has no method for the Local Uploads calls.",
+          "status": "verified",
           "proof": {
             "source": "https://github.com/cloudflare/cloudflare-typescript/blob/main/src/resources/r2/buckets/buckets.ts"
           }
@@ -2470,10 +2770,16 @@
           "description": "Whether R2 writes uploaded data near the client first and copies it to the bucket's region later.",
           "type": "boolean",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
               "error": {
@@ -2492,7 +2798,7 @@
               }
             }
           ],
-          "default": {
+          "readWhenNeverSet": {
             "value": "false",
             "proof": {
               "tests": [
@@ -2504,9 +2810,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "a value that isn't a boolean",
+              "valueOrPattern": "a value that isn't a boolean",
               "error": {
                 "code": "10040",
                 "kind": "invalid input",
@@ -2523,7 +2829,7 @@
               }
             },
             {
-              "input": "any value",
+              "valueOrPattern": "any value",
               "when": { "field": "jurisdiction", "is": ["eu"] },
               "error": {
                 "code": "10080",
@@ -2551,11 +2857,19 @@
       "description": "The bucket's Sippy setting. While Sippy is on, R2 copies objects from another provider's storage into the bucket as clients request them.",
       "type": "object",
       "role": "input",
-      "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "unsetCall": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "unsetRequest": {
+      "setOnCreateBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+      ],
+      "returnedBy": [
+        "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+      ],
+      "clearedBy": [
+        "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+      ],
+      "clearRequest": {
         "removes": true,
         "proof": {
           "tests": [
@@ -2570,6 +2884,7 @@
       "notes": [
         {
           "behaviour": "While Sippy is on, a GET of an object that the bucket doesn't hold returns the object from the source and copies it into the bucket.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -2583,6 +2898,7 @@
         },
         {
           "behaviour": "After the DELETE, R2 no longer fetches missing objects from the source. The objects that Sippy copied stay in the bucket.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -2596,6 +2912,7 @@
         },
         {
           "behaviour": "A PUT replaces the whole setting. To change one property, a caller sends the source and the destination again, with their credentials.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -2613,7 +2930,8 @@
         },
         {
           "behaviour": "The call succeeds when Sippy is already off.",
-          "path": "unsetCall",
+          "appliesTo": "clearedBy",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -2631,8 +2949,10 @@
           "description": "Whether Sippy is on.",
           "type": "boolean",
           "role": "output",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "default": {
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "readWhenNeverSet": {
             "value": "false",
             "proof": {
               "tests": [
@@ -2651,9 +2971,13 @@
           "description": "The bucket or container that Sippy copies objects from.",
           "type": "object",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
               "error": {
@@ -2672,7 +2996,7 @@
               }
             }
           ],
-          "default": {
+          "readWhenNeverSet": {
             "omitted": true,
             "proof": {
               "tests": [
@@ -2687,9 +3011,9 @@
           "notes": [
             {
               "behaviour": "A PUT with a GCS or Azure source that has valid credentials, and the read of such a source, are not tested. The tests only show that the provider accepts the shape of these sources and checks their credentials.",
-              "unknown": true,
-              "blockedBy": "needs-other-provider-account",
-              "reason": "The test credentials don't include a Google Cloud or Azure account."
+              "status": "unverified",
+              "testBlockedBy": "needs-other-provider-account",
+              "testBlockReason": "The test credentials don't include a Google Cloud or Azure account."
             }
           ],
           "fields": [
@@ -2698,11 +3022,17 @@
               "description": "The provider of the source.",
               "type": "enum",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "values": ["aws", "gcs", "s3", "azure"],
-              "required": [
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
                   "error": {
@@ -2721,9 +3051,9 @@
                   }
                 }
               ],
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a value outside the list",
+                  "valueOrPattern": "a value outside the list",
                   "error": {
                     "code": "10040",
                     "kind": "invalid input",
@@ -2747,9 +3077,15 @@
               "description": "The name of the source bucket, for an AWS or GCS source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["aws", "gcs"],
@@ -2763,9 +3099,9 @@
                   ]
                 }
               },
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a bucket that doesn't exist, or that the credentials can't read",
+                  "valueOrPattern": "a bucket that doesn't exist, or that the credentials can't read",
                   "error": {
                     "code": "10063",
                     "kind": "invalid input",
@@ -2789,9 +3125,15 @@
               "description": "The AWS region of the source bucket, for an AWS source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["aws"],
@@ -2805,9 +3147,9 @@
                   ]
                 }
               },
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a region other than the bucket's region",
+                  "valueOrPattern": "a region other than the bucket's region",
                   "error": {
                     "code": "10063",
                     "kind": "invalid input",
@@ -2831,9 +3173,15 @@
               "description": "The URL of the bucket in an S3-compatible API, for an `s3` source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["s3"],
@@ -2850,6 +3198,7 @@
               "notes": [
                 {
                   "behaviour": "The read call returns the URL as sent. A path-style URL and a virtual-hosted-style URL are both accepted.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -2867,9 +3216,15 @@
               "description": "The name of the Azure Blob Storage container, for an Azure source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["azure"],
@@ -2890,8 +3245,12 @@
               "description": "The name of the Azure Storage account, for an Azure source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["azure"],
@@ -2912,8 +3271,12 @@
               "description": "The access key ID of a credential that can list and read the source, for an AWS or `s3` source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["aws", "s3"],
@@ -2934,8 +3297,12 @@
               "description": "The secret access key of the same credential, for an AWS or `s3` source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "sensitive": true,
               "requiredWhen": {
                 "field": "sippy.source.provider",
@@ -2950,9 +3317,9 @@
                   ]
                 }
               },
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a key that doesn't match the access key ID",
+                  "valueOrPattern": "a key that doesn't match the access key ID",
                   "error": {
                     "code": "10063",
                     "kind": "invalid input",
@@ -2976,8 +3343,12 @@
               "description": "The client email of a GCS service account that can read the source, for a GCS source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "requiredWhen": {
                 "field": "sippy.source.provider",
                 "is": ["gcs"],
@@ -2998,8 +3369,12 @@
               "description": "The private key of the same service account, for a GCS source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "sensitive": true,
               "requiredWhen": {
                 "field": "sippy.source.provider",
@@ -3021,12 +3396,17 @@
               "description": "An access key of the Azure Storage account, for an Azure source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "sensitive": true,
               "notes": [
                 {
                   "behaviour": "An Azure source needs exactly one of `accountKey` and `sasToken`.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -3045,12 +3425,16 @@
               "description": "A shared access signature token for the Azure Storage account, for an Azure source.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "sensitive": true,
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "any value",
+                  "valueOrPattern": "any value",
                   "when": { "field": "sippy.source.accountKey", "set": true },
                   "error": {
                     "code": "10040",
@@ -3071,17 +3455,25 @@
               "notes": []
             }
           ],
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ]
         },
         {
           "name": "destination",
           "description": "The R2 credentials that Sippy uses to write copied objects into the bucket.",
           "type": "object",
           "role": "input",
-          "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-          "required": [
+          "setOnCreateBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "updatedBy": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "returnedBy": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
+          "requiredBy": [
             {
               "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
               "error": {
@@ -3100,7 +3492,7 @@
               }
             }
           ],
-          "default": {
+          "readWhenNeverSet": {
             "omitted": true,
             "proof": {
               "tests": [
@@ -3118,11 +3510,17 @@
               "description": "The provider of the destination.",
               "type": "enum",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "values": ["r2"],
-              "required": [
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
                   "error": {
@@ -3141,9 +3539,9 @@
                   }
                 }
               ],
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a value other than `r2`",
+                  "valueOrPattern": "a value other than `r2`",
                   "error": {
                     "code": "10040",
                     "kind": "invalid input",
@@ -3167,10 +3565,16 @@
               "description": "The access key ID of R2 S3 credentials that can write the bucket.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "required": [
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
                   "error": {
@@ -3189,9 +3593,9 @@
                   }
                 }
               ],
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "credentials that can't write the bucket, such as those of a token for another bucket, or for the bucket of the same name in another jurisdiction",
+                  "valueOrPattern": "credentials that can't write the bucket, such as those of a token for another bucket, or for the bucket of the same name in another jurisdiction",
                   "error": {
                     "code": "10063",
                     "kind": "invalid input",
@@ -3216,6 +3620,7 @@
               "notes": [
                 {
                   "behaviour": "The ID is the `id` of a Cloudflare API token, and the secret access key is the SHA-256 hash of the token's `value`.",
+                  "status": "verified",
                   "proof": {
                     "tests": [
                       {
@@ -3234,10 +3639,14 @@
               "description": "The secret access key of the same credentials.",
               "type": "string",
               "role": "input",
-              "createCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-              "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "setOnCreateBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
+              "updatedBy": [
+                "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "sensitive": true,
-              "required": [
+              "requiredBy": [
                 {
                   "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
                   "error": {
@@ -3256,9 +3665,9 @@
                   }
                 }
               ],
-              "refuses": [
+              "rejectedInputs": [
                 {
-                  "input": "a key that doesn't match the access key ID",
+                  "valueOrPattern": "a key that doesn't match the access key ID",
                   "error": {
                     "code": "10063",
                     "kind": "invalid input",
@@ -3282,7 +3691,9 @@
               "description": "The ID of the account that holds the bucket.",
               "type": "string",
               "role": "output",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "notes": []
             },
             {
@@ -3290,7 +3701,9 @@
               "description": "The name of the bucket.",
               "type": "string",
               "role": "output",
-              "readCall": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+              "returnedBy": [
+                "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+              ],
               "notes": []
             }
           ],
@@ -3302,7 +3715,7 @@
   "calls": [
     {
       "name": "POST /accounts/{account_id}/r2/buckets",
-      "function": "createBucket",
+      "clientFunction": "createBucket",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         {
@@ -3352,7 +3765,8 @@
       "notes": [
         {
           "behaviour": "R2 returned `messages` as `[]` from every call of this blueprint in every probe. The `code` and `message` of its entries are those of the response envelope that Cloudflare's API shares, seen with an entry in it on `GET /accounts/{account_id}/tokens/verify`. R2's OpenAPI schema types `messages` as a list of strings. The note covers `messages` in every call of the blueprint, not only this one.",
-          "path": "returns",
+          "appliesTo": "returns",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3368,7 +3782,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "function": "putBucket",
+      "clientFunction": "putBucket",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3411,6 +3825,7 @@
       "notes": [
         {
           "behaviour": "The SDK has no method for this call.",
+          "status": "verified",
           "proof": {
             "source": "https://github.com/cloudflare/cloudflare-typescript/blob/main/src/resources/r2/buckets/buckets.ts"
           }
@@ -3419,7 +3834,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "function": "getBucket",
+      "clientFunction": "getBucket",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3470,7 +3885,7 @@
     },
     {
       "name": "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "function": "updateBucket",
+      "clientFunction": "updateBucket",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3526,7 +3941,7 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}",
-      "function": "deleteBucket",
+      "clientFunction": "deleteBucket",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3573,7 +3988,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets",
-      "function": "listBuckets",
+      "clientFunction": "listBuckets",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         {
@@ -3620,19 +4035,19 @@
           "path": "result_info.cursor",
           "type": "string",
           "text": "The token for the next page.",
-          "omittedWhen": "No more buckets remain."
+          "omittedFromResponseWhen": "No more buckets remain."
         },
         {
           "path": "result_info.per_page",
           "type": "integer",
           "text": "The page size.",
-          "omittedWhen": "The answer has no cursor."
+          "omittedFromResponseWhen": "The answer has no cursor."
         },
         { "path": "result_info.total_count", "type": "integer" }
       ],
-      "pages": "cursor",
+      "pageParameter": "cursor",
       "notFound": {
-        "empty": "result.buckets",
+        "emptyListAt": "result.buckets",
         "proof": {
           "tests": [
             {
@@ -3657,7 +4072,8 @@
       "notes": [
         {
           "behaviour": "The cursor holds only the last name of the page, not the filter. A request with the cursor and without `name_contains` returns every bucket after that name, including buckets that don't match the filter. A caller has to send `name_contains` again with each cursor.",
-          "path": "pages",
+          "appliesTo": "pageParameter",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3675,6 +4091,7 @@
         },
         {
           "behaviour": "`per_page` accepts 0 to 1000000, though the API model gives 1 to 1000. With `per_page=0` the page is empty, but its cursor skips the first bucket.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3693,6 +4110,7 @@
         },
         {
           "behaviour": "The SDK's list method returns only `buckets`. To read the cursor, a caller has to read the raw response.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3707,7 +4125,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "function": "putBucketCors",
+      "clientFunction": "putBucketCors",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3755,7 +4173,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "function": "getBucketCors",
+      "clientFunction": "getBucketCors",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3802,7 +4220,7 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
-      "function": "deleteBucketCors",
+      "clientFunction": "deleteBucketCors",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3849,7 +4267,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-      "function": "putBucketLifecycle",
+      "clientFunction": "putBucketLifecycle",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3897,7 +4315,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
-      "function": "getBucketLifecycle",
+      "clientFunction": "getBucketLifecycle",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3944,7 +4362,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "function": "putBucketLock",
+      "clientFunction": "putBucketLock",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -3996,7 +4414,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "function": "getBucketLock",
+      "clientFunction": "getBucketLock",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4043,7 +4461,7 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
-      "function": "deleteBucketLock",
+      "clientFunction": "deleteBucketLock",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4090,7 +4508,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-      "function": "putManagedDomain",
+      "clientFunction": "putManagedDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4139,6 +4557,7 @@
       "notes": [
         {
           "behaviour": "The call is idempotent. A PUT of the state that is already set succeeds with status 200 and returns the same `domain` and `bucketId`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4153,7 +4572,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
-      "function": "getManagedDomain",
+      "clientFunction": "getManagedDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4202,7 +4621,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-      "function": "putLocalUploads",
+      "clientFunction": "putLocalUploads",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4250,7 +4669,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
-      "function": "getLocalUploads",
+      "clientFunction": "getLocalUploads",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4291,7 +4710,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "function": "putSippy",
+      "clientFunction": "putSippy",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4400,6 +4819,7 @@
       "notes": [
         {
           "behaviour": "The call ignores properties that aren't in the model.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4412,6 +4832,7 @@
         },
         {
           "behaviour": "The response and the read call leave out the properties of the source that don't apply to its provider.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4431,7 +4852,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "function": "getSippy",
+      "clientFunction": "getSippy",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4515,7 +4936,7 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
-      "function": "deleteSippy",
+      "clientFunction": "deleteSippy",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "name" },
@@ -4574,11 +4995,13 @@
     {
       "name": "create",
       "steps": [
-        { "call": "POST /accounts/{account_id}/r2/buckets" },
+        { "oneOfCalls": ["POST /accounts/{account_id}/r2/buckets"] },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
           "when": "CORS rules are set",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4592,9 +5015,11 @@
           }
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
           "when": "lifecycle rules are set",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4608,9 +5033,11 @@
           }
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ],
           "when": "lock rules are set",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4624,9 +5051,11 @@
           }
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
           "when": "managedDomain.enabled is true",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4640,9 +5069,11 @@
           }
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ],
           "when": "localUploads.enabled is true",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4656,9 +5087,11 @@
           }
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
           "when": "sippy is set",
-          "after": {
+          "dependsOn": {
             "calls": ["POST /accounts/{account_id}/r2/buckets"],
             "proof": {
               "tests": [
@@ -4672,9 +5105,9 @@
           }
         }
       ],
-      "whenExists": {
+      "onCreateIfExists": {
         "sameInput": "refused",
-        "otherInput": "refused",
+        "differentInput": "refused",
         "error": { "code": "10004", "kind": "already exists" },
         "proof": {
           "tests": [
@@ -4708,19 +5141,39 @@
     {
       "name": "read",
       "steps": [
-        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}" },
-        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors" },
         {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
-        },
-        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock" },
-        {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          "oneOfCalls": ["GET /accounts/{account_id}/r2/buckets/{bucket_name}"]
         },
         {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ]
         },
-        { "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy" }
+        {
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ]
+        },
+        {
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ]
+        },
+        {
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ]
+        },
+        {
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ]
+        },
+        {
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ]
+        }
       ],
       "notes": []
     },
@@ -4728,39 +5181,57 @@
       "name": "update",
       "steps": [
         {
-          "call": "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}",
+          "oneOfCalls": [
+            "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}"
+          ],
           "when": "storage_class changes"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
           "when": "CORS rules change and are not empty"
         },
         {
-          "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors",
+          "oneOfCalls": [
+            "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors"
+          ],
           "when": "CORS rules are removed"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+          ],
           "when": "lifecycle rules change"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock"
+          ],
           "when": "lock rules change"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed"
+          ],
           "when": "managedDomain.enabled changes"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads"
+          ],
           "when": "localUploads.enabled changes"
         },
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
           "when": "sippy changes and is set"
         },
         {
-          "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy",
+          "oneOfCalls": [
+            "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+          ],
           "when": "sippy is removed"
         }
       ],
@@ -4811,7 +5282,11 @@
     {
       "name": "delete",
       "steps": [
-        { "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}" }
+        {
+          "oneOfCalls": [
+            "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}"
+          ]
+        }
       ],
       "readLag": {
         "seconds": 0,
@@ -4828,6 +5303,7 @@
       "notes": [
         {
           "behaviour": "Delete succeeds for an empty bucket that has CORS rules, lifecycle rules, lock rules, public access through r2.dev, or Sippy on. A bucket created later with the same name has the default CORS, lifecycle, lock, r2.dev and Sippy settings: the delete removes the lock rules too.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4840,12 +5316,14 @@
         },
         {
           "behaviour": "The bucket must have no objects, no in-progress multipart uploads and no event notification rules. `POST /accounts/{account_id}/r2/buckets/{bucket_name}/jobs` with `jobType: \"prefixDelete\"` and `prefix: \"\"` deletes every object. It doesn't abort multipart uploads, and it fails with status 409 and code 10083 while event notifications are configured.",
+          "status": "verified",
           "proof": {
             "source": "https://github.com/cloudflare/api-schemas/blob/main/openapi.json"
           }
         },
         {
           "behaviour": "While a lock rule matches an object, a delete of the object fails with code 10069. The bucket can't be emptied, so its delete fails with code 10008. Once the lock rules are removed, the object can be deleted at once.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4861,7 +5339,7 @@
     },
     {
       "name": "list",
-      "steps": [{ "call": "GET /accounts/{account_id}/r2/buckets" }],
+      "steps": [{ "oneOfCalls": ["GET /accounts/{account_id}/r2/buckets"] }],
       "notes": []
     }
   ],
@@ -4899,6 +5377,7 @@
       "notes": [
         {
           "behaviour": "The status is 401 for a token that isn't valid, and 403 for a valid token on an account that it can't use.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5153,6 +5632,7 @@
       "notes": [
         {
           "behaviour": "For the list call, the tests received the reasons `per_page must be between 1 and 1000000` and `only order=name is supported`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5203,6 +5683,7 @@
       "notes": [
         {
           "behaviour": "The API returns it for a body that is well-formed JSON but doesn't match the model, such as a missing required property or a value outside an enum. The message doesn't name the property.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5278,6 +5759,7 @@
       "notes": [
         {
           "behaviour": "The message for an empty rule id starts with `Invalid Bucket Lifecycle Rule Configuration:`, not `Invalid Lifecycle Configuration:`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5364,6 +5846,7 @@
       "notes": [
         {
           "behaviour": "`{target}` is `upstream` when the source's credentials can't read the source, and `R2` when the destination's credentials can't write the bucket. The provider checks the source first.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5408,6 +5891,7 @@
       "notes": [
         {
           "behaviour": "The error codes page gives a default of 1,000,000 buckets. The limits page gives 100,000.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/api/error-codes/"
           }
@@ -5435,6 +5919,7 @@
       "notes": [
         {
           "behaviour": "On a bucket that doesn't exist, the PUT with the `eu` jurisdiction returns this error, not 10006.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5464,6 +5949,7 @@
       "notes": [
         {
           "behaviour": "The body is plain text, not JSON, and has no code.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5479,8 +5965,8 @@
   ],
   "limits": [
     {
-      "kind": "resource",
-      "what": "buckets per account",
+      "scope": "resource",
+      "measure": "buckets per account",
       "max": "100,000 by default; each bucket above that is billed",
       "error": { "code": "10009", "kind": "quota" },
       "adjustable": true,
@@ -5489,24 +5975,24 @@
       }
     },
     {
-      "kind": "call",
-      "what": "bucket management calls per bucket: create, delete, list and configuration",
+      "scope": "call",
+      "measure": "bucket management calls per bucket: create, delete, list and configuration",
       "max": "50 per second",
       "proof": {
         "source": "https://developers.cloudflare.com/r2/platform/limits/"
       }
     },
     {
-      "kind": "call",
-      "what": "R2 REST API calls per account",
+      "scope": "call",
+      "measure": "R2 REST API calls per account",
       "max": "1,200 per 5 minutes",
       "proof": {
         "source": "https://developers.cloudflare.com/r2/platform/limits/"
       }
     },
     {
-      "kind": "resource",
-      "what": "lifecycle rules per bucket",
+      "scope": "resource",
+      "measure": "lifecycle rules per bucket",
       "max": "1,000",
       "error": { "code": "10061", "kind": "quota" },
       "proof": {
@@ -5521,8 +6007,8 @@
       }
     },
     {
-      "kind": "resource",
-      "what": "lock rules per bucket",
+      "scope": "resource",
+      "measure": "lock rules per bucket",
       "max": "1,000",
       "error": { "code": "10068", "kind": "quota" },
       "proof": {
