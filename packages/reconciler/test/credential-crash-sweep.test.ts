@@ -495,14 +495,19 @@ const scenarios: Scenario[] = [
   {
     name: "one consumer renamed",
     old: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c" }]),
-    next: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]),
+    next: (t) =>
+      secrets(t, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]),
     expected: { a: "Value", b: "Value", c2: "Value" },
   },
   {
     name: "two consumers renamed",
     old: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c" }]),
     next: (t) =>
-      secrets(t, [{ id: "a", name: "a2" }, { id: "b" }, { id: "c", name: "c2" }]),
+      secrets(t, [
+        { id: "a", name: "a2" },
+        { id: "b" },
+        { id: "c", name: "c2" },
+      ]),
     expected: { a2: "Value", b: "Value", c2: "Value" },
   },
   {
@@ -541,14 +546,31 @@ const scenarios: Scenario[] = [
   },
   {
     name: "five consumers, all renamed",
-    old: (t) => secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id }))),
+    old: (t) =>
+      secrets(
+        t,
+        ["a", "b", "c", "d", "e"].map((id) => ({ id })),
+      ),
     next: (t) =>
-      secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id, name: `${id}2` }))),
-    expected: { a2: "Value", b2: "Value", c2: "Value", d2: "Value", e2: "Value" },
+      secrets(
+        t,
+        ["a", "b", "c", "d", "e"].map((id) => ({ id, name: `${id}2` })),
+      ),
+    expected: {
+      a2: "Value",
+      b2: "Value",
+      c2: "Value",
+      d2: "Value",
+      e2: "Value",
+    },
   },
   {
     name: "label on four, the fifth renamed",
-    old: (t) => secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id, label: "x" }))),
+    old: (t) =>
+      secrets(
+        t,
+        ["a", "b", "c", "d", "e"].map((id) => ({ id, label: "x" })),
+      ),
     next: (t) =>
       secrets(
         t,
@@ -622,6 +644,16 @@ function revoked(live: Live): string[] {
     .map(([name, value]) => `${name}=${value}`);
 }
 
+/**
+ * Replaces the parts of a step key that differ between runs of a scenario:
+ * the ID of a store instance, and the hash of credential versions in the key
+ * of a refresh node. Each value of a run is new, so each version is too.
+ */
+const normalize = (key: string) =>
+  key
+    .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<id>")
+    .replace(/:[0-9a-f]{16}(?=:|$)/g, ":<versions>");
+
 async function once(
   scenario: Scenario,
   crashAt: string | undefined,
@@ -636,8 +668,8 @@ async function once(
     driftDetection: scenario.drift ?? false,
     crashAfterStep: {
       test: (key: string) => {
-        if (recording) record?.push(key);
-        return recording && key === crashAt;
+        if (recording) record?.push(normalize(key));
+        return recording && normalize(key) === crashAt;
       },
     } as unknown as RegExp,
   });
@@ -647,16 +679,18 @@ async function once(
     scenario.setup?.(live);
     recording = true;
     let crashed = false;
-    const second = await runtime.nextProcess("second", scenario.next(types)).then(
-      () => "ok",
-      (error) => {
-        if (String(error?.message).includes("simulated process crash")) {
-          crashed = true;
-          return "crashed";
-        }
-        return brief(error);
-      },
-    );
+    const second = await runtime
+      .nextProcess("second", scenario.next(types))
+      .then(
+        () => "ok",
+        (error) => {
+          if (String(error?.message).includes("simulated process crash")) {
+            crashed = true;
+            return "crashed";
+          }
+          return brief(error);
+        },
+      );
     recording = false;
     let redelivery = second;
     if (crashed) {
@@ -703,4 +737,3 @@ describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
     }, 1_800_000);
   },
 );
-
