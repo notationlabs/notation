@@ -1,5 +1,6 @@
 import {
   UNKNOWN_AFTER_APPLY,
+  containsUnknownAfterApply,
   diffParams,
   forcesReplacement,
   type BaseResource,
@@ -204,15 +205,9 @@ export function decideAction(opts: {
     return { decision: "create" };
   }
 
-  // Either side of an interrupted update can be live. Reassert the fields
-  // it could have touched, even when the new declaration reverted them.
-  const previous = { ...stateNode.params };
-  for (const field of stateNode.pendingUpdate?.fields ?? []) {
-    previous[field] = UNKNOWN_AFTER_APPLY;
-  }
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
-    previous,
+    previousParams(stateNode),
     params,
     { canUpdate: Boolean(resource.update) },
   );
@@ -262,6 +257,80 @@ export function decideAction(opts: {
   }
 
   return { decision: "noop" };
+}
+
+/** The params that the resource can have now, as far as state knows them. */
+function previousParams(stateNode: StateNode): Record<string, unknown> {
+  // Either side of an interrupted update can be live. Reassert the fields
+  // it could have touched, even when the new declaration reverted them.
+  const previous = { ...stateNode.params };
+  for (const field of stateNode.pendingUpdate?.fields ?? []) {
+    previous[field] = UNKNOWN_AFTER_APPLY;
+  }
+  return previous;
+}
+
+/**
+ * Returns the params with which deploy changes nothing in the resource, if
+ * each param that is unknown until apply gets the value in the record.
+ * Returns undefined if deploy changes the resource whatever those values are.
+ */
+export function paramsWithoutChange(
+  resource: BaseResource,
+  stateNode: StateNode,
+  params: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  // A param that is unknown only in part is taken from the record whole, as
+  // a contribution can leave out or sort the items that are not known yet.
+  const settled = Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [
+      name,
+      containsUnknownAfterApply(value) ? stateNode.params[name] : value,
+    ]),
+  );
+  const { changed } = diffParams(
+    resource.schema,
+    previousParams(stateNode),
+    settled,
+    { canUpdate: Boolean(resource.update) },
+  );
+  return changed.length === 0 ? settled : undefined;
+}
+
+/**
+ * Combines an update that depends on params that are unknown until apply
+ * with what deploy does if they turn out not to change, which is to compare
+ * the resource with the provider. A replace because of drift is then only
+ * possible: deploy makes an update if one of the params does change.
+ */
+export function withPossibleDrift(
+  update: Extract<ResourceAction, { decision: "update" }>,
+  drift: ResourceAction,
+): ResourceAction {
+  if (drift.decision === "drift-update" || drift.decision === "drift-replace") {
+    const merged = {
+      ...drift,
+      patch: { ...drift.patch, ...update.patch },
+      diff: mergeDiffs(drift.diff, update.diff),
+    };
+    if (merged.decision === "drift-update") return merged;
+    return {
+      ...merged,
+      replaceFields: merged.replaceFields.map((field) =>
+        field.requested ? field : { ...field, known: false },
+      ),
+    };
+  }
+  return drift.decision === "noop" ? update : drift;
+}
+
+/** Both diffs, with the fields of `second` in place of those of `first`. */
+export function mergeDiffs(first: PlanDiff, second: PlanDiff): PlanDiff {
+  return {
+    added: { ...first.added, ...second.added },
+    deleted: { ...first.deleted, ...second.deleted },
+    updated: { ...first.updated, ...second.updated },
+  };
 }
 
 /**

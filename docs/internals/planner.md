@@ -163,6 +163,19 @@ function pick(
 
 Intersecting with `pick` prevents false drift when `read` omits a param or returns provider defaults for unset fields.
 
+**Plan also reads a resource that may turn out not to change.** An `update` can depend only on params that are unknown until apply. If they get the values in the record, deploy finds no change, and then reads the resource for drift. `paramsWithoutChange` returns the params for that case, or `undefined` if a known difference makes the update certain. With those params, plan runs the same drift detection, and `withPossibleDrift` combines the result with the update:
+
+| Drift | Planned node |
+| :--- | :--- |
+| None | The `update` |
+| Only in fields that an update can change | `drift-update`, with the differences of both |
+| In a field that only a replace can change | `drift-replace`, with the differences of both, and `known: false` in each `ReplaceField` |
+| The resource is gone | `drift-recreate` |
+
+Such a `drift-replace` is only possible, so plan handles it like any other possible replace (see [Outputs After An Update](#outputs-after-an-update)). Deploy updates the resource instead if one of the unknown params changes. The drift then stays, and the next plan shows it.
+
+A param that is unknown only in part counts as unknown. So plan can show a replace that another change in the same param rules out.
+
 ### Credential Planning
 
 For each kept resource (`noop`, `update`, or `drift-update` per `keepsResource`) with a non-`"creating"` record, `createPlan` calls `mintedCredentials` (`packages/reconciler/src/unobtainable-credential.ts`) to compute `rotates`:

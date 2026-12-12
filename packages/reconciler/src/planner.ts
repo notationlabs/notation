@@ -43,8 +43,11 @@ import {
   decideAction,
   getDependencyIds,
   keepsResource,
+  mergeDiffs,
+  paramsWithoutChange,
   recordedEdges,
   retiredEdges,
+  withPossibleDrift,
   type Plan,
   type PlanNode,
   type ResourceAction,
@@ -282,25 +285,37 @@ export async function createPlan({
     const dependsOn = getDependencyIds(resource);
     const afterRenewed = dependsOn.some((id) => renewed.has(id));
     const replaceOverride = findReplaceOverride(overrides, resource.id);
-    const action: ResourceAction = await runOperation(
+    const decided = decideAction({
+      resource,
+      stateNode,
+      params,
+      replaceOverride,
+      mayKeep: !afterRenewed,
+    });
+    // Deploy reads the resource for drift when it finds no change. If only
+    // params that plan does not know can change the resource, deploy may find
+    // no change, so plan reads it too.
+    const unchangedParams =
+      decided.decision === "update"
+        ? paramsWithoutChange(resource, stateNode!, params)
+        : undefined;
+    const detected = await runOperation(
       applyDriftDetection(createStepRunner(), {
-        action: decideAction({
-          resource,
-          stateNode,
-          params,
-          replaceOverride,
-          mayKeep: !afterRenewed,
-        }),
+        action: unchangedParams ? { decision: "noop" } : decided,
         // A requested replace creates the resource again, so a read of it
         // would change nothing.
         driftDetection: replaceOverride ? false : detectDrift,
         resource,
-        resourceParams: params,
+        resourceParams: unchangedParams ?? params,
         persistedOutput: stateNode?.output,
         emit: emitStep,
         maxOperationAttempts,
       }),
     );
+    const action: ResourceAction =
+      unchangedParams && decided.decision === "update"
+        ? withPossibleDrift(decided, detected)
+        : detected;
 
     // As deploy does before it reaches the resources that take a credential
     // of this one. See `mintNeededCredentials`. A resource that deploy
@@ -334,10 +349,14 @@ export async function createPlan({
     // As deploy does for a resource that it does not keep. Deploy may keep a
     // resource whose replace is only possible.
     const certain = replaceFields?.some((field) => field.known) ?? false;
+    // Deploy updates the resource in place of this replace if one of the
+    // unknown params changes.
+    const updateInstead =
+      unchangedParams !== undefined && action.decision === "drift-replace";
     if (
       replaced
         ? certain ||
-          afterRenewed ||
+          (afterRenewed && !updateInstead) ||
           (replacedDependency !== undefined && renewed.has(replacedDependency))
         : !keepsResource(action.decision)
     ) {
@@ -554,11 +573,7 @@ export async function createPlan({
             ? {
                 ...first,
                 params: again.params,
-                diff: {
-                  added: { ...first.diff.added, ...again.diff.added },
-                  deleted: { ...first.diff.deleted, ...again.diff.deleted },
-                  updated: { ...first.diff.updated, ...again.diff.updated },
-                },
+                diff: mergeDiffs(first.diff, again.diff),
               }
             : again,
         );

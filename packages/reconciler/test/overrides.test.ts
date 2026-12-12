@@ -44,8 +44,13 @@ const Queue = resource({ type: "test/replace/queue", provider: "test" })
   .defineOperations({
     create: async () => undefined,
     update: async () => undefined,
-    read: async () => {
-      throw new Error("a requested replace reads nothing");
+    // The tests request a replace of `orders`. Plan reads `mirror`, which
+    // takes the name of `orders`, as that name is unknown until deploy.
+    read: async ({ name }: any) => {
+      if (name !== mirrorName) {
+        throw new Error("a requested replace does not read the resource");
+      }
+      return { name, path: "/", target: ordersName } as any;
     },
     delete: async () => undefined,
   });

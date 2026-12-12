@@ -77,7 +77,7 @@ Every `PlanNode` carries one of nine `PlanDecision` values:
 | `update` | Desired parameters differ from persisted state on mutable fields only |
 | `replace` | Immutable change, missing `update`, `--replace`, or cascade forces recreation |
 | `drift-update` | Desired parameters match state, but remote `read` returned drifted mutable fields |
-| `drift-replace` | Desired parameters match state, but remote `read` detected drift on a replacement-forcing field |
+| `drift-replace` | Desired parameters match state, or can match it once unknown values resolve, but remote `read` detected drift on a replacement-forcing field |
 | `drift-recreate` | State holds a record, but remote `read` threw `ResourceNotFoundError` |
 | `delete-orphan` | Recorded resource is no longer declared in code |
 | `delete-retired` | Superseded instance retired by an earlier `create-first` replacement awaiting deletion |
@@ -134,7 +134,7 @@ Three sources produce `{ "$unknown": "after-apply" }` during planning:
 - **Generated physical names** – Every `physicalName` parameter on a resource being created or replaced.
 - **Rotated or passed credentials** – Credential outputs on kept resources listed in `rotates`.
 
-When `{ "$unknown": "after-apply" }` appears inside a replacement-forcing parameter, `replaceFields` sets `known: false` because replacement depends on the resolved runtime value. When a credential source's parameters contain `{ "$unknown": "after-apply" }`, the planner skips `read` and plans `create` (no record) or `update` (existing record).
+When `{ "$unknown": "after-apply" }` appears inside a replacement-forcing parameter, `replaceFields` sets `known: false` because replacement depends on the resolved runtime value. On a `drift-replace` node, `known: false` means that the field drifted, and that deploy replaces the resource only if the unknown parameters resolve to the values in state. Otherwise it updates the resource. When a credential source's parameters contain `{ "$unknown": "after-apply" }`, the planner skips `read` and plans `create` (no record) or `update` (existing record).
 
 ## Cascade constraints
 

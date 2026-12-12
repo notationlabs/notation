@@ -209,7 +209,9 @@ function printPlanSummary(
       logger.info(
         field.known
           ? `    ${field.name} forces replacement`
-          : `    ${field.name} unknown, may force replacement`,
+          : node.decision === "drift-replace"
+            ? `    ${field.name} changed outside notation, may force replacement`
+            : `    ${field.name} unknown, may force replacement`,
       );
     }
     if (node.brokenDependents) {

@@ -176,6 +176,31 @@ it("prints the dependents whose references a replacement breaks", async () => {
   ]);
 });
 
+it("prints a replace because of drift that deploy may not make", async () => {
+  planApp.mockResolvedValueOnce({
+    createdAt: "",
+    nodes: [true, false].map((known) => ({
+      id: known ? "certain" : "possible",
+      type: "test/plan/worker",
+      decision: "drift-replace" as const,
+      replaceFields: [{ name: "name", known }],
+      params: {},
+      dependsOn: [],
+    })),
+  });
+  const lines: string[] = [];
+  const logger = { ...console, info: (line: string) => lines.push(line) };
+
+  await plan(deployment, { logger });
+
+  expect(lines.slice(1, 5)).toEqual([
+    "-/+ drift-replace test/plan/worker certain",
+    "    name forces replacement",
+    "-/+ drift-replace test/plan/worker possible",
+    "    name changed outside notation, may force replacement",
+  ]);
+});
+
 it("prints the order of each replace", async () => {
   planApp.mockResolvedValueOnce({
     createdAt: "",

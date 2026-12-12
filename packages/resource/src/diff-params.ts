@@ -35,7 +35,9 @@ export function containsUnknownAfterApply(value: unknown): boolean {
 
 /**
  * A field that forces replacement. `known: false` means the desired value, or
- * part of it, is unknown after apply, so the field may force replacement.
+ * part of it, is unknown after apply, so the field may force replacement. In
+ * a plan it can also mean that the field changed outside notation, and that
+ * deploy replaces the resource only if no unknown param changes.
  */
 export type ParamReplaceField = {
   name: string;

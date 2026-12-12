@@ -108,6 +108,13 @@ When a replacement-forcing field is unknown before apply, pretty mode warns that
     EventBusName unknown, may force replacement
 ```
 
+A resource can also have drift in such a field while its other changes are unknown before apply. Deploy then replaces the resource only if those values turn out not to change, and updates it if they do:
+
+```text [pretty]
+-/+ drift-replace aws/eventBridge/rule orders-rule (delete, then create)
+    EventBusName changed outside notation, may force replacement
+```
+
 ## Replacement previews
 
 `plan` shows whether each replacement runs `create-first` (`+/- ... (create, then delete)`) or `delete-first` (`-/+ ... (delete, then create)`), along with any retired instances (`delete-retired`) and cascaded dependent replacements.
