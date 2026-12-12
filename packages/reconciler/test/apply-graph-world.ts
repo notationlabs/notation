@@ -77,6 +77,8 @@ type Live = {
   links: string[];
   /** The keys of producers that the resource has in its params. */
   secrets: string[];
+  /** The outputs of other resources that the resource has in its params. */
+  taken: string[];
   /** How often an update changed the resource, for a type that `moves`. */
   revision: number;
   /** A number that only this instance has. */
@@ -135,6 +137,13 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     if (missing)
       throw new Error(`${name} uses ${missing}, which does not exist`);
   };
+
+  const outputOf = (item: Live, output: "revision" | "serial") =>
+    `${item.rid}@${item.serial}${output === "revision" ? `.${item.revision}` : ""}`;
+  const takenBy = (params: any): string[] => [
+    ...(params.outputKeys ?? []),
+    ...(params.outputLinks ?? []),
+  ];
 
   const isSource = (type: string) => Boolean(types[type]!.source);
 
@@ -262,6 +271,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               keys: params.keys,
               links: params.links,
               secrets: params.secrets ?? [],
+              taken: takenBy(params),
               revision: 0,
               serial: ++serials,
             });
@@ -297,8 +307,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               links: found.links,
               ...(info.revision
                 ? {
-                    revision: `${found.rid}@${found.serial}.${found.revision}`,
-                    serial: `${found.rid}@${found.serial}`,
+                    revision: outputOf(found, "revision"),
+                    serial: outputOf(found, "serial"),
                   }
                 : {}),
             } as any;
@@ -319,6 +329,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               found.secrets = secrets;
             }
             found.links = params.links;
+            found.taken = takenBy(params);
             if (info.revision === "moves") found.revision += 1;
             calls.push(`update ${params.rid}`);
           },
@@ -407,8 +418,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   /**
    * Lists the ways in which the cloud does not match `code`. These are a
    * resource that is missing, has the wrong path, uses other resources than
-   * its dependencies, or has other keys than the live keys of its producers,
-   * and a resource that the code does not declare or that has more than one
+   * its dependencies, has other keys than the live keys of its producers, or
+   * has an output of another resource as it was before a change, and a
+   * resource that the code does not declare or that has more than one
    * instance.
    */
   function mismatches(code: CodeResource[], paths: Record<string, string>) {
@@ -445,6 +457,20 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         .sort();
       if (JSON.stringify(held) !== JSON.stringify(current)) {
         problems.push(`${id} holds ${held}, not ${current}`);
+      }
+      // A dependency on a resource that comes later takes no output.
+      const index = code.findIndex((resource) => resource.id === id);
+      const outputs = deps
+        .filter(
+          (dep) =>
+            dep.output &&
+            code.findIndex((resource) => resource.id === dep.id) < index &&
+            nameOf(dep.id),
+        )
+        .map((dep) => outputOf(live.get(nameOf(dep.id)!)!, dep.output!))
+        .sort();
+      if (JSON.stringify([...found.taken].sort()) !== JSON.stringify(outputs)) {
+        problems.push(`${id} has ${found.taken}, not ${outputs}`);
       }
     }
     const ids = new Set(code.map(({ id }) => id));

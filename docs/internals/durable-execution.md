@@ -153,7 +153,23 @@ These rules shape the edges:
 
 A refresh node's step keys hold a hash of the versions that it updates to, so an `obtain` node that rotates again in a later delivery refreshes the consumers again. A refresh decides with drift detection off and with the consumer's other credentials at the versions in its record. A producer without `rotate`, such as a source, gets `obtain` nodes and no `refresh` nodes.
 
-**Replaces decided inside `apply`.** A takeover, or a refresh, can decide a delete-first replace after the cascade nodes have run. A credential is never in a param that forces a replace, as `assertNoReplaceOnlyCredential` refuses one, so a new version alone never makes a refresh replace. A refresh decides a replace when an output that the consumer reads in such a param changed in an earlier refresh after the same turn, such as a computed output that the refresh's update of a dependency moved on. The node then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`). The next deploy decides the replace in `decide`, and its cascade deletes the blocking records first.
+**A resource that read an output before a refresh changed it.** A refresh updates `a` again, and an update can change an output of `a`, such as a revision. A resource `r` that reads the output can be applied before that. Deploy cannot always order `r` after the refresh, because `b`, whose turn the refresh follows, can depend on `r`. So `r` gets one more node:
+
+| Node | Resource it changes | What it does |
+| :--- | :--- | :--- |
+| `repair:r` | `r` | If a `refresh` or `repair` node of a dependency of `r` acted, decides `r` again with the outputs as they are now, and applies the decision |
+
+- **Which resources have a `repair` node.** Every resource in code that depends on a resource with a `refresh` or `repair` node. So a resource that reads an output of `r` has a `repair` node too.
+- **No loops and no endless updates.** Only `repair` nodes wait for `repair` nodes, in the order of the dependencies. They are added after the search for an order has finished, so they cannot add a loop or a refusal. Each resource has at most one.
+- **What it waits for.** The `refresh` and `repair` nodes of the dependencies of `r`, and every other node of `r`, of its dependencies and of the resources that depend on `r`. Those resources may still need `r` as it is, if the repair replaces it. If it does, their own `repair` nodes follow.
+- **Cycles.** The other members of a cycle read only outputs of a placeholder that an update keeps. So a member does not wait for the placeholder's `repair` node, and the placeholder's `repair` node comes after those of the members.
+- **After a redelivery.** The step keys hold a hash of the changes that the node follows. If a later delivery rotates again, the resource is repaired again.
+- **After a failure.** The node does nothing if `r` itself failed. If the refresh of one dependency acted and that of another failed, `r` is reported as blocked.
+- **A repair that deploy cannot make fails.** The deploy then fails for `r`, finishes the other resources, and says to deploy again. This happens if `r` must be replaced and is the placeholder of a cycle, has given its own credentials to other resources, or has a delete-first replace that a record blocks or that would delete its dependents too. It also happens if the operation needs a credential whose value deploy does not have in memory, as a rotation at this point would need another round of refreshes.
+
+Plan follows the same nodes. When it plans a consumer again for a late rotation, it also plans the readers of that consumer again (see [Planner](./planner.md#credential-planning)).
+
+**Replaces decided inside `apply`.** A takeover, a refresh or a repair can decide a delete-first replace after the cascade nodes have run. A credential is never in a param that forces a replace, as `assertNoReplaceOnlyCredential` refuses one, so a new version alone never makes a refresh replace. A refresh or a repair decides a replace when an output that the resource reads in such a param changed in an earlier refresh or repair, such as a computed output that the refresh's update of a dependency moved on. The node then deletes inline, and fails with a message that says to deploy again if a record still blocks the delete (`assertNoBlockingDependents`). The next deploy decides the replace in `decide`, and its cascade deletes the blocking records first.
 
 After the graph, `throwIfFailed` reports the outcomes per resource, as for the cleanup graph below. Records that the cascades delete are instantiated with `instantiateRecord` before `step.dag` starts.
 
@@ -289,7 +305,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:retired:<n>:*` | Delete of retired instance `<n>` |
 | `*:replace:dependents:params:<dependent id>` | Params of a cascaded dependent, for its `rejectChange` |
 | `*:dependency-records` | Check that the dependencies of a resource a cascade deleted have records |
-| `*:blocking:list` | State list read before a delete-first replace decided inside `apply` or a refresh |
+| `*:blocking:list` | State list read before a delete-first replace decided inside `apply`, a refresh or a repair |
 | `*:drift-read:*` | Drift read of a placeholder in its first node |
 | `*:replace:delete:*` | Delete-first replacement deletion half |
 | `*:replace:create:*` | Replacement create half |
@@ -299,6 +315,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `notation:deploy:<id>:obtain:<consumer id>[:full]:*` | The `obtain` node of producer `<id>` for a consumer, or with `:full` for the second phase of a placeholder |
 | `*:credential:<id>:<name>:<n>:rotate` | Attempt `<n>` of an `obtain` node to rotate a credential and hold its value |
 | `notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` nodes of `<consumer id>`'s turn, with a hash of the versions it updates to |
+| `notation:deploy:<id>:repair:<changes>:*` | The `repair` node of `<id>`, with a hash of the changes by `refresh` and `repair` nodes that it follows |
 | `*:recorded-versions` | The credential versions in a consumer's record, read by a `refresh` node |
 | `*:credential-passed:<name>:passed` | `--credential` env value validation and version |
 | `*:source-read:read` | Credential source read and warnings |
@@ -325,6 +342,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:<write>:<id>[:<stage>]:after-takeover` | Write following a takeover |
 | `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
 | `state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
+| `state:<write>:<id>[:<stage>]:repair:<changes>` | Write by a `repair` node |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 
 Failed create restoration (`state:persist:<id>:restored`) writes `null` when no prior record existed, and `:after-takeover` suffixes nest per takeover.

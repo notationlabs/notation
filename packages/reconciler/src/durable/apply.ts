@@ -78,6 +78,12 @@ type ApplyOutcome =
        * refresh reads the record even when no credential was rotated.
        */
       obtained?: { versions: Record<string, string>; rotated: boolean };
+      /**
+       * Set by a `refresh` or `repair` node that may have changed its
+       * resource, in this delivery or an earlier one: a name for the change,
+       * which differs when a later delivery makes another.
+       */
+      changed?: string;
     }
   | { status: "failed"; error: unknown }
   /**
@@ -179,6 +185,8 @@ export async function* apply(
       }
       case "refresh":
         return refreshNode(step, opts, node, resource!, earlier, cycle);
+      case "repair":
+        return repairNode(step, opts, node, resource!, earlier, cycle);
       case "apply":
         return applyNode(own, opts, earlier, "decide");
       case "full-decide":
@@ -604,10 +612,7 @@ async function* refreshNode(
   if (!node.taken && !rotated) return done;
   // The versions are in the keys, so that an `obtain` node that rotates
   // again in a later delivery refreshes the consumer again.
-  const tag = createHash("sha256")
-    .update(sortedJson.encode(versions))
-    .digest("hex")
-    .slice(0, 16);
+  const tag = hash(versions);
   const ids = [
     encodeURIComponent(node.consumer!),
     ...(node.full ? ["full"] : []),
@@ -618,8 +623,69 @@ async function* refreshNode(
     `refresh:${ids.join(":")}:${tag}`,
   );
   return yield* settle(async function* () {
-    yield* refreshResource(scoped, opts, resource, versions, { cycle });
-    return done;
+    const changed = yield* refreshResource(scoped, opts, resource, {
+      key: `refresh:${ids.join(":")}:${tag}`,
+      versions,
+      cycle,
+    });
+    return changed || rotated ? { status: "done", changed: tag } : done;
+  });
+}
+
+/** A short name for `value`, for a step key. */
+const hash = (value: unknown) =>
+  createHash("sha256")
+    .update(sortedJson.encode(value))
+    .digest("hex")
+    .slice(0, 16);
+
+/**
+ * The `repair` node of a resource. When a `refresh` or `repair` node changed
+ * a resource that it depends on, decides it again with the outputs as they
+ * are now, and updates it when a param differs from its record. It does
+ * nothing in a dry run, or when the resource has failed. When one of those
+ * nodes failed, the outputs may be incomplete, so the resource keeps what it
+ * has, and is reported as blocked if another of them changed something.
+ */
+async function* repairNode(
+  step: DurableStep,
+  opts: DeployContext,
+  node: ApplyGraphNode,
+  resource: BaseResource,
+  earlier: Earlier,
+  cycle: DeployUnit | undefined,
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const failed = earlier.some(
+    ({ node: other, outcome }) =>
+      other.resourceId === node.resourceId &&
+      other.kind !== "del-for" &&
+      other.kind !== "obtain" &&
+      outcome.status !== "done",
+  );
+  if (failed || opts.dryRun) return done;
+  const read = earlier.filter(({ id }) => node.reads!.includes(id));
+  const changes = read.flatMap(({ id, outcome }) =>
+    outcome.status === "done" && outcome.changed ? [[id, outcome.changed]] : [],
+  );
+  if (changes.length === 0) return done;
+  const blockers = unfinished(read);
+  if (blockers.length > 0) return { status: "blocked", after: blockers };
+  // As for a refresh: a later delivery that makes other changes repairs the
+  // resource again.
+  const tag = hash(changes);
+  const scoped = scopeStep(
+    step,
+    `notation:deploy:${encodeURIComponent(node.resourceId)}:repair:${tag}`,
+    `repair:${tag}`,
+  );
+  return yield* settle(async function* () {
+    yield* refreshResource(scoped, opts, resource, {
+      key: `repair:${tag}`,
+      cycle,
+    });
+    // Set also when there was no change to make, as an earlier delivery may
+    // have made it under another tag, and stopped before its dependents.
+    return { status: "done", changed: tag };
   });
 }
 

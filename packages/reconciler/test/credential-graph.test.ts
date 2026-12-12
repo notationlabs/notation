@@ -9,6 +9,7 @@ import { ResourceNotFoundError, resource } from "@notation/resource";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../src/credentials";
+import { createPlan } from "../src/planner";
 import { createRuntime } from "./credentials-runtime";
 
 type Credential = "Value" | "Other" | "Key";
@@ -251,31 +252,94 @@ function define(live: Live) {
       },
     });
 
-  // A reader takes the revision of a secret.
+  // A reader takes an output of another resource, and its own output `tag`
+  // has what it took.
+  const readerSchema = {
+    name: {
+      propertyType: "param",
+      presence: "required",
+      immutable: true,
+      primaryKey: true,
+      value: v.string(),
+    },
+    seen: { propertyType: "param", presence: "required", value: v.string() },
+    links: {
+      propertyType: "param",
+      presence: "optional",
+      value: v.array(v.string()),
+      collect: (items: string[][]) => items.flat(),
+    },
+    tag: { propertyType: "computed", presence: "optional", value: v.string() },
+  } as const;
+  const readerOperations = {
+    create: async (params: any) => {
+      live.calls.push(`create ${params.name}`);
+      live.readers.set(params.name, params.seen);
+    },
+    read: async (key: any) => {
+      if (!live.readers.has(key.name)) {
+        throw new ResourceNotFoundError(key.name);
+      }
+      return { name: key.name, tag: `tag-${live.readers.get(key.name)}` };
+    },
+    update: async (key: any, _patch: any, params: any) => {
+      live.calls.push(`update ${key.name}`);
+      live.readers.set(key.name, params.seen);
+    },
+    delete: async (key: any) => {
+      live.calls.push(`delete ${key.name}`);
+      live.readers.delete(key.name);
+    },
+  };
   const Reader = resource<any>({ type: "test/graph/Reader", provider: "test" })
+    .defineSchema(readerSchema as any)
+    .defineOperations(readerOperations as any);
+  // A reader that only a replace changes, like a key in a KV namespace that
+  // is named after an output. Another reader can block its delete.
+  const Entry = resource<any>({
+    type: "test/graph/Entry",
+    provider: "test",
+    replaceCreatesFirst: true,
+  })
     .defineSchema({
-      name: {
+      ...readerSchema,
+      seen: { ...readerSchema.seen, immutable: true },
+      Value: {
         propertyType: "param",
-        presence: "required",
-        immutable: true,
-        primaryKey: true,
+        presence: "optional",
+        sensitive: true,
         value: v.string(),
       },
-      seen: { propertyType: "param", presence: "required", value: v.string() },
     } as any)
     .defineOperations({
+      ...readerOperations,
       create: async (params: any) => {
-        live.calls.push(`create ${params.name}`);
-        live.readers.set(params.name, params.seen);
+        if (live.readers.has(params.name)) {
+          throw new Error(`${params.name} exists`);
+        }
+        await readerOperations.create(params);
+        if (params.Value) live.secrets.set(params.name, params.Value);
       },
-      update: async (key: any, _patch: any, params: any) => {
+      update: async (key: any, patch: any) => {
         live.calls.push(`update ${key.name}`);
-        live.readers.set(key.name, params.seen);
+        if (patch.Value) live.secrets.set(key.name, patch.Value);
       },
       delete: async (key: any) => {
-        live.readers.delete(key.name);
+        await readerOperations.delete(key);
+        live.secrets.delete(key.name);
       },
-    });
+    } as any);
+  // A reader that only a replace changes, and that is deleted first.
+  const Pinned = resource<any>({
+    type: "test/graph/Pinned",
+    provider: "test",
+    blocksDeleteOf: ["test/graph/Pinned"],
+  })
+    .defineSchema({
+      ...readerSchema,
+      seen: { ...readerSchema.seen, immutable: true },
+    } as any)
+    .defineOperations(readerOperations as any);
 
   // A secret that is also a producer, and issues a key of its own.
   const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
@@ -300,6 +364,8 @@ function define(live: Live) {
     PinnedFound,
     Binding,
     Reader,
+    Entry,
+    Pinned,
     Relay,
   };
 }
@@ -920,6 +986,168 @@ describe("a cycle whose placeholder takes a credential of a member", () => {
 });
 
 describe("a resource that reads an output of a consumer that is refreshed", () => {
+  const revisionOf = (live: Live, name: string) =>
+    String(live.revisions.get(name));
+
+  // `a` is refreshed after the turn of `b`. Nothing orders `b` and the
+  // resources that read `a`.
+  const base = (types: Types, b: string) =>
+    declare(types, [{ id: "a" }, { id: "b", name: b }]);
+
+  it("has the output as it is after the refresh, also through another reader, and plan shows it", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const next = (b: string) => {
+      const { token, all, secrets } = base(types, b);
+      const seen = secrets[0]!.outputRef("revision");
+      const reader = new types.Reader("reader", {
+        config: { name: "reader", seen },
+      });
+      const chained = new types.Reader("chained", {
+        config: { name: "chained", seen: reader.outputRef("tag") },
+      });
+      const entry = new types.Entry("entry", {
+        config: { name: seen, seen, Value: (token.credentials as any).Value },
+      });
+      // The refresh of `a` cannot come before the readers, as `b` needs them.
+      secrets[1]!.dependOn(chained);
+      return [...all, reader, chained, entry];
+    };
+    await runtime.deploy("first", next("b"));
+    live.calls.length = 0;
+
+    const plan = await createPlan({
+      resources: next("b2"),
+      state: runtime.state,
+      driftDetection: false,
+      app: "shop",
+      stage: "prod",
+    });
+    await runtime.nextProcess("second", next("b2"));
+
+    const shown = plan.nodes
+      .filter(({ decision }) => decision !== "noop")
+      .map(({ id, decision }) => `${decision} ${id}`);
+    expect(shown.sort()).toEqual([
+      "replace entry",
+      "replace secret:b",
+      "update chained",
+      "update reader",
+      "update secret:a",
+    ]);
+    expect([...live.calls].sort()).toEqual([
+      "create 2",
+      "create b2",
+      "delete 1",
+      "delete b",
+      "rotate Value",
+      "update a",
+      "update chained",
+      "update reader",
+    ]);
+    expect(Object.fromEntries(live.readers)).toEqual({
+      reader: "2",
+      chained: "tag-2",
+      "2": "2",
+    });
+    expect(stale(live, { a: "Value", b2: "Value", "2": "Value" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", next("b2"));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("fails when a resource blocks the delete of its late replace, finishes the rest, and is replaced by the next deploy", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const next = (b: string) => {
+      const { all, secrets } = base(types, b);
+      const pinned = new types.Pinned("pinned", {
+        config: { name: "pinned", seen: secrets[0]!.outputRef("revision") },
+      });
+      const user = new types.Pinned("user", {
+        config: { name: "user", seen: pinned.outputRef("name") },
+      });
+      const other = new types.Reader("other", {
+        config: { name: "other", seen: secrets[0]!.outputRef("revision") },
+      });
+      secrets[1]!.dependOn(pinned);
+      return [...all, pinned, user, other];
+    };
+    await runtime.deploy("first", next("b"));
+
+    await expect(runtime.nextProcess("second", next("b2"))).rejects.toThrow(
+      "Cannot replace pinned in this deploy",
+    );
+
+    expect(live.readers.get("pinned")).toBe("1");
+    expect(live.readers.get("other")).toBe(revisionOf(live, "a"));
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+    await runtime.nextProcess("third", next("b2"));
+    expect(live.readers.get("pinned")).toBe(revisionOf(live, "a"));
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", next("b2"));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // `p` is the placeholder of a cycle with `m`, which reads `a`. `p` takes
+  // the output of `m` through a contribution.
+  const cycle = (types: Types, b: string, pinned: boolean) => {
+    const { all, secrets } = base(types, b);
+    const seen = secrets[0]!.outputRef("revision");
+    const p = new (pinned ? types.Pinned : types.Reader)("p", {
+      config: { name: "p", seen: pinned ? seen : "fixed" },
+    });
+    const m = new types.Reader("m", { config: { name: "m", seen } });
+    m.dependOn(p);
+    p.contribute({ links: [m.outputRef("tag")] } as any);
+    secrets[1]!.dependOn(p);
+    return [...all, p, m];
+  };
+
+  it("has the new output in a cycle, as does the placeholder that takes an output of it", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", cycle(types, "b", false));
+
+    await runtime.nextProcess("second", cycle(types, "b2", false));
+
+    const revision = revisionOf(live, "a");
+    expect(live.readers.get("m")).toBe(revision);
+    expect((await runtime.state.get("p"))!.params.links).toEqual([
+      `tag-${revision}`,
+    ]);
+    live.calls.length = 0;
+    await runtime.nextProcess("third", cycle(types, "b2", false));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("fails when it is the placeholder of a cycle and needs a replace, and is replaced by the next deploy", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", cycle(types, "b", true));
+
+    await expect(
+      runtime.nextProcess("second", cycle(types, "b2", true)),
+    ).rejects.toThrow(
+      "Cannot replace p in this deploy: an output that it uses changed after deploy applied it, and the other resources in its cycle already use it.",
+    );
+
+    expect(live.readers.get("p")).toBe("1");
+    await runtime.nextProcess("third", cycle(types, "b2", true));
+    expect(live.readers.get("p")).toBe(revisionOf(live, "a"));
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", cycle(types, "b2", true));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
   const declared = (types: Types, b: string) => {
     const { all, secrets } = declare(types, [
       { id: "a" },
@@ -949,19 +1177,19 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     await runtime.abandon("second");
     live.calls.length = 0;
     await runtime.nextProcess("second", declared(types, "b2"));
-    expect(live.calls).toEqual(["rotate Value", "update a", "update b2"]);
-
-    // The reader read the revision before or after the refresh. Either way,
-    // its record has what it sent.
+    expect([...live.calls].sort()).toEqual([
+      "rotate Value",
+      "update a",
+      "update b2",
+      "update reader",
+    ]);
+    expect(live.readers.get("reader")).toBe(String(live.revisions.get("a")));
     const record = await runtime.state.get("reader");
     expect(record!.params.seen).toBe(live.readers.get("reader"));
     expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
 
-    // A reader that read the revision before the refresh is updated.
-    await runtime.nextProcess("third", declared(types, "b2"));
-    expect(live.readers.get("reader")).toBe(String(live.revisions.get("a")));
     live.calls.length = 0;
-    await runtime.nextProcess("fourth", declared(types, "b2"));
+    await runtime.nextProcess("third", declared(types, "b2"));
     expect(live.calls).toEqual([]);
     runtime.close();
   });

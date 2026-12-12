@@ -195,6 +195,8 @@ Whenever `rotates.length > 0`, `createPlan` marks those outputs `UNKNOWN_AFTER_A
 
 After planning any non-kept node, `planLateRotations` inspects `findCredentialMarkers(node.params)` for earlier kept producers that did not rotate that credential. For each match, it calls `rotatesForCreate`, appends the credential to `producerNode.rotates`, and re-plans kept siblings in `planned`. Sibling re-plans disable drift detection and merge drift diffs when `first.decision === "drift-update"`.
 
+Such a sibling gets a second update in deploy, which can change its outputs after another resource has read them. At the `repair` node of each resource that depends on one, `createPlan` plans the resource again in the same way (see [Apply Graph](./durable-execution.md#apply-graph)). So plan shows the update or the replace that the `repair` node may make.
+
 At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws `UnobtainableCredentialError`. Missing credentials are deduplicated by `<producer>.<name>`.
 
 ### Cycle Re-planning

@@ -551,6 +551,45 @@ export async function createPlan({
     { resource: BaseResource; cycle: DeployUnit | undefined }
   >();
 
+  // The resources that deploy changes after it has applied them, so that a
+  // resource planned before can have read an output from before the change.
+  const changedLater = new Set<string>();
+  // Plans a kept resource again, with the outputs as they are now. The first
+  // plan read it for drift and for the credentials that it rotates. A
+  // resource with drift keeps its node, and its diff gains the new changes.
+  const planAgain = async (id: string) => {
+    const { resource, cycle } = planned.get(id)!;
+    const first = nodeById.get(id)!;
+    const { output } = resource;
+    const again = await planResource(resource, cycle, false);
+    if (again.decision === "noop") {
+      resource.setOutput(output);
+      return;
+    }
+    changedLater.add(id);
+    const rotates = [
+      ...new Set([...(first.rotates ?? []), ...(again.rotates ?? [])]),
+    ];
+    if (first.rotates) {
+      resource.setOutput({
+        ...resource.output,
+        ...Object.fromEntries(
+          first.rotates.map((name) => [name, UNKNOWN_AFTER_APPLY]),
+        ),
+      });
+    }
+    nodeById.set(id, {
+      ...(first.decision === "drift-update" && first.diff && again.diff
+        ? {
+            ...first,
+            params: again.params,
+            diff: mergeDiffs(first.diff, again.diff),
+          }
+        : again),
+      ...(rotates.length > 0 ? { rotates } : {}),
+    });
+  };
+
   // As deploy does when it reaches a resource that it creates again, and
   // that takes a credential whose value it does not hold. See
   // `obtainCredentials`. `nodeById` holds the nodes planned so far.
@@ -590,27 +629,12 @@ export async function createPlan({
         if (!takesCredential(sibling.resource, producer, name)) continue;
         const first = nodeById.get(siblingId);
         if (!first || !keepsResource(first.decision)) continue;
-        const again = await planResource(
-          sibling.resource,
-          sibling.cycle,
-          false,
-        );
-        // A resource with drift keeps its node, and its diff gains the
-        // credential.
-        nodeById.set(
-          siblingId,
-          first.decision === "drift-update" && first.diff && again.diff
-            ? {
-                ...first,
-                params: again.params,
-                diff: mergeDiffs(first.diff, again.diff),
-              }
-            : again,
-        );
+        await planAgain(siblingId);
       }
     }
   };
 
+  const nodeInGraph = new Map(graph.nodes.map((node) => [node.id, node]));
   // Planned in the order of deploy's decide nodes, so that a resource that
   // a replace deletes first is planned after the replace.
   const unitOf = new Map<BaseResource, DeployUnit>();
@@ -637,6 +661,18 @@ export async function createPlan({
     nodeById.set(placeholder.id, await planResource(placeholder, unit, false));
   };
   for (const graphNode of graph.nodes) {
+    if (graphNode.kind === "repair") {
+      // Deploy decides the resource again if a refresh changed a resource
+      // that it depends on.
+      const { resourceId, reads } = graphNode;
+      const changed = reads!.some((id) =>
+        changedLater.has(nodeInGraph.get(id)!.resourceId),
+      );
+      if (changed && keepsResource(nodeById.get(resourceId)!.decision)) {
+        await planAgain(resourceId);
+      }
+      continue;
+    }
     if (graphNode.kind !== "decide" && graphNode.kind !== "full-decide") {
       continue;
     }

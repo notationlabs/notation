@@ -28,6 +28,7 @@ import {
   type StateNode,
 } from "@notation/state";
 import {
+  listIds,
   placeholderReads,
   remainingDependencies,
   type DeployUnit,
@@ -82,6 +83,7 @@ import {
 } from "../physical-names";
 import {
   credentialKey,
+  findCredentialConsumers,
   getChangedCredentials,
   getSentVersions,
   setRecordedOutput,
@@ -89,7 +91,7 @@ import {
   withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
-import { mintNeededCredentials } from "./credentials";
+import { mintNeededCredentials, obtainCredentials } from "./credentials";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { finishRead } from "./unfinished-read";
 import { reconcileSource } from "./source";
@@ -587,53 +589,115 @@ export function withObtainedVersions(
 }
 
 /**
- * Refreshes a resource that takes credentials of a producer. `versions` are
- * the producer's versions, by `credentialKey`. When the resource's record
- * has a different version of one of them, the refresh decides again with
- * the versions in `versions` and updates the resource. The other
- * credentials that the resource takes keep the versions in its record. The
- * refresh nodes of their own producers change those. `step` must already be
- * scoped to the refresh and the versions.
+ * Decides a resource again after its apply node, and applies the decision.
+ * Returns whether it changed the resource.
+ *
+ * With `versions`, the versions of producers' credentials by
+ * `credentialKey`, it is a refresh. It does nothing unless the resource's
+ * record has a different version of one of them. The other credentials that
+ * the resource takes keep the versions in its record, as the refresh nodes
+ * of their own producers change those. Without `versions`, it is a repair,
+ * which takes every output as it is now.
+ *
+ * `step` must already be scoped to `key`, which names this refresh or
+ * repair of the resource within the deploy.
  */
 export async function* refreshResource(
   step: DurableStepRunner,
   opts: DeployContext,
   resource: BaseResource,
-  versions: Record<string, string>,
-  options: Pick<DecideOptions, "cycle"> = {},
-): AsyncGenerator<any, void, any> {
-  // Reads the record, not the params that the resource was applied with.
-  // After a redelivery, the operation may have come from the journal with
-  // an older version than the params have. Returns only the versions,
-  // because the result is copied into the journal.
-  const recorded = yield* step.run("recorded-versions", async () => {
-    const record = await opts.state.get(resource.id);
-    if (!record || isCreatingRecord(record)) return null;
-    return getSentVersions(record.params);
-  });
-  if (!recorded) return;
-  const newer = Object.fromEntries(
-    Object.entries(versions).filter(
-      ([key, version]) =>
-        recorded[key] !== undefined && recorded[key] !== version,
-    ),
-  );
-  if (Object.keys(newer).length === 0) return;
+  {
+    key,
+    versions,
+    cycle,
+  }: {
+    key: string;
+    versions?: Record<string, string>;
+    cycle?: DeployUnit;
+  },
+): AsyncGenerator<any, boolean, any> {
+  let pinned: Record<string, string> = {};
+  if (versions) {
+    // Reads the record, not the params that the resource was applied with.
+    // After a redelivery, the operation may have come from the journal with
+    // an older version than the params have. Returns only the versions,
+    // because the result is copied into the journal.
+    const recorded = yield* step.run("recorded-versions", async () => {
+      const record = await opts.state.get(resource.id);
+      if (!record || isCreatingRecord(record)) return null;
+      return getSentVersions(record.params);
+    });
+    if (recorded) {
+      const newer = Object.entries(versions).filter(
+        ([id, version]) =>
+          recorded[id] !== undefined && recorded[id] !== version,
+      );
+      if (newer.length === 0) return false;
+      pinned = { ...recorded, ...Object.fromEntries(newer) };
+    }
+    // Without a full record, an earlier delivery stopped in a replace that
+    // a refresh or a repair decided, so this one finishes it.
+  }
   const decided = yield* decideResource(
     step,
     resource,
-    // The resource's own decide node read it for drift.
-    { ...opts, driftDetection: false },
     {
-      ...options,
-      quietNoop: true,
-      repeat: true,
-      pinned: { ...recorded, ...newer },
+      ...opts,
+      // The resource's own decide node read it for drift.
+      driftDetection: false,
+      // Tells the effects of a create apart from those of the apply node.
+      executionId: `${opts.executionId}/${key}`,
     },
+    { cycle, quietNoop: true, repeat: true, pinned },
   );
+  if (decided.kind === "action") {
+    const { decision } = decided.action;
+    if (decision === "noop") return false;
+    if (decision === "replace") assertLateReplaceAllowed(opts, resource, cycle);
+    if (
+      yield* obtainCredentials(step, opts, resource, decided.received, false)
+    ) {
+      throw new Error(
+        `Cannot ${decision} ${resource.id} in this deploy: it uses an output that deploy changed after it applied ${resource.id}, and ${decision === "update" ? "the update" : "the replacement"} needs a credential whose value deploy does not have in memory. Deploy again to ${decision} it.`,
+      );
+    }
+  }
   // A delete-first replace runs here only when no record blocks the
   // delete. See `assertNoBlockingDependents`.
   yield* applyDecided(step, opts, decided, { inline: true });
+  return true;
+}
+
+/**
+ * Throws when a refresh or a repair must not replace `resource`, as
+ * resources that deploy has already applied would go on using what the
+ * replace deletes. The next deploy replaces it in its decide node, before
+ * those resources.
+ */
+function assertLateReplaceAllowed(
+  opts: DeployContext,
+  resource: BaseResource,
+  cycle: DeployUnit | undefined,
+): void {
+  const dependents = opts.resources.filter((other) =>
+    other.getDependencies().includes(resource),
+  );
+  let reason: string | undefined;
+  if (cycle?.placeholders.includes(resource)) {
+    reason = `the other resources in its cycle already use it`;
+  } else if (findCredentialConsumers(resource, opts.resources).length > 0) {
+    reason = `${listIds(findCredentialConsumers(resource, opts.resources))} already took its credentials`;
+  } else if (
+    resource.deleteTakesDependents &&
+    replaceOrder(resource) === "delete-first" &&
+    dependents.length > 0
+  ) {
+    reason = `its delete would take ${listIds(dependents)} with it`;
+  }
+  if (!reason) return;
+  throw new Error(
+    `Cannot replace ${resource.id} in this deploy: an output that it uses changed after deploy applied it, and ${reason}. Deploy again to replace it.`,
+  );
 }
 
 async function* emitDecision(

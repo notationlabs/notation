@@ -48,6 +48,10 @@
  *                              of the credentials that the obtain nodes
  *                              of the turn of <consumer id> left.
  *                              <versions> is a hash of those versions
+ *   notation:deploy:<id>:repair:<changes>:*   the node that decides <id>
+ *                              again after refresh or repair nodes changed
+ *                              resources that it depends on. <changes> is
+ *                              a hash of those changes
  *   *:recorded-versions        the versions of the credentials in the
  *                              record of a resource that a refresh node
  *                              reads
@@ -71,7 +75,7 @@
  *   *:blocking:list            the read of persisted state before a
  *                              delete-first replace that a takeover
  *                              decided inside the apply node, or that a
- *                              refresh node decided
+ *                              refresh or repair node decided
  *   *:drift-read:*             the drift read of a placeholder in its
  *                              first node
  *   *:physical-names           the names that deploy generates for a
@@ -112,6 +116,8 @@
  *                              <consumer id>
  *   state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>
  *                              a write by a refresh node
+ *   state:<write>:<id>[:<stage>]:repair:<changes>   a write by a repair
+ *                              node
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
  *                              takeover it follows

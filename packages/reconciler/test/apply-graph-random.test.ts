@@ -356,9 +356,13 @@ type Outcome =
       revoked?: string[];
       /** With `revoked`, the failure that was injected. */
       after?: string;
+      /** Whether an earlier deploy failed with `isLateReplace`. */
+      lateReplace?: boolean;
       /** Whether the deploy that converged rotated a key. */
       rotated?: boolean;
     }
+  /** Three deploys in a row failed with `isLateReplace`. */
+  | { kind: "late replace"; message: string }
   | { kind: "refused"; message: string; after?: string }
   /** The deploy refused only replaces that `isKnownRefusal` allows. */
   | { kind: "known refusal"; message: string };
@@ -620,6 +624,19 @@ async function run(
     }
     if (!failure || world.failing.size > 0) {
       // No failure, or one that this deploy never reached.
+      if (isLateReplace(first)) {
+        // Each deploy of some scenarios fails like this. See the known limits
+        // in docs/internals/durable-execution.md.
+        for (const executionId of ["again", "and again"]) {
+          await runtime.abandon("next");
+          const { error } = await deployNext(executionId);
+          if (isLateReplace(error)) continue;
+          expect(error).toBeUndefined();
+          expect(world.mismatches(scenario.next, paths)).toEqual([]);
+          return { kind: "converged", lateReplace: true };
+        }
+        return { kind: "late replace", message: (first as Error).message };
+      }
       expect(first).toBeUndefined();
       expect(world.mismatches(scenario.next, paths)).toEqual([]);
       return { kind: "converged", rotated: rotated(world.calls) };
@@ -651,6 +668,22 @@ async function run(
   } finally {
     runtime.close();
   }
+}
+
+/**
+ * Whether a deploy failed only for replaces that it decided after a rotation
+ * changed an output, when it could no longer delete the records that block
+ * them. Such a deploy fails instead of leaving a resource with an old output.
+ */
+function isLateReplace(error: unknown): boolean {
+  if (error === undefined) return false;
+  const messages =
+    error instanceof ResourcesFailedError
+      ? error.failed.map(({ message }) => message)
+      : [(error as Error).message];
+  return messages.every((message) =>
+    /Cannot replace \S+ in this deploy: /.test(message),
+  );
 }
 
 /**
@@ -821,7 +854,9 @@ function tally() {
           ? `${outcome.version} version refused`
           : outcome.kind === "converged" && outcome.failed
             ? "converged after a failure"
-            : outcome.kind;
+            : outcome.kind === "converged" && outcome.lateReplace
+              ? "converged after a late replace"
+              : outcome.kind;
       counts.set(key, (counts.get(key) ?? 0) + 1);
       if (outcome.kind === "converged" && outcome.rotated) {
         counts.set("rotated", (counts.get("rotated") ?? 0) + 1);
@@ -835,6 +870,7 @@ function tally() {
       if (
         outcome.kind === "refused" ||
         outcome.kind === "known refusal" ||
+        outcome.kind === "late replace" ||
         (outcome.kind === "converged" && outcome.revoked)
       ) {
         flagged.push({ scenario, outcome });

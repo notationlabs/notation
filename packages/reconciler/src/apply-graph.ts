@@ -46,6 +46,9 @@ import type { ResourceRegistry } from "./resource-registry";
  *   when its record has an older version of a credential than the one that
  *   those `obtain` nodes left, with the new versions of all of them in the
  *   same update.
+ * - `repair`: decides the resource again after a `refresh` or `repair` node
+ *   in `reads` changed a resource that it depends on, as it may have read an
+ *   output from before that change.
  */
 export type ApplyNodeKind =
   | "decide"
@@ -55,7 +58,8 @@ export type ApplyNodeKind =
   | "full"
   | "del-for"
   | "obtain"
-  | "refresh";
+  | "refresh"
+  | "repair";
 
 /**
  * How the failure of an earlier node reaches a later one:
@@ -104,6 +108,11 @@ export type ApplyGraphNode = {
    * the resource's record can make it wait for other `obtain` nodes too.
    */
   obtains?: string[];
+  /**
+   * For `repair`: the `refresh` and `repair` nodes of the resources that the
+   * resource depends on. It also waits for other nodes.
+   */
+  reads?: string[];
   after: { id: string; kind: ApplyEdgeKind }[];
 };
 
@@ -307,6 +316,18 @@ export function applyNodeId(
  * `X:decide`. Updating X first would close, in the cloud, a loop of edges
  * that block deletes, which no later deploy could undo if Y's apply fails.
  *
+ * A refresh node can change an output that another resource has already
+ * read. Nothing can order the two when the turn that the refresh follows is
+ * of a resource that depends on the reader. So each resource X that depends
+ * on a resource with a `refresh` node, directly or through others, has one
+ * `X:repair` node. It waits for the `refresh` and `repair` nodes of the
+ * resources that X depends on, and for every other node of X, of those
+ * resources, and of the resources that depend on X, as X can be replaced.
+ * The other members of a cycle read only outputs of a placeholder that an
+ * update keeps, so a member does not wait for the `repair` node of a
+ * placeholder of its cycle. Only `repair` nodes wait for `repair` nodes, in
+ * the order of the dependencies, so they close no loop and add no refusal.
+ *
  * A loop that has no "apply before" pair on it, but goes through the
  * cascade of a replace, makes that cascade unorderable: the graph is built
  * again without it, and `unorderable` holds its `ResourceCycleError`,
@@ -322,6 +343,7 @@ export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
       unorderable,
     );
     if (!loop) {
+      addRepairNodes(nodes, opts.units);
       return {
         nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
         unorderable,
@@ -1186,6 +1208,66 @@ function addCredentialNodes(
       if (nodes.has(earlier)) {
         waitFor(nodes, node.id, after(earlier, "ordering"));
       }
+    }
+  }
+}
+
+/** Adds the `repair` nodes. See `buildApplyGraph`. */
+function addRepairNodes(
+  nodes: Map<string, ApplyGraphNode>,
+  units: DeployUnit[],
+): void {
+  const add = addTo(nodes);
+  const nodesOf = new Map<string, ApplyGraphNode[]>();
+  // The nodes of each resource that can change its outputs after another
+  // resource has read them.
+  const changing = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    const { resourceId } = node;
+    nodesOf.set(resourceId, [...(nodesOf.get(resourceId) ?? []), node]);
+    if (node.kind !== "refresh") continue;
+    changing.set(resourceId, [...(changing.get(resourceId) ?? []), node.id]);
+  }
+  if (changing.size === 0) return;
+  const dependents = new Map<string, string[]>();
+  for (const resource of units.flatMap((unit) => unit.members)) {
+    for (const id of getDependencyIds(resource)) {
+      dependents.set(id, [...(dependents.get(id) ?? []), resource.id]);
+    }
+  }
+  for (const { members, placeholders } of units) {
+    // Each unit comes after the units it depends on, and each member after
+    // the members that it depends on, apart from the placeholders.
+    const ordered = [
+      ...members.filter((member) => !placeholders.includes(member)),
+      ...placeholders,
+    ];
+    for (const resource of ordered) {
+      const dependencies = resource
+        .getDependencies()
+        .filter(
+          (dependency) =>
+            dependency !== resource && !placeholders.includes(dependency),
+        )
+        .map(({ id }) => id);
+      const reads = unique(
+        dependencies.flatMap((id) => changing.get(id) ?? []),
+      );
+      if (reads.length === 0) continue;
+      const others = [
+        resource.id,
+        ...dependencies,
+        ...(dependents.get(resource.id) ?? []),
+      ].flatMap((id) => nodesOf.get(id) ?? []);
+      const { id } = add(
+        "repair",
+        resource.id,
+        unique([...reads, ...others.map((node) => node.id)]).map((id) =>
+          after(id, "ordering"),
+        ),
+        { reads },
+      );
+      changing.set(resource.id, [...(changing.get(resource.id) ?? []), id]);
     }
   }
 }

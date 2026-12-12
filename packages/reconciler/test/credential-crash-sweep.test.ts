@@ -267,31 +267,83 @@ function define(live: Live) {
       },
     });
 
-  // A reader takes the revision of a secret.
+  // A reader takes an output of another resource, and its own output `tag`
+  // has what it took.
+  const readerSchema = {
+    name: {
+      propertyType: "param",
+      presence: "required",
+      immutable: true,
+      primaryKey: true,
+      value: v.string(),
+    },
+    seen: { propertyType: "param", presence: "required", value: v.string() },
+    links: {
+      propertyType: "param",
+      presence: "optional",
+      value: v.array(v.string()),
+      collect: (items: string[][]) => items.flat(),
+    },
+    tag: { propertyType: "computed", presence: "optional", value: v.string() },
+  } as const;
+  const readerOperations = {
+    create: async (params: any) => {
+      live.calls.push(`create ${params.name}`);
+      live.readers.set(params.name, params.seen);
+    },
+    read: async (key: any) => {
+      if (!live.readers.has(key.name)) {
+        throw new ResourceNotFoundError(key.name);
+      }
+      return { name: key.name, tag: `tag-${live.readers.get(key.name)}` };
+    },
+    update: async (key: any, _patch: any, params: any) => {
+      live.calls.push(`update ${key.name}`);
+      live.readers.set(key.name, params.seen);
+    },
+    delete: async (key: any) => {
+      live.calls.push(`delete ${key.name}`);
+      live.readers.delete(key.name);
+    },
+  };
   const Reader = resource<any>({ type: "test/graph/Reader", provider: "test" })
+    .defineSchema(readerSchema as any)
+    .defineOperations(readerOperations as any);
+  // A reader that only a replace changes, like a key in a KV namespace that
+  // is named after an output. Another reader can block its delete.
+  const Entry = resource<any>({
+    type: "test/graph/Entry",
+    provider: "test",
+    replaceCreatesFirst: true,
+  })
     .defineSchema({
-      name: {
+      ...readerSchema,
+      seen: { ...readerSchema.seen, immutable: true },
+      Value: {
         propertyType: "param",
-        presence: "required",
-        immutable: true,
-        primaryKey: true,
+        presence: "optional",
+        sensitive: true,
         value: v.string(),
       },
-      seen: { propertyType: "param", presence: "required", value: v.string() },
     } as any)
     .defineOperations({
+      ...readerOperations,
       create: async (params: any) => {
-        live.calls.push(`create ${params.name}`);
-        live.readers.set(params.name, params.seen);
+        if (live.readers.has(params.name)) {
+          throw new Error(`${params.name} exists`);
+        }
+        await readerOperations.create(params);
+        if (params.Value) live.secrets.set(params.name, params.Value);
       },
-      update: async (key: any, _patch: any, params: any) => {
+      update: async (key: any, patch: any) => {
         live.calls.push(`update ${key.name}`);
-        live.readers.set(key.name, params.seen);
+        if (patch.Value) live.secrets.set(key.name, patch.Value);
       },
       delete: async (key: any) => {
-        live.readers.delete(key.name);
+        await readerOperations.delete(key);
+        live.secrets.delete(key.name);
       },
-    });
+    } as any);
 
   // A secret that is also a producer, and issues a key of its own.
   const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
@@ -339,6 +391,7 @@ function define(live: Live) {
     PinnedFound,
     Binding,
     Reader,
+    Entry,
     Relay,
   };
 }
@@ -408,18 +461,45 @@ type Scenario = {
 };
 
 /** The name of the scenario whose second deploy fails. See `asExpected`. */
+const READERS = "readers of a refreshed consumer";
 const WATCHER = "watcher bound, replaced through a cascade";
 
 const secrets = (types: Types, specs: SecretSpec[]) =>
   declare(types, specs).all;
 
 const readerScenario = (types: Types, b: string) => {
-  const { all, secrets } = declare(types, [{ id: "a" }, { id: "b", name: b }]);
+  const { token, all, secrets } = declare(types, [
+    { id: "a" },
+    { id: "b", name: b },
+  ]);
   const reader = new types.Reader("reader", {
     config: { name: "reader", seen: secrets[0]!.outputRef("revision") },
   });
-  return [...all, reader];
+  const chained = new types.Reader("chained", {
+    config: { name: "chained", seen: reader.outputRef("tag") },
+  });
+  const seen = secrets[0]!.outputRef("revision");
+  const entry = new types.Entry("entry", {
+    config: { name: seen, seen, Value: (token.credentials as any).Value },
+  });
+  return [...all, reader, chained, entry];
 };
+
+/**
+ * Lists the readers of the scenario `READERS` that have another output than
+ * the one that the resource they read has now.
+ */
+function staleReaders(live: Live): string[] {
+  const revision = String(live.revisions.get("a"));
+  const expected = new Map([
+    ["reader", revision],
+    ["chained", `tag-${live.readers.get("reader")}`],
+    [revision, revision],
+  ]);
+  return [...new Set([...expected.keys(), ...live.readers.keys()])]
+    .filter((name) => live.readers.get(name) !== expected.get(name))
+    .map((name) => `${name} has ${live.readers.get(name)}`);
+}
 
 const watched = (types: Types, b: string) => {
   const { token, all, secrets } = declare(types, [
@@ -524,7 +604,7 @@ const scenarios: Scenario[] = [
     expected: { a2: "Value", b2: "Other" },
   },
   {
-    name: "reader of a refreshed consumer",
+    name: READERS,
     old: (t) => readerScenario(t, "b"),
     next: (t) => readerScenario(t, "b2"),
     expected: { a: "Value", b2: "Value" },
@@ -625,7 +705,10 @@ type Row = {
   crashed: boolean;
   /** The outcome of the second deploy's last delivery: see `outcome`, `brief`. */
   redelivery: string;
-  /** The secrets left on a value that is not live after the redelivery. */
+  /**
+   * The secrets left on a value that is not live after the redelivery, and
+   * the readers left on an old output.
+   */
   stale: string[];
   third: string;
   /** The secrets in `expected` that are not live after the third deploy. */
@@ -704,7 +787,10 @@ async function once(
         .nextProcess("second", scenario.next(types))
         .then(outcome, brief);
     }
-    const left = revoked(live);
+    const left = [
+      ...revoked(live),
+      ...(scenario.name === READERS ? staleReaders(live) : []),
+    ];
     const third = await runtime
       .nextProcess("third", scenario.next(types))
       .then(outcome, brief);
@@ -738,11 +824,28 @@ async function once(
  * and leave only `w` on the revoked value. The next deploy replaces it. Every
  * other redelivery must succeed and leave no revoked value.
  *
- * The exception is a crash after the last steps of a deploy. Its redelivery
+ * An exception is a crash in the cleanup of the scenario `READERS`, as
+ * described below. Another is a crash after the last steps of a deploy. Its redelivery
  * can fail on replay, when it has nothing left to do.
  */
 function asExpected(row: Row): boolean {
   const left = row.scenario === WATCHER ? ["w=Value-1"] : [];
+  // After a crash in the cleanup, the redelivery rotates again and replaces
+  // `entry`, whose key is the revision, once more. The cleanup replays, so it
+  // does not delete the instance `2` that this replace retired, or fails
+  // with a version conflict. The next deploy deletes `2`.
+  if (
+    row.scenario === READERS &&
+    /^(notation:retired:|state:persist:entry:retired:|notation:cleanup$)/.test(
+      row.key,
+    )
+  ) {
+    return (
+      JSON.stringify(row.stale) === '["2=Value-3","2 has 2"]' &&
+      (row.redelivery === "ok" ||
+        row.redelivery.startsWith("failed: State version conflict for entry"))
+    );
+  }
   if (JSON.stringify(row.stale) !== JSON.stringify(left)) return false;
   if (
     ["notation:hold:release", "$$workflow-result$$"].includes(row.key) &&
