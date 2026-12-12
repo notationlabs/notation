@@ -1007,6 +1007,8 @@ function buildRandomGraphs(opts: {
   let refusedJoins = 0;
   const distinct = new Set<string>();
   for (let index = 0; index < GRAPH_COUNT; index++) {
+    // The graphs are not compared here, and a sweep builds too many to keep.
+    builtGraphs.length = 0;
     const scenario = randomScenario(r, opts);
     distinct.add(JSON.stringify(scenario));
     const world = defineWorld(scenario.types);
@@ -1165,6 +1167,8 @@ describe("apply graph, random scenarios", () => {
       };
       const orders: string[] = [];
       for (let index = 0; index < GRAPH_COUNT; index++) {
+        // The graphs are not compared here, and a sweep builds too many to keep.
+        builtGraphs.length = 0;
         const scenario = randomScenario(r, { cycle: true, mutate: MUTATE });
         const world = defineWorld(scenario.types);
         let units: DeployUnit[];
