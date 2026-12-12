@@ -17,17 +17,16 @@ import type { Overrides } from "../src/overrides";
 import type { ResourceRegistry } from "../src/resource-registry";
 
 /**
- * Crashes the process once, after the first write that completes a matching
- * step. This is what happens when a process stops after a step is recorded
+ * Crashes the process after the first write that completes a matching step,
+ * and again in later deliveries, up to `crashes` times in all. This is what happens when a process stops after a step is recorded
  * and before the workflow goes on.
  */
 class CrashAfterWriteHeap implements HeapClient {
-  #crashed = false;
-
   constructor(
     private readonly inner: HeapClient,
     private readonly crashAfterStep: string | RegExp,
     private readonly crash: ProcessCrash,
+    private crashes: number,
   ) {}
 
   readStep(params: { executionId: string; stepKey: string }) {
@@ -41,13 +40,13 @@ class CrashAfterWriteHeap implements HeapClient {
   async writeStep(params: Parameters<HeapClient["writeStep"]>[0]) {
     const result = await this.inner.writeStep(params);
     if (
-      !this.#crashed &&
+      this.crashes > 0 &&
       (typeof this.crashAfterStep === "string"
         ? params.stepKey === this.crashAfterStep
         : this.crashAfterStep.test(params.stepKey)) &&
       params.done
     ) {
-      this.#crashed = true;
+      this.crashes -= 1;
       throw this.crash.crash();
     }
     return result;
@@ -103,6 +102,8 @@ export function createRuntime(
      * step whose key matches this pattern.
      */
     crashAfterStep?: string | RegExp;
+    /** How often it crashes after such a step. Once by default. */
+    crashes?: number;
     /** The ID of an effect whose settle fails once. */
     crashBeforeSettle?: string;
     driftDetection?: boolean;
@@ -133,6 +134,7 @@ export function createRuntime(
             sqliteRuntime.heap,
             options.crashAfterStep,
             processes,
+            options.crashes ?? 1,
           )
         : sqliteRuntime.heap,
     ),

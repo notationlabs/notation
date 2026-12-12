@@ -54,6 +54,8 @@ function createWorld() {
    * the result.
    */
   const onRead = new Map<string, (result: any) => unknown>();
+  /** The resources whose delete fails. */
+  const refused = new Set<string>();
   const onCreate = new Map<string, () => Promise<unknown>>();
   const onRotate: { current?: () => Promise<unknown> } = {};
   const issue = () => (live = `secret-${++count}`);
@@ -102,6 +104,7 @@ function createWorld() {
       delete: async (from: any) => {
         const item = items.get(at(from));
         if (!item) return;
+        if (refused.has(item.id)) throw new Error(`refused ${item.id}`);
         items.delete(at(from));
         calls.push(`delete ${item.id}`);
       },
@@ -192,6 +195,7 @@ function createWorld() {
     onRead,
     onCreate,
     onRotate,
+    refused,
     fn: () => {
       const { computed } = items.get("Fn|fn")!;
       return { arn: computed.Arn, revision: computed.Revision };
@@ -849,5 +853,133 @@ describe("a resource that deploy decides again after a rotation changed what it 
     expect(world.calls).not.toContain("delete maybe");
     expect(world.calls).toContain("delete reader");
     expect(shown.reader).toBe("replace");
+  });
+});
+
+describe("a redelivery after a crash in the cleanup", () => {
+  /**
+   * `reader` takes the revision of `fn` as its key, and the token. `late`
+   * moves to another namespace, so it needs a new value of the token, and the
+   * update of `fn` with that value changes the revision. So each delivery
+   * that rotates the token replaces `reader` and retires an instance.
+   */
+  function declare(moved: boolean, { legacy = false } = {}) {
+    const token = new world.Token("token", {});
+    const value = (token.credentials as any).Value;
+    const fn = new world.Fn("fn", {
+      config: { Id: "fn", Name: "fn", Env: value },
+    });
+    const reader = new world.Entry("reader", {
+      config: { Id: "reader", Key: fn.outputRef("Revision"), Value: value },
+    });
+    const late = new world.Entry("late", {
+      config: {
+        Id: "late",
+        Key: "token",
+        Namespace: moved ? "two" : "one",
+        Value: value,
+      },
+    });
+    late.dependOn(reader);
+    const old = new world.Slot("legacy", {
+      config: { Id: "legacy", Key: "legacy", Value: value },
+    });
+    return [
+      token,
+      fn,
+      reader,
+      late,
+      ...(legacy ? [old] : []),
+    ] as BaseResource[];
+  }
+
+  /**
+   * Runs the first deploy, and then the second one, whose process stops after
+   * a step that matches `crashAfterStep`, `crashes` times.
+   */
+  async function crash(
+    crashAfterStep: RegExp,
+    {
+      crashes = 1,
+      legacy,
+      registry = world.registry,
+    }: {
+      crashes?: number;
+      legacy?: boolean;
+      registry?: World["registry"];
+    } = {},
+  ) {
+    let second = false;
+    const runtime = start({
+      registry,
+      crashes,
+      crashAfterStep: {
+        test: (step: string) => second && crashAfterStep.test(step),
+      } as RegExp,
+    });
+    await runtime.deploy("first", declare(false, { legacy }));
+    second = true;
+    for (let count = 0; count < crashes; count++) {
+      await expect(
+        runtime.nextProcess("second", declare(true)),
+      ).rejects.toThrow("simulated process crash");
+      await runtime.abandon("second");
+    }
+    return runtime;
+  }
+
+  it.each([
+    [/^notation:cleanup:changes$/, 1],
+    [/^notation:orphans:list$/, 1],
+    [/^notation:retired:reader:retired:0:delete:remote:attempt:0$/, 1],
+    [/^state:persist:reader:retired:0$/, 1],
+    [/^notation:cleanup$/, 1],
+    // The second delivery has its own keys, which end in a hash.
+    [/^state:persist:reader:retired:0(:cleanup:[0-9a-f]+)?$/, 2],
+    [/^notation:cleanup(:[0-9a-f]{16})?$/, 2],
+  ])(
+    "deletes the instances that it retires after %s, crash %i, and the next deploy changes nothing",
+    async (key, crashes) => {
+      const runtime = await crash(key, { crashes });
+      world.calls.length = 0;
+
+      await runtime.nextProcess("second", declare(true));
+
+      expect(world.calls).toContain("rotate token");
+      expect(world.revoked()).toEqual([]);
+      expect(world.of("reader")).toHaveLength(1);
+      expect((await runtime.state.get("reader"))!.retired).toBeUndefined();
+      world.calls.length = 0;
+      await runtime.nextProcess("third", declare(true));
+      expect(world.calls).toEqual([]);
+    },
+  );
+
+  it("fails while the provider refuses to delete an instance that it retired, and keeps the instance in state", async () => {
+    const runtime = await crash(/^notation:cleanup$/);
+    world.refused.add("reader");
+
+    await expect(runtime.nextProcess("second", declare(true))).rejects.toThrow(
+      "Cannot delete a retired instance of reader",
+    );
+
+    expect((await runtime.state.get("reader"))!.retired).toHaveLength(1);
+    world.refused.clear();
+    await runtime.nextProcess("third", declare(true));
+    expect(world.revoked()).toEqual([]);
+    expect(world.of("reader")).toHaveLength(1);
+  });
+
+  it("still succeeds when it keeps an orphan whose type is not registered", async () => {
+    const { Token, Fn, Permission, Entry } = world;
+    const runtime = await crash(/^notation:cleanup$/, {
+      legacy: true,
+      registry: createResourceRegistry([Token, Fn, Permission, Entry] as any),
+    });
+
+    await runtime.nextProcess("second", declare(true));
+
+    expect(world.revoked()).toEqual(["legacy"]);
+    expect(await runtime.state.get("legacy")).toBeDefined();
   });
 });

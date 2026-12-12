@@ -100,11 +100,15 @@ const done: ApplyOutcome = { status: "done" };
  * stop the others. The nodes that need it do not act, and every other node
  * runs. Once the graph has run, throws for every failed and blocked resource
  * together.
+ *
+ * Returns a name for the changes of the `refresh` and `repair` nodes. A
+ * redelivery that rotates a credential again makes more of these changes,
+ * and returns another name.
  */
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
-): AsyncGenerator<any, void, any> {
+): AsyncGenerator<any, string, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
   // Lists state only when a class blocks the delete of another class,
@@ -243,6 +247,14 @@ export async function* apply(
     resourceOutcomes(graph, outcomes),
     "deploy",
     "a resource that they need failed or was left as it is",
+  );
+  return hash(
+    graph.nodes.flatMap(({ id }) => {
+      const outcome = outcomes.get(id);
+      return outcome?.status === "done" && outcome.changed
+        ? [[id, outcome.changed]]
+        : [];
+    }),
   );
 }
 

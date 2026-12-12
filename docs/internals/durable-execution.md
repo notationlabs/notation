@@ -201,6 +201,13 @@ In the graph, each delete waits for these deletes:
 - **The deletes of its dependents** – A record that has an edge to it and comes earlier in the order. An edge that points back in the order belongs to a loop that the order has already broken, and is left out. So every edge points forward in the order, and the graph has no cycle.
 - **The previous delete of its chain** – The deploy cleanup chains the records that it cannot order. `destroy` chains the members of each deploy unit. The members of a chain are deleted one at a time, in the order.
 
+**A redelivery that retires more instances cleans up again.** Take a process that stops while the cleanup deletes a retired instance of `r`, and an `obtain` node that rotated a credential. The redelivery has no credential values in memory, so it rotates again, and the `repair` node of `r` can replace `r` once more. The first cleanup listed state before this replace, so its steps do not delete the instance that the replace retires. If deploy replayed these steps, it would succeed while that instance still has a revoked value, or fail with a `VersionConflict`. So `apply` returns a hash of the changes of its `refresh` and `repair` nodes, and the step `notation:cleanup:changes` records the hash that the first cleanup followed:
+
+- If the hash of this delivery is the same, deploy has changed nothing since, and the first cleanup goes on from the journal.
+- Otherwise, the cleanup runs under its own keys (`notation:cleanup:<changes>`). It lists state again, and deletes every orphan and retired instance that is left. A retired instance that the first cleanup deleted, but did not remove from its record, is deleted again, and the provider reports it as not found.
+
+Each delivery that rotates gets new versions, so its hash differs from those of every earlier delivery. The rules for what the cleanup keeps are the same in each cleanup. For example, it still keeps an orphan of an unregistered type with a warning.
+
 State cannot tell which instance of a record a dependent uses, so a loop of records can hide an order of instances. For example, `x5`'s first retired instance uses `x3`'s first, and `x3`'s second uses `x5`'s second: the instances can be deleted in the order `x5`#1, `x3`#1, `x3`#2, `x5`#2, but by records, `x3` and `x5` block each other. `unblockLoops` (`packages/reconciler/src/delete-graph.ts`) makes some waits between two records of the same loop of recorded edges ordering-only, so that a refused delete in the loop does not stop the others:
 
 - The deploy cleanup does this only when the earlier record's class blocks the later one's delete. The provider then refuses the later delete while the earlier record still uses it, so the wait adds no protection. A wait on an edge that does not block still holds, and keeps the record that a failed delete still uses.
@@ -265,7 +272,7 @@ Deploy accepts these limits. It fails with an error, or refuses before any chang
 | **A rotation that leads to a replace with blocking records** | A refresh updates a resource, and W reads a changed output of it in a param that forces a replace. W takes the same credential. W is deleted first, and another record blocks that delete. The cascade nodes have already run, so deploy fails for W with `Cannot replace <id> in this deploy`. Every consumer that deploy reports as applied has the new value. W and the resources blocked by it keep the revoked value | Deploy again promptly, as W cannot use the credential until then. The next deploy decides the replace in `decide:W` and deletes the blocking records first |
 | **A replace with blocking records that itself needs a rotation** | As above, but W already has the current value. Each deploy replaces W first, which needs a new value. The rotation updates the resource that W reads, and its output changes again. So every deploy fails with the same error. Deploy does not rotate a credential for W before it has decided W, and W reads the output by then | Change the code so that W takes the output in a param that an update can change, or does not take both the output and the credential |
 | **The search for an order gives up** | The search for pairs to switch builds at most `FALLBACK_SEARCH_LIMIT` graphs (see [Apply Graph](#apply-graph)). Over the limit, deploy refuses the replaces on a loop and applies the other resources. The error says that deploy gave up. It does not prove that no order exists | Deploy again. The changes that the first deploy made leave a smaller search |
-| **A version conflict after a crash in the cleanup** | A process stops while the cleanup deletes a retired instance of a resource that takes a credential. The redelivery has no credential values in memory, so it can rotate again and write the resource's record again. A cleanup write that replays from the journal then expects an older version of the record, and the execution fails with `VersionConflict`. The state and the cloud agree with each other. If the rotation also leads to another replace, the redelivery can leave the instance that this replace retired, as the cleanup replays, and then the deploy can succeed. The record still lists the instance | Deploy again. The new execution has no journal to replay. It has no changes to make, or deletes the retired instance that is left |
+| **A new resource is replaced after a crash** | A redelivery has no credential values in memory, so it can rotate a credential that the first delivery had already rotated. The consumers are then updated again. If the first delivery had created a resource that reads an output of a consumer in a param that forces a replace, the redelivery creates it again and deletes the instance of the first delivery. Plan shows only the create, as it cannot foresee a crash | No action is needed. Each instance that such a replace deletes was created by the same deploy |
 | **A credential in a param that cannot take one** | `KVValue.Key` is a param that only a replace changes, and `ContainerImage.BuildArgs` is `hidden`. Plan and deploy refuse a credential in either before any change, with `assertNoReplaceOnlyCredential` and `assertNoHiddenCredential` | Give the credential to a param that an update can change, such as `KVValue.Value`. A container image cannot take a credential at build time |
 
 ## Step Key Taxonomy
@@ -299,6 +306,8 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:deploy:<id>:replace:dependents:<dependent id>:*` | The `del-for` node of a record that blocks the delete of `<id>` |
 | `notation:destroy:<id>:*` | Declared resource destroy scope |
 | `notation:cleanup` | `step.dag` of the deletes of deploy's cleanup or of destroy |
+| `notation:cleanup:changes` | Hash of the changes by `refresh` and `repair` nodes that deploy's first cleanup followed |
+| `notation:cleanup:<changes>[:*]` | Deploy's cleanup in a redelivery that made other changes than `notation:cleanup:changes` records. Its scopes are `:orphans:*` and `:retired:<id>:*` |
 | `notation:orphans:list` | State list read for deploy's cleanup or destroy |
 | `notation:orphans:<id>:*` | Orphan delete scope |
 | `notation:retired:<id>:*` | Retired instance cleanup scope for code records |
@@ -369,6 +378,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
 | `state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
 | `state:<write>:<id>[:<stage>]:repair:<changes>` | Write by a `repair` node |
+| `state:<write>:<id>[:<stage>]:cleanup:<changes>` | Write by such a cleanup of a redelivery |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 
 Failed create restoration (`state:persist:<id>:restored`) writes `null` when no prior record existed, and `:after-takeover` suffixes nest per takeover.

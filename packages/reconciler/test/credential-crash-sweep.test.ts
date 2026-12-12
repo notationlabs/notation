@@ -824,28 +824,11 @@ async function once(
  * and leave only `w` on the revoked value. The next deploy replaces it. Every
  * other redelivery must succeed and leave no revoked value.
  *
- * An exception is a crash in the cleanup of the scenario `READERS`, as
- * described below. Another is a crash after the last steps of a deploy. Its redelivery
+ * An exception is a crash after the last steps of a deploy. Its redelivery
  * can fail on replay, when it has nothing left to do.
  */
 function asExpected(row: Row): boolean {
   const left = row.scenario === WATCHER ? ["w=Value-1"] : [];
-  // After a crash in the cleanup, the redelivery rotates again and replaces
-  // `entry`, whose key is the revision, once more. The cleanup replays, so it
-  // does not delete the instance `2` that this replace retired, or fails
-  // with a version conflict. The next deploy deletes `2`.
-  if (
-    row.scenario === READERS &&
-    /^(notation:retired:|state:persist:entry:retired:|notation:cleanup$)/.test(
-      row.key,
-    )
-  ) {
-    return (
-      JSON.stringify(row.stale) === '["2=Value-3","2 has 2"]' &&
-      (row.redelivery === "ok" ||
-        row.redelivery.startsWith("failed: State version conflict for entry"))
-    );
-  }
   if (JSON.stringify(row.stale) !== JSON.stringify(left)) return false;
   if (
     ["notation:hold:release", "$$workflow-result$$"].includes(row.key) &&

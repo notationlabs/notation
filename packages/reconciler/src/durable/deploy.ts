@@ -97,8 +97,8 @@ export async function* deploy(
     // `apply` throws when a resource failed or was blocked, and the cleanup
     // then does not run. A dependent that a failed apply did not move keeps
     // the retired instance that it still uses.
-    yield* apply(step, deployOpts);
-    yield* cleanup(step, deployOpts);
+    const changes = yield* apply(step, deployOpts);
+    yield* cleanup(step, deployOpts, changes);
   });
 }
 
