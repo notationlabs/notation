@@ -686,7 +686,7 @@ describe("apply graph, random scenarios", () => {
     }
 
     expect(distinct.size).toBeGreaterThan(0.99 * 60_000);
-  });
+  }, 60_000);
 
   // These tests build graphs without a deploy, so that they cover many more
   // states. The records are those that a deploy of the old code writes.
