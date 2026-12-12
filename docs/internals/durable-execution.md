@@ -244,6 +244,18 @@ After the graph, `throwIfFailed` reports the outcomes. If a single delete failed
 - **`ResourceCycleError`**
 - **`ResourcesFailedError`**
 
+## Known Limits
+
+Deploy accepts these limits. It fails with an error, or refuses before any change, unless the table says otherwise.
+
+| Limit | What happens | What to do |
+| :--- | :--- | :--- |
+| **A rotation that leads to a replace with blocking records** | A refresh updates a resource, and W reads a changed output of it in a param that forces a replace. W takes the same credential. W is deleted first, and another record blocks that delete. The cascade nodes have already run, so deploy fails for W with `Cannot replace <id> in this deploy`. Every consumer that deploy reports as applied has the new value. W and the resources blocked by it keep the revoked value | Deploy again promptly, as W cannot use the credential until then. The next deploy decides the replace in `decide:W` and deletes the blocking records first |
+| **A replace with blocking records that itself needs a rotation** | As above, but W already has the current value. Each deploy replaces W first, which needs a new value. The rotation updates the resource that W reads, and its output changes again. So every deploy fails with the same error. Deploy does not rotate a credential for W before it has decided W, and W reads the output by then | Change the code so that W takes the output in a param that an update can change, or does not take both the output and the credential |
+| **The search for an order gives up** | The search for pairs to switch builds at most `FALLBACK_SEARCH_LIMIT` graphs (see [Apply Graph](#apply-graph)). Over the limit, deploy refuses the replaces on a loop and applies the other resources. The error says that deploy gave up. It does not prove that no order exists | Deploy again. The changes that the first deploy made leave a smaller search |
+| **A version conflict after a crash in the cleanup** | A process stops while the cleanup deletes a retired instance of a resource that takes a credential. The redelivery has no credential values in memory, so it can rotate again and write the resource's record again. A cleanup write that replays from the journal then expects an older version of the record, and the execution fails with `VersionConflict`. The state and the cloud agree with each other. If the rotation also leads to another replace, the redelivery can leave the instance that this replace retired, as the cleanup replays, and then the deploy can succeed. The record still lists the instance | Deploy again. The new execution has no journal to replay. It has no changes to make, or deletes the retired instance that is left |
+| **A credential in a param that cannot take one** | `KVValue.Key` is a param that only a replace changes, and `ContainerImage.BuildArgs` is `hidden`. Plan and deploy refuse a credential in either before any change, with `assertNoReplaceOnlyCredential` and `assertNoHiddenCredential` | Give the credential to a param that an update can change, such as `KVValue.Value`. A container image cannot take a credential at build time |
+
 ## Step Key Taxonomy
 
 Every persisted step key and effect ID in `packages/reconciler/src/durable/index.ts` is part of the durable replay contract. Scopes URI-encode resource IDs so `:` delimiters stay unambiguous, while `state:` keys carry raw resource IDs because store handles outlive their opening scope.
