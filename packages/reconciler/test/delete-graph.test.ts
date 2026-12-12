@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDeleteGraph } from "../src/delete-graph";
+import { buildDeleteGraph, unblockLoops } from "../src/delete-graph";
 
 const edges = (byId: Record<string, string[]>) => new Map(Object.entries(byId));
 
@@ -79,5 +79,44 @@ describe("buildDeleteGraph", () => {
         }
       }
     }
+  });
+});
+
+describe("unblockLoops", () => {
+  // a and b use each other in state, and c uses a. Deleted in the order
+  // c, a, b: a waits for c, and b for a.
+  const recorded = edges({ a: ["b"], b: ["a"], c: ["a"] });
+  const graph = () => buildDeleteGraph(["c", "a", "b"], recorded);
+
+  it("makes every wait between records of the same loop ordering-only, and keeps a wait from outside the loop", () => {
+    expect(afterOf(unblockLoops(graph(), recorded))).toEqual({
+      c: [],
+      a: [{ id: "c", blocks: true }],
+      b: [{ id: "a", blocks: false }],
+    });
+  });
+
+  it("keeps a wait in a loop that the predicate does not accept", () => {
+    expect(afterOf(unblockLoops(graph(), recorded, () => false))).toEqual({
+      c: [],
+      a: [{ id: "c", blocks: true }],
+      b: [{ id: "a", blocks: true }],
+    });
+    const unblocks: [string, string][] = [];
+    unblockLoops(graph(), recorded, (earlier, later) => {
+      unblocks.push([earlier, later]);
+      return true;
+    });
+    // Asked only for the wait inside the loop, as the earlier record and
+    // the later one.
+    expect(unblocks).toEqual([["a", "b"]]);
+  });
+
+  it("finds the loops among the recorded edges, and not the edges of the graph", () => {
+    // In the graph, b waits for a, but state records no loop.
+    const ordered = buildDeleteGraph(["a", "b"], edges({ a: ["b"] }));
+    expect(
+      afterOf(unblockLoops(ordered, edges({ a: ["b"], b: [] }))),
+    ).toEqual({ a: [], b: [{ id: "a", blocks: true }] });
   });
 });

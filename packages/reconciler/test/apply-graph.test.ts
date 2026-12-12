@@ -674,6 +674,269 @@ describe("deletes that deploy cannot order", () => {
   });
 });
 
+// States that a failed deploy leaves, from the random scenarios of the
+// investigation "deploy after failure", with mulberry32 seeds and the index
+// of each scenario.
+describe("deploys after a failed deploy", () => {
+  /**
+   * Deploys `scenario.old`, then `scenario.next` with `failure`, and then
+   * the next code again, with the paths of `extra` too, until a deploy
+   * succeeds, at most three times. Returns the calls of the failed deploy
+   * and the errors of the deploys after it.
+   */
+  async function deployAfterFailure(
+    scenario: Scenario,
+    failure: { op: Op; rid: string },
+    extra: Record<string, string> = {},
+  ) {
+    const { world, runtime, paths, next, error } = await deployScenario(
+      scenario,
+      failure,
+    );
+    expect(world.failing.size).toBe(0);
+    expect(error).toBeDefined();
+    const failed = [...world.calls];
+    await runtime.abandon("next");
+    Object.assign(paths, extra);
+    const errors: string[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const again = await runtime
+        .deploy(`again${attempt}`, next())
+        .then(() => undefined)
+        .catch((error: Error) => error);
+      if (!again) break;
+      errors.push(again.message);
+      await runtime.abandon(`again${attempt}`);
+    }
+    return { world, runtime, paths, failed, errors };
+  }
+
+  // Seed 3, #154. Every type is replaced delete-first. In the old code, x2
+  // uses x0 and blocks its delete. The next code replaces x2 and x3, drops
+  // x2's edge to x0, and makes x0 use x4, which reaches x2 through x3.
+  const newEdgeToStale: Scenario = {
+    types: {
+      T0: { blocks: ["T1", "T2"] },
+      T1: { blocks: ["T2"] },
+      T2: { blocks: ["T0"] },
+      T3: { blocks: ["T1", "T4"] },
+      T4: { blocks: ["T1"] },
+    },
+    old: [
+      { id: "x0", type: "T0", deps: [] },
+      { id: "x1", type: "T4", deps: [n("x0")] },
+      { id: "x2", type: "T2", deps: [n("x0")] },
+      { id: "x3", type: "T0", deps: [k("x2")] },
+      { id: "x4", type: "T2", deps: [n("x3")] },
+      { id: "x5", type: "T4", deps: [n("x2"), k("x3"), k("x4")] },
+    ],
+    next: [
+      { id: "x2", type: "T2", deps: [] },
+      { id: "x3", type: "T0", deps: [k("x2")] },
+      { id: "x4", type: "T2", deps: [n("x3")] },
+      { id: "x0", type: "T0", deps: [n("x4")] },
+      { id: "x5", type: "T4", deps: [n("x2"), k("x3"), k("x4")] },
+      { id: "x1", type: "T4", deps: [n("x4")] },
+    ],
+    forced: ["x2", "x3"],
+  };
+
+  it("holds back the update of a resource to a new dependency that reaches a record whose stale edge blocks its delete, so the deploy after a failure of that record converges", async () => {
+    // x2's delete fails. Updating x0 to use x4 would then close the loop
+    // x0 -> x4 -> x3 -> x2 -> x0 in the cloud, and every later deploy would
+    // fail to delete x0 for x2's replace.
+    const { world, runtime, paths, failed, errors } = await deployAfterFailure(
+      newEdgeToStale,
+      { op: "delete", rid: "x2" },
+    );
+
+    expect(failed).not.toContain("update x0");
+    expect(errors).toEqual([]);
+    expect(world.mismatches(newEdgeToStale.next, paths)).toEqual([]);
+    runtime.close();
+  });
+
+  // Seed 2, #2119. The failed deploy's only failure is the cleanup's delete
+  // of x3's retired instance, which uses x2. x2 uses x3's replacement, and
+  // x3's replacement uses x0. So the cascade of a delete-first replace of x0
+  // would delete x2 and x3, and each blocks the other's delete.
+  const unorderableCascade: Scenario = {
+    types: {
+      T0: { blocks: ["T1", "T2", "T3"] },
+      T1: { blocks: ["T0", "T1", "T4"] },
+      T2: { blocks: ["T0", "T1", "T3", "T4"], createFirst: true },
+      T3: { blocks: ["T0", "T2"], createFirst: true },
+      T4: { blocks: ["T0", "T2"], createFirst: true },
+    },
+    old: [
+      { id: "x0", type: "T0", deps: [] },
+      { id: "x1", type: "T0", deps: [] },
+      { id: "x2", type: "T2", deps: [n("x0"), n("x1")] },
+      { id: "x3", type: "T3", deps: [n("x2")] },
+      { id: "x4", type: "T3", deps: [] },
+      { id: "x5", type: "T3", deps: [k("x2"), k("x4")] },
+    ],
+    next: [
+      { id: "x0", type: "T0", deps: [] },
+      { id: "x4", type: "T3", deps: [] },
+      { id: "x3", type: "T3", deps: [k("x0"), n("x4")] },
+      { id: "x5", type: "T3", deps: [k("x4")] },
+      { id: "x1", type: "T0", deps: [n("x4")] },
+      { id: "x2", type: "T2", deps: [n("x1"), n("x3")] },
+    ],
+    forced: [],
+  };
+  const failedCleanup = { op: "delete", rid: "x3" } as const;
+
+  it("deploys the code again after a failed cleanup leaves a cascade with no order, for a replace that the deploy does not decide", async () => {
+    // x0 is the same in both versions of the code, so no deploy replaces it.
+    const { world, runtime, paths, errors } = await deployAfterFailure(
+      unorderableCascade,
+      failedCleanup,
+    );
+
+    expect(errors).toEqual([]);
+    expect(world.mismatches(unorderableCascade.next, paths)).toEqual([]);
+    runtime.close();
+  });
+
+  it("fails only the replace whose cascade has no order, and what needs it, and changes the other resources", async () => {
+    const { world, runtime } = await deployScenario(
+      unorderableCascade,
+      failedCleanup,
+    );
+    await runtime.abandon("next");
+    world.calls.length = 0;
+    // x0 is now replaced delete-first, and x4 create-first.
+    const paths = { x0: "/new/", x4: "/new/" };
+    const replacing = () => world.declare(unorderableCascade.next, paths);
+    const message =
+      "Deploy cannot order the changes to x2 and x3 for a delete-first replace of x0";
+    await expect(
+      createPlan({
+        resources: replacing(),
+        state: runtime.state,
+        app: "shop",
+        stage: "prod",
+        registry: world.registry,
+      }),
+    ).rejects.toThrow(message);
+    const error = await runtime
+      .deploy("replace", replacing())
+      .catch((error: unknown) => error);
+
+    expect(error).toMatchObject({
+      name: "ResourcesFailedError",
+      failed: [{ resourceId: "x0", message: expect.stringContaining(message) }],
+      blocked: expect.arrayContaining([
+        expect.objectContaining({ resourceId: "x3" }),
+      ]),
+    });
+    expect(world.calls).toContain("create x4");
+    expect(world.calls).not.toContain("delete x0");
+    // Without the replace of x0, the next deploy converges.
+    await runtime.abandon("replace");
+    const kept = { x4: "/new/" };
+    await runtime.deploy("again", world.declare(unorderableCascade.next, kept));
+    expect(world.mismatches(unorderableCascade.next, kept)).toEqual([]);
+    runtime.close();
+  });
+
+  it("deletes, in the cleanup, a retired instance that a refused delete of an orphan in a loop of records would hold back", async () => {
+    // Each T blocks the delete of a T that it uses, and is replaced
+    // create-first.
+    const world = defineWorld({ T: { blocks: ["T"], createFirst: true } });
+    const runtime = createRuntime({ registry: world.registry });
+    await runtime.deploy(
+      "v1",
+      world.declare(
+        [
+          { id: "a", type: "T", deps: [] },
+          { id: "b", type: "T", deps: [n("a")] },
+        ],
+        {},
+      ),
+    );
+    // Both are replaced, and the edge is turned around. The cleanup fails to
+    // delete b's retired instance, so a's retired instance, which it uses,
+    // stays too.
+    world.failing.add("delete b");
+    const paths = { a: "/new/", b: "/new/" };
+    await expect(
+      runtime.deploy(
+        "v2",
+        world.declare(
+          [
+            { id: "b", type: "T", deps: [] },
+            { id: "a", type: "T", deps: [n("b")] },
+          ],
+          paths,
+        ),
+      ),
+    ).rejects.toThrow("delete b failed");
+    await runtime.abandon("v2");
+
+    // a leaves the code. By records, the orphan a uses b, and b's retired
+    // instance uses a. By instances, a's current instance uses b's current
+    // one, and b's retired instance uses a's retired one. The orphan is
+    // deleted first, and its retired instance is refused, as b's retired
+    // instance uses it. b's retired instance is deleted anyway.
+    const code: CodeResource[] = [{ id: "b", type: "T", deps: [] }];
+    world.calls.length = 0;
+    await expect(
+      runtime.deploy("v3", world.declare(code, paths)),
+    ).rejects.toThrow("a is in use by b");
+    expect(world.calls).toEqual(["delete b"]);
+
+    await runtime.abandon("v3");
+    await runtime.deploy("v4", world.declare(code, paths));
+    expect(world.mismatches(code, paths)).toEqual([]);
+    runtime.close();
+  });
+
+  it("deploys again until two generations of retired instances that block each other by record, and not by instance, are deleted", async () => {
+    // Seed 3, #1934, with x3 and x5 replaced again by the deploys after the
+    // failure. x5's first retired instance uses x3's first, and x3's second
+    // uses x5's second. The instances can be deleted in an order, but by
+    // records x3 and x5 block each other.
+    const scenario: Scenario = {
+      types: {
+        T0: { blocks: [] },
+        T1: { blocks: ["T1", "T2"], createFirst: true },
+        T2: { blocks: ["T1", "T2"] },
+      },
+      old: [
+        { id: "x0", type: "T2", deps: [] },
+        { id: "x1", type: "T2", deps: [] },
+        { id: "x2", type: "T0", deps: [] },
+        { id: "x3", type: "T1", deps: [n("x0"), n("x2")] },
+        { id: "x4", type: "T2", deps: [n("x0"), k("x1")] },
+        { id: "x5", type: "T1", deps: [k("x1"), n("x2"), n("x3")] },
+        { id: "x6", type: "T1", deps: [n("x5")] },
+      ],
+      next: [
+        { id: "x5", type: "T1", deps: [] },
+        { id: "x3", type: "T1", deps: [n("x5")] },
+        { id: "x2", type: "T0", deps: [] },
+        { id: "x0", type: "T2", deps: [n("x5")] },
+        { id: "x1", type: "T2", deps: [n("x0")] },
+        { id: "x4", type: "T2", deps: [n("x0"), k("x2"), k("x5")] },
+        { id: "x6", type: "T1", deps: [n("x1")] },
+      ],
+      forced: ["x3", "x6"],
+    };
+    const { world, runtime, paths, errors } = await deployAfterFailure(
+      scenario,
+      { op: "delete", rid: "x4" },
+      { x3: "/third/", x5: "/third/" },
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(world.mismatches(scenario.next, paths)).toEqual([]);
+    runtime.close();
+  });
+});
+
 describe("destroy after a failed deploy", () => {
   it("blocks the delete of a record after the delete of a dependent that state records fails, when only an edge in code closes the loop", async () => {
     // A B blocks the delete of the A that it uses, so destroy deletes b
