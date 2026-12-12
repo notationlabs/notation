@@ -16,7 +16,7 @@ import {
   type StateBackend,
   type StateNode,
 } from "@notation/state";
-import { buildApplyGraph } from "./apply-graph";
+import { buildApplyGraph, placeholderUseError } from "./apply-graph";
 import { assertDependenciesPresent } from "./dependency-graph";
 import {
   assertCycleDeployable,
@@ -340,6 +340,15 @@ export async function createPlan({
     if (replaceFields && order === "delete-first") {
       const unorderable = graph.unorderable.get(resource.id);
       if (unorderable) throw unorderable;
+      // A placeholder is planned before the members that need its outputs. A
+      // replace that is only possible is not refused, as deploy may keep the
+      // resource.
+      const certain = replaceFields.some(({ known }) => known);
+      const uses = (graph.placeholderUses.get(resource.id) ?? []).filter(
+        ({ placeholder }) => keepsResource(nodeById.get(placeholder)!.decision),
+      );
+      if (certain && uses.length > 0)
+        throw placeholderUseError(resource.id, uses);
       for (const node of graph.nodes) {
         if (node.kind !== "del-for" || node.replaced !== resource.id) continue;
         const id = node.resourceId;

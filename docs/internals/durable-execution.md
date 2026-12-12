@@ -52,7 +52,7 @@ Known bug: one loop that no switch removes can make the search reach its limit, 
 
 The error says whether the loop goes through the cascades only, or through the turns of a credential chain as well (below).
 
-**A loop that has no "apply before" pair makes its cascade unorderable.** No fallback can remove such a loop. Among the states without retired instances that the random tests and the sweep below build, only those in which a resource joins a cycle reach one (see the known gaps under Placeholders below). The other known states that reach one keep a retired instance, which the cleanup graph would have deleted, so they follow only a deploy whose cleanup was skipped, after a failed apply, or failed:
+**A loop that has no "apply before" pair makes its cascade unorderable.** No fallback can remove such a loop. Among the states without retired instances that the random tests and the sweep below build, only those in which a resource joins a cycle reach one (see the known gap under Placeholders below). The other known states that reach one keep a retired instance, which the cleanup graph would have deleted, so they follow only a deploy whose cleanup was skipped, after a failed apply, or failed:
 
 | State | Why no order works |
 | :--- | :--- |
@@ -72,7 +72,7 @@ The test `fails, before any change, the replace of a resource whose blocking rec
 
 In `apply-graph-random.test.ts`, the graphs built from states without retired instances neither refuse nor leave out a cascade, unless every replace that they leave out is of a resource that joins a cycle. The tests count those graphs as `refusedJoins`. With retired instances, fewer than a tenth of the graphs do either. The default suite runs these tests at a single seed. `pok test sweep` runs them at the seeds 1000 to 10000, with 20,000 graphs for each test, and runs the deploy tests at more seeds and counts. Run it when you change `buildApplyGraph`. Any other refusal of a state without retired instances, at any seed, is a bug, and its message names the scenario.
 
-The same tests check the graphs of these states for unsafe deletes (`unsafeDeletes` in `packages/reconciler/test/unsafe-deletes.ts`). An unsafe delete is one that some schedule of the graph runs while another record still uses the deleted instance and blocks its delete. The deploy tests find such a delete only when its timing or its state is unlucky. The check allows only the known gap of a resource that joins a placeholder's cycle (see Placeholders below), and the tests report how many graphs have it. In the deploy tests, a deploy that fails on such a delete counts as `known gap` and not as a failure. The check does not cover deletes that a retired instance blocks.
+The same tests check the graphs of these states for unsafe deletes (`unsafeDeletes` in `packages/reconciler/test/unsafe-deletes.ts`). An unsafe delete is one that some schedule of the graph runs while another record still uses the deleted instance and blocks its delete. The deploy tests find such a delete only when its timing or its state is unlucky. The check allows an unsafe delete only if `placeholderUses` lists the use, as `decide:Y` then refuses the replace while the placeholder still has the edge (see Placeholders below). The tests report the number of these graphs as `checked`. In the deploy tests, a deploy that fails only with that refusal counts as `known refusal` and not as a failure. The check does not cover deletes that a retired instance blocks.
 
 **A new dependency waits for a record whose stale edge blocks its delete.** Take a resource X whose code has a dependency that X's current instance lacks, and a record Y in code whose current instance has a stale edge that blocks X's delete, directly or through the current instances of other records. If the new dependency reaches Y, by edges in code or of current instances in state, updating X before Y is applied closes a loop of blocking edges in the cloud, and no order of deletes can then break it. So `decide:X` waits for `apply:Y` with a `sequence` edge, unless `apply:Y` already waits for `decide:X`, or Y is a dependency of X. If Y fails, X is blocked, as it would be in a sequential deploy that stops at Y.
 
@@ -94,19 +94,24 @@ A blocked `del-for` node does not count against its record, so a deploy whose re
 
 **A placeholder with a stale edge counts as applied only at its `full` node.** Take a placeholder P whose current instance has an edge that blocks the delete of Y, and that P's code no longer has. Y depends on another member of P's cycle in code, so `decide:Y` comes after `apply:P`. But `apply:P` keeps P as it is, and P still uses Y until `full:P`. So `apply:P` does not make P count as applied before Y decides, if P's current instance has such a stale blocking edge to any record. P is then handled as a dependent that code moves away from Y, and `replace-delete:Y` waits for `full:P`. The scenario `a placeholder with a stale edge to a resource that takes a credential of a member of its cycle` in `apply-graph.test.ts` failed in every deploy before this rule.
 
-**Known gap: the delete of a resource that joins the cycle of a placeholder that still uses it.** The rule above does not apply when P's code reaches Y. `apply:P` then makes P count as applied, even if P keeps a stale edge. The smallest example has a P whose type blocks the delete of Y:
+**A replace is refused while a placeholder of the same cycle still uses a record that it deletes.** The rule above does not apply when P's code reaches Y. `apply:P` then makes P count as applied, even if P keeps a stale edge. The smallest example has a P whose type blocks the delete of Y:
 
 ```text
 state:  y []     p [y]                  m []
 code:   y [p]    p [m, contribution]    m [y]
 ```
 
-Y was outside P's cycle, and is a member of it in the new code. `full:P` waits for `apply` of every other member, so it comes after `apply:Y` and cannot come before Y's delete. This has two consequences when the deploy replaces Y delete-first:
+Y was outside P's cycle, and is a member of it in the new code. `full:P` waits for the `apply` of every other member, so it comes after `apply:Y` and cannot come before Y's delete. Only `apply:P` can end P's use of Y before the delete, and it does so only if it replaces P. The graph is built before any decision, so it does not know whether that happens.
 
-- `replace-delete:Y` can run while P still uses Y. The same is true of `del-for:X:Y` for another record X in Y's cascade that P still uses. The cloud then refuses the delete, and Y fails. If the deploy also replaces or deletes P before that delete, the delete works.
-- If each deploy keeps P as it is, the deploy never converges, because each one fails in the same way. To get out of this state, deploy a version of the code in which P no longer uses Y and Y is not yet in the cycle, and then deploy the new version.
+`buildApplyGraph` therefore lists each such use in `placeholderUses`: the placeholder, and the record that it uses, which is Y or a record that Y's cascade deletes. When `decide:Y` decides a delete-first replace, it reads the placeholders' state records in a step, after `apply:P` and before any node of the cascade:
 
-The graph does not refuse these replaces. It is built before any decision, so it does not know whether the deploy will replace P. About four in five of the random states in this class converge in one deploy, and a refusal would stop them.
+- If no placeholder still has the edge, the replace goes ahead.
+- If one has it because its own `apply` node failed or was blocked, Y is blocked after it. The next deploy can replace the placeholder.
+- Otherwise Y fails with an error that names the placeholder and the records, and deploy deletes none of them. Each later deploy of the same code fails in the same way. The way out is to first deploy a version of the code in which P no longer uses the records and Y is not in the cycle.
+
+Plan refuses the same replace if it is certain and plan keeps the placeholder. If plan shows a replace of P or of Y that depends on a value known only during deploy, it does not refuse, and deploy can still do so.
+
+The refusal is for safety. A state record shows a possible use, and does not prove that the provider would refuse the delete. It is also a limit of the graph, and not proof that no order exists. Deleting P first and creating it again would work, but deploy does not do that. No resource type that ships today can reach this state, because the types that can be a placeholder, `WorkerScript` and `LambdaFunction`, block no delete. A custom type can.
 
 **Known gap: a replace that the graph refuses, of a resource that joins a cycle.** In code, each member of a cycle reaches every other member, through the contributions of the placeholder. So when Y joins a cycle, another member D that blocks Y's delete is never a candidate for "apply before", although D's first phase may not need Y. If D is deleted before Y, the graph can then have a loop with no pair to switch, and the replace of Y is refused although an order can exist. This is rare: a sweep found it in 2 of about 310,000 random states with a cycle and without retired instances. A deploy that decides this replace fails it, also when the same code is deployed again, unless the failed deploy has moved D away from Y in the meantime.
 

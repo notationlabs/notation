@@ -307,8 +307,8 @@ type Outcome =
       rotated?: boolean;
     }
   | { kind: "refused"; message: string; after?: string }
-  /** The deploy failed as `isKnownGap` says. */
-  | { kind: "known gap"; message: string };
+  /** The deploy refused only replaces that `isKnownRefusal` allows. */
+  | { kind: "known refusal"; message: string };
 
 /**
  * Whether the next code of `scenario` puts the resource `id` in the cycle of
@@ -345,12 +345,13 @@ function refusedReplaces(
  * resources that join the cycle of a placeholder, in one of the ways that
  * `buildApplyGraph` is known to leave open in the graph that it ran:
  *
- * - The cloud refused a delete of `UnsafeDelete.knownGap`.
+ * - Deploy refused the replace because a placeholder still uses a record
+ *   that it deletes (`placeholderUseError`).
  * - The graph refused the replace (`refusedReplaces`).
  *
  * Such a deploy may fail each time. Any other failure is a bug.
  */
-function isKnownGap(
+function isKnownRefusal(
   error: unknown,
   scenario: Scenario,
   { graph, opts }: (typeof builtGraphs)[number],
@@ -360,15 +361,15 @@ function isKnownGap(
     error instanceof ResourcesFailedError
       ? error.failed.map(({ message }) => message)
       : [(error as Error).message];
-  const gaps = unsafeDeletes({ ...opts, graph, types: scenario.types })
-    .filter(({ knownGap }) => knownGap)
-    .map(({ deleted, user }) => `${deleted} is in use by ${user}`);
+  const inUse = [...graph.placeholderUses.keys()].map(
+    (id) => `Deploy cannot replace ${id}, which is in a cycle with`,
+  );
   const refusals =
     refusedReplaces(graph, opts.units, scenario).length === 0
       ? [...graph.unorderable.values()].map(({ message }) => message)
       : [];
   return messages.every((message) =>
-    [...gaps, ...refusals].some((known) => message.includes(known)),
+    [...inUse, ...refusals].some((known) => message.includes(known)),
   );
 }
 
@@ -449,7 +450,7 @@ async function run(
 
     /**
      * Deploys the next code, and returns its error, with whether it is a
-     * known gap and whether plan built a graph. Checks that a refusal
+     * known refusal and whether plan built a graph. Checks that a refusal
      * changed nothing and that plan refuses with the same message, and
      * otherwise that plan built the graph that deploy ran.
      */
@@ -480,16 +481,23 @@ async function run(
       if (ResourceCycleError.is(error)) {
         expect(world.calls).toEqual([]);
         expect((planError as Error | undefined)?.message).toBe(error.message);
-        return { error, knownGap: false, graphsBuilt: planGraphs.length > 0 };
+        return {
+          error,
+          knownRefusal: false,
+          graphsBuilt: planGraphs.length > 0,
+        };
       }
       if (ResourceCycleError.is(planError)) {
         // A replace whose cascade has no order: plan refuses it, and deploy
         // fails that resource, with the error as the cause, after it may
         // have changed others.
-        expect(lazyRefusals(error)).toContain(planError.message);
+        // An injected failure can block the resource before it decides.
+        if (!failure) {
+          expect(lazyRefusals(error)).toContain(planError.message);
+        }
         return {
           error: planError,
-          knownGap: isKnownGap(error, scenario, deployGraphs[0]!),
+          knownRefusal: isKnownRefusal(error, scenario, deployGraphs[0]!),
           graphsBuilt: true,
         };
       }
@@ -509,15 +517,19 @@ async function run(
       }
       return {
         error,
-        knownGap: isKnownGap(error, scenario, planGraphs[0]!),
+        knownRefusal: isKnownRefusal(error, scenario, planGraphs[0]!),
         graphsBuilt: true,
       };
     };
 
     if (failure) world.failing.add(`${failure.op} ${failure.rid}`);
-    const { error: first, knownGap, graphsBuilt } = await deployNext("next");
-    if (knownGap) {
-      return { kind: "known gap", message: (first as Error).message };
+    const {
+      error: first,
+      knownRefusal,
+      graphsBuilt,
+    } = await deployNext("next");
+    if (knownRefusal) {
+      return { kind: "known refusal", message: (first as Error).message };
     }
     if (ResourceCycleError.is(first)) {
       // Deploy also refuses some shapes of cycle in the next code, as above.
@@ -534,9 +546,10 @@ async function run(
     }
     const revoked = world.revokedHeld(scenario.next, notApplied(first));
     await runtime.abandon("next");
-    const { error: again, knownGap: gapAgain } = await deployNext("again");
-    if (gapAgain) {
-      return { kind: "known gap", message: (again as Error).message };
+    const { error: again, knownRefusal: refusedAgain } =
+      await deployNext("again");
+    if (refusedAgain) {
+      return { kind: "known refusal", message: (again as Error).message };
     }
     if (ResourceCycleError.is(again)) {
       return {
@@ -599,13 +612,13 @@ const rotated = (calls: string[]) =>
  * What the deploys after a failed deploy reached: convergence after
  * `retries` failed deploys, or no convergence after three. `left over`
  * means that a deploy succeeded but the cloud does not match the code, and
- * `known gap` that the third deploy failed as `isKnownGap` says.
+ * `known refusal` that the third deploy failed as `isKnownRefusal` says.
  */
 type AfterFailure =
   | { kind: "skipped"; reason: string }
   | { kind: "converged"; retries: number }
   | {
-      kind: "stuck" | "left over" | "known gap";
+      kind: "stuck" | "left over" | "known refusal";
       errors: string[];
       left: string[];
     };
@@ -664,13 +677,13 @@ async function runAfterFailure(
       }
     }
     const errors: string[] = [];
-    let knownGap = false;
+    let knownRefusal = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       builtGraphs.length = 0;
       const error = await deploy(`again${attempt}`, scenario.next, paths);
       if (!error) break;
       const built = builtGraphs.at(-1);
-      knownGap = built ? isKnownGap(error, scenario, built) : false;
+      knownRefusal = built ? isKnownRefusal(error, scenario, built) : false;
       expect(error.message).not.toContain("This is a bug in the reconciler");
       errors.push(error.message);
       await runtime.abandon(`again${attempt}`);
@@ -678,7 +691,7 @@ async function runAfterFailure(
     const left = world.mismatches(scenario.next, paths);
     const outcome: AfterFailure =
       errors.length === 3
-        ? { kind: knownGap ? "known gap" : "stuck", errors, left }
+        ? { kind: knownRefusal ? "known refusal" : "stuck", errors, left }
         : left.length > 0
           ? { kind: "left over", errors, left }
           : { kind: "converged", retries: errors.length };
@@ -710,7 +723,7 @@ function report(label: string, counts: Record<string, number>) {
 }
 
 /**
- * The tally of the outcomes, and each refusal, each known gap and each
+ * The tally of the outcomes, and each refusal, each known refusal and each
  * failure after which a resource held a revoked key, with its scenario.
  */
 function tally() {
@@ -741,7 +754,7 @@ function tally() {
       }
       if (
         outcome.kind === "refused" ||
-        outcome.kind === "known gap" ||
+        outcome.kind === "known refusal" ||
         (outcome.kind === "converged" && outcome.revoked)
       ) {
         flagged.push({ scenario, outcome });
@@ -833,10 +846,9 @@ const named = (scenario: Scenario) => `Scenario: ${JSON.stringify(scenario)}`;
  *
  * Without `retired`, it also returns the unsafe deletes that
  * `unsafeDeletes` finds. `unsafe` has a message for each graph with a delete
- * that must not be unsafe. `gaps` counts the graphs in which each unsafe
- * delete is one that the graph leaves open: for a replace of a resource that
- * joins the cycle of a placeholder, while the placeholder still uses the
- * deleted record. `refusedJoins` counts the graphs that refuse only replaces
+ * that must not be unsafe. `checked` counts the graphs in which deploy
+ * checks each unsafe delete before it replaces the resource
+ * (`UnsafeDelete.checked`). `refusedJoins` counts the graphs that refuse only replaces
  * of resources that join a cycle (see `refusedReplaces`).
  */
 function buildRandomGraphs(opts: {
@@ -852,7 +864,7 @@ function buildRandomGraphs(opts: {
   const changed: Scenario[] = [];
   const refused: string[] = [];
   const unsafe: string[] = [];
-  let gaps = 0;
+  let checked = 0;
   let refusedJoins = 0;
   const distinct = new Set<string>();
   for (let index = 0; index < GRAPH_COUNT; index++) {
@@ -923,14 +935,11 @@ function buildRandomGraphs(opts: {
         registry: world.registry as ResourceRegistry,
         types: scenario.types,
       });
-      const bugs = found.filter(
-        ({ knownGap, replaced }) =>
-          !knownGap || !joinsCycle(scenario, units, replaced),
-      );
+      const bugs = found.filter(({ checked }) => !checked);
       if (bugs.length > 0) {
         unsafe.push(`${JSON.stringify(bugs)}\n${named(scenario)}`);
       } else if (found.length > 0) {
-        gaps++;
+        checked++;
       }
     }
     const placed = new Set<string>();
@@ -946,7 +955,7 @@ function buildRandomGraphs(opts: {
     changed,
     refused,
     unsafe,
-    gaps,
+    checked,
     refusedJoins,
     distinct: distinct.size,
   };
@@ -979,13 +988,13 @@ describe("apply graph, random scenarios", () => {
   ])(
     "builds a graph without a loop, refuses no state and runs no unsafe delete, $name, with $mutate of the resources changed",
     (opts) => {
-      const { built, refused, unsafe, gaps, refusedJoins, distinct } =
+      const { built, refused, unsafe, checked, refusedJoins, distinct } =
         buildRandomGraphs({ ...opts, retired: false });
       report(`graphs, cycle: ${opts.cycle}, mutate: ${opts.mutate}`, {
         built,
         refused: refused.length,
         unsafe: unsafe.length,
-        gaps,
+        checked,
         refusedJoins,
         distinct,
       });
@@ -1015,7 +1024,7 @@ describe("apply graph, random scenarios", () => {
         changed,
         refused,
         unsafe,
-        gaps,
+        checked,
         refusedJoins,
         distinct,
       } = buildRandomGraphs({ ...opts, retired: false, credentials: true });
@@ -1029,7 +1038,7 @@ describe("apply graph, random scenarios", () => {
         changed: changed.length,
         refused: refused.length,
         unsafe: unsafe.length,
-        gaps,
+        checked,
         refusedJoins,
         distinct,
       });
@@ -1168,7 +1177,7 @@ describe("apply graph, random scenarios", () => {
       expect(
         outcomes.flagged
           .map(({ outcome }) => outcome)
-          .filter(({ kind }) => kind !== "known gap"),
+          .filter(({ kind }) => kind !== "known refusal"),
       ).toEqual([]);
     },
     600_000,

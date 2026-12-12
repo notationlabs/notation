@@ -22,12 +22,10 @@ export type UnsafeDelete = {
   /** The record that can still use the deleted one. */
   user: string;
   /**
-   * Whether the delete is in the class that `buildApplyGraph` leaves open:
-   * `user` is a placeholder whose apply node comes before the delete, and
-   * `replaced` is a member of its cycle in code. The placeholder moves away
-   * only in its full node, which comes after the apply node of `replaced`.
+   * Whether `graph.placeholderUses` lists the use. Deploy then refuses the
+   * replace if `user` still uses the deleted record when it decides.
    */
-  knownGap: boolean;
+  checked: boolean;
 };
 
 /**
@@ -125,10 +123,15 @@ export function unsafeDeletes({
         deleted,
         replaced,
         user: user.id,
-        knownGap:
-          isPlaceholder &&
-          earlier.has(applyNodeId("apply", user.id)) &&
-          code!.unit.members.some(({ id }) => id === replaced),
+        // The check runs at `replaced:decide`, and only the placeholder's
+        // apply node can have removed the use by then.
+        checked:
+          (graph.placeholderUses.get(replaced) ?? []).some(
+            (use) => use.placeholder === user.id && use.deleted === deleted,
+          ) &&
+          before
+            .get(applyNodeId("decide", replaced))!
+            .has(applyNodeId("apply", user.id)),
       });
     }
   }

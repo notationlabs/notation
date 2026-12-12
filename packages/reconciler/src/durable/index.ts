@@ -59,6 +59,9 @@
  *                              record in code, by deploy's cleanup
  *   *:retired:<n>:*            the delete of a record's retired instance
  *                              <n>, oldest first
+ *   *:placeholder-uses         the read of the records of the placeholders
+ *                              that may still use a record that a replace
+ *                              deletes
  *   *:dependency-records       the check, by a resource whose record this
  *                              deploy deleted and whose dependency failed,
  *                              that each dependency still has a record

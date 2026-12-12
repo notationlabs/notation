@@ -127,7 +127,42 @@ export type ApplyGraph = {
    * if it plans one.
    */
   unorderable: Map<string, ResourceCycleError>;
+  /**
+   * For each resource Y, the placeholders that can still use Y, or a record
+   * that Y's cascade deletes, when a delete-first replace of Y runs. Deploy
+   * and plan must refuse the replace if one of them does. See
+   * `placeholderUseError`.
+   */
+  placeholderUses: Map<string, PlaceholderUse[]>;
 };
+
+/**
+ * An edge of a placeholder's current instance to a record, `deleted`, whose
+ * delete it blocks. The placeholder's apply node removes the edge only if it
+ * creates or replaces the placeholder.
+ */
+export type PlaceholderUse = { placeholder: string; deleted: string };
+
+/**
+ * The error for a delete-first replace of `replaced` that has to delete
+ * records that placeholders still use.
+ */
+export function placeholderUseError(
+  replaced: string,
+  uses: PlaceholderUse[],
+): ResourceCycleError {
+  const each = uses.map(
+    ({ placeholder, deleted }) =>
+      `${placeholder} still uses ${deleted} and blocks its delete`,
+  );
+  const placeholders = unique(uses.map(({ placeholder }) => placeholder));
+  const list = listIds(placeholders.map((id) => ({ id })));
+  return new ResourceCycleError(
+    `Deploy cannot replace ${replaced}, which is in a cycle with ${list}: ${each.join(", and ")}. ` +
+      `Deploy can update ${list} only after it has replaced ${replaced}. ` +
+      `First deploy a version of the code in which ${list} no longer uses ${listIds(unique(uses.map(({ deleted }) => deleted)).map((id) => ({ id })))}, and ${replaced} is not in the cycle. Then deploy this version.`,
+  );
+}
 
 /**
  * The ID of a node, unique within a graph: its kind, its resource, and the
@@ -181,10 +216,11 @@ export function applyNodeId(
  * count as applied when P's current instance has an edge that blocks a
  * delete and that its code does not have. Only `P:full` does then. The
  * exception is a Y that P reaches in code, such as a Y that joins P's cycle:
- * `P:full` comes after `Y:apply`, so `P:apply` is enough, and
- * `Y:replace-delete` can run while P still uses Y. The cloud then refuses
- * the delete. This is a known gap. See "Placeholders" in
- * `docs/internals/durable-execution.md`.
+ * `P:full` comes after `Y:apply`, so `P:apply` is enough for the order.
+ * Whether P still uses Y then depends on whether `P:apply` replaced P, which
+ * is not known when the graph is built. `placeholderUses` lists these
+ * placeholders, and `Y:decide` refuses a delete-first replace of Y if P
+ * still uses Y, or another record that the replace deletes.
  *
  * Code moves D away from Y when D is in code, blocks the delete of Y by
  * edges in state, directly or through other records, and does not reach Y
@@ -279,11 +315,15 @@ export function applyNodeId(
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
   const unorderable = new Map<string, ResourceCycleError>();
   for (;;) {
-    const { nodes, loop, inTurns, capped } = fallBack(opts, unorderable);
+    const { nodes, placeholderUses, loop, inTurns, capped } = fallBack(
+      opts,
+      unorderable,
+    );
     if (!loop) {
       return {
         nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
         unorderable,
+        placeholderUses,
       };
     }
     const replaced = unique(
@@ -317,6 +357,7 @@ function fallBack(
   unorderable: ReadonlyMap<string, unknown>,
 ): {
   nodes: Map<string, ApplyGraphNode>;
+  placeholderUses: ApplyGraph["placeholderUses"];
   loop?: string[];
   inTurns?: boolean;
   capped?: number;
@@ -417,6 +458,7 @@ function constructApplyGraph(
 ): {
   nodes: Map<string, ApplyGraphNode>;
   applyBefore: Map<string, string>;
+  placeholderUses: ApplyGraph["placeholderUses"];
   loop?: string[];
   inTurns?: boolean;
 } {
@@ -525,6 +567,7 @@ function constructApplyGraph(
   };
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
+  const placeholderUses: ApplyGraph["placeholderUses"] = new Map();
   // Only a resource with a record has an instance to delete, and only a
   // record can block that delete. So a resource without a record has no
   // cascade, and each member of a cascade is a record.
@@ -532,17 +575,19 @@ function constructApplyGraph(
     if (!recordById.has(replaced.id) || unorderable.has(replaced.id)) {
       continue;
     }
+    const earlier = reached(
+      applyNodeId("decide", replaced.id),
+      earlierOf(nodes),
+    );
     const applied = new Set(
-      [
-        ...reached(applyNodeId("decide", replaced.id), earlierOf(nodes)),
-      ].flatMap((id) => {
+      [...earlier].flatMap((id) => {
         const node = nodes.get(id);
         if (node?.kind !== "apply" && node?.kind !== "full") return [];
         const resource = resourceById.get(node.resourceId)!;
-        // Known gap: a placeholder whose code reaches Y counts as applied
-        // here although it can keep a stale edge. Its full node comes after
-        // Y's apply, so waiting for it would refuse Y's replace. The delete
-        // of Y can then run while the placeholder still uses Y.
+        // The full node of a placeholder whose code reaches Y comes after
+        // Y's apply, so waiting for it would refuse every replace of Y, also
+        // when the apply node replaces the placeholder. `placeholderUses`
+        // covers the case where it keeps the placeholder.
         const keepsEdge =
           node.kind === "apply" &&
           isPlaceholder(resource) &&
@@ -550,6 +595,12 @@ function constructApplyGraph(
           keepsStaleEdge(resource);
         return keepsEdge ? [] : [node.resourceId];
       }),
+    );
+    // The placeholders that count as applied before their full node has run.
+    const appliedOnly = [...applied].filter(
+      (id) =>
+        isPlaceholder(resourceById.get(id)!) &&
+        !earlier.has(applyNodeId("full", id)),
     );
     // The records in code that the cascade of Y reaches, by edges in state,
     // and that code does not reach Y from. Deploy applies them before it
@@ -599,7 +650,32 @@ function constructApplyGraph(
       }));
     if (cascade.length === 0) continue;
 
+    const deletes = [
+      replaced.id,
+      ...cascade.filter((r) => !r.retiredOnly).map(({ id }) => id),
+    ];
+    const uses = appliedOnly.flatMap((placeholder) =>
+      deletes
+        .filter(
+          (deleted) =>
+            (currentEdges.get(placeholder) ?? []).includes(deleted) &&
+            blocksDelete(placeholder, deleted),
+        )
+        .map((deleted) => ({ placeholder, deleted })),
+    );
     const decide = applyNodeId("decide", replaced.id);
+    if (uses.length > 0) {
+      placeholderUses.set(replaced.id, uses);
+      // Y's decide node already comes after these nodes. The edges give it
+      // their outcomes.
+      for (const { placeholder } of uses) {
+        waitFor(
+          nodes,
+          decide,
+          after(applyNodeId("apply", placeholder), "ordering"),
+        );
+      }
+    }
     const replaceDelete = applyNodeId("replace-delete", replaced.id);
     for (const { id, retiredOnly } of cascade) {
       const node = add(
@@ -695,7 +771,8 @@ function constructApplyGraph(
   // The credential chains and the record chains follow a topological order,
   // which exists only for a graph without a loop.
   const cascadeLoop = findLoop(nodes);
-  if (cascadeLoop) return { nodes, applyBefore, loop: cascadeLoop };
+  if (cascadeLoop)
+    return { nodes, applyBefore, placeholderUses, loop: cascadeLoop };
 
   addCredentialNodes(nodes, opts.credentials ?? [], {
     resourceById,
@@ -709,7 +786,13 @@ function constructApplyGraph(
   // and could close a loop through their own edges that hides that pair.
   const credentialLoop = findLoop(nodes);
   if (credentialLoop) {
-    return { nodes, applyBefore, loop: credentialLoop, inTurns: true };
+    return {
+      nodes,
+      applyBefore,
+      placeholderUses,
+      loop: credentialLoop,
+      inTurns: true,
+    };
   }
 
   // Chains the nodes that write a resource's record outside its decide,
@@ -725,7 +808,12 @@ function constructApplyGraph(
   }
   chain(nodes, [...writersOf.values()]);
   const loop = findLoop(nodes);
-  return { nodes, applyBefore, ...(loop ? { loop, inTurns: true } : {}) };
+  return {
+    nodes,
+    applyBefore,
+    placeholderUses,
+    ...(loop ? { loop, inTurns: true } : {}),
+  };
 }
 
 const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });

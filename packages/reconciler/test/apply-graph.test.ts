@@ -381,30 +381,134 @@ describe("apply graph", () => {
     );
   });
 
-  it("replaces a resource that joins the cycle of a placeholder that uses it, when the placeholder is replaced too", async () => {
-    // The apply node of `p` deletes the instance that uses `y`. The graph
-    // must not refuse y's replace for the state in which `p` is kept, where
-    // the delete of `y` fails (the known gap in
-    // `docs/internals/durable-execution.md`).
-    const scenario: Scenario = {
-      types: { Y: { blocks: [] }, P: { blocks: ["Y"] }, M: { blocks: [] } },
+  // Code makes `y` a member of the cycle of the placeholder `p`, which still
+  // uses `y` and `x` in state. p's update comes after y's apply node, so only
+  // a replace of `p` can end its use before the deletes of `y` and `x`.
+  describe("replaces a resource that joins the cycle of a placeholder that uses it", () => {
+    const joins = {
+      types: {
+        Y: { blocks: [] },
+        X: { blocks: ["Y"] },
+        P: { blocks: ["Y", "X"] },
+        M: { blocks: [] },
+      },
       old: [
         { id: "y", type: "Y", deps: [] },
-        { id: "p", type: "P", deps: [n("y")] },
+        { id: "x", type: "X", deps: [n("y")] },
+        { id: "p", type: "P", deps: [n("y"), n("x")] },
         { id: "m", type: "M", deps: [] },
       ],
       next: [
         { id: "p", type: "P", deps: [n("m")] },
         { id: "y", type: "Y", deps: [n("p")] },
+        { id: "x", type: "X", deps: [n("y")] },
         { id: "m", type: "M", deps: [n("y")] },
       ],
-      forced: ["p", "y"],
-    };
-    const { world, runtime, paths, error } = await deployScenario(scenario);
+      forced: ["y"],
+    } satisfies Scenario;
+    const message =
+      "Deploy cannot replace y, which is in a cycle with p: p still uses y and blocks its delete, and p still uses x and blocks its delete.";
+    const plan = (
+      {
+        world,
+        runtime,
+        paths,
+      }: Pick<
+        Awaited<ReturnType<typeof deployScenario>>,
+        "world" | "runtime" | "paths"
+      >,
+      next: CodeResource[],
+    ) =>
+      createPlan({
+        resources: world.declare(next, paths),
+        state: runtime.state,
+        app: "shop",
+        stage: "prod",
+        registry: world.registry,
+      });
 
-    expect(error).toBeUndefined();
-    expect(world.mismatches(scenario.next, paths)).toEqual([]);
-    runtime.close();
+    it("fails the replace before it deletes any record, when the placeholder is kept, and plan refuses it", async () => {
+      const deployed = await deployScenario(joins);
+      const { world, runtime, error } = deployed;
+
+      expect(error).toMatchObject({
+        name: "ResourcesFailedError",
+        failed: [
+          { resourceId: "y", message: expect.stringContaining(message) },
+        ],
+      });
+      expect(world.calls.filter((call) => /^delete /.test(call))).toEqual([]);
+      await expect(plan(deployed, joins.next)).rejects.toThrow(message);
+
+      // The way out that the error names: `p` moves away before `y` joins.
+      await runtime.abandon("next");
+      const between = joins.next.map((resource) =>
+        resource.id === "y" ? { ...resource, deps: [] } : resource,
+      );
+      await runtime.deploy("between", world.declare(between, {}));
+      await runtime.deploy("again", world.declare(joins.next, deployed.paths));
+      expect(world.mismatches(joins.next, deployed.paths)).toEqual([]);
+      runtime.close();
+    });
+
+    it.each([
+      { name: "delete-first", createFirst: false },
+      {
+        name: "create-first, with a retired instance that uses it",
+        createFirst: true,
+      },
+    ])(
+      "when the placeholder is replaced too, $name",
+      async ({ createFirst }) => {
+        const scenario: Scenario = {
+          ...joins,
+          types: { ...joins.types, P: { blocks: ["Y", "X"], createFirst } },
+          forced: ["p", "y"],
+        };
+        const { world, runtime, paths, error } = await deployScenario(scenario);
+
+        expect(error).toBeUndefined();
+        expect(world.calls).toContain("delete y");
+        expect(world.mismatches(scenario.next, paths)).toEqual([]);
+        runtime.close();
+      },
+    );
+
+    it("is planned when the placeholder is replaced too", async () => {
+      const world = defineWorld(joins.types);
+      const runtime = createRuntime({ registry: world.registry });
+      await runtime.deploy("old", world.declare(joins.old, {}));
+      const paths = { p: "/new/", y: "/new/" };
+      const { nodes } = await plan({ world, runtime, paths }, joins.next);
+
+      expect(nodes).toContainEqual(
+        expect.objectContaining({ id: "y", decision: "replace" }),
+      );
+      runtime.close();
+    });
+
+    it.each(["create p", "delete p"])(
+      "deletes no other record when the replace of the placeholder fails at %s, and converges on the next deploy",
+      async (call) => {
+        const [op, rid] = call.split(" ") as [Op, string];
+        const scenario = { ...joins, forced: ["p", "y"] };
+        const { world, runtime, paths, error, next } = await deployScenario(
+          scenario,
+          { op, rid },
+        );
+
+        expect(String(error)).not.toContain("Deploy cannot replace");
+        expect(error).toBeDefined();
+        expect(
+          world.calls.filter((made) => /^delete [xy]$/.test(made)),
+        ).toEqual([]);
+        await runtime.abandon("next");
+        world.failing.clear();
+        await runtime.deploy("again", next());
+        expect(world.mismatches(scenario.next, paths)).toEqual([]);
+        runtime.close();
+      },
+    );
   });
 
   it("updates a dependent that code moves away from a resource replaced delete-first, before the delete, and does not delete it", async () => {
@@ -1561,11 +1665,10 @@ describe("buildApplyGraph", () => {
     expect(waitsFor(graph, "replace-delete:y", "full:p")).toBe(true);
   });
 
-  it("does not refuse the replace of a resource that joins the cycle of a placeholder with a stale edge to it, and leaves its delete unordered with the placeholder's second phase", () => {
-    // Known gap. p's full node waits for y's apply node, so the delete of `y`
-    // cannot wait for it, and the cloud refuses the delete if `p` is kept.
-    // When the deploy replaces `p` too, the delete works. The graph is built
-    // before any decision, so it must not refuse the replace.
+  it("does not refuse the replace of a resource that joins the cycle of a placeholder with a stale edge to it, and lists the use for deploy to check", () => {
+    // p's full node waits for y's apply node, so the delete of `y` cannot
+    // wait for it. Whether `p` still uses `y` then depends on whether the
+    // deploy replaces `p`, which is not known when the graph is built.
     const graph = graphOf(
       { Y: { blocks: [] }, P: { blocks: ["Y"] }, M: { blocks: [] } },
       [
@@ -1583,6 +1686,10 @@ describe("buildApplyGraph", () => {
     expect([...graph.unorderable.keys()]).toEqual([]);
     expect(waitsFor(graph, "replace-delete:y", "apply:p")).toBe(true);
     expect(waitsFor(graph, "replace-delete:y", "full:p")).toBe(false);
+    expect(waitsFor(graph, "decide:y", "apply:p")).toBe(true);
+    expect([...graph.placeholderUses]).toEqual([
+      ["y", [{ placeholder: "p", deleted: "y" }]],
+    ]);
   });
 
   it("applies a dependent with a stale edge before the delete, where deleting it first would make a loop", () => {

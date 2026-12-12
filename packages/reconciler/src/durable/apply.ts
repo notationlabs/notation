@@ -13,8 +13,10 @@ import type { DagNode } from "@notation/durable";
 import { sortedJson } from "@notation/utils";
 import {
   buildApplyGraph,
+  placeholderUseError,
   type ApplyGraph,
   type ApplyGraphNode,
+  type PlaceholderUse,
 } from "../apply-graph";
 import {
   credentialConsumers,
@@ -28,7 +30,7 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../cycles";
-import { keepsResource } from "../plan";
+import { keepsResource, recordedEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import {
   DEFAULT_CONCURRENCY,
@@ -158,6 +160,7 @@ export async function* apply(
             cascades.get(node.resourceId)?.has(id),
           ),
           unorderable: graph.unorderable.get(node.resourceId),
+          placeholderUses: graph.placeholderUses.get(node.resourceId),
         });
       case "replace-delete":
         return replaceDeleteNode(own, opts, earlier);
@@ -327,6 +330,7 @@ async function* decideNode(
     placeholder: boolean;
     cascade: StateNode[];
     unorderable?: Error;
+    placeholderUses?: readonly PlaceholderUse[];
   },
 ): AsyncGenerator<any, ApplyOutcome, any> {
   // The apply nodes of records that the resource is held back for. They are
@@ -375,7 +379,48 @@ async function* decideNode(
   }
   return yield* settle(async function* () {
     const decided = yield* decideResource(step, resource, opts, options);
-    return { status: "done", decided };
+    if (!deletesFirst(decided) || !options.placeholderUses || opts.dryRun) {
+      return { status: "done", decided };
+    }
+    const uses = yield* remainingUses(step, opts, options.placeholderUses);
+    if (uses.length === 0) return { status: "done", decided };
+    // A placeholder whose replace failed still uses the record, and can be
+    // replaced on the next deploy.
+    const users = new Set(uses.map(({ placeholder }) => placeholder));
+    const unfinishedUsers = unfinished(
+      earlier.filter(
+        ({ node }) => node.kind === "apply" && users.has(node.resourceId),
+      ),
+    );
+    if (unfinishedUsers.length > 0) {
+      return { status: "blocked", after: unfinishedUsers };
+    }
+    const error = placeholderUseError(resource.id, uses);
+    throw new Error(error.message, { cause: error });
+  });
+}
+
+/**
+ * Returns those of `uses` that the state records still have. Only the apply
+ * node of a placeholder, which has run, removes a use before the deletes.
+ * The read is a step, so that a redelivery gets the same answer after the
+ * placeholder's full node has run.
+ */
+function remainingUses(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  uses: readonly PlaceholderUse[],
+): AsyncGenerator<any, PlaceholderUse[], any> {
+  return step.run("placeholder-uses", async () => {
+    const resourceById = new Map(opts.resources.map((r) => [r.id, r]));
+    const remaining: PlaceholderUse[] = [];
+    for (const use of uses) {
+      const record = await opts.state.get(use.placeholder);
+      if (record && recordedEdges(record, resourceById).includes(use.deleted)) {
+        remaining.push(use);
+      }
+    }
+    return remaining;
   });
 }
 
