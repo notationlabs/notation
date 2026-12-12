@@ -1098,6 +1098,64 @@ describe("buildApplyGraph", () => {
     ).rejects.toThrow(message);
   });
 
+  describe("holds back a new dependency", () => {
+    // In state, y uses x and blocks its delete. In code, y no longer uses
+    // x, and x takes w, which uses y.
+    const types = { A: { blocks: [] }, B: { blocks: ["A"] } };
+    const code: CodeResource[] = [
+      { id: "y", type: "B", deps: [] },
+      { id: "w", type: "A", deps: [n("y")] },
+      { id: "x", type: "A", deps: [n("w")] },
+    ];
+    const held = { id: "apply:y", kind: "sequence" };
+
+    it("makes the resource decide after the record whose stale edge to it blocks its delete, when the dependency reaches the record", () => {
+      const graph = graphOf(types, code, {
+        x: { type: "A", edges: [] },
+        y: { type: "B", edges: ["x"] },
+        w: { type: "A", edges: [] },
+      });
+
+      expect(afterOf(graph, "decide:x")).toContainEqual(held);
+    });
+
+    it("holds back none when the dependency does not reach the record", () => {
+      const graph = graphOf(
+        types,
+        code.map((resource) =>
+          resource.id === "w" ? { ...resource, deps: [] } : resource,
+        ),
+        {
+          x: { type: "A", edges: [] },
+          y: { type: "B", edges: ["x"] },
+          w: { type: "A", edges: [] },
+        },
+      );
+
+      expect(afterOf(graph, "decide:x")).not.toContainEqual(held);
+    });
+
+    it("holds back none when only the record's retired instance uses the resource, which the record's apply does not change", () => {
+      const graph = graphOf(types, code, {
+        x: { type: "A", edges: [] },
+        y: { type: "B", edges: [], retired: [["x"]] },
+        w: { type: "A", edges: [] },
+      });
+
+      expect(afterOf(graph, "decide:x")).not.toContainEqual(held);
+    });
+
+    it("holds back a dependency that only the resource's retired instance has, as its current instance takes it", () => {
+      const graph = graphOf(types, code, {
+        x: { type: "A", edges: [], retired: [["w"]] },
+        y: { type: "B", edges: ["x"] },
+        w: { type: "A", edges: [] },
+      });
+
+      expect(afterOf(graph, "decide:x")).toContainEqual(held);
+    });
+  });
+
   it("deletes each record of a chain after the records that block it", () => {
     const code: CodeResource[] = [
       { id: "a", type: "A", deps: [] },

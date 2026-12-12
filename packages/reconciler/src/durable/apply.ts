@@ -314,7 +314,8 @@ function blockedLike(outcome: ApplyOutcome): ApplyOutcome {
  * The decide node of a resource. It is blocked when a dependency did not
  * finish, unless a replace in this deploy deleted the resource's record. The
  * resource is then created again against the records of its dependencies,
- * if each of them still has a full record.
+ * if each of them still has a full record. It is always blocked when a
+ * record that it is held back for, by a `sequence` edge, did not finish.
  */
 async function* decideNode(
   step: DurableStepRunner,
@@ -328,6 +329,10 @@ async function* decideNode(
     unorderable?: Error;
   },
 ): AsyncGenerator<any, ApplyOutcome, any> {
+  // The apply nodes of records that the resource is held back for. They are
+  // not its dependencies, so it is not created again against them.
+  const held = unfinished(earlier.filter(({ kind }) => kind === "sequence"));
+  if (held.length > 0) return { status: "blocked", after: held };
   const dependencies = earlier.filter(({ kind }) => kind === "dependency");
   const failed = unfinished(dependencies);
   if (failed.length > 0) {

@@ -242,12 +242,14 @@ export function applyNodeId(
  * `obtain` and its `refresh` nodes. Each chain follows a topological order
  * of the graph as it is before the chain is added.
  *
- * A resource X in code that takes a new dependency is held back when that
- * dependency reaches, by edges in code or in state, a record Y in code
- * whose stale edge in state to X blocks X's delete. `X:decide` waits for
- * `Y:apply`, which removes that edge, unless `Y:apply` already waits for
- * `X:decide`. Updating X first would close, in the cloud, a loop of edges
- * that block deletes, which no later deploy could undo if Y's apply fails.
+ * A resource X in code whose current instance lacks a dependency that its
+ * code has is held back when that dependency reaches, by edges in code or
+ * of current instances in state, a record Y in code whose current instance
+ * has a stale edge to X that blocks X's delete. `X:decide` waits for
+ * `Y:apply`, which removes that edge, with a `sequence` edge, unless
+ * `Y:apply` already waits for `X:decide`. Updating X first would close, in
+ * the cloud, a loop of edges that block deletes, which no later deploy
+ * could undo if Y's apply fails.
  *
  * A loop that has no "apply before" pair on it, but goes through the
  * cascade of a replace, makes that cascade unorderable: the graph is built
@@ -278,6 +280,10 @@ export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
       );
       if (replaced.length === 0) throw loopError(nodes, loop, true);
       for (const id of replaced) unorderable.set(id, loopError(nodes, loop));
+      // A pair switched for a loop through a cascade that is now left out
+      // may need no switch, so the fallback starts again. Each pass leaves
+      // out more cascades, so this ends.
+      deleteBefore.clear();
       continue;
     }
     // Fall back for a single pair, and then look for a loop again. The
@@ -413,13 +419,29 @@ function constructApplyGraph(
 
   const recordById = new Map(records.map((node) => [node.id, node]));
   const blocksDelete = createBlocksDelete(records, registry);
+  // The edges of each record's current instance, and those with the edges
+  // of its retired instances.
+  const currentEdges = new Map(
+    records.map((node) => [node.id, recordedEdges(node, resourceById)]),
+  );
   const stateEdges = new Map(
     records.map((node) => [
       node.id,
-      [...recordedEdges(node, resourceById), ...retiredEdges(node)],
+      [...currentEdges.get(node.id)!, ...retiredEdges(node)],
     ]),
   );
   const reachesInCode = reachability(resources);
+  // Whether `dependent` is in code and has a stale edge in `edges` to
+  // `dependency` that blocks its delete: code no longer reaches it.
+  const staleBlockingEdge = (
+    edges: ReadonlyMap<string, readonly string[]>,
+    dependent: string,
+    dependency: string,
+  ) =>
+    resourceById.has(dependent) &&
+    (edges.get(dependent) ?? []).includes(dependency) &&
+    blocksDelete(dependent, dependency) &&
+    !reachesInCode.get(dependent)!.has(dependency);
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   // Only a resource with a record has an instance to delete, and only a
@@ -445,17 +467,12 @@ function constructApplyGraph(
     const movedAway = new Set(
       records
         .map(({ id }) => id)
-        .filter((id) => {
-          const resource = resourceById.get(id);
-          return (
-            resource !== undefined &&
+        .filter(
+          (id) =>
             !applied.has(id) &&
             !deleteBefore.has(pairKey(id, replaced.id)) &&
-            stateEdges.get(id)!.includes(replaced.id) &&
-            blocksDelete(id, replaced.id) &&
-            !reachesInCode.get(id)!.has(replaced.id)
-          );
-        }),
+            staleBlockingEdge(stateEdges, id, replaced.id),
+        ),
     );
     for (const id of movedAway) applied.add(id);
     const edgesAt = (id: string): string[] => {
@@ -551,11 +568,9 @@ function constructApplyGraph(
     );
   }
 
-  holdBackNewEdges(nodes, resources, records, {
-    stateEdges,
-    blocksDelete,
-    reachesInCode,
-  });
+  holdBackNewEdges(nodes, resources, currentEdges, (dependent, dependency) =>
+    staleBlockingEdge(currentEdges, dependent, dependency),
+  );
 
   // The credential chains and the record chains follow a topological order,
   // which exists only for a graph without a loop.
@@ -589,34 +604,30 @@ const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });
 /**
  * Makes the decide node of each resource X that takes a new dependency wait
  * for the apply node of each record Y that the dependency reaches, by edges
- * in code or in state, when Y is in code and its stale edge in state to X
- * blocks X's delete. See `buildApplyGraph`.
+ * in code or of current instances in state, when Y's current instance has a
+ * stale edge to X that blocks X's delete. See `buildApplyGraph`.
+ *
+ * Only current instances count: a retired instance is not updated, so X's
+ * dependency is new if X's current instance lacks it, and `Y:apply` does
+ * not remove an edge of Y's retired instance.
  */
 function holdBackNewEdges(
   nodes: Map<string, ApplyGraphNode>,
   resources: BaseResource[],
-  records: StateNode[],
-  {
-    stateEdges,
-    blocksDelete,
-    reachesInCode,
-  }: {
-    stateEdges: Map<string, string[]>;
-    blocksDelete: (dependent: string, dependency: string) => boolean;
-    reachesInCode: Map<string, Set<string>>;
-  },
+  currentEdges: ReadonlyMap<string, readonly string[]>,
+  staleBlockingEdge: (dependent: string, dependency: string) => boolean,
 ): void {
-  const edges = new Map(stateEdges);
+  const edges = new Map(currentEdges);
   for (const resource of resources) {
     edges.set(resource.id, [
       ...getDependencyIds(resource),
-      ...(stateEdges.get(resource.id) ?? []),
+      ...(currentEdges.get(resource.id) ?? []),
     ]);
   }
   const reachedFrom = (id: string) =>
     reached(id, (other) => edges.get(other) ?? []).add(id);
   for (const resource of resources) {
-    const recorded = stateEdges.get(resource.id);
+    const recorded = currentEdges.get(resource.id);
     if (!recorded) continue;
     const added = getDependencyIds(resource).filter(
       (id) => !recorded.includes(id),
@@ -624,20 +635,27 @@ function holdBackNewEdges(
     if (added.length === 0) continue;
     const reachable = new Set(added.flatMap((id) => [...reachedFrom(id)]));
     const decide = applyNodeId("decide", resource.id);
-    for (const { id } of records) {
+    for (const id of currentEdges.keys()) {
       if (
         id === resource.id ||
-        !reachesInCode.has(id) ||
         !reachable.has(id) ||
-        !stateEdges.get(id)!.includes(resource.id) ||
-        !blocksDelete(id, resource.id) ||
-        reachesInCode.get(id)!.has(resource.id)
+        !staleBlockingEdge(id, resource.id)
       ) {
         continue;
       }
       const apply = applyNodeId("apply", id);
-      if (reached(apply, earlierOf(nodes)).has(decide)) continue;
-      waitFor(nodes, decide, after(apply, "dependency"));
+      // X already waits for Y if Y is a dependency of X in code.
+      if (
+        reached(apply, earlierOf(nodes)).has(decide) ||
+        nodes
+          .get(decide)!
+          .after.some((edge) => edge.id === apply && edge.kind !== "ordering")
+      ) {
+        continue;
+      }
+      // Y is not a dependency of X, so X is not created again against Y's
+      // record if Y fails: it does not act.
+      waitFor(nodes, decide, after(apply, "sequence"));
     }
   }
 }
@@ -1044,7 +1062,10 @@ const earlierOf =
  * The IDs that `next` reaches from `id` in one or more steps. With
  * `earlierOf`, these are the nodes that `id` waits for through any edges.
  */
-function reached(id: string, next: (id: string) => string[]): Set<string> {
+function reached(
+  id: string,
+  next: (id: string) => readonly string[],
+): Set<string> {
   const seen = new Set<string>();
   const pending = [id];
   while (pending.length > 0) {
