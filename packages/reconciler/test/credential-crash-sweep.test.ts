@@ -1,0 +1,706 @@
+/**
+ * Crash sweep: crashes the second deploy of each scenario after each step it
+ * writes, delivers it again in a new process, and checks what the redelivery
+ * and the next deploys leave. The scenarios exercise credentials in the apply
+ * graph: the `obtain` node of a producer for each consumer, and the `refresh`
+ * nodes that update the consumers that took an older value. A rotate revokes
+ * the value before it, so a secret must never be left on a value that is not
+ * live.
+ *
+ * The sweep runs some thousand deploys, so it runs only with
+ * `CREDENTIAL_CRASH_SWEEP=1`. `SWEEP_OUT` names a file to append a JSON row
+ * for each crash point to.
+ */
+import { appendFileSync } from "node:fs";
+import * as v from "valibot";
+import {
+  ResourceNotFoundError,
+  credentialSourceResource,
+  resource,
+} from "@notation/resource";
+import { clearSecretValues } from "@notation/utils";
+import { beforeEach, describe, expect, it } from "vitest";
+import { clearHeldCredentials } from "../src/credentials";
+import { createRuntime } from "./credentials-runtime";
+
+/** `Stored` is the value of the source, which cannot rotate. */
+type Credential = "Value" | "Other" | "Key" | "Stored";
+
+/** The state of the fake provider, which lasts across deploys. */
+type Live = {
+  /** The live value of each credential. */
+  values: Map<Credential, string>;
+  /** Every version of the source's value, the latest last. */
+  stored: string[];
+  secrets: Map<string, string>;
+  /** The values in the `keys` param of each secret. */
+  keys: Map<string, string[]>;
+  /** The revision of each secret, which each create and update moves on. */
+  revisions: Map<string, number>;
+  /** The secret that each binding uses. */
+  bindings: Map<string, string>;
+  /** The revision of the secret that each reader last received. */
+  readers: Map<string, string>;
+  calls: string[];
+  /** The secrets whose create or update fails. */
+  failing: Set<string>;
+  /** The secrets whose value the remote lost. */
+  lost: Set<string>;
+  rotating: number;
+  /** Set when two rotations ran at once. */
+  overlapped: boolean;
+};
+
+function createLive(): Live {
+  return {
+    values: new Map(),
+    stored: [],
+    secrets: new Map(),
+    keys: new Map(),
+    revisions: new Map(),
+    bindings: new Map(),
+    readers: new Map(),
+    calls: [],
+    failing: new Set(),
+    lost: new Set(),
+    rotating: 0,
+    overlapped: false,
+  };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+function define(live: Live) {
+  let issued = 0;
+  const issue = (name: Credential) => {
+    issued += 1;
+    const value = `${name}-${issued}`;
+    live.values.set(name, value);
+    return value;
+  };
+  const rotate = (name: Credential) => async () => {
+    live.rotating += 1;
+    if (live.rotating > 1) live.overlapped = true;
+    await tick();
+    live.rotating -= 1;
+    live.calls.push(`rotate ${name}`);
+    return issue(name);
+  };
+  const Token = resource<any>({ type: "test/graph/Token", provider: "test" })
+    .defineSchema({
+      scope: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+      id: {
+        propertyType: "computed",
+        presence: "required",
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: { propertyType: "credential", value: v.string() },
+      Other: { propertyType: "credential", value: v.string() },
+    } as any)
+    .defineOperations({
+      create: async () => {
+        live.calls.push("create token");
+        return { id: "t", Value: issue("Value"), Other: issue("Other") };
+      },
+      rotate: { Value: rotate("Value"), Other: rotate("Other") },
+      delete: async () => {
+        live.calls.push("delete token");
+      },
+    } as any);
+
+  const secretSchema = (immutableValue: boolean) =>
+    ({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      Value: {
+        propertyType: "param",
+        presence: "required",
+        sensitive: true,
+        ...(immutableValue ? { immutable: true } : {}),
+        value: v.string(),
+      },
+      label: { propertyType: "param", presence: "optional", value: v.string() },
+      links: {
+        propertyType: "param",
+        presence: "optional",
+        value: v.array(v.string()),
+        collect: (items: string[][]) => items.flat(),
+      },
+      keys: {
+        propertyType: "param",
+        presence: "optional",
+        sensitive: true,
+        value: v.array(v.string()),
+        collect: (items: string[][]) => items.flat(),
+      },
+      revision: {
+        propertyType: "computed",
+        presence: "optional",
+        value: v.string(),
+      },
+    }) as any;
+  const secretOperations = {
+    create: async (params: any) => {
+      await tick();
+      live.calls.push(`create ${params.name}`);
+      if (live.failing.has(params.name)) {
+        throw new Error(`refused ${params.name}`);
+      }
+      live.secrets.set(params.name, params.Value);
+      if (params.keys) live.keys.set(params.name, params.keys);
+      live.revisions.set(params.name, 1);
+    },
+    // Returns the marker in params for a value the remote has, and an empty
+    // string for one it lost.
+    read: async (key: any, _context: unknown, params: any) => {
+      if (!live.secrets.has(key.name)) {
+        throw new ResourceNotFoundError(key.name);
+      }
+      return {
+        name: key.name,
+        ...(params
+          ? { Value: live.lost.has(key.name) ? "" : params.Value }
+          : {}),
+        revision: String(live.revisions.get(key.name)),
+      };
+    },
+    update: async (key: any, patch: any) => {
+      await tick();
+      live.calls.push(`update ${key.name}`);
+      if (live.failing.has(key.name)) throw new Error(`refused ${key.name}`);
+      if (patch.Value !== undefined) {
+        live.secrets.set(key.name, patch.Value);
+        live.lost.delete(key.name);
+      }
+      if (patch.keys !== undefined) live.keys.set(key.name, patch.keys);
+      live.revisions.set(key.name, live.revisions.get(key.name)! + 1);
+    },
+    delete: async (key: any) => {
+      const user = [...live.bindings].find(([, name]) => name === key.name);
+      if (user) throw new Error(`${key.name} is in use by ${user[0]}`);
+      live.calls.push(`delete ${key.name}`);
+      live.secrets.delete(key.name);
+    },
+  };
+  const Secret = resource<any>({ type: "test/graph/Secret", provider: "test" })
+    .defineSchema(secretSchema(false))
+    .defineOperations(secretOperations);
+  // A secret that also takes the revision of another secret, in a param
+  // that forces a replace.
+  const Watcher = resource<any>({
+    type: "test/graph/Watcher",
+    provider: "test",
+  })
+    .defineSchema({
+      ...secretSchema(false),
+      seen: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+    })
+    .defineOperations(secretOperations);
+  // Secrets that create takes over when they exist.
+  const foundOperations = {
+    ...secretOperations,
+    find: async (params: any): Promise<any> => {
+      if (!live.secrets.has(params.name)) {
+        throw new ResourceNotFoundError(params.name);
+      }
+      return { name: params.name };
+    },
+  };
+  const Found = resource<any>({ type: "test/graph/Found", provider: "test" })
+    .defineSchema(secretSchema(false))
+    .defineOperations(foundOperations);
+  const PinnedFound = resource<any>({
+    type: "test/graph/PinnedFound",
+    provider: "test",
+  })
+    .defineSchema(secretSchema(true))
+    .defineOperations(foundOperations);
+
+  // A binding blocks the delete of the secret it uses.
+  const Binding = resource<any>({
+    type: "test/graph/Binding",
+    provider: "test",
+    blocksDeleteOf: ["test/graph/Secret", "test/graph/Watcher"],
+  })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      secret: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        value: v.string(),
+      },
+    } as any)
+    .defineOperations({
+      create: async (params: any) => {
+        if (!live.secrets.has(params.secret)) {
+          throw new Error(`${params.secret} does not exist`);
+        }
+        live.calls.push(`create ${params.name}`);
+        live.bindings.set(params.name, params.secret);
+      },
+      delete: async (key: any) => {
+        live.calls.push(`delete ${key.name}`);
+        live.bindings.delete(key.name);
+      },
+    });
+
+  // A reader takes the revision of a secret.
+  const Reader = resource<any>({ type: "test/graph/Reader", provider: "test" })
+    .defineSchema({
+      name: {
+        propertyType: "param",
+        presence: "required",
+        immutable: true,
+        primaryKey: true,
+        value: v.string(),
+      },
+      seen: { propertyType: "param", presence: "required", value: v.string() },
+    } as any)
+    .defineOperations({
+      create: async (params: any) => {
+        live.calls.push(`create ${params.name}`);
+        live.readers.set(params.name, params.seen);
+      },
+      update: async (key: any, _patch: any, params: any) => {
+        live.calls.push(`update ${key.name}`);
+        live.readers.set(key.name, params.seen);
+      },
+      delete: async (key: any) => {
+        live.readers.delete(key.name);
+      },
+    });
+
+  // A secret that is also a producer, and issues a key of its own.
+  const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
+    .defineSchema({
+      ...secretSchema(false),
+      Key: { propertyType: "credential", value: v.string() },
+    })
+    .defineOperations({
+      ...secretOperations,
+      create: async (params: any) => {
+        await secretOperations.create(params);
+        return { Key: issue("Key") };
+      },
+      rotate: { Key: rotate("Key") },
+    } as any);
+
+  // A value outside notation, which deploy loads and cannot rotate.
+  const Stored = credentialSourceResource<any>({
+    type: "test/graph/Stored",
+    provider: "test",
+  })
+    .defineSchema({
+      key: { propertyType: "param", presence: "required", value: v.string() },
+      revision: {
+        propertyType: "computed",
+        presence: "required",
+        value: v.string(),
+      },
+      value: { propertyType: "credential", value: v.string() },
+    } as any)
+    .defineOperations({
+      read: async () => ({ revision: String(live.stored.length) }),
+      loadCredential: async (state: any) => {
+        live.calls.push(`load ${state.revision}`);
+        return live.stored[Number(state.revision) - 1]!;
+      },
+    } as any);
+
+  return {
+    Token,
+    Stored,
+    Secret,
+    Watcher,
+    Found,
+    PinnedFound,
+    Binding,
+    Reader,
+    Relay,
+  };
+}
+
+type Types = ReturnType<typeof define>;
+
+type SecretSpec = {
+  id: string;
+  name?: string;
+  credential?: Credential;
+  label?: string;
+  /** Whether Value forces a replace. Only with `found`. */
+  pinned?: boolean;
+  /** Whether create takes the secret over when it exists. */
+  found?: boolean;
+};
+
+function declare(types: Types, secrets: SecretSpec[]) {
+  const token = new types.Token("token", { config: { scope: "read" } });
+  const declared = secrets.map(
+    ({ id, name = id, credential = "Value", label, pinned, found }) =>
+      new (found ? (pinned ? types.PinnedFound : types.Found) : types.Secret)(
+        `secret:${id}`,
+        {
+          config: {
+            name,
+            Value: (token.credentials as any)[credential],
+            ...(label ? { label } : {}),
+          },
+        },
+      ),
+  );
+  return { token, secrets: declared, all: [token, ...declared] };
+}
+
+/**
+ * Lists the secrets in `expected` that are missing, or that store a value
+ * other than the live value of the credential they take.
+ */
+function stale(live: Live, expected: Record<string, Credential>): string[] {
+  return Object.entries(expected)
+    .filter(([name, credential]) => {
+      const held = live.secrets.get(name);
+      return held === undefined || held !== live.values.get(credential);
+    })
+    .map(
+      ([name, credential]) =>
+        `${name}=${live.secrets.get(name)}, live ${live.values.get(credential)}`,
+    );
+}
+
+beforeEach(() => {
+  clearHeldCredentials();
+  clearSecretValues();
+});
+
+type Scenario = {
+  name: string;
+  old: (types: Types) => any[];
+  next: (types: Types) => any[];
+  expected: Record<string, Credential>;
+  drift?: boolean;
+  /** Runs before the first deploy. */
+  before?: (live: Live) => void;
+  /** Runs between the first and the second deploy. */
+  setup?: (live: Live) => void;
+};
+
+const secrets = (types: Types, specs: SecretSpec[]) =>
+  declare(types, specs).all;
+
+const readerScenario = (types: Types, b: string) => {
+  const { all, secrets } = declare(types, [{ id: "a" }, { id: "b", name: b }]);
+  const reader = new types.Reader("reader", {
+    config: { name: "reader", seen: secrets[0]!.outputRef("revision") },
+  });
+  return [...all, reader];
+};
+
+const watched = (types: Types, b: string) => {
+  const { token, all, secrets } = declare(types, [
+    { id: "a" },
+    { id: "b", name: b },
+  ]);
+  const watcher = new types.Watcher("w", {
+    config: {
+      name: "w",
+      Value: (token.credentials as any).Value,
+      seen: secrets[0]!.outputRef("revision"),
+    },
+  });
+  secrets[1]!.dependOn(watcher);
+  const binding = new types.Binding("binding", {
+    config: { name: "binding", secret: watcher.outputRef("name") },
+  });
+  return [...all, watcher, binding];
+};
+
+const cycle = (types: Types, m: string) => {
+  const { all, secrets } = declare(types, [
+    { id: "p" },
+    { id: "m", name: m },
+    { id: "c" },
+  ]);
+  const [p, member] = secrets;
+  member!.dependOn(p!);
+  p!.contribute({ links: [member!.outputRef("name")] } as any);
+  return all;
+};
+
+const relay = (types: Types, s: string, k: string) => {
+  const { all, secrets } = declare(types, [{ id: "s", name: s }]);
+  const r = new types.Relay("relay", {
+    config: { name: "relay", Value: (all[0]!.credentials as any).Value },
+  });
+  const key = new types.Secret("k", {
+    config: {
+      name: k,
+      Value: (r.credentials as any).Key,
+      label: secrets[0]!.outputRef("name"),
+    },
+  });
+  return [all[0]!, r, ...all.slice(1), key];
+};
+
+/** Adds a version of the source's value. */
+const store = (live: Live) => {
+  const value = `Stored-${live.stored.length + 1}`;
+  live.stored.push(value);
+  live.values.set("Stored", value);
+};
+
+/** A source and a secret for each name that takes its value. */
+const sourced = (types: Types, names: string[]) => {
+  const source = new types.Stored("stored", { config: { key: "KEY" } });
+  return [
+    source,
+    ...names.map(
+      (name) =>
+        new types.Secret(`secret:${name[0]}`, {
+          config: { name, Value: (source.credentials as any).value },
+        }),
+    ),
+  ];
+};
+
+const scenarios: Scenario[] = [
+  {
+    name: "consumers added",
+    old: (t) => secrets(t, [{ id: "a" }]),
+    next: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c" }]),
+    expected: { a: "Value", b: "Value", c: "Value" },
+  },
+  {
+    name: "one consumer renamed",
+    old: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c" }]),
+    next: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c", name: "c2" }]),
+    expected: { a: "Value", b: "Value", c2: "Value" },
+  },
+  {
+    name: "two consumers renamed",
+    old: (t) => secrets(t, [{ id: "a" }, { id: "b" }, { id: "c" }]),
+    next: (t) =>
+      secrets(t, [{ id: "a", name: "a2" }, { id: "b" }, { id: "c", name: "c2" }]),
+    expected: { a2: "Value", b: "Value", c2: "Value" },
+  },
+  {
+    name: "two credentials of one producer",
+    old: (t) => secrets(t, [{ id: "a" }, { id: "b", credential: "Other" }]),
+    next: (t) =>
+      secrets(t, [
+        { id: "a", name: "a2" },
+        { id: "b", name: "b2", credential: "Other" },
+      ]),
+    expected: { a2: "Value", b2: "Other" },
+  },
+  {
+    name: "reader of a refreshed consumer",
+    old: (t) => readerScenario(t, "b"),
+    next: (t) => readerScenario(t, "b2"),
+    expected: { a: "Value", b2: "Value" },
+  },
+  {
+    name: "watcher bound, replaced through a cascade",
+    old: (t) => watched(t, "b"),
+    next: (t) => watched(t, "b2"),
+    expected: { a: "Value", b2: "Value", w: "Value" },
+  },
+  {
+    name: "cycle member renamed",
+    old: (t) => cycle(t, "m"),
+    next: (t) => cycle(t, "m2"),
+    expected: { p: "Value", m2: "Value", c: "Value" },
+  },
+  {
+    name: "producer that is also a consumer",
+    old: (t) => relay(t, "s", "k"),
+    next: (t) => relay(t, "s2", "k2"),
+    expected: { s2: "Value", k2: "Key", relay: "Value" },
+  },
+  {
+    name: "five consumers, all renamed",
+    old: (t) => secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id }))),
+    next: (t) =>
+      secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id, name: `${id}2` }))),
+    expected: { a2: "Value", b2: "Value", c2: "Value", d2: "Value", e2: "Value" },
+  },
+  {
+    name: "label on four, the fifth renamed",
+    old: (t) => secrets(t, ["a", "b", "c", "d", "e"].map((id) => ({ id, label: "x" }))),
+    next: (t) =>
+      secrets(
+        t,
+        ["a", "b", "c", "d", "e"].map((id) => ({
+          id,
+          label: "y",
+          ...(id === "e" ? { name: "e2" } : {}),
+        })),
+      ),
+    expected: { a: "Value", b: "Value", c: "Value", d: "Value", e2: "Value" },
+  },
+  {
+    name: "drift: remote lost a value",
+    old: (t) => secrets(t, [{ id: "a" }, { id: "b" }]),
+    next: (t) => secrets(t, [{ id: "a" }, { id: "b" }]),
+    expected: { a: "Value", b: "Value" },
+    drift: true,
+    setup: (live) => live.lost.add("b"),
+  },
+  {
+    name: "source at a new revision, three consumers",
+    before: store,
+    old: (t) => sourced(t, ["a", "b", "c"]),
+    next: (t) => sourced(t, ["a", "b", "c"]),
+    expected: { a: "Stored", b: "Stored", c: "Stored" },
+    setup: store,
+  },
+  {
+    name: "source consumers renamed",
+    before: store,
+    old: (t) => sourced(t, ["a", "b", "c"]),
+    next: (t) => sourced(t, ["a2", "b2", "c2"]),
+    expected: { a2: "Stored", b2: "Stored", c2: "Stored" },
+  },
+  {
+    name: "source consumers added",
+    before: store,
+    old: (t) => sourced(t, ["a"]),
+    next: (t) => sourced(t, ["a", "b", "c"]),
+    expected: { a: "Stored", b: "Stored", c: "Stored" },
+  },
+];
+
+/** What a crash at one step key left. */
+type Row = {
+  scenario: string;
+  /** The step after which the second deploy crashed, or `(none)`. */
+  key: string;
+  crashed: boolean;
+  /** `ok`, or the error of the second deploy's last delivery. */
+  redelivery: string;
+  /** The secrets left on a value that is not live after the redelivery. */
+  stale: string[];
+  third: string;
+  /** The secrets in `expected` that are not live after the third deploy. */
+  thirdStale: string[];
+  fourthCalls: string[];
+};
+
+const brief = (error: unknown) =>
+  `failed: ${String((error as Error)?.message)
+    .split("\n")
+    .slice(0, 3)
+    .join(" | ")}`;
+
+/** Lists every secret whose value is not live, also one that `expected` leaves out. */
+function revoked(live: Live): string[] {
+  const values = new Set(live.values.values());
+  return [...live.secrets]
+    .filter(([, value]) => !values.has(value))
+    .map(([name, value]) => `${name}=${value}`);
+}
+
+async function once(
+  scenario: Scenario,
+  crashAt: string | undefined,
+  record?: string[],
+): Promise<Row> {
+  clearHeldCredentials();
+  clearSecretValues();
+  const live = createLive();
+  const types = define(live);
+  let recording = false;
+  const runtime = createRuntime({
+    driftDetection: scenario.drift ?? false,
+    crashAfterStep: {
+      test: (key: string) => {
+        if (recording) record?.push(key);
+        return recording && key === crashAt;
+      },
+    } as unknown as RegExp,
+  });
+  try {
+    scenario.before?.(live);
+    await runtime.deploy("first", scenario.old(types));
+    scenario.setup?.(live);
+    recording = true;
+    let crashed = false;
+    const second = await runtime.nextProcess("second", scenario.next(types)).then(
+      () => "ok",
+      (error) => {
+        if (String(error?.message).includes("simulated process crash")) {
+          crashed = true;
+          return "crashed";
+        }
+        return brief(error);
+      },
+    );
+    recording = false;
+    let redelivery = second;
+    if (crashed) {
+      await runtime.abandon("second");
+      redelivery = await runtime
+        .nextProcess("second", scenario.next(types))
+        .then(() => "ok", brief);
+    }
+    const left = revoked(live);
+    const third = await runtime
+      .nextProcess("third", scenario.next(types))
+      .then(() => "ok", brief);
+    const thirdStale = stale(live, scenario.expected);
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", scenario.next(types)).catch(() => {});
+    return {
+      scenario: scenario.name,
+      key: crashAt ?? "(none)",
+      crashed,
+      redelivery,
+      stale: left,
+      third,
+      thirdStale,
+      fourthCalls: [...live.calls],
+    };
+  } finally {
+    runtime.close();
+  }
+}
+
+describe.runIf(process.env.CREDENTIAL_CRASH_SWEEP === "1").each(scenarios)(
+  "crash sweep: $name",
+  (scenario) => {
+    it("records every crash point", async () => {
+      const keys: string[] = [];
+      const rows = [await once(scenario, undefined, keys)];
+      for (const key of new Set(keys)) rows.push(await once(scenario, key));
+      if (process.env.SWEEP_OUT) {
+        appendFileSync(
+          process.env.SWEEP_OUT,
+          rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+        );
+      }
+    }, 1_800_000);
+  },
+);
+
