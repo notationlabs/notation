@@ -9,10 +9,14 @@
  * blocked must hold only live keys, and the deploy after it must converge.
  * Plan must build the graph that deploy runs, and replace what deploy
  * replaces. The scenarios with credentials add producers of a key that a
- * rotate revokes, and consumers that take that key.
+ * rotate revokes, and consumers that take that key. The scenarios of the
+ * deploys after a failed deploy fail one random operation, and must then
+ * converge within three deploys, of the same code or of code that also
+ * replaces other resources.
  *
- * `APPLY_GRAPH_RANDOM`, `APPLY_GRAPH_RANDOM_FAILURES` and
- * `APPLY_GRAPH_RANDOM_GRAPHS` set the number of scenarios of each kind,
+ * `APPLY_GRAPH_RANDOM`, `APPLY_GRAPH_RANDOM_FAILURES`,
+ * `APPLY_GRAPH_RANDOM_AFTER_FAILURE` and `APPLY_GRAPH_RANDOM_GRAPHS` set the
+ * number of scenarios of each kind,
  * `APPLY_GRAPH_RANDOM_SEED` the first seed, `APPLY_GRAPH_RANDOM_MUTATE` the
  * share of resources that the next code changes, and
  * `APPLY_GRAPH_RANDOM_REPORT` a file to which each test appends its counts,
@@ -62,6 +66,9 @@ vi.mock("../src/apply-graph", async (importOriginal) => {
 
 const COUNT = Number(process.env.APPLY_GRAPH_RANDOM ?? 150);
 const FAILURE_COUNT = Number(process.env.APPLY_GRAPH_RANDOM_FAILURES ?? 15);
+const AFTER_FAILURE_COUNT = Number(
+  process.env.APPLY_GRAPH_RANDOM_AFTER_FAILURE ?? 300,
+);
 const GRAPH_COUNT = Number(process.env.APPLY_GRAPH_RANDOM_GRAPHS ?? 5000);
 const SEED = Number(process.env.APPLY_GRAPH_RANDOM_SEED ?? 0);
 // The share of resources whose edges the next code changes. `gen2.ts` used
@@ -458,6 +465,90 @@ function notApplied(error: unknown): Set<string> {
 
 const rotated = (calls: string[]) =>
   calls.some((call) => call.startsWith("rotate "));
+
+/**
+ * What the deploys after a failed deploy reached: convergence after
+ * `retries` failed deploys, or no convergence after three. `left over`
+ * means that a deploy succeeded but the cloud does not match the code.
+ */
+type AfterFailure =
+  | { kind: "skipped"; reason: string }
+  | { kind: "converged"; retries: number }
+  | { kind: "stuck" | "left over"; errors: string[]; left: string[] };
+
+/**
+ * Deploys `scenario.old`, then `scenario.next` with a random operation made
+ * to fail once, and then the next code again, up to three times, until a
+ * deploy succeeds. With `extra`, the deploys after the failure also replace
+ * a random 30% of the resources, by a new path. The draws from `r` are those
+ * of the probe of the investigation `deploy-after-failure`, so that a seed
+ * gives the same scenarios.
+ */
+async function runAfterFailure(
+  r: () => number,
+  { cycle, extra }: { cycle: boolean; extra: boolean },
+): Promise<{ scenario: Scenario; failure: string; outcome: AfterFailure }> {
+  const scenario = randomScenario(r, { cycle, mutate: MUTATE });
+  const ids = [
+    ...new Set([...scenario.old, ...scenario.next].map(({ id }) => id)),
+  ];
+  const rid = ids[Math.floor(r() * ids.length)]!;
+  const op = (["create", "update", "delete"] as Op[])[Math.floor(r() * 3)]!;
+  const failure = `${op} ${rid}`;
+  const world = defineWorld(scenario.types);
+  const runtime = createRuntime({ registry: world.registry });
+  const deploy = (executionId: string, code: CodeResource[], paths = {}) =>
+    runtime.deploy(executionId, world.declare(code, paths)).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+  try {
+    const paths: Record<string, string> = Object.fromEntries(
+      scenario.forced.map((id) => [id, "/new/"]),
+    );
+    const old = await deploy("old", scenario.old);
+    if (old) {
+      return {
+        scenario,
+        failure,
+        outcome: { kind: "skipped", reason: "old version refused" },
+      };
+    }
+    world.failing.add(failure);
+    const first = await deploy("next", scenario.next, paths);
+    if (world.failing.size > 0) {
+      return {
+        scenario,
+        failure,
+        outcome: { kind: "skipped", reason: "failure not reached" },
+      };
+    }
+    if (first) await runtime.abandon("next");
+    if (extra) {
+      for (const { id } of scenario.next) {
+        if (r() < 0.3) paths[id] = "/third/";
+      }
+    }
+    const errors: string[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const error = await deploy(`again${attempt}`, scenario.next, paths);
+      if (!error) break;
+      expect(error.message).not.toContain("This is a bug in the reconciler");
+      errors.push(error.message);
+      await runtime.abandon(`again${attempt}`);
+    }
+    const left = world.mismatches(scenario.next, paths);
+    const outcome: AfterFailure =
+      errors.length === 3
+        ? { kind: "stuck", errors, left }
+        : left.length > 0
+          ? { kind: "left over", errors, left }
+          : { kind: "converged", retries: errors.length };
+    return { scenario, failure, outcome };
+  } finally {
+    runtime.close();
+  }
+}
 
 /** Runs `run`, and names the scenario in a failed expectation. */
 async function runNamed(
@@ -871,5 +962,59 @@ describe("apply graph, random scenarios", () => {
       expect(outcomes.flagged.map(({ outcome }) => outcome)).toEqual([]);
     },
     600_000,
+  );
+  // A failed deploy can leave state that the deploy of the same code would
+  // not: a cascade half done, an update that the sequential deploy of main
+  // would not have reached, retired instances that the cleanup did not
+  // delete. The deploys after it must converge, also when they replace
+  // other resources. A few need a second deploy, when the first deletes the
+  // retired instances that block a replace.
+  it.each([
+    { name: "without cycles", cycle: false, extra: false },
+    { name: "with a cycle", cycle: true, extra: false },
+    { name: "without cycles, with extra replaces", cycle: false, extra: true },
+    { name: "with a cycle, with extra replaces", cycle: true, extra: true },
+  ])(
+    "converges within three deploys after a failed deploy, $name",
+    async ({ cycle, extra }) => {
+      const r = rng(1 + SEED);
+      const counts = new Map<string, number>();
+      const flagged: unknown[] = [];
+      for (let index = 0; index < AFTER_FAILURE_COUNT; index++) {
+        const { scenario, failure, outcome } = await runAfterFailure(r, {
+          cycle,
+          extra,
+        });
+        const key =
+          outcome.kind === "skipped"
+            ? outcome.reason
+            : outcome.kind === "converged"
+              ? outcome.retries === 0
+                ? "converged"
+                : `converged after ${outcome.retries}`
+              : outcome.kind;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        if (outcome.kind === "stuck" || outcome.kind === "left over") {
+          flagged.push({ index, scenario, failure, ...outcome });
+        }
+      }
+      const path = process.env.APPLY_GRAPH_RANDOM_REPORT;
+      if (path) {
+        appendFileSync(
+          path,
+          [
+            JSON.stringify({
+              label: `after a failure, cycle: ${cycle}, extra: ${extra}, seed: ${1 + SEED}`,
+              counts: Object.fromEntries(counts),
+            }),
+            ...flagged.map((entry) => JSON.stringify(entry)),
+          ].join("\n") + "\n",
+        );
+      }
+
+      expect(counts.get("converged") ?? 0).toBeGreaterThan(0);
+      expect(flagged).toEqual([]);
+    },
+    1_800_000,
   );
 });
