@@ -9,7 +9,8 @@
  * blocked must hold only live keys, and the deploy after it must converge.
  * Plan must build the graph that deploy runs, and replace what deploy
  * replaces. The scenarios with credentials add producers of a key that a
- * rotate revokes, and consumers that take that key. The scenarios of the
+ * rotate revokes, sources of a key that deploy loads, and consumers that
+ * take those keys. The scenarios of the
  * deploys after a failed deploy fail one random operation, and must then
  * converge within three deploys, of the same code or of code that also
  * replaces other resources.
@@ -181,7 +182,11 @@ function randomScenario(
       // Unlike `gen2.ts`, a type can block its own type.
       blocks: names.filter((other) => r() < (other === name ? 0.2 : 0.4)),
       createFirst: r() < 0.4,
-      ...(credentials && r() < 0.5 ? { producer: true } : {}),
+      // Some producers are sources, whose consumers take no turns, as
+      // deploy never rotates their key.
+      ...(credentials && r() < 0.5
+        ? { producer: true, ...(r() < 0.3 ? { source: true } : {}) }
+        : {}),
     };
   }
   // Without `credentials`, `dep` does not draw from `r`, so that the
@@ -862,7 +867,9 @@ describe("apply graph, random scenarios", () => {
 
       expect(refused).toEqual([]);
       expect(built).toBeGreaterThan(GRAPH_COUNT / 2);
-      expect(chained).toBeGreaterThan(built / 2);
+      // A source takes no key, so fewer graphs have a consumer than with
+      // only producers that rotate.
+      expect(chained).toBeGreaterThan(built / 3);
       expect(outcomes.counts.get("refused")).toBeUndefined();
     },
     600_000,

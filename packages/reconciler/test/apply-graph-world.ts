@@ -2,10 +2,12 @@
  * A fake cloud for the tests of the apply graph. It refuses to delete a
  * resource while another resource that blocks the delete still uses it. It
  * refuses a create or update that uses a resource that does not exist, or a
- * key that a rotate revoked.
+ * key that a rotate revoked. A source's key lives outside the cloud, and is
+ * never revoked.
  */
 import * as v from "valibot";
 import {
+  credentialSourceResource,
   resource,
   ResourceNotFoundError,
   type BaseResource,
@@ -28,6 +30,13 @@ export type TypeInfo = {
    * a rotate replaces. A rotate revokes the previous key.
    */
   producer?: boolean;
+  /**
+   * Whether the type is a credential source, whose key deploy loads and
+   * never rotates. Its resources are not in the cloud, take no params from
+   * their dependencies, and take no contributions. Their dependents use
+   * only their key. Other types do not block their delete.
+   */
+  source?: boolean;
 };
 
 /**
@@ -99,12 +108,48 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       throw new Error(`${name} uses ${missing}, which does not exist`);
   };
 
+  const isSource = (type: string) => Boolean(types[type]!.source);
+
   const classes = Object.fromEntries(
     Object.entries(types).map(([name, info]) => {
+      if (info.source) {
+        const Source = (credentialSourceResource as any)({
+          type: typeOf(name),
+          provider: "test",
+        })
+          .defineSchema({
+            name: {
+              presence: "required",
+              propertyType: "param",
+              value: v.string(),
+            },
+            revision: {
+              presence: "required",
+              propertyType: "computed",
+              value: v.string(),
+            },
+            value: { propertyType: "credential", value: v.string() },
+          })
+          .defineOperations({
+            // Deploy reads every source, but loads a key only when it does
+            // not hold it already, which a deploy in the same process does.
+            read: async (params: any) => {
+              issued.set(params.name, `${params.name}#source`);
+              return { revision: "1" };
+            },
+            loadCredential: async (state: any) => {
+              calls.push(`load ${state.name}`);
+              return issued.get(state.name)!;
+            },
+          });
+        return [name, Source];
+      }
       const Class = resource({
         type: typeOf(name),
         provider: "test",
-        blocksDeleteOf: info.blocks.map(typeOf),
+        blocksDeleteOf: info.blocks
+          .filter((other) => !isSource(other))
+          .map(typeOf),
       })
         .defineSchema({
           name: {
@@ -240,32 +285,41 @@ export function defineWorld(types: Record<string, TypeInfo>) {
    */
   function declare(code: CodeResource[], paths: Record<string, string>) {
     const byId = new Map<string, BaseResource>();
+    const typeById = new Map(code.map(({ id, type }) => [id, type]));
+    const inCloud = (dep: Dep) => !isSource(typeById.get(dep.id)!);
     const ref = (dep: Dep) => byId.get(dep.id)!.outputRef("name");
-    const secret = (dep: Dep) => (byId.get(dep.id)!.credentials as any).Key;
+    const secret = (dep: Dep) => {
+      const credentials = byId.get(dep.id)!.credentials as any;
+      return inCloud(dep) ? credentials.Key : credentials.value;
+    };
     for (const { id, type, deps } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
       const Class = classes[type] as any;
-      const instance: BaseResource = new Class(id, {
-        config: {
-          ...(info.createFirst ? {} : { name: id }),
-          rid: id,
-          path: paths[id] ?? "/",
-          keys: declared.filter((dep) => dep.key).map(ref),
-          links: declared.filter((dep) => !dep.key).map(ref),
-          secrets: declared.filter((dep) => dep.credential).map(secret),
-        },
-      });
+      const instance: BaseResource = info.source
+        ? new Class(id, { config: { name: id } })
+        : new Class(id, {
+            config: {
+              ...(info.createFirst ? {} : { name: id }),
+              rid: id,
+              path: paths[id] ?? "/",
+              keys: declared.filter((dep) => dep.key && inCloud(dep)).map(ref),
+              links: declared
+                .filter((dep) => !dep.key && inCloud(dep))
+                .map(ref),
+              secrets: declared.filter((dep) => dep.credential).map(secret),
+            },
+          });
       for (const dep of declared) instance.dependOn(byId.get(dep.id)!);
       byId.set(id, instance);
     }
-    for (const [index, { id, deps }] of code.entries()) {
+    for (const [index, { id, type, deps }] of code.entries()) {
       const forward = deps.filter(
         (dep) => code.findIndex((resource) => resource.id === dep.id) > index,
       );
-      if (forward.length > 0) {
+      if (forward.length > 0 && !isSource(type)) {
         byId.get(id)!.contribute({
-          links: forward.map(ref),
+          links: forward.filter(inCloud).map(ref),
           secrets: forward.filter((dep) => dep.credential).map(secret),
         } as any);
       }
@@ -284,7 +338,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     const problems: string[] = [];
     const nameOf = (rid: string) =>
       [...live.entries()].find(([, item]) => item.rid === rid)?.[0];
-    for (const { id, deps } of code) {
+    for (const { id, type, deps } of code) {
+      if (isSource(type)) continue;
       const name = nameOf(id);
       const found = name && live.get(name);
       if (!found) {
@@ -293,15 +348,23 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       }
       if (found.path !== (paths[id] ?? "/"))
         problems.push(`${id} has an old path`);
+      const sources = new Set(
+        code.filter(({ type }) => isSource(type)).map(({ id }) => id),
+      );
       const uses = [...found.keys, ...found.links].sort();
-      const expected = deps.map((dep) => nameOf(dep.id)).sort();
+      const expected = deps
+        .filter((dep) => !sources.has(dep.id))
+        .map((dep) => nameOf(dep.id))
+        .sort();
       if (JSON.stringify(uses) !== JSON.stringify(expected)) {
         problems.push(`${id} uses ${uses}, not ${expected}`);
       }
       const held = [...found.secrets].sort();
       const current = deps
         .filter((dep) => dep.credential)
-        .map((dep) => issued.get(nameOf(dep.id)!))
+        .map((dep) =>
+          issued.get(sources.has(dep.id) ? dep.id : nameOf(dep.id)!),
+        )
         .sort();
       if (JSON.stringify(held) !== JSON.stringify(current)) {
         problems.push(`${id} holds ${held}, not ${current}`);

@@ -1536,6 +1536,63 @@ describe("buildApplyGraph", () => {
     expect(ids(graph, "refresh")).toEqual([]);
   });
 
+  it("lets the consumers of a source take their turns at once, and loads its key one consumer at a time", async () => {
+    // `b` depends on `a` in code, and `c` on neither. A source never
+    // rotates, so no turn waits for an earlier one.
+    const types = {
+      S: { blocks: [], producer: true, source: true },
+      T: { blocks: [] },
+    };
+    const takes = (id: string) => ({ ...n(id), credential: true });
+    const code: CodeResource[] = [
+      { id: "s", type: "S", deps: [] },
+      { id: "a", type: "T", deps: [takes("s")] },
+      { id: "b", type: "T", deps: [takes("s"), n("a")] },
+      { id: "c", type: "T", deps: [takes("s")] },
+    ];
+    const graph = graphOf(types, code, {}, [
+      { producer: "s", consumers: ["a", "b", "c"], rotates: false },
+    ]);
+
+    expect(graph.unorderable.size).toBe(0);
+    expect(afterOf(graph, "decide:b")).toEqual([
+      { id: "apply:s", kind: "dependency" },
+      { id: "apply:a", kind: "dependency" },
+    ]);
+    expect(afterOf(graph, "decide:c")).toEqual([
+      { id: "apply:s", kind: "dependency" },
+    ]);
+    expect(waitsFor(graph, "apply:c", "apply:a")).toBe(false);
+    expect(waitsFor(graph, "apply:a", "apply:c")).toBe(false);
+    // The obtain nodes write the source's record, one at a time.
+    expect(afterOf(graph, "obtain:s:c")).toEqual([
+      { id: "decide:c", kind: "sequence" },
+      { id: "obtain:s:a", kind: "ordering" },
+    ]);
+    expect(afterOf(graph, "obtain:s:b")).toEqual([
+      { id: "decide:b", kind: "sequence" },
+      { id: "obtain:s:c", kind: "ordering" },
+    ]);
+
+    // A deploy in a new process, which holds no key, replaces each
+    // consumer, so that each create receives the key.
+    const world = defineWorld(types);
+    const runtime = createRuntime({ registry: world.registry });
+    try {
+      await runtime.deploy("old", world.declare(code, {}));
+      world.calls.length = 0;
+      const paths = { a: "/new/", b: "/new/", c: "/new/" };
+      await runtime.nextProcess("next", world.declare(code, paths));
+
+      expect(world.mismatches(code, paths)).toEqual([]);
+      expect(world.calls.filter((call) => call.startsWith("load "))).toEqual([
+        "load s",
+      ]);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it("chains the consumers of producers that share a consumer in one chain, and refreshes an earlier consumer once per turn, after every obtain node of the turn", () => {
     // `c` takes the credentials of `p1` and `p2`, `d` those of `p1` and
     // `p2`, and `e` only that of `p2`.

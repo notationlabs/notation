@@ -213,6 +213,12 @@ export function applyNodeId(
  * sibling `obtain` node that may not rotate, with a value that this node
  * revoked.
  *
+ * When no producer of a chain can rotate, its turns are not ordered: its
+ * `obtain` nodes only load a source's value or defer the error for a
+ * credential that deploy does not hold, so none changes a version that a
+ * later turn reads, and none blocks a consumer. Its `obtain` nodes still
+ * run one at a time, by the chain of each resource's record writers below.
+ *
  * When the producers can rotate, Ci's turn is followed by a refresh node
  * `Ck:refresh@Ci` for each consumer Ck that takes a credential that the
  * turn obtains and has no turn left in the chain. A consumer with a turn
@@ -867,8 +873,10 @@ function addCredentialNodes(
     let refreshes: string[] = [];
     turns.forEach((turn, index) => {
       const { consumer, full, producers, start, end } = turn;
-      const earlier = turns.slice(0, index);
-      if (index > 0) {
+      // Without a rotation, a turn waits for no earlier turn. See
+      // `buildApplyGraph`.
+      const earlier = rotates ? turns.slice(0, index) : [];
+      if (earlier.length > 0) {
         waitFor(nodes, start, after(earlier.at(-1)!.end, "ordering"));
       }
       const obtains = producers.map(

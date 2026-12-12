@@ -480,15 +480,22 @@ describe("a deploy that is resumed after a resource took a source's value", () =
     const outside = createOutside();
     set(outside, "STRIPE_KEY", "sk_1");
     const types = defineResources(outside);
+    // The consumers of a source take no turns, so b depends on a for its
+    // create to come after the crash.
+    const resources = () => {
+      const [source, a, b] = declare(types, { secrets: ["a", "b"] });
+      b!.dependOn(a!);
+      return [source!, a!, b!];
+    };
     const runtime = createRuntime({
       crashAfterStep: "notation:deploy:secret%3Aa:create:remote:effect:0",
     });
-    await expect(
-      runtime.deploy("first", declare(types, { secrets: ["a", "b"] })),
-    ).rejects.toThrow("simulated process crash");
+    await expect(runtime.deploy("first", resources())).rejects.toThrow(
+      "simulated process crash",
+    );
     outside.calls.length = 0;
 
-    await runtime.nextProcess("first", declare(types, { secrets: ["a", "b"] }));
+    await runtime.nextProcess("first", resources());
 
     expect(outside.calls).toEqual(["load STRIPE_KEY@1", "create b=sk_1"]);
     runtime.close();
