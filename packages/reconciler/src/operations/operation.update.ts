@@ -150,6 +150,7 @@ export async function* updateResourceOperation(
       params: params.resource.toState(params.resourceParams),
       output: params.resource.toState(params.resource.output),
       dependsOn: params.dependsOn,
+      dependsOnInstances: params.dependsOnInstances,
     });
     // Thrown only once the record is written, so that state still records
     // the update.

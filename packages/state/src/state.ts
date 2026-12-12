@@ -24,6 +24,14 @@ export type StateNode = {
    */
   dependsOn?: string[];
   /**
+   * The instance of each dependency that this instance uses, by the ID of
+   * the dependency: the hash of the instance's primary key. Absent, for a
+   * record or for a dependency, when the instance is not known: the record
+   * was written before instances were recorded, or describes a resource
+   * that a create took over.
+   */
+  dependsOnInstances?: Record<string, string>;
+  /**
    * `creating` marks a record written before a create is attempted. The
    * create may or may not have made the resource. Its output holds the key
    * fields that params supply.
@@ -48,6 +56,8 @@ export type RetiredInstance = {
   params: DurableObject;
   output: DurableObject;
   dependsOn: string[];
+  /** See `StateNode.dependsOnInstances`. */
+  dependsOnInstances?: Record<string, string>;
   /** When the replace that retired the instance started. */
   retiredAt: string;
 };

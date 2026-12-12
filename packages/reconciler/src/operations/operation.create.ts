@@ -386,7 +386,9 @@ async function* takeOver(
     ),
   );
   yield* params.persist(
-    resourceRecord(params, {
+    // The read does not say which instances the resource uses. The compare
+    // with the desired params that follows a takeover records them.
+    resourceRecord({ ...params, dependsOnInstances: undefined }, {
       lastOperation: "create",
       params: resource.toState(observedParams(resource, read, resourceParams)),
       output: resource.toState(resource.output),
@@ -610,6 +612,7 @@ function resourceRecord(
     // State records the real outputs in place of output refs.
     config: resolveOutputRefs(resource.config, deployLookup) as DurableObject,
     dependsOn: params.dependsOn,
+    dependsOnInstances: params.dependsOnInstances,
     // A takeover through `find` writes no "creating" record, so each write
     // carries the list of a create-first replace.
     retired: params.retired,

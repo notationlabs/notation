@@ -1,18 +1,22 @@
 import { orderDeployUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
+import { instanceDeleteGraph, keepInstances } from "../instance-deletes";
+import { instanceExperiment, instanceGraph } from "../instances";
 import { buildDeleteGraph, unblockLoops } from "../delete-graph";
 import { getDependencyIds, recordedEdges, retiredEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
 import {
+  deleteInstance,
   deleteResource,
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
-import { runDeleteGraph } from "./cleanup";
+import { byRecord, runDeleteGraph } from "./cleanup";
 import { throwIfFailed } from "./graph";
 import { scopeStep } from "./step";
+import type { StateNode } from "@notation/state";
 import type { DurableWorkflowOptions } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -77,6 +81,11 @@ export async function* destroy(
         ...(recordById.get(resource.id)?.dependsOn ?? []),
         ...(edgesById.get(resource.id) ?? []),
       ]);
+    }
+
+    if (instanceExperiment.edges !== "record") {
+      yield* destroyInstances(step, opts, persisted);
+      return;
     }
 
     const kept = new Set<string>();
@@ -174,4 +183,79 @@ export async function* destroy(
       "a resource that depends on them was not deleted",
     );
   });
+}
+
+/** `destroy` over instances. See `cleanupInstances`. */
+async function* destroyInstances(
+  step: DurableStep,
+  opts: DurableWorkflowOptions,
+  persisted: StateNode[],
+): AsyncGenerator<any, void, any> {
+  const scope = scopeStep(step, "notation:orphans");
+  const registry = workflowRegistry(opts);
+  const resourceById = new Map(
+    opts.resources.map((resource) => [resource.id, resource]),
+  );
+  const recordById = new Map(persisted.map((node) => [node.id, node]));
+  const graph = instanceGraph(persisted, registry, resourceById);
+  const units = orderDeployUnits(opts.resources).reverse();
+  const unitOf = new Map<string, string>();
+  for (const unit of units) {
+    for (const member of unit.members) unitOf.set(member.id, unit.members[0]!.id);
+  }
+  const base = [
+    ...persisted.filter(({ id }) => !resourceById.has(id)).map(({ id }) => id),
+    ...units.flatMap((unit) => [...unit.members].reverse().map(({ id }) => id)),
+  ];
+  const targets = base.flatMap((id) => graph.byRecord.get(id) ?? []);
+  const { kept, keptBy } = keepInstances(
+    persisted.filter((node) => !resolveRecordClass(registry, node)),
+    targets,
+    graph,
+  );
+  for (const [id, dependencies] of keptBy) {
+    yield* warnUnregistered(
+      scope,
+      opts,
+      recordById.get(id)!,
+      dependencies,
+      "destroy",
+    );
+  }
+  const instanceById = new Map(targets.map((target) => [target.id, target]));
+  const outcomes = yield* runDeleteGraph(
+    step,
+    opts,
+    instanceDeleteGraph(
+      targets.filter(({ id }) => !kept.has(id)),
+      graph,
+      {
+        codeEdges: (id) =>
+          resourceById.has(id) ? getDependencyIds(resourceById.get(id)!) : [],
+        chainOf: (id) => unitOf.get(id),
+        unblockAll: true,
+      },
+    ),
+    async function* (id) {
+      const { recordId, generation, key } = instanceById.get(id)!;
+      const node = recordById.get(recordId)!;
+      yield* deleteInstance(
+        scopeStep(
+          step,
+          `notation:destroy:${encodeURIComponent(recordId)}:${generation}`,
+          `destroy:${generation}`,
+        ),
+        resourceById.get(recordId) ??
+          instantiateRecord(resolveRecordClass(registry, node)!, node),
+        opts,
+        "destroy",
+        key,
+      );
+    },
+  );
+  throwIfFailed(
+    byRecord(outcomes, (id) => instanceById.get(id)!.recordId),
+    "destroy",
+    "a resource that depends on them was not deleted",
+  );
 }

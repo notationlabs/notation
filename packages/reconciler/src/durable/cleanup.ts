@@ -9,9 +9,11 @@ import {
   type DeleteGraphNode,
 } from "../delete-graph";
 import { createBlocksDelete } from "../delete-cascade";
+import { instanceDeleteGraph, keepInstances } from "../instance-deletes";
+import { instanceExperiment, instanceGraph } from "../instances";
 import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import { assertOrphanDeleteAllowed } from "../plan";
-import { workflowRegistry } from "../resource-registry";
+import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import {
   DEFAULT_CONCURRENCY,
   settle,
@@ -19,6 +21,7 @@ import {
   type NodeOutcome,
 } from "./graph";
 import {
+  deleteInstance,
   deleteResource,
   deleteRetiredOf,
   instantiateRecord,
@@ -113,6 +116,10 @@ export async function* cleanup(
   step: DurableStep,
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
+  if (instanceExperiment.edges !== "record") {
+    yield* cleanupInstances(step, opts);
+    return;
+  }
   const scope = scopeStep(step, "notation:orphans");
   const resourceById = new Map(
     opts.resources.map((resource) => [resource.id, resource]),
@@ -179,4 +186,100 @@ export async function* cleanup(
     "deploy",
     "an orphan or retired instance that depends on them was not deleted",
   );
+}
+
+/**
+ * `cleanup` over instances: deletes the retired instances and the instances
+ * of the orphans, each after the instances that use it. The current
+ * instance of a resource in code is not deleted, and uses the instances
+ * that it was applied with, which are current.
+ */
+async function* cleanupInstances(
+  step: DurableStep,
+  opts: DurableWorkflowOptions,
+): AsyncGenerator<any, void, any> {
+  const scope = scopeStep(step, "notation:orphans");
+  const resourceById = new Map(
+    opts.resources.map((resource) => [resource.id, resource]),
+  );
+  const persisted = yield* scope.run("list", () => opts.state.values());
+  const recordById = new Map(persisted.map((node) => [node.id, node]));
+  const registry = workflowRegistry(opts);
+  const graph = instanceGraph(persisted, registry, resourceById);
+  const targets = graph.all.filter(
+    ({ recordId, generation }) =>
+      generation !== "current" || !resourceById.has(recordId),
+  );
+  const { kept, keptBy } = keepInstances(
+    persisted.filter(
+      (node) => !resourceById.has(node.id) && !resolveRecordClass(registry, node),
+    ),
+    targets,
+    graph,
+  );
+  for (const [id, dependencies] of keptBy) {
+    yield* warnUnregistered(
+      scope,
+      opts,
+      recordById.get(id)!,
+      dependencies,
+      "deploy",
+    );
+  }
+  const instanceById = new Map(targets.map((target) => [target.id, target]));
+  const outcomes = yield* runDeleteGraph(
+    step,
+    opts,
+    instanceDeleteGraph(
+      targets.filter(({ id }) => !kept.has(id)),
+      graph,
+      { chainLoops: true },
+    ),
+    async function* (id) {
+      const { recordId, generation, key } = instanceById.get(id)!;
+      const node = recordById.get(recordId)!;
+      const resource = resourceById.get(recordId);
+      if (!resource) assertOrphanDeleteAllowed(registry, node);
+      yield* deleteInstance(
+        scopeStep(
+          step,
+          `notation:cleanup:${encodeURIComponent(recordId)}:${generation}`,
+          `cleanup:${generation}`,
+        ),
+        resource ?? instantiateRecord(resolveRecordClass(registry, node)!, node),
+        opts,
+        "deploy",
+        key,
+      );
+    },
+  );
+  throwIfFailed(
+    byRecord(outcomes, (id) => instanceById.get(id)!.recordId),
+    "deploy",
+    "an orphan or retired instance that depends on them was not deleted",
+  );
+}
+
+/** The outcome of each record: the first of its instances that is not done. */
+export function byRecord(
+  outcomes: ReadonlyMap<string, NodeOutcome>,
+  recordOf: (id: string) => string,
+): Map<string, NodeOutcome> {
+  const result = new Map<string, NodeOutcome>();
+  for (const [id, outcome] of outcomes) {
+    const record = recordOf(id);
+    const known = result.get(record);
+    const named: NodeOutcome =
+      outcome.status === "blocked"
+        ? { ...outcome, after: [...new Set(outcome.after.map(recordOf))] }
+        : outcome;
+    if (
+      !known ||
+      known.status === "done" ||
+      (known.status === "blocked" && named.status === "failed")
+    ) {
+      result.set(record, named);
+    }
+  }
+  return result;
 }

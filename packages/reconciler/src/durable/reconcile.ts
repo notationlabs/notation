@@ -88,6 +88,11 @@ import {
   withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
+import {
+  currentInstances,
+  instanceKey,
+  type InstanceEdges,
+} from "../instances";
 import { mintNeededCredentials } from "./credentials";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { reconcileSource } from "./source";
@@ -286,10 +291,12 @@ export async function* decideResource(
   await validateParams(resource, params, "deploy", { partial: placeholder });
   // A placeholder's record leaves out the edges to the peers that its params
   // leave out, as those may not exist yet.
-  const dependsOn = getDependencyIds(
-    resource,
-    excluded ? remainingDependencies(resource, excluded) : undefined,
-  );
+  const dependencies = excluded
+    ? remainingDependencies(resource, excluded)
+    : undefined;
+  const dependsOn = getDependencyIds(resource, dependencies);
+  // Those whose outputs the params above took.
+  const dependsOnInstances = currentInstances(resource, dependencies);
 
   // Each `--replace` replaces the resource once.
   const replaceOverride = options.repeat
@@ -436,6 +443,7 @@ export async function* decideResource(
       resourceParams: params,
       persistedOutput: creating ? undefined : session.node?.output,
       dependsOn,
+      dependsOnInstances,
       dryRun: opts.dryRun,
       emit,
       maxOperationAttempts: opts.maxOperationAttempts,
@@ -697,11 +705,16 @@ async function* applyAction(
       const recorded = toPersistedState(session.node, dependsOn);
       if (
         !opts.dryRun &&
-        (!hasSameEdges(session.node, dependsOn) ||
+        (!hasSameEdges(session.node, dependsOn, shared.dependsOnInstances) ||
           recorded.provider !== resource.provider ||
           !sameGroup(recorded.group, resource.group))
       ) {
-        yield* rewriteRecord(session, resource, dependsOn);
+        yield* rewriteRecord(
+          session,
+          resource,
+          dependsOn,
+          shared.dependsOnInstances,
+        );
       }
       return;
   }
@@ -823,6 +836,7 @@ async function* recoverOutputs(
   if (!opts.dryRun) {
     yield* session.persist({
       ...toPersistedState(session.node, shared.dependsOn),
+      dependsOnInstances: shared.dependsOnInstances,
       ...declaredFields(resource),
       output: resource.toState(resource.output),
     });
@@ -838,9 +852,11 @@ async function* rewriteRecord(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   resource: BaseResource,
   dependsOn: string[],
+  dependsOnInstances: InstanceEdges | undefined,
 ): AsyncGenerator<any, void, any> {
   yield* session.persist({
     ...toPersistedState(session.node, dependsOn),
+    dependsOnInstances,
     ...declaredFields(resource),
   });
 }
@@ -955,6 +971,7 @@ function retiredInstance(
     output: node.output,
     // A record written before edges were recorded takes the edges in code.
     dependsOn: node.dependsOn ?? dependsOn,
+    dependsOnInstances: node.dependsOnInstances,
     retiredAt,
   };
 }
@@ -1209,6 +1226,7 @@ export async function* deleteResource(
                   },
                   promoted.dependsOn,
                 ),
+                dependsOnInstances: promoted.dependsOnInstances,
                 retired: rest,
               },
               "promoted",
@@ -1335,6 +1353,8 @@ async function* deleteRetiredInstances(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   Resource: ResourceClass<any, any, any>,
   workflow: "deploy" | "destroy",
+  /** The key of the only instance to delete. */
+  only?: string,
 ): AsyncGenerator<
   any,
   { error: Error; remaining: RetiredInstance[] } | undefined,
@@ -1347,6 +1367,10 @@ async function* deleteRetiredInstances(
   for (const [index, instance] of instances.entries()) {
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
+    if (only !== undefined && instanceKey(retired, instance.output) !== only) {
+      kept.push(instance);
+      continue;
+    }
     const emit = durableEmitter(scoped, opts.emit);
     const deletion = yield* readRetiredDeletion(scoped, opts, retired);
     let writing = false;
@@ -1458,10 +1482,74 @@ export async function* deleteRetiredOf(
   opts: DurableWorkflowOptions,
   resource: BaseResource,
   Resource: ResourceClass<any, any, any>,
+  /** The key of the only instance to delete. */
+  only?: string,
 ): AsyncGenerator<any, void, any> {
   const session = yield* openStateSession(step, opts, resource);
   if (!session.node) return;
-  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy");
+  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy", only);
+}
+
+/**
+ * Deletes one instance that the record of `declared` lists, the one with
+ * `key`. When it is the record's current instance and retired instances are
+ * left, the oldest of them takes its place. Does nothing when the record no
+ * longer lists the instance.
+ */
+export async function* deleteInstance(
+  step: DurableStepRunner,
+  declared: BaseResource,
+  opts: DurableWorkflowOptions,
+  workflow: "deploy" | "destroy",
+  key: string | undefined,
+): AsyncGenerator<any, void, any> {
+  const session = yield* openStateSession(step, opts, declared);
+  const { node } = session;
+  if (!node) return;
+  const Resource = resolveRecordClass(workflowRegistry(opts), node)!;
+  const resource =
+    node.type === declared.type ? declared : instantiateRecord(Resource, node);
+  if (instanceKey(resource, node.output) !== key) {
+    const refused = yield* deleteRetiredInstances(
+      step,
+      opts,
+      session,
+      Resource,
+      workflow,
+      key ?? "",
+    );
+    if (refused) throw refused.error;
+    return;
+  }
+  resource.setOutput(node.output);
+  const [promoted, ...rest] = node.retired ?? [];
+  yield* deleteResourceOperation(step, {
+    resource,
+    deletion: yield* readDeletion(step, opts, resource),
+    dryRun: opts.dryRun,
+    emit: durableEmitter(step, opts.emit),
+    maxOperationAttempts: opts.maxOperationAttempts,
+    remove: promoted
+      ? () =>
+          session.persist(
+            {
+              ...toPersistedState(
+                {
+                  ...node,
+                  config: promoted.config,
+                  params: promoted.params,
+                  output: promoted.output,
+                },
+                promoted.dependsOn,
+              ),
+              dependsOnInstances: promoted.dependsOnInstances,
+              retired: rest,
+            },
+            "promoted",
+          )
+      : session.remove,
+    creatingParams: isCreatingRecord(node) ? node.params : undefined,
+  });
 }
 
 export async function* warnUnregistered(
@@ -1571,7 +1659,7 @@ function persistResourceState(
     const result = yield* store.updateFrom(
       stateKey(step, "persist", resource, stage),
       current,
-      () => withoutEmptyRetired(record),
+      () => withoutUnknownInstances(withoutEmptyRetired(record)),
     );
     if (!result.updated) {
       throw new VersionConflict(
@@ -1633,4 +1721,20 @@ function withoutEmptyRetired(
   if (!record || record.retired?.length) return record;
   const { retired: _, ...rest } = record;
   return rest as PersistedResourceState;
+}
+
+// The journal does not encode `undefined`. An unknown edge is left out.
+function withoutUnknownInstances(
+  record: PersistedResourceState | null,
+): PersistedResourceState | null {
+  if (!record) return record;
+  const strip = <T extends { dependsOnInstances?: unknown }>(from: T): T => {
+    if (from.dependsOnInstances !== undefined) return from;
+    const { dependsOnInstances: _, ...rest } = from;
+    return rest as T;
+  };
+  return {
+    ...strip(record),
+    ...(record.retired ? { retired: record.retired.map(strip) } : {}),
+  };
 }

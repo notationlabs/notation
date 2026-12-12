@@ -40,6 +40,7 @@ const resourceRecordSchema = v.objectWithRest(
     output: durableRecord,
     // Optional, because a record written before edges were recorded has none.
     dependsOn: v.optional(v.array(v.string())),
+    dependsOnInstances: v.optional(v.record(v.string(), v.string())),
     // Only the operations that leave a record behind: delete removes the
     // store, and drift repair persists as "update". "creating" is written
     // before a create is attempted.
@@ -55,6 +56,7 @@ const resourceRecordSchema = v.objectWithRest(
             params: durableRecord,
             output: durableRecord,
             dependsOn: v.array(v.string()),
+            dependsOnInstances: v.optional(v.record(v.string(), v.string())),
             retiredAt: v.string(),
           },
           durableValue,

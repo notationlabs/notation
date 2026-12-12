@@ -192,8 +192,8 @@ export async function* apply(
         return deleteForNode(
           scopeStep(
             step,
-            `notation:deploy:${encodeURIComponent(node.replaced!)}:replace:dependents:${encodeURIComponent(node.resourceId)}`,
-            `replace:${encodeURIComponent(node.replaced!)}`,
+            `notation:deploy:${encodeURIComponent(node.replaced!)}:replace:dependents:${encodeURIComponent(node.resourceId)}${instanceSuffix(node)}`,
+            `replace:${encodeURIComponent(node.replaced!)}${instanceSuffix(node)}`,
           ),
           opts,
           node,
@@ -234,6 +234,12 @@ export async function* apply(
     "a resource that they need failed or was left as it is",
   );
 }
+
+/** Tells apart the steps of the nodes that delete instances of a record. */
+const instanceSuffix = ({ instance }: ApplyGraphNode) =>
+  typeof instance?.generation === "number"
+    ? `:instance-${instance.generation}`
+    : "";
 
 type Earlier = (ApplyGraphNode["after"][number] & {
   node: ApplyGraphNode;
@@ -662,11 +668,15 @@ async function* deleteForNode(
       record,
     ) as ResourceClass<any, any, any>;
     if (node.retiredOnly) {
+      // An instance with no known key is one that was never created.
+      if (node.instance && !node.instance.key) return done;
       yield* deleteRetiredOf(
         step,
         opts,
-        opts.resources.find((resource) => resource.id === node.resourceId)!,
+        opts.resources.find((resource) => resource.id === node.resourceId) ??
+          instantiateRecord(Resource, record),
         Resource,
+        node.instance?.key,
       );
       return done;
     }

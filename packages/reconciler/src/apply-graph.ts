@@ -16,6 +16,13 @@ import {
 import { createBlocksDelete } from "./delete-cascade";
 import { collectDependents } from "./dependency-graph";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
+import {
+  instanceExperiment,
+  instanceGraph,
+  type InstanceGraph,
+  type RecordedInstance,
+} from "./instances";
+import { replaceOrder } from "./physical-names";
 import type { ResourceRegistry } from "./resource-registry";
 
 /**
@@ -81,6 +88,12 @@ export type ApplyGraphNode = {
    */
   retiredOnly?: boolean;
   /**
+   * For `del-for` with `retiredOnly`: the generation of the instance that
+   * the node deletes, as the record listed it when the graph was built, and
+   * its key. Without it, the node deletes every retired instance.
+   */
+  instance?: { generation: number | "current"; key?: string };
+  /**
    * For `obtain`: the consumer whose operation receives the credentials.
    * For `refresh`: the consumer whose turn's `obtain` nodes it follows.
    */
@@ -140,7 +153,11 @@ export function applyNodeId(
     replaced,
     consumer,
     full,
-  }: Pick<ApplyGraphNode, "replaced" | "consumer" | "full"> = {},
+    instance,
+  }: Pick<
+    ApplyGraphNode,
+    "replaced" | "consumer" | "full" | "instance"
+  > = {},
 ): string {
   const others = [replaced, consumer].filter(
     (id): id is string => id !== undefined,
@@ -149,6 +166,9 @@ export function applyNodeId(
     kind,
     ...[resourceId, ...others].map(encodeURIComponent),
     ...(full ? ["full"] : []),
+    ...(typeof instance?.generation === "number"
+      ? [`retired-${instance.generation}`]
+      : []),
   ].join(":");
 }
 
@@ -517,8 +537,25 @@ function constructApplyGraph(
   // Only a resource with a record has an instance to delete, and only a
   // record can block that delete. So a resource without a record has no
   // cascade, and each member of a cascade is a record.
+  // The rule of `evidence/placeholder-cascade.md`: the apply node of a
+  // placeholder with a stale blocking edge keeps that edge.
+  const keepsStaleEdge = (id: string) => {
+    const inCode = getDependencyIds(resourceById.get(id)!);
+    return (currentEdges.get(id) ?? []).some(
+      (dependency) =>
+        !inCode.includes(dependency) && blocksDelete(id, dependency),
+    );
+  };
+  const instances = instanceGraph(records, registry, resourceById);
   for (const replaced of resources) {
     if (!recordById.has(replaced.id) || unorderable.has(replaced.id)) {
+      continue;
+    }
+    // A create-first replace never runs its cascade.
+    if (
+      instanceExperiment.skipCreateFirst &&
+      replaceOrder(replaced) === "create-first"
+    ) {
       continue;
     }
     const applied = new Set(
@@ -526,11 +563,30 @@ function constructApplyGraph(
         ...reached(applyNodeId("decide", replaced.id), earlierOf(nodes)),
       ].flatMap((id) => {
         const node = nodes.get(id);
-        return node && (node.kind === "apply" || node.kind === "full")
+        return node &&
+          (node.kind === "full" ||
+            (node.kind === "apply" &&
+              !(
+                instanceExperiment.placeholderRule &&
+                isPlaceholder(resourceById.get(node.resourceId)!) &&
+                keepsStaleEdge(node.resourceId)
+              )))
           ? [node.resourceId]
           : [];
       }),
     );
+    if (instanceExperiment.edges !== "record") {
+      addInstanceCascade(nodes, replaced.id, {
+        instances,
+        applied,
+        applyBefore,
+        deleteBefore,
+        inCode: (id) => resourceById.has(id),
+        reachesInCode: (id) => reachesInCode.get(id)!.has(replaced.id),
+        isPlaceholder: (id) => isPlaceholder(resourceById.get(id)!),
+      });
+      continue;
+    }
     // The records in code that the cascade of Y reaches, by edges in state,
     // and that code does not reach Y from. Deploy applies them before it
     // deletes Y, which moves them away from Y ("apply before"), unless
@@ -633,7 +689,8 @@ function constructApplyGraph(
   // version conflict.
   for (const node of nodes.values()) {
     if (node.kind !== "del-for" || !node.retiredOnly) continue;
-    if (!isPlaceholder(resourceById.get(node.resourceId)!)) continue;
+    const resource = resourceById.get(node.resourceId);
+    if (!resource || !isPlaceholder(resource)) continue;
     const full = applyNodeId("full", node.resourceId);
     if (reached(node.id, earlierOf(nodes)).has(full)) {
       continue;
@@ -706,6 +763,152 @@ function constructApplyGraph(
   chain(nodes, [...writersOf.values()]);
   const loop = findLoop(nodes);
   return { nodes, applyBefore, ...(loop ? { loop, inTurns: true } : {}) };
+}
+
+/**
+ * Adds the cascade of a delete-first replace of Y over the instances that
+ * state records. It starts from the instances of Y and follows the
+ * instances that block the delete of the next. For each instance it
+ * reaches, of a record D:
+ *
+ * - A retired instance is deleted by a node of its own. The node writes D's
+ *   record, so it runs before `D:decide`, or after `D:apply` when D is
+ *   applied before Y decides or its pair fell back to that.
+ * - The current instance of a D that is applied before Y's delete, or that
+ *   code moves away from Y, is left to `D:apply`. If that replaces it
+ *   create-first, the node after it deletes it as a retired instance.
+ * - The current instance of any other D is deleted with the record, after
+ *   the record's retired instances, which the cascade then also reaches.
+ *
+ * Each node comes after the nodes of the instances that block the delete of
+ * its own.
+ */
+function addInstanceCascade(
+  nodes: Map<string, ApplyGraphNode>,
+  replaced: string,
+  {
+    instances,
+    applied,
+    applyBefore,
+    deleteBefore,
+    inCode,
+    reachesInCode,
+    isPlaceholder,
+  }: {
+    instances: InstanceGraph;
+    applied: ReadonlySet<string>;
+    applyBefore: Map<string, string>;
+    deleteBefore: ReadonlySet<string>;
+    inCode: (id: string) => boolean;
+    /** Whether code reaches Y from a resource. */
+    reachesInCode: (id: string) => boolean;
+    isPlaceholder: (id: string) => boolean;
+  },
+): void {
+  const movedAway = (id: string) =>
+    inCode(id) &&
+    !applied.has(id) &&
+    !reachesInCode(id) &&
+    !deleteBefore.has(pairKey(id, replaced));
+  /** Whether the node of D's current instance deletes the record. */
+  const deletesRecord = (id: string) => !applied.has(id) && !movedAway(id);
+
+  const found = new Set<RecordedInstance>();
+  const pending = [...instances.byRecord.get(replaced)!];
+  const reach = (instance: RecordedInstance) => {
+    if (instance.recordId === replaced || found.has(instance)) return;
+    found.add(instance);
+    pending.push(instance);
+  };
+  while (pending.length > 0) {
+    const used = pending.pop()!;
+    for (const user of instances.all) {
+      if (instances.blocks(user, used)) reach(user);
+    }
+    if (
+      used.recordId !== replaced &&
+      used.generation === "current" &&
+      deletesRecord(used.recordId)
+    ) {
+      for (const other of instances.byRecord.get(used.recordId)!) reach(other);
+    }
+  }
+  if (found.size === 0) return;
+
+  const add = addTo(nodes);
+  const decide = applyNodeId("decide", replaced);
+  const nodeOf = (instance: RecordedInstance) =>
+    applyNodeId("del-for", instance.recordId, {
+      replaced,
+      instance: instance.generation === "current" ? undefined : instance,
+    });
+  // In the order of the records, so that the graph does not depend on the
+  // order of the search.
+  for (const instance of instances.all) {
+    if (!found.has(instance)) continue;
+    const { recordId: id, generation, key } = instance;
+    const current = generation === "current";
+    const whole = current && deletesRecord(id);
+    const node = add(
+      "del-for",
+      id,
+      [
+        after(decide, "sequence"),
+        ...[...found]
+          .filter(
+            (other) =>
+              instances.blocks(other, instance) ||
+              (whole && other !== instance && other.recordId === id),
+          )
+          .map((other) => after(nodeOf(other), "sequence")),
+      ],
+      {
+        replaced,
+        ...(whole
+          ? {}
+          : {
+              retiredOnly: true,
+              instance: { generation, ...(key ? { key } : {}) },
+            }),
+      },
+    );
+    waitFor(
+      nodes,
+      applyNodeId("replace-delete", replaced),
+      after(node.id, "sequence"),
+    );
+    if (!inCode(id)) continue;
+    const beforeDecide = () => {
+      waitFor(nodes, applyNodeId("decide", id), after(node.id, "ordering"));
+      if (isPlaceholder(id)) {
+        waitFor(
+          nodes,
+          applyNodeId("full-decide", id),
+          after(node.id, "ordering"),
+        );
+      }
+    };
+    if (current) {
+      if (whole) {
+        beforeDecide();
+        continue;
+      }
+      const moved = movedAway(id);
+      const applies = moved && isPlaceholder(id) ? "full" : "apply";
+      waitFor(nodes, node.id, after(applyNodeId(applies, id), "sequence"));
+      if (moved) applyBefore.set(node.id, pairKey(id, replaced));
+      continue;
+    }
+    const retiredPair = JSON.stringify(["retired", id, replaced]);
+    if (applied.has(id) || deleteBefore.has(retiredPair)) {
+      // The instance is retired whatever D's apply does, so a failure of
+      // that does not stop its delete.
+      waitFor(nodes, node.id, after(applyNodeId("apply", id), "ordering"));
+    } else {
+      beforeDecide();
+      applyBefore.set(node.id, retiredPair);
+    }
+  }
 }
 
 const after = (id: string, kind: ApplyEdgeKind) => ({ id, kind });

@@ -62,6 +62,8 @@ export type PersistedResourceState = Pick<
   group: ResourceGroupRef | null;
   // Required here, though optional on StateNode: every write records edges.
   dependsOn: string[];
+  /** See `StateNode.dependsOnInstances`. */
+  dependsOnInstances?: Record<string, string>;
   /**
    * Left out, or `undefined`, to carry forward the list that the record
    * holds. See `PersistState`.
@@ -164,6 +166,7 @@ export type CreateResourceParams = ResolvedResourceParams & {
   retired?: RetiredInstance[];
   /** The edges to record with the resource. */
   dependsOn: string[];
+  dependsOnInstances?: Record<string, string>;
   persist: PersistState;
 };
 
@@ -183,6 +186,7 @@ export type UpdateResourceParams = ResolvedResourceParams & {
   observedOutput?: Record<string, unknown>;
   /** The edges to record with the resource. */
   dependsOn: string[];
+  dependsOnInstances?: Record<string, string>;
   persist: PersistState;
 };
 

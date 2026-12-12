@@ -419,8 +419,17 @@ export function retiredEdges(node: StateNode | undefined): string[] {
 export function hasSameEdges(
   stateNode: StateNode,
   dependsOn: string[],
+  dependsOnInstances?: Record<string, string>,
 ): boolean {
   const recorded = stateNode.dependsOn;
+  if (
+    dependsOnInstances &&
+    dependsOn.some(
+      (id) => stateNode.dependsOnInstances?.[id] !== dependsOnInstances[id],
+    )
+  ) {
+    return false;
+  }
   return (
     recorded !== undefined &&
     recorded.length === dependsOn.length &&
