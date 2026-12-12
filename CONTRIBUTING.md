@@ -33,7 +33,7 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
 `packages/reconciler/test/apply-graph-random.test.ts` builds and deploys
 random states. `pok test run` runs it at a single seed, so that the suite
 stays quick. `pok test sweep` runs it at more seeds and counts, and takes
-about an hour. Run it when you change `buildApplyGraph`, or the reconciler
+30 to 60 minutes. Run it when you change `buildApplyGraph`, or the reconciler
 code that the deploys go through. It runs `SWEEP_JOBS` Vitest processes at
 once (default 3), and writes a log and a report of the counts for each seed
 under `tmp/sweep`.
