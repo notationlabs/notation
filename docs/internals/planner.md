@@ -195,7 +195,18 @@ Whenever `rotates.length > 0`, `createPlan` marks those outputs `UNKNOWN_AFTER_A
 
 After planning any non-kept node, `planLateRotations` inspects `findCredentialMarkers(node.params)` for earlier kept producers that did not rotate that credential. For each match, it calls `rotatesForCreate`, appends the credential to `producerNode.rotates`, and re-plans kept siblings in `planned`. Sibling re-plans disable drift detection and merge drift diffs when `first.decision === "drift-update"`.
 
-Such a sibling gets a second update in deploy, which can change its outputs after another resource has read them. At the `repair` node of each resource that depends on one, `createPlan` plans the resource again in the same way (see [Apply Graph](./durable-execution.md#apply-graph)). So plan shows the update or the replace that the `repair` node may make.
+Such a sibling gets a second update in deploy, which can change its outputs after another resource has read them. At the `repair` node of each resource that depends on one, `createPlan` plans the resource again in the same way (see [Apply Graph](./durable-execution.md#apply-graph)). So plan shows the update or the replace that the `repair` node may make. The node combines the first decision with that later change:
+
+| First decision | Later update | Later replace |
+| :--- | :--- | :--- |
+| `noop`, `update` | `update` | `replace` |
+| `drift-update` | `drift-update`, with both diffs | `replace`, with both diffs |
+| `create`, `drift-recreate` | The first decision | `replace` |
+| `replace`, `drift-replace` | The first decision | The first decision |
+
+A later replace of a resource that deploy has just created or replaced deletes the new instance. `planRepairOfNew` finds these. It compares the params of the first plan with the params now, and adds each param that can force the later replace to `replaceFields`, with `known: false`. Most params of a new resource are unknown in both plans, so it only counts a param whose refs or contributions take an output that deploy changes later. For a param that `deriveParams` gives, plan cannot tell what it read, so it counts the param if it is unknown. Plan can then show a replace that deploy never makes.
+
+Deploy makes the rotation at the first resource that it really creates again. If the replace that needs the rotation is only possible, the rotation can come later than in the plan. `uncertainRotations` has these rotations. At the next resource that deploy does not keep and that takes the credential, plan again treats the earlier consumers as changed.
 
 At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws `UnobtainableCredentialError`. Missing credentials are deduplicated by `<producer>.<name>`.
 

@@ -8,7 +8,8 @@
  * - `Permission`, of `LambdaPermission`: only a delete-first replace changes
  *   it.
  * - `Entry`, of `KVValue`: a create-first replace changes its key and its
- *   namespace, and an update its value.
+ *   namespace, and an update its value. `Slot` is the same, but is replaced
+ *   delete-first.
  */
 import * as v from "valibot";
 import {
@@ -78,13 +79,13 @@ function createWorld() {
       read: async (from: any, _context: unknown, params: any) => {
         const item = items.get(at(from));
         if (!item) throw new ResourceNotFoundError(at(from));
-        const { Value, ...rest } = item.params;
         const result = {
-          ...rest,
-          // As the read of a KV value does, except for a credential.
-          ...(Value !== undefined && !Value.startsWith("secret-")
-            ? { Value }
-            : {}),
+          // Every param, except one that holds a credential.
+          ...Object.fromEntries(
+            Object.entries(item.params).filter(
+              ([, value]) => !String(value).startsWith("secret-"),
+            ),
+          ),
           ...item.computed,
         };
         await onRead.get(item.id)?.(result);
@@ -160,23 +161,32 @@ function createWorld() {
     ["Name"],
     { fixed: true },
   );
-  const Entry = define(
-    "Entry",
-    {
-      Key: param(key),
-      Namespace: param({ ...key, presence: "optional" }),
-      Value: param(),
-    },
-    ["Key", "Namespace"],
-    { replaceCreatesFirst: true },
-  );
+  const entrySchema = {
+    Key: param(key),
+    Namespace: param({ ...key, presence: "optional" }),
+    Note: param({ immutable: true }),
+    Value: param(),
+    Label: param(),
+  };
+  const Entry = define("Entry", entrySchema, ["Key", "Namespace"], {
+    replaceCreatesFirst: true,
+    blocksDeleteOf: ["test/late/Permission"],
+  });
+  const Slot = define("Slot", entrySchema, ["Key", "Namespace"]);
   return {
     Token,
     Fn,
     FnWithoutArn,
     Permission,
     Entry,
-    registry: createResourceRegistry([Token, Fn, Permission, Entry] as any),
+    Slot,
+    registry: createResourceRegistry([
+      Token,
+      Fn,
+      Permission,
+      Entry,
+      Slot,
+    ] as any),
     items,
     calls,
     onRead,
@@ -220,8 +230,7 @@ function start(options: Parameters<typeof createRuntime>[0] = {}) {
   return runtime;
 }
 
-/** The decision of each node that plan shows a change for, by ID. */
-async function plan(
+async function planNodes(
   runtime: Runtime,
   resources: BaseResource[],
   driftDetection = false,
@@ -234,8 +243,13 @@ async function plan(
     driftDetection,
     registry: world.registry,
   });
+  return nodes;
+}
+
+/** The decision of each node that plan shows a change for, by ID. */
+async function plan(...args: Parameters<typeof planNodes>) {
   return Object.fromEntries(
-    nodes
+    (await planNodes(...args))
       .filter(({ decision }) => decision !== "noop")
       .map(({ id, decision }) => [id, decision]),
   );
@@ -592,5 +606,248 @@ describe("a resource that decides while deploy changes a resource that it reads"
     const record = (await runtime.state.get("fn"))!;
     expect(record.output.Arn).toBe(world.fn().arn);
     expect(record.dependsOn).toEqual(["member"]);
+  });
+});
+
+describe("a resource that deploy decides again after a rotation changed what it reads", () => {
+  type Config = Record<string, unknown>;
+
+  const entry = (id: string, config: Config, Type = world.Entry) =>
+    new Type(id, { config: { Id: id, ...config } });
+
+  /**
+   * `late` moves to another namespace, so it is replaced and needs a new
+   * value of the token. `fn` took the old value, so its update changes its
+   * revision, after the resources that `late` depends on were applied.
+   */
+  function base(
+    moved: boolean,
+    readers: (fn: InstanceType<World["Fn"]>, value: unknown) => {},
+  ) {
+    const token = new world.Token("token", {});
+    const value = (token.credentials as any).Value;
+    const fn = new world.Fn("fn", {
+      config: { Id: "fn", Name: "fn", Env: value },
+    });
+    const all: BaseResource[] = Object.values(readers(fn, value));
+    const late = entry("late", {
+      Key: "token",
+      Namespace: moved ? "two" : "one",
+      Value: value,
+    });
+    for (const reader of all) late.dependOn(reader);
+    return [token, fn, ...all, late] as BaseResource[];
+  }
+
+  // What makes deploy first decide each decision for `reader`. `config` is
+  // its config, with `second` set for the second deploy. `null` leaves it out.
+  // `before` runs between the deploys.
+  type First = {
+    config?: (second: boolean) => Config | null;
+    before?: () => void;
+    uses?: "bucket" | "other";
+    deleteFirst?: true;
+    crash?: RegExp;
+  };
+  const firsts = {
+    create: { config: (second) => (second ? {} : null) },
+    "unfinished create": {
+      config: (second) => (second ? {} : null),
+      crash: /^state:persist:reader:creating$/,
+    },
+    noop: {},
+    update: { config: (second) => ({ Value: second ? "b" : "a" }) },
+    "drift-update": {
+      config: () => ({ Value: "a" }),
+      before: () => (world.of("reader")[0]!.params.Value = "drift"),
+    },
+    replace: { config: (second) => ({ Namespace: second ? "b" : "a" }) },
+    "possible replace": { uses: "other" },
+    "replace for a dependency": { uses: "bucket" },
+    "drift-replace": {
+      deleteFirst: true,
+      config: () => ({ Note: "a" }),
+      before: () => (world.of("reader")[0]!.params.Note = "drift"),
+    },
+    "drift-recreate": {
+      before: () => {
+        for (const [key, item] of world.items) {
+          if (item.id === "reader") world.items.delete(key);
+        }
+      },
+    },
+  } satisfies Record<string, First>;
+
+  // The columns: the first decision, what `reader` takes the revision in,
+  // the decision in the plan, and how many times deploy deletes `reader`.
+  it.each<[keyof typeof firsts, "Key" | "Label", string, number]>([
+    ["create", "Key", "replace", 1],
+    ["create", "Label", "create", 0],
+    ["unfinished create", "Key", "replace", 1],
+    ["unfinished create", "Label", "create", 0],
+    ["noop", "Key", "replace", 1],
+    ["noop", "Label", "update", 0],
+    ["update", "Key", "replace", 1],
+    ["update", "Label", "update", 0],
+    ["drift-update", "Key", "replace", 1],
+    ["drift-update", "Label", "drift-update", 0],
+    ["replace", "Key", "replace", 2],
+    ["replace", "Label", "replace", 1],
+    ["possible replace", "Key", "replace", 2],
+    ["possible replace", "Label", "replace", 1],
+    ["replace for a dependency", "Key", "replace", 2],
+    ["replace for a dependency", "Label", "replace", 1],
+    ["drift-replace", "Key", "drift-replace", 2],
+    ["drift-replace", "Label", "drift-replace", 1],
+    ["drift-recreate", "Key", "replace", 1],
+    ["drift-recreate", "Label", "drift-recreate", 0],
+  ])(
+    "after a first %s, with the revision in %s: plan shows %s, and deploy deletes it %i times",
+    async (name, field, decision, deletes) => {
+      const first: First = firsts[name];
+      const declare = (second: boolean, moved = second) =>
+        base(moved, (fn) => {
+          const config = first.config?.(second) ?? {};
+          if (first.config?.(second) === null) return {};
+          const other = new world.Fn("other", {
+            config: { Id: "other", Name: "other", Env: second ? "b" : "a" },
+          });
+          const bucket = new world.Permission("bucket", {
+            config: { Id: "bucket", Name: "b", Source: second ? "b" : "a" },
+          });
+          const reader = entry(
+            "reader",
+            {
+              Key: "reader",
+              ...config,
+              ...(first.uses === "other"
+                ? { Namespace: other.outputRef("Revision") }
+                : {}),
+              [field]: fn.outputRef("Revision"),
+            },
+            first.deleteFirst ? world.Slot : world.Entry,
+          );
+          if (first.uses === "bucket") reader.dependOn(bucket);
+          return { other, bucket, reader };
+        });
+      const runtime = start({
+        driftDetection: true,
+        crashAfterStep: first.crash,
+      });
+      await runtime.deploy("first", declare(false));
+      if (first.crash) {
+        await expect(
+          runtime.nextProcess("crash", declare(true, false)),
+        ).rejects.toThrow("simulated process crash");
+        await runtime.abandon("crash");
+      }
+      first.before?.();
+      world.calls.length = 0;
+      clearHeldCredentials();
+
+      const nodes = await planNodes(runtime, declare(true), true);
+      await runtime.nextProcess("second", declare(true));
+
+      const node = nodes.find(({ id }) => id === "reader")!;
+      expect(node.decision).toBe(decision);
+      expect(
+        world.calls.filter((call) => call === "delete reader"),
+      ).toHaveLength(deletes);
+      if (field === "Key") {
+        expect(node.replaceFields).toContainEqual({
+          name: "Key",
+          known: false,
+        });
+        expect(node.replaceOrder).toBeDefined();
+      }
+      // The changes of the first decision are still in the diff.
+      if (name === "update" || name === "drift-update") {
+        expect(node.diff!.updated).toHaveProperty("Value", node.params.Value);
+      }
+      expect(world.of("reader")).toHaveLength(1);
+      expect(world.of("reader")[0]!.params[field]).toBe(world.fn().revision);
+      world.calls.length = 0;
+      await runtime.nextProcess("third", declare(true));
+      expect(world.calls).toEqual([]);
+    },
+  );
+
+  it("is shown as replaced when it reads a new resource that deploy updates again", async () => {
+    const declare = (second: boolean) =>
+      base(second, (fn) => {
+        if (!second) return {};
+        const middle = new world.Fn("middle", {
+          config: { Id: "middle", Name: "m", Env: fn.outputRef("Revision") },
+        });
+        return {
+          middle,
+          revision: entry("revision", { Key: middle.outputRef("Revision") }),
+          // An update does not change the ARN.
+          arn: entry("arn", {
+            Key: middle.outputRef("Arn"),
+            Label: middle.outputRef("Revision"),
+          }),
+        };
+      });
+    const runtime = start();
+    await runtime.deploy("first", declare(false));
+    world.calls.length = 0;
+    clearHeldCredentials();
+
+    const shown = await plan(runtime, declare(true));
+    await runtime.nextProcess("second", declare(true));
+
+    expect(shown).toEqual({
+      fn: "update",
+      middle: "create",
+      revision: "replace",
+      arn: "create",
+      late: "replace",
+    });
+    expect(world.calls.filter((call) => call.startsWith("delete"))).toEqual(
+      expect.arrayContaining(["delete revision", "delete late"]),
+    );
+    expect(world.calls).not.toContain("delete arn");
+  });
+
+  it("is shown as replaced when the rotation comes later than plan can know", async () => {
+    // `maybe` takes the revision of `other`, which gets an update, so plan
+    // shows a replace that can need the rotation. But `other` keeps its
+    // revision, so deploy rotates only for `late`.
+    const declare = (second: boolean) =>
+      base(second, (fn, value) => {
+        const other = new world.Fn("other", {
+          config: { Id: "other", Name: "other", Env: second ? "b" : "a" },
+        });
+        const maybe = entry("maybe", {
+          Key: "maybe",
+          Namespace: other.outputRef("Revision"),
+          Value: value,
+        });
+        fn.dependOn(maybe);
+        return {
+          other,
+          maybe,
+          ...(second
+            ? { reader: entry("reader", { Key: fn.outputRef("Revision") }) }
+            : {}),
+        };
+      });
+    const runtime = start();
+    await runtime.deploy("first", declare(false));
+    const { Revision } = world.of("other")[0]!.computed;
+    world.onRead.set("other", (result) => {
+      world.of("other")[0]!.computed.Revision = Revision!;
+      result.Revision = Revision;
+    });
+    world.calls.length = 0;
+    clearHeldCredentials();
+
+    const shown = await plan(runtime, declare(true));
+    await runtime.nextProcess("second", declare(true));
+
+    expect(world.calls).not.toContain("delete maybe");
+    expect(world.calls).toContain("delete reader");
+    expect(shown.reader).toBe("replace");
   });
 });

@@ -30,6 +30,7 @@ import {
   assertNoHiddenCredential,
   assertNoReplaceOnlyCredential,
   credentialConsumers,
+  credentialKey,
   findCredentialConsumers,
   setRecordedOutput,
   takesCredential,
@@ -553,10 +554,14 @@ export async function createPlan({
 
   // The resources that deploy changes after it has applied them, so that a
   // resource planned before can have read an output from before the change.
-  const changedLater = new Set<string>();
+  // A `replace` can change every output, and an `update` only those that
+  // `onlyReplaceChanges` does not accept.
+  const changedLater = new Map<string, "update" | "replace">();
   // Plans a kept resource again, with the outputs as they are now. The first
-  // plan read it for drift and for the credentials that it rotates. A
-  // resource with drift keeps its node, and its diff gains the new changes.
+  // plan read it for drift and for the credentials that it rotates. The node
+  // has the decision of the second plan if that is a replace. Otherwise a
+  // resource with drift keeps its decision. In both cases, the diff has the
+  // drift and the new changes.
   const planAgain = async (id: string) => {
     const { resource, cycle } = planned.get(id)!;
     const first = nodeById.get(id)!;
@@ -566,7 +571,8 @@ export async function createPlan({
       resource.setOutput(output);
       return;
     }
-    changedLater.add(id);
+    const keeps = keepsResource(again.decision);
+    changedLater.set(id, keeps ? "update" : "replace");
     const rotates = [
       ...new Set([...(first.rotates ?? []), ...(again.rotates ?? [])]),
     ];
@@ -581,7 +587,7 @@ export async function createPlan({
     nodeById.set(id, {
       ...(first.decision === "drift-update" && first.diff && again.diff
         ? {
-            ...first,
+            ...(keeps ? first : again),
             params: again.params,
             diff: mergeDiffs(first.diff, again.diff),
           }
@@ -589,6 +595,94 @@ export async function createPlan({
       ...(rotates.length > 0 ? { rotates } : {}),
     });
   };
+
+  // Plans what a `repair` node does with a resource that deploy creates or
+  // replaces, with the outputs as they are now. The resource read outputs that
+  // deploy then changes, so deploy updates or replaces the new instance. A
+  // replace deletes that instance, so the node shows it, with `known: false`,
+  // also where the first decision was to create the resource.
+  const planRepairOfNew = async (id: string) => {
+    const { resource, cycle } = planned.get(id)!;
+    const first = nodeById.get(id)!;
+    const { output } = resource;
+    const { unnamed } = await planKnownParams(
+      resource,
+      state,
+      "plan",
+      recordedOutputs,
+    );
+    // `planKnownParams` sets the outputs in the record.
+    resource.setOutput(output);
+    // A repair keeps the names that the resource got when it was created.
+    const names = nameFields(resource).map(({ field }) => field);
+    const params = fillPhysicalNames(
+      unnamed,
+      Object.fromEntries(names.map((name) => [name, first.params[name]])),
+    );
+    const { changed, replaceFields } = diffParams(
+      resource.schema,
+      first.params,
+      params,
+      { canUpdate: Boolean(resource.update) },
+    );
+    // `changed` also has each param that is unknown in both plans, such as one
+    // that takes the ID of another new resource. Only a param that takes an
+    // output that deploy changes later can make the repair act.
+    const later = resource
+      .getDependencies()
+      .filter((dependency) => changedLater.has(dependency.id));
+    const contributed = new Set(
+      resource.getContributedParams({ from: new Set(later) }),
+    );
+    const mayChange = (name: string) => {
+      if (names.includes(name)) return false;
+      if (contributed.has(name)) return true;
+      const refs = resource.getOutputRefs({ param: name });
+      // `deriveParams` gave the value, and plan cannot tell what it read.
+      if (refs.length === 0) return true;
+      return refs.some((ref) => {
+        const change = changedLater.get(ref.resource.id);
+        const item = ref.resource.schema[String(ref.path[0])];
+        return (
+          change === "replace" ||
+          (change === "update" && !(item && onlyReplaceChanges(item)))
+        );
+      });
+    };
+    if (!changed.some(mayChange)) return;
+    const fields = replaceFields.filter(({ name }) => mayChange(name));
+    // Deploy never replaces a source, and refuses a late replace of a
+    // placeholder.
+    if (
+      fields.length === 0 ||
+      isCredentialSource(resource) ||
+      cycle?.placeholders.includes(resource)
+    ) {
+      changedLater.set(id, "update");
+      return;
+    }
+    changedLater.set(id, "replace");
+    const shown = first.replaceFields ?? [];
+    nodeById.set(id, {
+      ...first,
+      decision: first.decision === "drift-replace" ? first.decision : "replace",
+      replaceOrder: first.replaceOrder ?? replaceOrder(resource),
+      replaceFields: [
+        ...shown,
+        ...fields
+          .filter(({ name }) => !shown.some((field) => field.name === name))
+          .map((field) => ({ ...field, known: false })),
+      ],
+    });
+  };
+
+  // The rotations in the plan that deploy makes only if a replace, which is
+  // only possible, happens. If it does not, the next resource that deploy
+  // creates again and that takes the credential causes the rotation.
+  const uncertainRotations = new Map<
+    string,
+    { producer: BaseResource; name: string }
+  >();
 
   // As deploy does when it reaches a resource that it creates again, and
   // that takes a credential whose value it does not hold. See
@@ -602,6 +696,10 @@ export async function createPlan({
     nodeById: Map<string, PlanNode>,
   ) => {
     if (keepsResource(node.decision)) return;
+    const consumer = resourceById.get(node.id)!;
+    const late = [...uncertainRotations.values()].filter(({ producer, name }) =>
+      takesCredential(consumer, producer, name),
+    );
     for (const { $credential } of findCredentialMarkers(node.params)) {
       const { resource: id, name } = $credential;
       const producer = resourceById.get(id);
@@ -610,7 +708,7 @@ export async function createPlan({
       if (isCredentialSource(producer)) continue;
       if (producerNode.rotates?.includes(name)) continue;
       const rotates = rotatesForCreate({
-        consumer: resourceById.get(node.id)!,
+        consumer,
         consumerRecord: stateById.get(node.id),
         producer,
         name,
@@ -623,13 +721,20 @@ export async function createPlan({
       if (!rotates) continue;
       producerNode.rotates = [...(producerNode.rotates ?? []), name];
       producer.setOutput({ ...producer.output, [name]: UNKNOWN_AFTER_APPLY });
+      late.push({ producer, name });
+    }
+    for (const { producer, name } of late) {
+      const key = credentialKey({ resource: producer.id, name });
+      if (renewed.has(node.id)) uncertainRotations.delete(key);
+      else uncertainRotations.set(key, { producer, name });
       // Deploy updates the resources before this one that take the
       // credential. The first plan of each read it for drift.
       for (const [siblingId, sibling] of planned) {
         if (!takesCredential(sibling.resource, producer, name)) continue;
-        const first = nodeById.get(siblingId);
-        if (!first || !keepsResource(first.decision)) continue;
-        await planAgain(siblingId);
+        const first = nodeById.get(siblingId)!;
+        if (keepsResource(first.decision)) await planAgain(siblingId);
+        // Deploy keeps it if its replace turns out not to be needed.
+        else if (!renewed.has(siblingId)) changedLater.set(siblingId, "update");
       }
     }
   };
@@ -668,8 +773,11 @@ export async function createPlan({
       const changed = reads!.some((id) =>
         changedLater.has(nodeInGraph.get(id)!.resourceId),
       );
-      if (changed && keepsResource(nodeById.get(resourceId)!.decision)) {
+      if (!changed) continue;
+      if (keepsResource(nodeById.get(resourceId)!.decision)) {
         await planAgain(resourceId);
+      } else {
+        await planRepairOfNew(resourceId);
       }
       continue;
     }

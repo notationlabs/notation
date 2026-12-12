@@ -47,6 +47,13 @@ export type PlanNode = {
   type: string;
   decision: PlanDecision;
   diff?: PlanDiff;
+  /**
+   * Set with the decisions `replace` and `drift-replace`: why deploy replaces
+   * the resource. If each field has `known: false`, deploy may find that it
+   * need not. This can also be a resource that does not exist yet, or that is
+   * gone: deploy creates it, and may then replace it in the same deploy,
+   * because an output that it read changed.
+   */
   replaceFields?: ReplaceField[];
   /**
    * Set with the decisions `replace` and `drift-replace`: whether deploy
