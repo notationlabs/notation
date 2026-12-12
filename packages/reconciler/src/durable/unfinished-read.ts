@@ -129,7 +129,7 @@ export async function* finishStateReads(
       const { error } = result;
       // The record is settled when only this check fails. See `finishRead`.
       found.set(id, {
-        $unread:
+        unread:
           error instanceof Error || SchemaStructureError.is(error)
             ? (error as Error).message
             : String(error),
@@ -137,7 +137,9 @@ export async function* finishStateReads(
     } else {
       found.set(
         id,
-        result.driftRead.kind === "absent" ? null : result.node.output,
+        result.driftRead.kind === "absent"
+          ? null
+          : { outputs: result.node.output },
       );
     }
   }

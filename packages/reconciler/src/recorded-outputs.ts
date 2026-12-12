@@ -5,10 +5,10 @@ import { isCreatingRecord, type StateNode } from "@notation/state";
  * Reads, from state, the outputs of the targets of `~state` refs among
  * `resources`. A target with no record, or with a "creating" record, which
  * holds no outputs, gets null. A target whose record has `needsRead` gets an
- * `UnreadOutputs` entry.
+ * `unread` entry.
  *
  * An entry in `finished` is used in place of the record. It can be an
- * `UnreadOutputs` entry for a target whose record is settled: the read found
+ * `unread` entry for a target whose record is settled: the read found
  * a value that the schema does not allow, and only its readers report that.
  */
 export async function readRecordedOutputs(
@@ -32,5 +32,7 @@ export async function readRecordedOutputs(
 
 function recordedOutput(node: StateNode | undefined): RecordedOutputs[string] {
   if (!node || isCreatingRecord(node)) return null;
-  return node.needsRead ? { $unread: "it has not been read yet" } : node.output;
+  return node.needsRead
+    ? { unread: "it has not been read yet" }
+    : { outputs: node.output };
 }

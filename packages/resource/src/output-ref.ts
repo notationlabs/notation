@@ -304,26 +304,21 @@ export function deferredOutputRef<
  * The outputs of the targets of `~state` refs, from their state records at
  * the start of the deploy or plan. Each target has an entry, which is null
  * when the target has no full record. When the deploy replaces a target, its
- * entry still holds the outputs from before the replace. A target whose
- * outputs could not be read since its last create or update has an
- * `UnreadOutputs` entry.
+ * entry still holds the outputs from before the replace. It is plain data, as
+ * deploy saves it in its journal.
  */
 export type RecordedOutputs = {
-  [id: string]: DurableObject | UnreadOutputs | null;
+  [id: string]: RecordedOutput | null;
 };
 
 /**
- * Stands for the outputs of a target that exists, but whose outputs are not
- * known. A `~state` ref to the target is unknown at plan, and throws at
- * deploy. The value is the reason. It is plain data, as deploy saves
- * `RecordedOutputs` in its journal.
+ * The outputs of a target, or the reason that they are not known although
+ * the target exists: they could not be read since its last create or update.
+ * A `~state` ref to a target with an `unread` entry is unknown at plan, and
+ * throws at deploy. The outputs are in a property of their own, as a schema
+ * can give an output any name.
  */
-export type UnreadOutputs = { $unread: string };
-
-const isUnreadOutputs = (
-  outputs: RecordedOutputs[string] | undefined,
-): outputs is UnreadOutputs =>
-  typeof outputs === "object" && outputs !== null && "$unread" in outputs;
+export type RecordedOutput = { outputs: DurableObject } | { unread: string };
 
 /**
  * Whether only a replace changes the output: a param that is `immutable`,
@@ -371,7 +366,7 @@ export function stateOutputRef<T = unknown>(
 
 /**
  * Finds `~state` refs in `recorded`. A ref whose target has no record
- * resolves to undefined. See `UnreadOutputs` for a target whose outputs are
+ * resolves to undefined. See `RecordedOutput` for a target whose outputs are
  * not known.
  */
 export function recordedLookup(
@@ -385,14 +380,14 @@ export function recordedLookup(
         `Output ${describeOutputRef(token)} is read from state, but the outputs in state were not read for ${id}. Make each ~state ref while infra is evaluated.`,
       );
     }
-    const outputs = recorded[id];
-    if (isUnreadOutputs(outputs)) {
+    const entry = recorded[id];
+    if (entry && "unread" in entry) {
       if (plan) return { known: false };
       throw new Error(
-        `Output ${describeOutputRef(token)} is read from state, but deploy could not finish the read of ${id} that follows its last create or update. Fix the cause and deploy again. The error of the read: ${outputs.$unread}`,
+        `Output ${describeOutputRef(token)} is read from state, but deploy could not finish the read of ${id} that follows its last create or update. Fix the cause and deploy again. The error of the read: ${entry.unread}`,
       );
     }
-    return { known: true, value: readPath(outputs, token.path) };
+    return { known: true, value: readPath(entry?.outputs, token.path) };
   };
 }
 

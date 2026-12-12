@@ -146,7 +146,7 @@ async function deployParams(
       if (!resource.isStateRefTarget()) continue;
       const found = recorded.find((other) => other.script === resource);
       recordedOutputs[resource.id] = found
-        ? { ScriptName: nameOf(found.id) }
+        ? { outputs: { ScriptName: nameOf(found.id) } }
         : null;
     }
     return await worker.script.getParams({
@@ -1760,8 +1760,8 @@ describe("plan", () => {
       const recordedOutputs: RecordedOutputs = {};
       for (const resource of graph.resources) {
         if (!resource.isStateRefTarget()) continue;
-        recordedOutputs[resource.id] =
-          (records[resource.id]?.output as any) ?? null;
+        const outputs = records[resource.id]?.output as any;
+        recordedOutputs[resource.id] = outputs ? { outputs } : null;
       }
       const params: Record<string, Record<string, unknown>> = {};
       for (const id of ["api", "web"]) {

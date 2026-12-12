@@ -146,7 +146,10 @@ describe("~state refs", () => {
     });
 
     expect(host.getDependencies()).toEqual([]);
-    const recordedOutputs = { binder: { Name: "binder-1" }, absent: null };
+    const recordedOutputs = {
+      binder: { outputs: { Name: "binder-1" } },
+      absent: null,
+    };
     expect(await host.getParams({ recordedOutputs })).toMatchObject({
       Sources: ["binder-1", undefined],
     });

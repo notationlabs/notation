@@ -80,6 +80,18 @@ function createWorld(appId = "app", { protect = false } = {}) {
         presence: "required",
         value: v.string(),
       },
+      // Outputs with the names that deploy uses for the status of a read. The
+      // provider returns them only if a test puts them in `replies`.
+      ...Object.fromEntries(
+        ["$unread", "unread", "outputs"].map((name) => [
+          name,
+          {
+            propertyType: "computed",
+            presence: "optional",
+            value: v.string(),
+          },
+        ]),
+      ),
     } as any)
     .defineOperations({
       rejectChange: (_previous: any, _desired: any, { replace }: any) =>
@@ -526,6 +538,32 @@ it("does not finish a create whose read lacks a required output, and does not cr
   expect(world.live.get("child")!.from).toBe("app-1");
   runtime.close();
 });
+
+it.each(["$unread", "unread", "outputs"])(
+  "reads the outputs of a resource that has an output named %s through ~state",
+  async (name) => {
+    const world = createWorld();
+    const runtime = createRuntime({ registry: world.registry });
+    world.replies.set("app", { [name]: "a valid value" });
+    await runtime.deploy("first", world.declare("1"));
+    expect((await runtime.state.get("app"))!.output).toMatchObject({
+      [name]: "a valid value",
+    });
+    await runtime.deploy("second", world.declare("1"));
+    expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
+
+    // A read that fails is still told apart from such an output.
+    world.unreadable.add("app");
+    await expect(runtime.deploy("third", world.declare("2"))).rejects.toThrow(
+      "cannot read app",
+    );
+    await runtime.abandon("third");
+    await expect(runtime.deploy("fourth", world.declare("2"))).rejects.toThrow(
+      "is read from state, but deploy could not finish the read",
+    );
+    runtime.close();
+  },
+);
 
 // Every object inherits a property with each of these names.
 it.each(["constructor", "toString", "__proto__"])(
