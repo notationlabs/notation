@@ -1468,7 +1468,7 @@ function requestEntries(
       }
       if (!fromKey && param.immutable) {
         throw new Error(
-          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly or an updatedBy without ${call.name} would`,
+          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly would`,
         );
       }
     }
@@ -1521,17 +1521,15 @@ function unmappedSends(operation: DraftOperation): Omission[] {
 
 /**
  * Whether a request of the call can leave out the field without changing it:
- * the call accepts a request without it, and the blueprint records that no
- * call changes the field, or which calls do, without the call. Without that
- * record, a call that sends the whole resource, such as EventBridge's
- * PutRule, may clear a field that it doesn't send.
+ * the call accepts a request without it, and the field is createOnly, so no
+ * call changes it. A field without that record may be cleared by a call that
+ * sends the whole resource, such as EventBridge's PutRule, when the request
+ * leaves it out. An `updatedBy` that doesn't name the call isn't that record,
+ * as the blueprint format doesn't say that the list names every call that
+ * changes the field.
  */
 function unchangedBy(field: Field, call: Call): boolean {
-  if (isRequiredBy(field, call.name)) return false;
-  if (field.createOnly) return true;
-  return (
-    field.updatedBy !== undefined && !namesCall(field.updatedBy, call.name)
-  );
+  return !isRequiredBy(field, call.name) && field.createOnly === true;
 }
 
 // The fields that a call sends inside a param's object go in one object, such

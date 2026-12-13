@@ -734,31 +734,30 @@ describe("an update call that sends an immutable param", () => {
     );
   });
 
-  it("leaves the param out, with a TODO, when the blueprint records that other calls change it", () => {
-    const { code } = draft(
-      withUpdatedBy([
-        { blueprintId: "aws/eventbridge/event-bus", call: "TagResource" },
-        { blueprintId: "aws/eventbridge/event-bus", call: "UntagResource" },
-      ]),
-      options(),
-    );
-
-    expect(code).toContain("Tags: params.Tags,");
-    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
-      "Tags",
-    );
-    expect(code).toMatch(
-      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
+  it("is refused when the blueprint records only other calls that change the param, as the list needn't be complete", () => {
+    expect(() =>
+      draft(
+        withUpdatedBy([
+          { blueprintId: "aws/eventbridge/event-bus", call: "TagResource" },
+          { blueprintId: "aws/eventbridge/event-bus", call: "UntagResource" },
+        ]),
+        options(),
+      ),
+    ).toThrow(
+      "The blueprint doesn't record that PutRule leaves Tags unchanged",
     );
   });
 
-  it("leaves the param out when no call changes it", () => {
+  it("leaves the param out, with a TODO, when no call changes it", () => {
     const blueprint = withUpdatedBy(undefined);
     blueprint.fields.find((field) => field.name === "Tags")!.createOnly = true;
     const { code } = draft(blueprint, options());
 
     expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
       "Tags",
+    );
+    expect(code).toMatch(
+      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
     );
   });
 });

@@ -21,12 +21,13 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
-  // Tags has no updatedBy or createOnly, so the draft can't tell whether
-  // PutRule, which also updates the rule, keeps the tags that it leaves out.
-  // A note says that it does, and that TagResource and UntagResource of the
-  // event bus change them.
+  // PutRule also updates the rule, and sends Tags, which the draft can't
+  // send in an update. Tags isn't createOnly, so the blueprint doesn't record
+  // that PutRule keeps the tags that a request leaves out. PutRule's
+  // onOmittedFields is "removed", though a note of Tags says that PutRule
+  // ignores Tags on an existing rule.
   "aws/eventbridge/rule":
-    "PutRule sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutRule leaves Tags unchanged when the request leaves it out, as createOnly or an updatedBy without PutRule would",
+    "PutRule sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutRule leaves Tags unchanged when the request leaves it out, as createOnly would",
 };
 
 /**
