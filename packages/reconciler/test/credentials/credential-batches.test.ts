@@ -381,6 +381,54 @@ describe("workloads of the consumers of a key that rotates", () => {
   });
 });
 
+describe("a consumer that takes another consumer's output", () => {
+  // From the review of the batches. `w` takes the key and the revision of
+  // `a` in a param that forces a replace, and `bind` blocks its delete. `b`
+  // is renamed, so the key rotates, and the refresh of `a` moves its
+  // revision. If `w` decided before that refresh, it would decide a replace
+  // on the old revision, which its repair node cannot undo while `bind`
+  // blocks the delete. The update of `a` is slow, so that `w` would decide
+  // first if nothing made it wait.
+  it.each([
+    ["b", "a"],
+    ["a", "b"],
+  ])(
+    "decides after the refresh that moves the output, with the consumers declared as %s, %s",
+    async (first, second) => {
+      const consumer = (id: string): CodeResource =>
+        id === "a"
+          ? { id: "a", type: "Moving", deps: [key()] }
+          : { id: "b", type: "Consumer", deps: [key()] };
+      const code: CodeResource[] = [
+        { id: "t", type: "Token", deps: [] },
+        consumer(first),
+        consumer(second),
+        {
+          id: "w",
+          type: "Pinned",
+          deps: [key(), { id: "a", key: true, output: "revision" }],
+        },
+        { id: "bind", type: "Binding", deps: [n("w")] },
+      ];
+      const h = await start({ types, old: code, next: code, forced: ["b"] });
+      let release!: () => void;
+      h.world.held.set(
+        "update a",
+        new Promise<void>((resolve) => (release = resolve)),
+      );
+      const timer = setTimeout(() => release(), 150);
+
+      const { error } = await deployNext(h, "next");
+      clearTimeout(timer);
+
+      // `w` is replaced, once, with the revision after the refresh.
+      expect(error).toBeUndefined();
+      checkOutcome(h, error);
+      await finish(h);
+    },
+  );
+});
+
 describe("failures among the consumers of a key that rotates", () => {
   it("rotates nothing after a consumer that would have kept the old key failed, finishes the unrelated work, and converges on the next deploy", async () => {
     const h = await start(fan(8, { labelled: "all", forced: ["c7"] }));

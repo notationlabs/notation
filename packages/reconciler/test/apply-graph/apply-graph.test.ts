@@ -2190,13 +2190,17 @@ describe("buildApplyGraph", () => {
   it("chains the consumers of a producer in a topological order, from the last node of one to the decide of the next", () => {
     const graph = graphOf(real, bucketCode, {}, bucketConsumers());
 
+    // Each turn also starts after the refresh nodes of the turn before.
     expect(afterOf(graph, "decide:rule")).toEqual([
       { id: "apply:bucket", kind: "dependency" },
       { id: "apply:domain", kind: "ordering" },
+      { id: "refresh:domain:domain", kind: "ordering" },
     ]);
     expect(afterOf(graph, "decide:public")).toEqual([
       { id: "apply:bucket", kind: "dependency" },
       { id: "apply:rule", kind: "ordering" },
+      { id: "refresh:domain:rule", kind: "ordering" },
+      { id: "refresh:rule:rule", kind: "ordering" },
     ]);
   });
 
@@ -2427,6 +2431,8 @@ describe("buildApplyGraph", () => {
         { id: "apply:p", kind: "dependency" },
         { id: "apply:b", kind: "dependency" },
         { id: "apply:a", kind: "ordering" },
+        { id: "refresh:a:a", kind: "ordering" },
+        { id: "refresh:b:a", kind: "ordering" },
       ]);
       expect(ids(graph, "refresh").sort()).toEqual([
         "refresh:a:a",

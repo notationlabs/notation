@@ -1519,6 +1519,12 @@ function addCredentialNodes(
         for (const { end } of before.at(-1) ?? []) {
           waitFor(nodes, start, after(end, "ordering"));
         }
+        // A refresh can change an output of a consumer that a later
+        // consumer takes. If that consumer decided before the refresh, it
+        // could decide a replace on the old output, which its repair node
+        // could not undo.
+        for (const id of refreshes)
+          waitFor(nodes, start, after(id, "ordering"));
       }
       // The early node of each turn of a batch of several waits for all
       // that the turn's last node waits for, except its replace-delete node:
