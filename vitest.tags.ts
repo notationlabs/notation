@@ -10,7 +10,11 @@ export const tagOptions = {
       description:
         "Takes minutes. Only `pok test slow` and `pok test slow e2e` run it.",
     },
+    {
+      name: "bench",
+      description: "A benchmark. Only `pok bench` runs it.",
+    },
   ],
   // `--tags-filter slow` replaces this.
-  tagsFilter: ["!slow"],
+  tagsFilter: ["!slow", "!bench"],
 };

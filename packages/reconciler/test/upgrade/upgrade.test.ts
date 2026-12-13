@@ -10,8 +10,10 @@
  *
  * The pairs are `old->new`, from the release before the apply graph to this
  * checkout, and `new->new`, this checkout on both sides, as a control. The
- * old release is extracted with `git archive` into `tmp/upgrade/<rev>` and
- * built there once. Each case leaves its files in `tmp/upgrade/runs`.
+ * `batch/` cases run `chain->new` instead of `old->new`: from v0.34.0, whose
+ * consumers of a credential each take a turn of their own, to this checkout,
+ * whose consumers share a batch. Each old release is extracted with
+ * `git archive` into `tmp/upgrade/<rev>` and built there once. Each case leaves its files in `tmp/upgrade/runs`.
  *
  * The test fails on a resource left without a record, a duplicate, or a
  * revoked secret, except in the windows that `KNOWN` lists, and on any
@@ -25,13 +27,19 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 /** v0.32.1, the release before deploy and destroy ran as a graph. */
 const OLD_REV = "8dbd32af";
+/** v0.34.0, the release before the consumers of a credential shared batches. */
+const CHAIN_REV = "d9eb85f2";
 const here = import.meta.dirname;
 const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: here,
   encoding: "utf8",
 }).trim();
 const cache = path.join(repo, "tmp", "upgrade");
-const builds = { old: path.join(cache, OLD_REV), new: repo };
+const builds = {
+  old: path.join(cache, OLD_REV),
+  chain: path.join(cache, CHAIN_REV),
+  new: repo,
+};
 const runs = path.join(cache, "runs");
 
 /** Past the lease of the execution claim and of the deployment hold. */
@@ -47,6 +55,18 @@ type Decl = {
 };
 type Kill = { at: string; match?: string };
 type Case = { name: string; setup?: Decl[]; decl: Decl[]; kill: Kill };
+
+const pairs = [
+  ["old", "new"],
+  ["chain", "new"],
+  ["new", "new"],
+] as const;
+type Pair = `${(typeof pairs)[number][0]}->${(typeof pairs)[number][1]}`;
+/** The pairs that case `c` runs. */
+const pairsOf = (c: Case) =>
+  pairs.filter(([from]) =>
+    c.name.startsWith("batch/") ? from !== "old" : from !== "chain",
+  );
 
 const two: Decl[] = [
   { id: "a", cls: "Item" },
@@ -64,6 +84,7 @@ const rot1: Decl[] = [
   { id: "c", cls: "Item", secretOf: "p" },
 ];
 const rot2: Decl[] = [...rot1, { id: "d", cls: "Item", secretOf: "p" }];
+const batch: Decl[] = [...rot2, { id: "e", cls: "Item", secretOf: "p" }];
 
 const createPoints = (res: string, key: string): [string, Kill][] => [
   [
@@ -145,13 +166,26 @@ const cases: Case[] = [
     decl: rot2,
     kill,
   })),
+  // `d` and `e` are new, so deploy rotates the key of `p` for them. On this
+  // build, `c`, `d` and `e` share a batch, whose `obtain` node has other step
+  // keys than the turns of v0.34.0, so a process of this build that
+  // continues after a rotation rotates again.
+  ...(
+    [
+      ["rotate-after", { at: "rotate:after" }],
+      [
+        "rotate-recorded",
+        { at: "heap.writeStep", match: `^state:persist:p(:|$)` },
+      ],
+      ["consumer-created", { at: "create:after", match: "^d$" }],
+    ] as [string, Kill][]
+  ).map(([point, kill]) => ({
+    name: `batch/${point}`,
+    setup: rot1,
+    decl: batch,
+    kill,
+  })),
 ];
-
-const pairs = [
-  ["old", "new"],
-  ["new", "new"],
-] as const;
-type Pair = `${(typeof pairs)[number][0]}->${(typeof pairs)[number][1]}`;
 
 /**
  * The outcomes that the processes after the kill had: the resume of the same
@@ -163,7 +197,10 @@ type Pair = `${(typeof pairs)[number][0]}->${(typeof pairs)[number][1]}`;
  * or because the fresh one took the hold. "already-completed" means the kill
  * point was after the result.
  */
-const EXPECTED: Record<string, Record<Pair, string>> = Object.fromEntries(
+const EXPECTED: Record<
+  string,
+  Partial<Record<Pair, string>>
+> = Object.fromEntries(
   cases.map(({ name }) => {
     const point = name.split("/")[1]!;
     const oldResumeFails =
@@ -177,6 +214,7 @@ const EXPECTED: Record<string, Record<Pair, string>> = Object.fromEntries(
       name,
       {
         "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "chain->new": "resume=completed fresh=completed stale=failed",
         "new->new": `resume=${newResumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
       },
     ];
@@ -508,15 +546,15 @@ function buildNew() {
 }
 
 /**
- * Extracts `OLD_REV` into `builds.old`, installs and builds it, unless an
- * earlier run did. An install from the pnpm store is tried first.
+ * Extracts `rev` into `dir`, installs and builds it, unless an earlier run
+ * did. An install from the pnpm store is tried first.
  */
-function buildOld() {
-  const done = path.join(builds.old, ".built");
+function buildOld(rev: string, dir: string) {
+  const done = path.join(dir, ".built");
   if (fs.existsSync(done)) return;
-  fs.rmSync(builds.old, { recursive: true, force: true });
-  fs.mkdirSync(builds.old, { recursive: true });
-  execSync(`git archive ${OLD_REV} | tar -x -C "${builds.old}"`, {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  execSync(`git archive ${rev} | tar -x -C "${dir}"`, {
     cwd: repo,
     stdio: "ignore",
   });
@@ -531,7 +569,7 @@ function buildOld() {
         "--filter",
         "@notation/reconciler...",
       ],
-      { cwd: builds.old, stdio: "ignore" },
+      { cwd: dir, stdio: "ignore" },
     );
   try {
     install(true);
@@ -541,19 +579,20 @@ function buildOld() {
   execFileSync(
     "pnpm",
     ["--filter", "@notation/reconciler...", "run", "build"],
-    { cwd: builds.old, stdio: "ignore" },
+    { cwd: dir, stdio: "ignore" },
   );
-  fs.writeFileSync(done, OLD_REV);
+  fs.writeFileSync(done, rev);
 }
 
-describe(`a deploy continued by another build, from ${OLD_REV}`, () => {
+describe(`a deploy continued by another build, from ${OLD_REV} and ${CHAIN_REV}`, () => {
   beforeAll(() => {
     buildNew();
-    buildOld();
+    buildOld(OLD_REV, builds.old);
+    buildOld(CHAIN_REV, builds.chain);
   }, 1_200_000);
 
   for (const c of cases) {
-    for (const [from, to] of pairs) {
+    for (const [from, to] of pairsOf(c)) {
       const pair: Pair = `${from}->${to}`;
       it(`${c.name} ${pair}`, { timeout: 300_000 }, () => {
         const phases = runCase(c, from, to);

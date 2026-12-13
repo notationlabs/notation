@@ -1207,12 +1207,11 @@ describe("a redelivery after a pending attempt of a resource that takes a creden
 
     // The attempt from the journal sent `sent`, and the next attempt only
     // checked on it. The refresh sends the version that the redelivery
-    // rotated to.
-    expect(provider.calls.slice(-3)).toEqual([
-      "check p",
-      "update p",
-      "check p",
-    ]);
+    // rotated to. `a` shares a batch with `p`, so its refresh can come
+    // between these calls.
+    expect(
+      provider.calls.filter((call) => call.endsWith(" p")).slice(-3),
+    ).toEqual(["check p", "update p", "check p"]);
     expect(staleSecrets(provider)).toEqual([]);
     const current = await recordedVersion(runtime, "token", "output");
     expect(current).not.toBe(sent);

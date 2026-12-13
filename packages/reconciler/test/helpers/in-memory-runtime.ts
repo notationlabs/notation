@@ -109,6 +109,8 @@ export function createRuntime(
     crashBeforeSettle?: string;
     driftDetection?: boolean;
     registry?: ResourceRegistry;
+    /** The limit of nodes with a live step, as `--concurrency` sets it. */
+    concurrency?: number;
   } = {},
 ) {
   const database = createSqliteDb({ path: ":memory:" });
@@ -170,6 +172,7 @@ export function createRuntime(
         lease: leaseOf(event.executionId),
         registry: options.registry,
         driftDetection: options.driftDetection ?? false,
+        concurrency: options.concurrency,
         app: "shop",
         stage: "prod",
         overrides: currentOverrides,
@@ -281,6 +284,12 @@ export function createRuntime(
       await leases.get(executionId)?.stop();
       leases.delete(executionId);
       skew += durable.DEPLOYMENT_HOLD_LEASE_DURATION;
+    },
+    /** The number of rows in a table of the SQLite runtime. */
+    rows(table: string): number {
+      return database
+        .query<{ count: number }>(`select count(*) as count from "${table}"`)
+        .get()!.count;
     },
     /** Every row of every table, as text. */
     dump(): string {

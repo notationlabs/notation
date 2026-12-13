@@ -99,6 +99,21 @@ export function buildDepthLevels<T>(
   };
 }
 
+/** The IDs that have an edge to each ID, by the edges in `edgesById`. */
+export function dependentsIndex(
+  edgesById: ReadonlyMap<string, readonly string[]>,
+): (id: string) => readonly string[] {
+  const dependentsById = new Map<string, string[]>();
+  for (const [dependentId, edges] of edgesById) {
+    for (const edge of edges) {
+      const dependents = dependentsById.get(edge);
+      if (dependents) dependents.push(dependentId);
+      else dependentsById.set(edge, [dependentId]);
+    }
+  }
+  return (id) => dependentsById.get(id) ?? [];
+}
+
 /**
  * The IDs that depend on `id`, directly or through each other, by the edges
  * in `edgesById`. They are in delete order: each comes before the IDs it
@@ -110,21 +125,18 @@ export function collectDependents(
   edgesById: Map<string, string[]>,
   /** Whether the edge from `dependentId` to `dependencyId` is followed. */
   follows: (dependentId: string, dependencyId: string) => boolean,
+  /**
+   * The IDs that have an edge to an ID in `edgesById`, in any order. A
+   * caller that collects from several IDs builds it once with
+   * `dependentsIndex`.
+   */
+  dependentsOf: (id: string) => Iterable<string> = dependentsIndex(edgesById),
 ): string[] {
-  const dependentsById = new Map<string, string[]>();
-  for (const [dependentId, edges] of edgesById) {
-    for (const edge of edges) {
-      const dependents = dependentsById.get(edge) ?? [];
-      dependents.push(dependentId);
-      dependentsById.set(edge, dependents);
-    }
-  }
-
   const found = new Set<string>();
   const pending = [id];
   while (pending.length > 0) {
     const dependencyId = pending.pop()!;
-    for (const dependentId of dependentsById.get(dependencyId) ?? []) {
+    for (const dependentId of dependentsOf(dependencyId)) {
       if (found.has(dependentId) || dependentId === id) continue;
       if (!follows(dependentId, dependencyId)) continue;
       found.add(dependentId);

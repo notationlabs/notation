@@ -78,6 +78,8 @@ type ApplyOutcome =
        * refresh reads the record even when no credential was rotated.
        */
       obtained?: { versions: Record<string, string>; rotated: boolean };
+      /** Set by an `early` node that applied the decision. */
+      applied?: boolean;
       /**
        * Set by a `refresh` or `repair` node that may have changed its
        * resource, in this delivery or an earlier one: a name for the change,
@@ -193,6 +195,12 @@ export async function* apply(
           earlier,
         );
       }
+      case "early":
+        return earlyNode(
+          node.full ? scope(":full", "full") : own,
+          opts,
+          earlier,
+        );
       case "refresh":
         return refreshNode(step, opts, node, resource!, earlier, cycle);
       case "repair":
@@ -468,9 +476,11 @@ async function* replaceDeleteNode(
 ): AsyncGenerator<any, ApplyOutcome, any> {
   const decide = earlier.find(({ node }) => node.kind === "decide")!.outcome;
   if (decide.status !== "done") return blockedLike(decide);
+  // The apply node checks the `obtain` nodes for any other decision, which
+  // an `early` node of a batch can have applied already.
+  if (!deletesFirst(decide.decided)) return decide;
   const notObtained = obtainBlocked(earlier);
   if (notObtained) return notObtained;
-  if (!deletesFirst(decide.decided)) return decide;
   const blockers = unfinished(
     earlier.filter(({ node }) => node.kind === "del-for"),
   );
@@ -484,7 +494,8 @@ async function* replaceDeleteNode(
 /**
  * The `apply` node of a resource, or the `full` node of a placeholder:
  * applies what its decide node, of kind `decideKind`, decided, with the
- * versions that the `obtain` nodes before it returned.
+ * versions that the `obtain` nodes before it returned. In a batch, it only
+ * passes on a decision that the `early` node applied.
  */
 async function* applyNode(
   step: DurableStepRunner,
@@ -496,6 +507,9 @@ async function* applyNode(
     if (node.kind !== decideKind && node.kind !== "replace-delete") continue;
     if (outcome.status !== "done") return blockedLike(outcome);
   }
+  const early = earlier.find(({ node }) => node.kind === "early")?.outcome;
+  if (early && early.status !== "done") return blockedLike(early);
+  if (early?.applied) return early;
   const notObtained = obtainBlocked(earlier);
   if (notObtained) return notObtained;
   const { decided } = earlier.find(({ node }) => node.kind === decideKind)!
@@ -531,15 +545,59 @@ function obtainBlocked(earlier: Earlier): ApplyOutcome | undefined {
 }
 
 /**
- * The `obtain` node of a producer for one consumer: gets the value of each
- * credential of the producer that the consumer's operation receives and that
- * deploy does not already have in memory. It rotates nothing when an earlier
- * consumer of the producer failed or was blocked, because a rotation would
- * revoke the value that that consumer still uses. If this consumer needs a
- * rotation, it is then blocked. It also rotates nothing when an earlier
- * consumer of another producer of the turn failed or was blocked. That
- * producer's `obtain` node may not rotate, so a rotation here would leave
- * this consumer blocked with a revoked value.
+ * The `early` node of a turn in a batch. It applies the decision before the
+ * batch's `obtain` nodes run, so that they rotate nothing if it fails, as
+ * the consumer then keeps the value that a rotation would revoke. It leaves
+ * two kinds of decisions to the turn's last node: one that receives a
+ * credential from those `obtain` nodes, and one that deletes the resource
+ * first.
+ */
+async function* earlyNode(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  earlier: Earlier,
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const start = earlier.find(({ node }) => isDecide(node))!.outcome;
+  if (start.status !== "done") return blockedLike(start);
+  const { decided } = start;
+  // The `obtain` nodes before this one are those of producers outside the
+  // batch, such as a source.
+  const obtained = earlier
+    .filter(({ node }) => node.kind === "obtain")
+    .map(({ node }) => node.resourceId);
+  const waits =
+    decided?.kind === "action" &&
+    (deletesFirst(decided) ||
+      decided.received.some(
+        ({ $credential }) => !obtained.includes($credential.resource),
+      ));
+  if (waits) return done;
+  const outcome = yield* applyNode(
+    step,
+    opts,
+    earlier,
+    earlier.some(({ node }) => node.kind === "decide")
+      ? "decide"
+      : "full-decide",
+  );
+  return outcome.status === "done" ? { ...outcome, applied: true } : outcome;
+}
+
+const isDecide = (node: ApplyGraphNode) =>
+  node.kind === "decide" || node.kind === "full-decide";
+
+/**
+ * The `obtain` node of a producer for one consumer, or for each consumer of
+ * the producer in a batch: gets the value of each credential of the producer
+ * that a consumer's operation receives and that deploy does not already have
+ * in memory. It rotates nothing when an earlier consumer of the producer
+ * failed or was blocked, because a rotation would revoke the value that that
+ * consumer still uses. The same goes for a consumer of the batch whose
+ * decide or early node did not finish. If a consumer needs a rotation, it is
+ * then blocked. It also rotates nothing when an earlier consumer of another
+ * producer of the turn failed or was blocked. That producer's `obtain` node
+ * may not rotate, so a rotation here would leave this consumer blocked with
+ * a revoked value.
  */
 async function* obtainNode(
   step: DurableStepRunner,
@@ -547,41 +605,50 @@ async function* obtainNode(
   producer: BaseResource,
   earlier: Earlier,
 ): AsyncGenerator<any, ApplyOutcome, any> {
-  const decide = earlier.find(
-    ({ node }) => node.kind === "decide" || node.kind === "full-decide",
-  )!.outcome;
-  if (decide.status !== "done") return blockedLike(decide);
-  const { decided } = decide;
-  // A dry run's full-decide node decides nothing for a placeholder that it
-  // would create.
-  if (!decided) return done;
+  const decides = earlier.filter(({ node }) => isDecide(node));
+  const batch = decides.length > 1;
+  if (!batch && decides[0]!.outcome.status !== "done") {
+    return blockedLike(decides[0]!.outcome);
+  }
   // The apply and full nodes before this node are the last nodes of the
   // earlier consumers of every producer of the turn. The producer's own
   // earlier writes, such as its refresh nodes, do not stop a rotation.
   const failedBefore = unfinished(
-    earlier.filter(({ node }) => node.kind === "apply" || node.kind === "full"),
+    earlier.filter(
+      ({ node }) =>
+        node.kind === "apply" ||
+        node.kind === "full" ||
+        node.kind === "early" ||
+        isDecide(node),
+    ),
   );
   return yield* settle(async function* () {
-    const markers =
-      decided.kind === "action"
-        ? decided.received.filter(
-            ({ $credential }) => $credential.resource === producer.id,
-          )
-        : [];
     const mayRotate = failedBefore.length === 0;
-    const rotates = yield* obtainCredentials(
-      step,
-      opts,
-      decided.resource,
-      markers,
-      mayRotate,
-    );
-    if (rotates && !mayRotate) {
-      return { status: "blocked", after: failedBefore } as const;
+    let rotated = false;
+    for (const { outcome } of decides) {
+      // A dry run's full-decide node decides nothing for a placeholder that
+      // it would create.
+      if (outcome.status !== "done" || outcome.decided?.kind !== "action") {
+        continue;
+      }
+      const { resource, received } = outcome.decided;
+      const rotates = yield* obtainCredentials(
+        batch ? step.scope(`for:${encodeURIComponent(resource.id)}`) : step,
+        opts,
+        resource,
+        received.filter(
+          ({ $credential }) => $credential.resource === producer.id,
+        ),
+        mayRotate,
+      );
+      if (rotates && !mayRotate) {
+        return { status: "blocked", after: failedBefore } as const;
+      }
+      rotated ||= rotates;
     }
     return {
       status: "done",
-      obtained: { versions: getCredentialVersions(producer), rotated: rotates },
+      obtained: { versions: getCredentialVersions(producer), rotated },
     } as const;
   });
 }
@@ -641,7 +708,9 @@ async function* refreshNode(
     `refresh:${ids.join(":")}:${tag}`,
   );
   return yield* settle(async function* () {
-    const turns = [node.consumer!];
+    // The graph does not say which consumer of a batch needed the rotation,
+    // so the cause names them all.
+    const turns = node.batch ?? [node.consumer!];
     const changed = yield* refreshResource(scoped, opts, resource, {
       key: `refresh:${ids.join(":")}:${tag}`,
       versions,

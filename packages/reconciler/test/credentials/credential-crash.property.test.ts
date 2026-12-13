@@ -9,6 +9,10 @@
  * the value before it, so a secret must never be left on a value that is not
  * live.
  *
+ * Each scenario whose token's second credential it does not need also runs
+ * with a token that issues one credential, whose consumers take their turns
+ * in batches, so that siblings are in flight when the process stops.
+ *
  * It runs some thousand deploys, so it has the tag `slow`.
  * `CREDENTIAL_CRASH_REPORT` names a file to append a JSON row for each crash
  * point to.
@@ -72,7 +76,12 @@ function createLive(): Live {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
 
-function define(live: Live) {
+/**
+ * The types of the sweep. With `single`, the token issues only `Value`, so
+ * that its consumers can share a batch, as they cannot when it issues two
+ * credentials.
+ */
+function define(live: Live, single = false) {
   let issued = 0;
   const issue = (name: Credential) => {
     issued += 1;
@@ -103,14 +112,20 @@ function define(live: Live) {
         value: v.string(),
       },
       Value: { propertyType: "credential", value: v.string() },
-      Other: { propertyType: "credential", value: v.string() },
+      ...(single
+        ? {}
+        : { Other: { propertyType: "credential", value: v.string() } }),
     } as any)
     .defineOperations({
       create: async () => {
         live.calls.push("create token");
-        return { id: "t", Value: issue("Value"), Other: issue("Other") };
+        return single
+          ? { id: "t", Value: issue("Value") }
+          : { id: "t", Value: issue("Value"), Other: issue("Other") };
       },
-      rotate: { Value: rotate("Value"), Other: rotate("Other") },
+      rotate: single
+        ? { Value: rotate("Value") }
+        : { Value: rotate("Value"), Other: rotate("Other") },
       delete: async () => {
         live.calls.push("delete token");
       },
@@ -460,6 +475,8 @@ type Scenario = {
   before?: (live: Live) => void;
   /** Runs between the first and the second deploy. */
   setup?: (live: Live) => void;
+  /** Whether the token issues only `Value`. See `define`. */
+  single?: boolean;
 };
 
 /** The name of the scenario whose second deploy fails. See `asExpected`. */
@@ -702,6 +719,8 @@ const scenarios: Scenario[] = [
 /** What a crash at one step key left. */
 type Row = {
   scenario: string;
+  /** Whether the token issues only `Value`. */
+  single: boolean;
   /** The step after which the second deploy crashed, or `(none)`. */
   key: string;
   crashed: boolean;
@@ -755,7 +774,7 @@ async function once(
   clearHeldCredentials();
   clearSecretValues();
   const live = createLive();
-  const types = define(live);
+  const types = define(live, scenario.single);
   let recording = false;
   const runtime = createRuntime({
     driftDetection: scenario.drift ?? false,
@@ -803,6 +822,7 @@ async function once(
       .then(outcome, brief);
     return {
       scenario: scenario.name,
+      single: Boolean(scenario.single),
       key: crashAt ?? "(none)",
       crashed,
       redelivery,
@@ -845,15 +865,32 @@ function asExpected(row: Row): boolean {
     : row.redelivery === "ok";
 }
 
-describe.each(scenarios)("crash sweep: $name", (scenario) => {
+// Each scenario also runs with a token that issues only `Value`, whose
+// consumers take their turns in batches, apart from the scenario that needs
+// a second credential.
+const runs = scenarios.flatMap((scenario) =>
+  scenario.name === "two credentials of one producer" ||
+  scenario.name.startsWith("source")
+    ? [{ ...scenario, token: "" }]
+    : [
+        { ...scenario, token: "" },
+        { ...scenario, single: true, token: ", token with one credential" },
+      ],
+);
+
+describe.each(runs)("crash sweep: $name$token", (scenario) => {
   it("converges in the next deploy after a crash at every step, and does what is expected in the redelivery", async () => {
     const keys: string[] = [];
     const rows = [await once(scenario, undefined, keys)];
     for (const key of new Set(keys)) rows.push(await once(scenario, key));
     if (process.env.CREDENTIAL_CRASH_REPORT) {
+      // An `obtain` node of a batch acts for each consumer in a scope
+      // `for:<consumer>`, so these keys show that the deploy had batches.
+      const batched = keys.some((key) => /:for:/.test(key));
       appendFileSync(
         process.env.CREDENTIAL_CRASH_REPORT,
-        rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+        rows.map((row) => JSON.stringify({ ...row, batched })).join("\n") +
+          "\n",
       );
     }
 
