@@ -1,5 +1,29 @@
 # @notation/aws
 
+## 0.33.0
+
+### Minor Changes
+
+- 40af5eb: A computed output in a resource schema can now be marked `immutable: true`, which declares that only a replace changes it. `resource["~state"].outputRef(key)` can read such an output, and also a computed `primaryKey`, which counts as immutable without the flag. Before, `~state` could read only params.
+
+  The types cannot check this claim, so deploy checks it after each update. When an update changes an immutable computed output or a computed `primaryKey`, deploy records the new value and then fails with an error that names the output.
+
+  These AWS outputs are now immutable: `LambdaFunction.FunctionArn`, `Queue.QueueArn`, `LambdaIamRole.Arn` and `RoleId`, `EventBus.Arn`, `DefaultEventBus.Arn`, `EventBridgeRule.Arn`, `LambdaEventSourceMapping.EventSourceMappingArn` and `Api.ExecuteApiSourceArn`.
+
+### Patch Changes
+
+- 40af5eb: Fix updates of a standard `Queue` that SQS refused because they set FIFO attributes to their defaults.
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+  - @notation/resource@0.33.0
+  - @notation/core@0.33.0
+  - @notation/std@0.33.0
+  - @notation/build@0.33.0
+  - @notation/utils@0.33.0
+
 ## 0.32.1
 
 ### Patch Changes
