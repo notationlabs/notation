@@ -1,5 +1,19 @@
 # @notation/cloudflare
 
+## 0.34.0
+
+### Minor Changes
+
+- 9f168f2: These outputs are now immutable, following the blueprints that prove that no update changes them: `Api.ApiEndpoint`, `SecretsStoreSecret.SecretId`, and `R2PublicAccess.Domain` and `Url`. `~state` can read them, and plan no longer shows a possible replace of a resource that reads one of them while the resource that has it is updated.
+
+### Patch Changes
+
+- @notation/core@0.34.0
+- @notation/std@0.34.0
+- @notation/build@0.34.0
+- @notation/resource@0.34.0
+- @notation/utils@0.34.0
+
 ## 0.33.0
 
 ### Patch Changes
