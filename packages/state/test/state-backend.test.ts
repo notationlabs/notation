@@ -10,6 +10,7 @@ function createStateNode(
     id,
     group: { type: "stack", id: "stack-1", parents: [] },
     type: "test/resource",
+    provider: "test",
     config: { name: `${id}-config` },
     params: { name: `${id}-params` },
     output: { name: `${id}-output` },
