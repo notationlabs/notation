@@ -1,0 +1,189 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AttachRolePolicyInput,
+  ListAttachedRolePoliciesOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMAttachedPolicyKey = {
+  RoleName: string;
+  PolicyArn: string;
+};
+
+export type IAMAttachedPolicyCreateParams = {
+  RoleName: string;
+  PolicyArn: string;
+};
+
+export type IAMAttachedPolicyUpdateParams = {};
+
+export type IAMAttachedPolicyReadResult = {
+  PolicyName?: string;
+};
+
+export type IAMAttachedPolicySchema = {
+  Key: IAMAttachedPolicyKey;
+  CreateParams: IAMAttachedPolicyCreateParams;
+  UpdateParams: IAMAttachedPolicyUpdateParams;
+  ReadResult: IAMAttachedPolicyReadResult;
+};
+
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/iam/policy, which has no resource in the package yet.
+const iamAttachedPolicy = resource<IAMAttachedPolicySchema>({
+  type: "aws/iam/IAMAttachedPolicy",
+  provider: "@notation/aws/resources",
+});
+
+const iamAttachedPolicyItems = {
+  // TODO: check: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: a character other than a-z, A-Z, 0-9 and _ + = , . @ -, such as a
+  //   space or `/`.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: more than 64 characters.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   NoSuchEntityException invalid input.
+  // TODO: When neither the role nor the policy exists, AttachRolePolicy returns
+  //   the error for the missing role.
+  // TODO: derive RoleName, or leave it a param that the user sets.
+  /**
+   * The name of the role that the policy is attached to.
+   *
+   * Constraint: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+   */
+  RoleName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 20 to 2,048 characters. The ARN of a customer managed or AWS
+  //   managed policy.
+  // TODO: AWS refuses in AttachRolePolicy with ValidationError invalid input: a
+  //   string that isn't the ARN of a policy, such as `not-an-arn-xxxxxxxxxxxx` or
+  //   the ARN of a role.
+  // TODO: AWS refuses in AttachRolePolicy with ValidationError invalid input:
+  //   fewer than 20 characters.
+  // TODO: AWS refuses in DetachRolePolicy with ValidationError invalid input: a
+  //   string that can't be parsed as an ARN, such as `not-an-arn-xxxxxxxxxxxx`.
+  // TODO: AWS refuses in AttachRolePolicy with PolicyNotAttachableException
+  //   invalid input: an AWS managed policy for service-linked roles, under
+  //   `arn:aws:iam::aws:policy/aws-service-role/`.
+  // TODO: when the aws/iam/policy doesn't exist, AWS refuses the call with
+  //   NoSuchEntityException invalid input.
+  /**
+   * The ARN of the managed policy.
+   *
+   * Constraint: 20 to 2,048 characters. The ARN of a customer managed or AWS managed policy.
+   */
+  PolicyArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the managed policy. */
+  PolicyName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMAttachedPolicyCreateParams,
+): AttachRolePolicyInput => ({
+  RoleName: params.RoleName,
+  PolicyArn: params.PolicyArn,
+});
+
+const readRequest = (key: IAMAttachedPolicyKey) => ({ RoleName: key.RoleName });
+
+const deleteRequest = (key: IAMAttachedPolicyKey) => ({
+  RoleName: key.RoleName,
+  PolicyArn: key.PolicyArn,
+});
+
+const readParams = (
+  output: NonNullable<
+    ListAttachedRolePoliciesOutput["AttachedPolicies"]
+  >[number],
+) => ({
+  PolicyName: output.PolicyName,
+});
+
+/**
+ * The attachment of one managed policy to one role, which grants the role the
+ * policy's permissions.
+ *
+ * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.1.0.
+ */
+export const IAMAttachedPolicy = iamAttachedPolicy
+  .defineSchema(iamAttachedPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "unknown".
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.attachRolePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: No call reads one attachment. ListAttachedRolePolicies lists every
+    //   policy attached to the role, so the program pages through the list and
+    //   keeps the entry whose `PolicyArn` equals the attachment's. The attachment
+    //   doesn't exist when no entry has it.
+    // TODO: the request of ListAttachedRolePolicies leaves out PathPrefix,
+    //   which no field maps. Returns the policies whose paths begin with the
+    //   prefix. The default is `/`, which returns every policy.
+    // TODO: the request of ListAttachedRolePolicies leaves out Marker, which no
+    //   field maps.
+    // TODO: the request of ListAttachedRolePolicies leaves out MaxItems, which
+    //   no field maps. 1 to 1,000. The default is 100.
+    // TODO: ListAttachedRolePolicies returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: ListAttachedRolePoliciesOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.listAttachedRolePolicies(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.listAttachedRolePolicies);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.AttachedPolicies?.find(
+        (entry) => entry.PolicyArn === key.PolicyArn,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("IAMAttachedPolicy was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.detachRolePolicy(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.detachRolePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IAMAttachedPolicyInstance = InstanceType<typeof IAMAttachedPolicy>;

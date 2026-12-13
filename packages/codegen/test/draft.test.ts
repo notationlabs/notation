@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   loadBlueprint,
   type Blueprint,
+  type CallRef,
+  type Field,
   type RejectedInput,
 } from "../src/blueprint.ts";
 import { draft, draftPaths, type DraftOptions } from "../src/draft.ts";
@@ -20,6 +22,8 @@ const customDomain = loadBlueprint(
   `${fixtures}cloudflare/r2/custom-domain.json`,
 );
 const logGroup = loadBlueprint(`${fixtures}aws/cloudwatch-logs/log-group.json`);
+const rule = loadBlueprint(`${fixtures}aws/eventbridge/rule.json`);
+const secret = loadBlueprint(`${fixtures}cloudflare/secrets-store/secret.json`);
 
 // Options for a package that has the given files.
 function options(files: string[] = []): DraftOptions {
@@ -380,6 +384,35 @@ describe("a timestamp field", () => {
   });
 });
 
+describe("a map of maps", () => {
+  const { code } = draft(
+    retyped(logGroup, { tags: "map<string, map<string, string>>" }),
+    options(),
+  );
+
+  it("is a record of records in the param's type", () => {
+    expect(code).toContain("  Tags?: Record<string, Record<string, string>>;");
+  });
+
+  it("is checked as a record of records", () => {
+    expect(code).toMatch(
+      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.record\(v\.string\(\), v\.string\(\)\)\),/,
+    );
+  });
+
+  it("is refused in a list, or with keys that aren't strings, as the schema refuses it", () => {
+    for (const type of [
+      "list<map<string, string>>",
+      "map<string, map<string, map<string, string>>>",
+      "map<string, map<integer, string>>",
+    ]) {
+      expect(() => draft(retyped(logGroup, { tags: type }), options())).toThrow(
+        `Unknown field type ${type}`,
+      );
+    }
+  });
+});
+
 /**
  * Returns a copy of the bucket blueprint whose call sends the given fields
  * too, as `[path, field]`.
@@ -479,6 +512,454 @@ describe("a create that sends fields inside an object", () => {
     expect(code).toMatch(
       /TODO: PATCH \/accounts\/\{account_id\}\/r2\/buckets\/\{bucket_name\} changes\s+\/\/\s+localUploads\.enabled, which the update doesn't send, since the param is\s+\/\/\s+immutable\./,
     );
+  });
+});
+
+/**
+ * Returns a copy of the log group blueprint with a list param `layers`,
+ * whose entries have the inputs `arn` and `weight` and the output `size`,
+ * that CreateLogGroup sends as `[path, field]`.
+ */
+function sendingEntries(sends: [string, string][]) {
+  const copy: Blueprint = structuredClone(logGroup);
+  const input = (name: string, type: string) => ({
+    name,
+    type,
+    role: "input" as const,
+    notes: [],
+  });
+  copy.fields.push({
+    ...input("layers", "list<object>"),
+    fields: [
+      input("arn", "string"),
+      input("weight", "integer"),
+      { ...input("size", "long"), role: "output" },
+    ],
+  });
+  copy.calls
+    .find((entry) => entry.name === "CreateLogGroup")!
+    .sends.push(...sends.map(([path, field]) => ({ path, field })));
+  return copy;
+}
+
+describe("a create that sends a list built from the entries of a list param", () => {
+  it("sends a member of each entry as the request's entry", () => {
+    const { code } = draft(
+      sendingEntries([["Layers[]", "layers[].arn"]]),
+      options(),
+    );
+
+    expect(code).toContain("Layers: params.Layers?.map((entry) => entry.arn),");
+  });
+
+  it("sends an object for each entry when the request's entries have members", () => {
+    const { code } = draft(
+      sendingEntries([
+        ["Layers[].Id", "layers[].arn"],
+        ["Layers[].Weight", "layers[].weight"],
+      ]),
+      options(),
+    );
+
+    expect(code).toContain(
+      "Layers: params.Layers?.map((entry) => ({ Id: entry.arn, Weight: entry.weight, })),",
+    );
+  });
+
+  it("is refused when the request has no list for the entries", () => {
+    expect(() =>
+      draft(sendingEntries([["LayerArn", "layers[].arn"]]), options()),
+    ).toThrow(
+      "CreateLogGroup sends layers[].arn, a field of an entry of a list in layers, which the request can't set",
+    );
+  });
+});
+
+/**
+ * Returns a copy of the log group blueprint whose calls other than the create
+ * address the log group by `logGroupArn`, an output, in place of its name.
+ */
+function addressedByArn({
+  identity,
+  returned,
+}: {
+  /** Whether the ARN is the identity too. */
+  identity: boolean;
+  /** Whether CreateLogGroup returns the ARN. */
+  returned: boolean;
+}) {
+  const copy: Blueprint = structuredClone(logGroup);
+  const call = (name: string) => copy.calls.find((c) => c.name === name)!;
+  if (returned) {
+    call("CreateLogGroup").returns.push({
+      path: "logGroupArn",
+      field: "logGroupArn",
+    });
+  }
+  for (const other of copy.calls) {
+    if (other.name === "CreateLogGroup") continue;
+    for (const entry of other.sends) {
+      if ("field" in entry && entry.field === "logGroupName") {
+        entry.field = "logGroupArn";
+      }
+    }
+  }
+  if (identity) copy.identity.fields = ["logGroupArn"];
+  return copy;
+}
+
+describe("a key that the provider assigns", () => {
+  const { code } = draft(
+    addressedByArn({ identity: true, returned: true }),
+    options(),
+  );
+
+  it("is a computed primary key, in the key's type and not the params'", () => {
+    expect(code).toMatch(
+      /LogGroupArn: \{\s+propertyType: "computed",\s+presence: "required",\s+primaryKey: true,/,
+    );
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupArn: string;\s+\};/);
+    expect(code).not.toMatch(/CreateParams = \{[^}]*LogGroupArn/);
+    expect(code).not.toMatch(/ReadResult = \{[^}]*LogGroupArn/);
+  });
+
+  it("is returned by the create, from the create call's answer", () => {
+    expect(code).toContain(
+      "const output = await cloudWatchLogs.createLogGroup(createRequest(params));",
+    );
+    expect(code).toContain("return { LogGroupArn: output.logGroupArn };");
+  });
+
+  it("is looked up by a find that the draft leaves to write, with a TODO", () => {
+    expect(code).toMatch(
+      /TODO: write find, which returns the key of the resource that a create with\s+\/\/\s+the params makes, since AWS assigns LogGroupArn\./,
+    );
+  });
+
+  it("is refused when the create doesn't return it", () => {
+    expect(() =>
+      draft(addressedByArn({ identity: true, returned: false }), options()),
+    ).toThrow(
+      "CreateLogGroup doesn't return logGroupArn, a key that AWS assigns",
+    );
+  });
+});
+
+describe("a read that addresses the resource by an output that the create returns", () => {
+  const { code } = draft(
+    addressedByArn({ identity: false, returned: true }),
+    options(),
+  );
+
+  it("makes the output the key, in place of the identity's field, with a TODO", () => {
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupArn: string;\s+\};/);
+    expect(code).toMatch(
+      /TODO: the key is LogGroupArn, in place of LogGroupName of the blueprint's\s+\/\/\s+identity, since the read addresses the resource by it\./,
+    );
+    expect(code).toContain("logGroupIdentifiers: [key.LogGroupArn]");
+  });
+
+  it("makes the identity's field a param", () => {
+    expect(code).toMatch(
+      /LogGroupName: \{\s+propertyType: "param",\s+presence: "required",\s+immutable: true,\s+value/,
+    );
+  });
+
+  it("keeps the identity's key when the read sends it", () => {
+    const { code } = draft(logGroup, options());
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupName: string;\s+\};/);
+  });
+});
+
+describe("a create whose body is a list of resources", () => {
+  const post =
+    "POST /accounts/{account_id}/secrets_store/stores/{store_id}/secrets";
+  const { code } = draft(secret, options());
+
+  it("sends the resource as the list's one entry", () => {
+    expect(code).toContain(
+      "body: [{ name: params.SecretName, value: params.Value, comment: params.Comment, scopes: params.Scopes, }],",
+    );
+  });
+
+  it("checks that the answer has one entry, and returns the key from it", () => {
+    expect(code).toContain(
+      "const output = await secretsStore.createSecrets(createRequest(params));",
+    );
+    expect(code).toContain("if (output.length !== 1) {");
+    expect(code).toContain("return { SecretId: output[0]!.id };");
+  });
+
+  it("is refused when the key is in a list of the answer, but the body isn't a list", () => {
+    const blueprint: Blueprint = structuredClone(secret);
+    const create = blueprint.calls.find((call) => call.name === post)!;
+    create.sends = create.sends.map((entry) => ({
+      ...entry,
+      path: entry.path.replace(/^\$\[\]\./, ""),
+    }));
+
+    expect(() => draft(blueprint, options())).toThrow(
+      `${post} returns id at result[].id, in a list, so the draft can't tell which entry is the resource's`,
+    );
+  });
+
+  it("is refused for a call other than the create, which would send every entry", () => {
+    const blueprint: Blueprint = structuredClone(secret);
+    const patch = blueprint.calls.find(
+      (call) => call.clientFunction === "updateSecret",
+    )!;
+    patch.sends = patch.sends.map((entry) =>
+      entry.path === "value" ? { ...entry, path: "$[].value" } : entry,
+    );
+
+    expect(() => draft(blueprint, options())).toThrow(
+      "sends body[].value, but [] means every entry of a list",
+    );
+  });
+});
+
+describe("an update call that sends an immutable param", () => {
+  // EventBridge's PutRule creates and updates a rule, and sends Tags, which
+  // only TagResource and UntagResource of the event bus change.
+  const withUpdatedBy = (updatedBy: CallRef[] | undefined) => {
+    const blueprint: Blueprint = structuredClone(rule);
+    const tags = blueprint.fields.find((field) => field.name === "Tags")!;
+    tags.updatedBy = updatedBy as Field["updatedBy"];
+    return blueprint;
+  };
+
+  it("is refused when the blueprint doesn't record which calls change the param", () => {
+    expect(() => draft(withUpdatedBy(undefined), options())).toThrow(
+      "PutRule sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutRule leaves Tags unchanged",
+    );
+  });
+
+  it("is refused when the blueprint records only other calls that change the param, as the list needn't be complete", () => {
+    expect(() =>
+      draft(
+        withUpdatedBy([
+          { blueprintId: "aws/eventbridge/event-bus", call: "TagResource" },
+          { blueprintId: "aws/eventbridge/event-bus", call: "UntagResource" },
+        ]),
+        options(),
+      ),
+    ).toThrow(
+      "The blueprint doesn't record that PutRule leaves Tags unchanged",
+    );
+  });
+
+  const ignoredBy = (calls: [string, ...string[]]) => {
+    const blueprint = withUpdatedBy(undefined);
+    blueprint.fields.find((field) => field.name === "Tags")!.ignoredOnUpdateBy =
+      {
+        calls,
+        proof: {
+          source:
+            "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+        },
+      };
+    return blueprint;
+  };
+
+  it("leaves the param out, with a TODO, when the call ignores it on an existing resource", () => {
+    const { code, omitted } = draft(ignoredBy(["PutRule"]), options());
+
+    expect(code).toContain("Tags: params.Tags,");
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "Tags",
+    );
+    expect(code).toMatch(
+      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
+    );
+    expect(omitted).toContainEqual({
+      operation: "update",
+      call: "PutRule",
+      path: "Tags",
+      reason: "since the param is immutable, and PutRule doesn't change it",
+    });
+  });
+
+  it("is refused when the param is ignored by another call than the update's", () => {
+    expect(() => draft(ignoredBy(["TagResource"]), options())).toThrow(
+      "The blueprint doesn't record that PutRule leaves Tags unchanged",
+    );
+  });
+
+  it("leaves the param out, with a TODO, when no call changes it", () => {
+    const blueprint = withUpdatedBy(undefined);
+    blueprint.fields.find((field) => field.name === "Tags")!.createOnly = true;
+    const { code } = draft(blueprint, options());
+
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "Tags",
+    );
+    expect(code).toMatch(
+      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
+    );
+  });
+});
+
+describe("a binary field", () => {
+  const { code } = draft(retyped(logGroup, { kmsKeyId: "binary" }), options());
+
+  it("is a string param, as a param can't hold bytes", () => {
+    expect(code).toContain("  KmsKeyId: string;");
+    expect(code).toMatch(/KmsKeyId: \{[^}]*value: v\.string\(\),/);
+  });
+
+  it("is sent as the UTF-8 bytes of the string, and read as UTF-8 text, with a TODO", () => {
+    expect(code).toContain("kmsKeyId: utf8Bytes(params.KmsKeyId),");
+    expect(code).toContain("KmsKeyId: utf8Text(output.kmsKeyId),");
+    expect(code).toContain(
+      "return text === undefined ? undefined : new TextEncoder().encode(text);",
+    );
+    expect(code).toContain("// TODO: a binary field is a string param");
+  });
+
+  it("is converted in each entry of a list param that is sent whole", () => {
+    const blueprint = sendingEntries([["Layers", "layers"]]);
+    blueprint.fields
+      .find((field) => field.name === "layers")!
+      .fields!.find((field) => field.name === "arn")!.type = "binary";
+    const { code } = draft(blueprint, options());
+
+    expect(code).toContain(
+      "Layers: params.Layers?.map((entry0) => entry0 && { ...entry0, arn: utf8Bytes(entry0.arn) }),",
+    );
+  });
+
+  it("leaves out the helpers when no field is binary", () => {
+    expect(draft(logGroup, options()).code).not.toContain("utf8Bytes");
+  });
+});
+
+describe("an input enum with values that only a read returns", () => {
+  const blueprint: Blueprint = structuredClone(logGroup);
+  blueprint.fields.find(
+    (field) => field.name === "logGroupClass",
+  )!.readOnlyValues = { values: ["DELIVERY"] };
+  const { code } = draft(blueprint, options());
+
+  it("leaves them out of the param's type and validator, as a request can't send them", () => {
+    expect(code).toContain(
+      'LogGroupClass?: Exclude<(typeof values)["logGroupClass"][number], "DELIVERY">;',
+    );
+    expect(code).toContain(
+      'value: v.picklist(["STANDARD", "INFREQUENT_ACCESS", "ESSENTIALS"]),',
+    );
+  });
+});
+
+describe("an object whose members are required by the values of a sibling enum", () => {
+  // A list param `rules` of entries with an enum `kind`, `size`, which kind
+  // `big` requires and alone accepts, and `unit`, which `size` requires.
+  const rules = () => {
+    const blueprint = sendingEntries([]);
+    const input = (name: string, type: string, rest: Partial<Field> = {}) => ({
+      name,
+      type,
+      role: "input" as const,
+      notes: [],
+      ...rest,
+    });
+    blueprint.fields.push(
+      input("rules", "list<object>", {
+        fields: [
+          input("kind", "enum", {
+            values: ["big", "small"],
+            requiredBy: [{ call: "CreateLogGroup" }],
+          }),
+          input("size", "integer", {
+            requiredWhen: { field: "rules[].kind", is: ["big"] },
+            acceptedWhen: { field: "rules[].kind", is: ["big"] },
+          }),
+          input("unit", "string", {
+            requiredWhen: { field: "rules[].size", set: true },
+          }),
+        ],
+      }) as Field,
+    );
+    blueprint.calls
+      .find((call) => call.name === "CreateLogGroup")!
+      .sends.push({ path: "rules", field: "rules" });
+    return draft(blueprint, options()).code;
+  };
+  const code = rules();
+
+  it("is checked by a variant on the enum, with the members that each value accepts", () => {
+    expect(code).toMatch(
+      /v\.variant\("kind", \[\s+v\.object\(\{\s+kind: v\.literal\("big"\),\s+size: v\.pipe\(v\.number\(\), v\.integer\(\)\),\s+unit: v\.optional\(v\.string\(\)\),\s+\}\),\s+v\.object\(\{\s+kind: v\.literal\("small"\),\s+unit: v\.optional\(v\.string\(\)\),\s+\}\),\s+\]\)/,
+    );
+  });
+
+  it("reports a condition on another field, which the variant doesn't check", () => {
+    expect(code).toMatch(
+      /TODO: rules\[\]\.unit: optional, since the validator can't check that it is\s+\/\/\s+required when rules\[\]\.size is set\./,
+    );
+    expect(code).not.toContain("TODO: rules[].size: optional");
+  });
+});
+
+describe("a send that the request leaves out", () => {
+  it("is named in a TODO of the operation, with the call's text, when no field maps it", () => {
+    const { code, omitted } = draft(logGroup, options());
+
+    expect(code).toMatch(
+      /TODO: the request of DescribeLogGroups leaves out limit, which no field\s+\/\/\s+maps\./,
+    );
+    expect(omitted).toContainEqual({
+      operation: "read",
+      call: "DescribeLogGroups",
+      path: "limit",
+      reason: expect.stringMatching(/^which no field maps/),
+    });
+  });
+
+  it("says when the call requires it", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    const limit = blueprint.calls
+      .find((call) => call.name === "DescribeLogGroups")!
+      .sends.find((entry) => entry.path === "limit")!;
+    Object.assign(limit, { required: true });
+
+    expect(draft(blueprint, options()).omitted).toContainEqual(
+      expect.objectContaining({
+        path: "limit",
+        reason: expect.stringMatching(
+          /^which no field maps, though DescribeLogGroups requires it/,
+        ),
+      }),
+    );
+  });
+
+  it("is named when a request built from the key leaves out a field", () => {
+    expect(draft(logGroup, options()).omitted).toContainEqual({
+      operation: "read",
+      call: "DescribeLogGroups",
+      path: "logGroupClass",
+      reason: "since the request is built from the key",
+    });
+  });
+
+  it("is named when the create can send an output, which the params don't have", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    blueprint.calls
+      .find((call) => call.name === "CreateLogGroup")!
+      .sends.push({ path: "arn", field: "arn" });
+    const { code, omitted } = draft(blueprint, options());
+
+    expect(code).not.toContain("params.Arn");
+    expect(omitted).toContainEqual({
+      operation: "create",
+      call: "CreateLogGroup",
+      path: "arn",
+      reason: "since arn is an output, which the params don't have",
+    });
+  });
+
+  it("isn't named when the request sends its members", () => {
+    const { omitted } = draft(secret, options());
+    expect(omitted.map((entry) => entry.path)).not.toContain("$");
   });
 });
 

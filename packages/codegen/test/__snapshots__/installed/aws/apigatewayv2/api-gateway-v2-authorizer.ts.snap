@@ -1,0 +1,447 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAuthorizerInput,
+  UpdateAuthorizerInput,
+  GetAuthorizerOutput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/authorizer";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+
+export type APIGatewayV2AuthorizerKey = {
+  ApiId: string;
+  AuthorizerId: string;
+};
+
+export type APIGatewayV2AuthorizerCreateParams = {
+  ApiId: string;
+  AuthorizerCredentialsArn?: string;
+  AuthorizerPayloadFormatVersion?: (typeof values)["AuthorizerPayloadFormatVersion"][number];
+  AuthorizerResultTtlInSeconds?: number;
+  AuthorizerType: (typeof values)["AuthorizerType"][number];
+  AuthorizerUri?: string;
+  EnableSimpleResponses?: boolean;
+  IdentitySource?: Array<string>;
+  IdentityValidationExpression?: string;
+  JwtConfiguration?: v.InferOutput<
+    (typeof apiGatewayV2AuthorizerItems)["JwtConfiguration"]["value"]
+  >;
+  Name: string;
+};
+
+export type APIGatewayV2AuthorizerUpdateParams = {
+  AuthorizerCredentialsArn?: string;
+  AuthorizerPayloadFormatVersion?: (typeof values)["AuthorizerPayloadFormatVersion"][number];
+  AuthorizerResultTtlInSeconds?: number;
+  AuthorizerType: (typeof values)["AuthorizerType"][number];
+  AuthorizerUri?: string;
+  EnableSimpleResponses?: boolean;
+  IdentitySource?: Array<string>;
+  IdentityValidationExpression?: string;
+  JwtConfiguration?: v.InferOutput<
+    (typeof apiGatewayV2AuthorizerItems)["JwtConfiguration"]["value"]
+  >;
+  Name: string;
+};
+
+export type APIGatewayV2AuthorizerReadResult = {};
+
+export type APIGatewayV2AuthorizerSchema = {
+  Key: APIGatewayV2AuthorizerKey;
+  CreateParams: APIGatewayV2AuthorizerCreateParams;
+  UpdateParams: APIGatewayV2AuthorizerUpdateParams;
+  ReadResult: APIGatewayV2AuthorizerReadResult;
+};
+
+// TODO: API Gateway assigns the AuthorizerId, six lowercase letters and digits,
+//   on create. The Name is unique within the API, in a case-sensitive way, but
+//   doesn't identify the authorizer: calls other than create address it by its
+//   AuthorizerId.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns AuthorizerId.
+// TODO: depend on aws/apigatewayv2/api, which has no resource in the package
+//   yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const apiGatewayV2Authorizer = resource<APIGatewayV2AuthorizerSchema>({
+  type: "aws/apigatewayv2/APIGatewayV2Authorizer",
+  provider: "@notation/aws/resources",
+});
+
+const apiGatewayV2AuthorizerItems = {
+  // TODO: when the aws/apigatewayv2/api doesn't exist, AWS refuses the call
+  //   with ConflictException invalid input.
+  // TODO: On an API that doesn't exist, GetAuthorizer answers NotFoundException
+  //   `Invalid Authorizer identifier specified`, as for a missing authorizer, and
+  //   UpdateAuthorizer and DeleteAuthorizer answer NotFoundException `Invalid API
+  //   identifier specified {AccountId}:{ApiId}`.
+  // TODO: derive ApiId, or leave it a param that the user sets.
+  /** The ID of the API that the authorizer belongs to. */
+  ApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: UpdateAuthorizer keeps it.
+  /**
+   * The ID that API Gateway assigns to the authorizer.
+   *
+   * Default: chosen by the provider.
+   */
+  AuthorizerId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a value that isn't the ARN of a role.
+  // TODO: when the aws/iam/role doesn't exist, AWS accepts the call.
+  /**
+   * The ARN of the IAM role that API Gateway assumes to invoke a REQUEST authorizer's function. Without it, the function's resource-based policy must let API Gateway invoke it.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizerCredentialsArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a value other than `1.0` and `2.0`, `""` too.
+  // TODO: AWS refuses in UpdateAuthorizer with BadRequestException invalid
+  //   input: a value other than `1.0`, `2.0` and `""`.
+  // TODO: AWS refuses when AuthorizerType is REQUEST in UpdateAuthorizer with
+  //   BadRequestException invalid input: `""`, on a REQUEST authorizer of an HTTP
+  //   API that stays REQUEST.
+  // TODO: AWS refuses when AuthorizerType is JWT in CreateAuthorizer with
+  //   BadRequestException invalid input: any value.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: any value, on an authorizer of a WebSocket API.
+  // TODO: required when AuthorizerType is REQUEST, which the schema may not
+  //   check.
+  // TODO: It is required only for a REQUEST authorizer of an HTTP API. A
+  //   REQUEST authorizer of a WebSocket API refuses it.
+  // TODO: Only UpdateAuthorizer takes `""`, and it removes the version only in
+  //   a request that changes a REQUEST authorizer of an HTTP API to JWT, which
+  //   needs it. On a JWT authorizer and on a REQUEST authorizer of a WebSocket
+  //   API, which have no version, it changes nothing. A REQUEST authorizer of an
+  //   HTTP API that stays REQUEST refuses it, because it needs a version.
+  //   CreateAuthorizer refuses it. No read returns `""`, so `values` leaves it
+  //   out.
+  /**
+   * The format of the event that API Gateway sends to the function of a REQUEST authorizer of an HTTP API.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizerPayloadFormatVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AuthorizerPayloadFormatVersion),
+  },
+  // TODO: check: From 0 to 3600.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a value below 0 or above 3600.
+  // TODO: AWS refuses when IdentitySource is unset in at least one of the calls
+  //   that set it with BadRequestException invalid input: a value above 0.
+  // TODO: AWS refuses when AuthorizerType is JWT in CreateAuthorizer with
+  //   BadRequestException invalid input: a value above 0.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: any value, on an authorizer of a WebSocket API.
+  // TODO: Setting 0 with UpdateAuthorizer turns caching off and GetAuthorizer
+  //   then returns 0, not an omitted value.
+  /**
+   * How long API Gateway caches the answer of a REQUEST authorizer of an HTTP API, by the values of its identity sources. 0 turns caching off.
+   *
+   * Constraint: From 0 to 3600.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizerResultTtlInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a value other than `JWT` and `REQUEST`, such as `TOKEN`, on an HTTP
+  //   API.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: `JWT`, on an authorizer of a WebSocket API.
+  // TODO: AWS refuses when EnableSimpleResponses is set in UpdateAuthorizer
+  //   with BadRequestException invalid input: `JWT`.
+  // TODO: UpdateAuthorizer changes a JWT authorizer to REQUEST when the request
+  //   also gives the fields that REQUEST needs, and removes the JwtConfiguration.
+  //   Changing a REQUEST authorizer to JWT removes the AuthorizerUri.
+  // TODO: UpdateAuthorizer changes the type of an authorizer that a route uses,
+  //   and the route keeps its AuthorizationType, which then names the other type.
+  /** Whether the authorizer checks a JWT (`JWT`) or calls a Lambda function (`REQUEST`). */
+  AuthorizerType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.AuthorizerType),
+  },
+  // TODO: check: 1 to 2048 characters.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a value that isn't the ARN of an API Gateway invocation of a Lambda
+  //   function, such as a function ARN or a URL.
+  // TODO: required when AuthorizerType is REQUEST, which the schema may not
+  //   check.
+  // TODO: The URI names a Lambda function by its ARN, which is a reference to
+  //   an aws/lambda/function that this blueprint can't give as a `references`,
+  //   since the field's value isn't the function's ARN itself. CreateAuthorizer
+  //   accepts the URI of a function that doesn't exist.
+  // TODO: A JWT authorizer keeps an AuthorizerUri that its create sends,
+  //   although it doesn't use it.
+  /**
+   * The URI of the invocation of a REQUEST authorizer's Lambda function: `arn:aws:apigateway:{region}:lambda:path/2015-03-31/functions/{FunctionArn}/invocations`.
+   *
+   * Constraint: 1 to 2048 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizerUri: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses when AuthorizerType is JWT in CreateAuthorizer with
+  //   BadRequestException invalid input: any value.
+  // TODO: AWS refuses when AuthorizerPayloadFormatVersion is 1.0 in
+  //   CreateAuthorizer with BadRequestException invalid input: `true`.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: any value, on an authorizer of a WebSocket API.
+  /**
+   * Whether the function of a REQUEST authorizer of an HTTP API answers with `isAuthorized` in place of an IAM policy.
+   *
+   * Default: the read leaves it out.
+   */
+  EnableSimpleResponses: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses when AuthorizerType is JWT in CreateAuthorizer with
+  //   BadRequestException invalid input: more than one entry, or an entry other
+  //   than `$request.header.{name}` or `$request.querystring.{name}`.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: an entry other than `$request.header.{name}`,
+  //   `$request.querystring.{name}`, `$stageVariables.{name}` or
+  //   `$context.{name}`, on a REQUEST authorizer of an HTTP API.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: an entry other than `route.request.header.{name}`,
+  //   `route.request.querystring.{name}`, `stageVariables.{name}` or
+  //   `context.{name}`, on an authorizer of a WebSocket API.
+  // TODO: required when AuthorizerType is JWT, which the schema may not check.
+  // TODO: The API model requires it of every CreateAuthorizer, and the AWS
+  //   SDK's type follows the model, but API Gateway accepts a REQUEST authorizer
+  //   without it, of an HTTP API and of a WebSocket API.
+  /**
+   * The parts of the request that carry the caller's identity: for a JWT authorizer, where the token is; for a REQUEST authorizer, the values that must be present and that key the cache.
+   *
+   * Default: the read leaves it out.
+   */
+  IdentitySource: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 1024 characters.
+  // TODO: A JWT authorizer stores and returns it.
+  /**
+   * A regular expression for the identity. The API model says that API Gateway doesn't use it.
+   *
+   * Constraint: 0 to 1024 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  IdentityValidationExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when AuthorizerType is JWT, which the schema may not check.
+  // TODO: UpdateAuthorizer replaces only the members of JwtConfiguration that
+  //   the request gives: an Audience without an Issuer keeps the Issuer.
+  // TODO: A REQUEST authorizer that is created with it stores and returns it.
+  // TODO: JwtConfiguration.Audience: check: 1 to 50 entries.
+  // TODO: JwtConfiguration.Audience: AWS refuses in CreateAuthorizer with
+  //   BadRequestException invalid input: no entries, or none given.
+  // TODO: JwtConfiguration.Audience: a change removes the entries that it
+  //   leaves out.
+  // TODO: JwtConfiguration.Issuer: AWS refuses in CreateAuthorizer with
+  //   BadRequestException invalid input: none.
+  // TODO: JwtConfiguration.Issuer: AWS refuses in CreateAuthorizer with
+  //   BadRequestException invalid input: a value that isn't an `https` URL.
+  // TODO: JwtConfiguration.Issuer: AWS refuses in CreateAuthorizer with
+  //   BadRequestException invalid input: the URL of an issuer whose
+  //   `/.well-known/openid-configuration` API Gateway can't read.
+  // TODO: JwtConfiguration.Issuer: CreateAuthorizer fetches the issuer's
+  //   discovery document, `{Issuer}/.well-known/openid-configuration`, and
+  //   refuses the authorizer when it can't.
+  /**
+   * The issuer and audiences of a JWT authorizer.
+   *
+   * Default: the read leaves it out.
+   */
+  JwtConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The audiences that a JWT's `aud` must match one of.
+       *
+       * Constraint: 1 to 50 entries.
+       */
+      Audience: v.optional(v.array(v.string())),
+      /** The URL of the OpenID Connect issuer of the JWTs. */
+      Issuer: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: 1 to 1024 characters of `[a-zA-Z0-9._-]`.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: the name of another authorizer of the API, in the same
+  //   letter case.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: an empty string.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: a character other than `[a-zA-Z0-9._-]`, such as a space or a slash.
+  // TODO: AWS refuses in CreateAuthorizer with BadRequestException invalid
+  //   input: more than 1024 characters.
+  // TODO: The API model's shape for the name is
+  //   `StringWithLengthBetween1And128`, but API Gateway accepts 1024 characters.
+  /**
+   * The authorizer's name, unique within the API.
+   *
+   * Constraint: 1 to 1024 characters of `[a-zA-Z0-9._-]`.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayV2AuthorizerCreateParams,
+): CreateAuthorizerInput => ({
+  ApiId: params.ApiId,
+  AuthorizerCredentialsArn: params.AuthorizerCredentialsArn,
+  AuthorizerPayloadFormatVersion: params.AuthorizerPayloadFormatVersion,
+  AuthorizerResultTtlInSeconds: params.AuthorizerResultTtlInSeconds,
+  AuthorizerType: params.AuthorizerType,
+  AuthorizerUri: params.AuthorizerUri,
+  EnableSimpleResponses: params.EnableSimpleResponses,
+  IdentitySource: params.IdentitySource,
+  IdentityValidationExpression: params.IdentityValidationExpression,
+  JwtConfiguration: params.JwtConfiguration,
+  Name: params.Name,
+});
+
+const updateRequest = (
+  key: APIGatewayV2AuthorizerKey,
+  params: APIGatewayV2AuthorizerUpdateParams,
+): UpdateAuthorizerInput => ({
+  ApiId: key.ApiId,
+  AuthorizerCredentialsArn: params.AuthorizerCredentialsArn ?? "",
+  AuthorizerId: key.AuthorizerId,
+  AuthorizerPayloadFormatVersion: params.AuthorizerPayloadFormatVersion ?? "",
+  AuthorizerResultTtlInSeconds: params.AuthorizerResultTtlInSeconds,
+  AuthorizerType: params.AuthorizerType,
+  AuthorizerUri: params.AuthorizerUri,
+  EnableSimpleResponses: params.EnableSimpleResponses,
+  IdentitySource: params.IdentitySource ?? [],
+  IdentityValidationExpression: params.IdentityValidationExpression,
+  JwtConfiguration: params.JwtConfiguration,
+  Name: params.Name,
+});
+
+const keyRequest = (key: APIGatewayV2AuthorizerKey) => ({
+  ApiId: key.ApiId,
+  AuthorizerId: key.AuthorizerId,
+});
+
+const readParams = (output: GetAuthorizerOutput) => ({
+  AuthorizerCredentialsArn: output.AuthorizerCredentialsArn,
+  AuthorizerPayloadFormatVersion: output.AuthorizerPayloadFormatVersion,
+  AuthorizerResultTtlInSeconds: output.AuthorizerResultTtlInSeconds,
+  AuthorizerType: output.AuthorizerType,
+  AuthorizerUri: output.AuthorizerUri,
+  EnableSimpleResponses: output.EnableSimpleResponses,
+  IdentitySource: output.IdentitySource,
+  IdentityValidationExpression: output.IdentityValidationExpression,
+  JwtConfiguration: output.JwtConfiguration,
+  Name: output.Name,
+});
+
+/**
+ * An authorizer of an HTTP or WebSocket API: a JWT authorizer, which checks a
+ * JSON Web Token from an OpenID Connect issuer, or a REQUEST authorizer, which
+ * calls a Lambda function. A route that names it lets a request through only
+ * when the authorizer allows it.
+ *
+ * Follows the blueprint `aws/apigatewayv2/authorizer` at version 2.3.0.
+ */
+export const APIGatewayV2Authorizer = apiGatewayV2Authorizer
+  .defineSchema(apiGatewayV2AuthorizerItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        const output = await apiGatewayV2.createAuthorizer(
+          createRequest(params),
+        );
+        return { AuthorizerId: output.AuthorizerId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GetAuthorizer leaves out each field that has no value, such as a
+    //   JWT authorizer's AuthorizerPayloadFormatVersion.
+    read: async (key) => {
+      let output: GetAuthorizerOutput | undefined;
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        output = await apiGatewayV2.getAuthorizer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getAuthorizer);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayV2Authorizer was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.updateAuthorizer(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.deleteAuthorizer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.deleteAuthorizer);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayV2AuthorizerInstance = InstanceType<
+  typeof APIGatewayV2Authorizer
+>;

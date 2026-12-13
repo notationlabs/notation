@@ -1,0 +1,731 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApplicationInput,
+  ModifyApplicationInput,
+  GetApplicationOutput,
+} from "@notation/blueprints-cloudflare/containers";
+import { values } from "@notation/blueprints-cloudflare/containers/application";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { containers } from "src/api/containers";
+
+export type ContainersApplicationKey = {
+  AccountId: string;
+  ApplicationId: string;
+};
+
+export type ContainersApplicationCreateParams = {
+  AccountId: string;
+  ApplicationName: string;
+  SchedulingPolicy: (typeof values)["scheduling_policy"][number];
+  Instances: number;
+  MaxInstances?: number;
+  RolloutActiveGracePeriod?: number;
+  Observability?: v.InferOutput<
+    (typeof containersApplicationItems)["Observability"]["value"]
+  >;
+  Constraints?: v.InferOutput<
+    (typeof containersApplicationItems)["Constraints"]["value"]
+  >;
+  DurableObjects?: v.InferOutput<
+    (typeof containersApplicationItems)["DurableObjects"]["value"]
+  >;
+  Configuration: v.InferOutput<
+    (typeof containersApplicationItems)["Configuration"]["value"]
+  >;
+};
+
+export type ContainersApplicationUpdateParams = {
+  MaxInstances?: number;
+  RolloutActiveGracePeriod?: number;
+  Observability?: v.InferOutput<
+    (typeof containersApplicationItems)["Observability"]["value"]
+  >;
+  Constraints?: v.InferOutput<
+    (typeof containersApplicationItems)["Constraints"]["value"]
+  >;
+};
+
+export type ContainersApplicationReadResult = {
+  Version?: number;
+  ActiveRolloutId?: string;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+};
+
+export type ContainersApplicationSchema = {
+  Key: ContainersApplicationKey;
+  CreateParams: ContainersApplicationCreateParams;
+  UpdateParams: ContainersApplicationUpdateParams;
+  ReadResult: ContainersApplicationReadResult;
+};
+
+// TODO: A program finds an application by its name with the list's `name`
+//   query.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ApplicationId.
+const containersApplication = resource<ContainersApplicationSchema>({
+  type: "cloudflare/containers/ContainersApplication",
+  provider: "@notation/cloudflare/resources",
+});
+
+const containersApplicationItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the application. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A UUID.
+  // TODO: An `application_id` that isn't a UUID is refused like one that names
+  //   no application, with 404 1609.
+  // TODO: The application has the same `id` after a PATCH and after a rollout.
+  /**
+   * The identifier that Cloudflare gives the application. Calls that address the application send it as the path parameter `application_id`.
+   *
+   * Constraint: A UUID.
+   */
+  ApplicationId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 253 bytes. Doesn't start with a dash or a digit, doesn't
+  //   end with a dash, and has no two dashes in a row. Uppercase letters,
+  //   underscores and dots are allowed. Unique in the account.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   name longer than 253 bytes.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: an
+  //   empty name.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   name that starts with a dash.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   name that starts with a digit.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   name that ends with a dash.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   name with two dashes in a row.
+  // TODO: The POST accepts a name with uppercase letters, underscores or dots,
+  //   and the application keeps the name as it was sent.
+  // TODO: The PATCH accepts `name`, which the API model doesn't list for it,
+  //   and ignores it: the application keeps its name.
+  // TODO: The list takes `name` in its query and answers only the application
+  //   with that name.
+  /**
+   * The application's name.
+   *
+   * Constraint: 1 to 253 bytes. Doesn't start with a dash or a digit, doesn't end with a dash, and has no two dashes in a row. Uppercase letters, underscores and dots are allowed. Unique in the account.
+   */
+  ApplicationName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The test account is refused `durable_object` with 403 1000
+  //   `Application startup defaults are not enabled for this account`, so the
+  //   fields that the API model gives an application under that policy are
+  //   recorded from the model only: its `configuration` takes `disk`,
+  //   `memory_mib`, `vcpu` and `wrangler_ssh` and no `network`, its `constraints`
+  //   take only `jurisdiction`, which can't be changed, and it has no `instances`
+  //   or `max_instances`.
+  /** How Cloudflare runs the application's instances. `default`: the Containers scheduler keeps the instances, and the application holds the configuration that they run. `durable_object`: each Durable Object starts and stops its own container, and the application holds the defaults for them. */
+  SchedulingPolicy: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.scheduling_policy),
+  },
+  /** The initial number of instances, as the API model describes it. `max_instances` limits how many run. */
+  Instances: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 or more.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/containers/applications/{application_id} with 1602
+  //   invalid input: a negative number.
+  /**
+   * The largest number of instances that the application runs.
+   *
+   * Constraint: 0 or more.
+   *
+   * Default: the read leaves it out.
+   */
+  MaxInstances: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * How long, in seconds, an active instance may keep running before a rollout signals it to shut down.
+   *
+   * Default: the read leaves it out.
+   */
+  RolloutActiveGracePeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Cloudflare refuses when configuration.observability is set in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: any
+  //   value.
+  /**
+   * The application's logging settings. Under the `default` policy, a PATCH applies them to the running instances without a rollout.
+   *
+   * Default: the read leaves it out.
+   */
+  Observability: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The log settings. */
+      logs: v.optional(
+        v.object({
+          /** Whether the instances' logs are kept. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: A PATCH with `constraints` replaces the whole object: a member that
+  //   it leaves out, such as `regions`, `jurisdiction` or `tiers`, is removed.
+  // TODO: constraints.regions: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   region outside `jurisdiction`: `eu` allows EEUR and WEUR, and `us` and
+  //   `fedramp` allow ENAM and WNAM.
+  // TODO: constraints.regions: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input:
+  //   only regions of limited capacity, ME, OC and AFR, unless the account has
+  //   the capability for them.
+  // TODO: constraints.regions: The API model gives the list no values. These
+  //   are the values that Wrangler's configuration docs list for
+  //   `constraints.regions`.
+  // TODO: constraints.tiers: The API model doesn't list `tiers`. A POST with it
+  //   is accepted and the GET returns it as sent.
+  /**
+   * Where the instances may run.
+   *
+   * Default: the read leaves it out.
+   */
+  Constraints: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The regions where the instances may run. */
+      regions: v.optional(v.array(v.picklist(values["constraints.regions"]))),
+      /** Keeps the instances in a compliance boundary. */
+      jurisdiction: v.optional(v.picklist(values["constraints.jurisdiction"])),
+      /** The tiers of Cloudflare's network where the instances may run. Wrangler sends `[1, 2]` when its configuration sets none. */
+      tiers: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+    }),
+  },
+  // TODO: A PATCH with `durable_objects` is refused with 400 1602 `unrecognized
+  //   key`, so an application can't move to another namespace.
+  // TODO: A namespace has at most one application. A POST on a namespace that
+  //   has one is refused with 400 1608, and once that application is deleted the
+  //   namespace takes a new one at once.
+  // TODO: The POST can name the namespace by the Worker that hosts it and its
+  //   class, as `durable_objects.script_name` and `durable_objects.class_name`.
+  //   The application then stores and returns the namespace's `namespace_id`.
+  // TODO: durable_objects.namespace_id: check: The namespace of a class that a
+  //   deployed version of its Worker lists in `containers`, which makes the
+  //   namespace container-enabled (`use_containers` in the namespace list).
+  // TODO: durable_objects.namespace_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1607 refused: a
+  //   namespace that isn't container-enabled.
+  // TODO: durable_objects.namespace_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1606 invalid input: a
+  //   namespace that doesn't exist.
+  // TODO: durable_objects.namespace_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1000 invalid input: an
+  //   id with characters that aren't hexadecimal, such as `nope`.
+  // TODO: durable_objects.namespace_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1608 already exists: a
+  //   namespace that has an application.
+  // TODO: durable_objects.namespace_id: When the Worker that hosts the
+  //   namespace is deleted, the application stays and still returns the
+  //   namespace's id.
+  /**
+   * The Durable Object namespace whose objects the application's containers serve.
+   *
+   * Default: the read leaves it out.
+   */
+  DurableObjects: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ID of the Durable Object namespace. A Worker's version creates the namespace for each Durable Object class that it exports.
+       *
+       * Constraint: The namespace of a class that a deployed version of its Worker lists in `containers`, which makes the namespace container-enabled (`use_containers` in the namespace list).
+       */
+      namespace_id: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by POST
+  //   /accounts/{account_id}/containers/applications/{application_id}/rollouts,
+  //   which the update doesn't make.
+  // TODO: POST /accounts/{account_id}/containers/applications doesn't send
+  //   configuration.wrangler_ssh, which the value accepts.
+  // TODO: PATCH /accounts/{account_id}/containers/applications/{application_id}
+  //   changes configuration.authorized_keys, configuration.wrangler_ssh, which
+  //   the update doesn't send, since the param is immutable.
+  // TODO: Under the `default` policy the POST and the GET also return members
+  //   that the API model doesn't list: `runtime`, `memory` (such as `256MiB`) and
+  //   `disk.size` (such as `2GB`).
+  // TODO: configuration.image: check: An image in the account's Cloudflare
+  //   registry or in a registry that the account configured. A `latest` tag is
+  //   refused, and an image of another account's Cloudflare registry needs an
+  //   experimental runtime.
+  // TODO: configuration.image: Cloudflare refuses in at least one of the calls
+  //   that set it with 1602 invalid input: an image with the tag `latest`.
+  // TODO: configuration.image: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: an
+  //   image in another account's Cloudflare registry.
+  // TODO: configuration.image: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1601 invalid input: an
+  //   image that the registry doesn't have.
+  // TODO: configuration.image: A rollout starts only when the configuration
+  //   changes, so a new image pushed under the same tag isn't rolled out. An
+  //   image pinned by its digest changes with each push.
+  // TODO: configuration.image: A PATCH accepts `configuration.image`, which the
+  //   API model doesn't list for it, and ignores it.
+  // TODO: configuration.instance_type: Cloudflare refuses when
+  //   configuration.vcpu is set in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: any
+  //   value.
+  // TODO: configuration.instance_type: Cloudflare refuses when
+  //   configuration.disk is set in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: any
+  //   value.
+  // TODO: configuration.instance_type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
+  //   with 1602 invalid input: null.
+  // TODO: configuration.instance_type: The application doesn't return
+  //   `instance_type`: it returns the type's sizes as `vcpu`, `memory_mib` and
+  //   `disk`.
+  // TODO: configuration.vcpu: check: At least 1.
+  // TODO: configuration.vcpu: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   value below 1.
+  // TODO: configuration.vcpu: The API model lists `vcpu` only for the
+  //   `durable_object` policy. Under `default` the POST and the rollout accept
+  //   it, and the GET returns it.
+  // TODO: configuration.memory_mib: check: At least 3 GiB for each of the first
+  //   4 vCPUs.
+  // TODO: configuration.memory_mib: Cloudflare refuses in at least one of the
+  //   calls that set it with 1602 invalid input: less memory than 3 GiB for each
+  //   of the first 4 vCPUs.
+  // TODO: configuration.memory_mib: The API model lists `memory_mib` only for
+  //   the `durable_object` policy. Under `default` the POST and the rollout
+  //   accept it, as Wrangler sends it, and the GET returns it.
+  // TODO: configuration.disk: Cloudflare refuses when configuration.vcpu is
+  //   unset in POST /accounts/{account_id}/containers/applications with 1602
+  //   invalid input: any value.
+  // TODO: configuration.disk: Cloudflare refuses when configuration.memory_mib
+  //   is unset in POST /accounts/{account_id}/containers/applications with 1602
+  //   invalid input: any value.
+  // TODO: configuration.disk: A `disk` without `vcpu` or `memory_mib` makes a
+  //   custom size, and the API gives the size that is left out its default, 1/16
+  //   vCPU or 256 MiB, which a custom size can't have. So the POST refuses it
+  //   with 400 1602, and the error names the vCPU (`Custom instance types must
+  //   have 1 vCPU or more.`) or the memory (`Must have at least 3 GiB memory for
+  //   each of the first 4 vCPUs.`), not the disk. A rollout keeps the sizes that
+  //   its target leaves out: of an application with the default sizes, a rollout
+  //   with `disk` alone is refused in the same way and changes nothing; of an
+  //   application with custom sizes, it is accepted, keeps `vcpu` and
+  //   `memory_mib`, and applies the disk. A POST or a rollout with `disk` next to
+  //   `vcpu` and `memory_mib` applies the disk.
+  // TODO: configuration.disk: A rollout accepts `disk` next to `instance_type`,
+  //   which the POST refuses, and ignores the disk: the application and the
+  //   rollout's `target_configuration` get the type's disk.
+  // TODO: configuration.disk: A PATCH accepts `configuration.disk`, which the
+  //   API model doesn't list for it, and ignores it: the application keeps its
+  //   disk and version.
+  // TODO: configuration.disk.size_mb: check: At least 512.
+  // TODO: configuration.disk.size_mb: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input: a
+  //   size below 512.
+  // TODO: configuration.environment_variables: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications with 1602 invalid input:
+  //   null.
+  // TODO: configuration.network: A rollout replaces `network` as a whole: a
+  //   target with `network: {}` sets the defaults.
+  // TODO: configuration.network.mode: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
+  //   with 1602 invalid input: a mode other than the application's.
+  // TODO: configuration.wrangler_ssh: The API model lists `wrangler_ssh` at
+  //   creation only for the `durable_object` policy, and doesn't list it in a
+  //   `default` application's read. A PATCH sets it on a `default` application.
+  // TODO: GET /accounts/{account_id}/containers/applications/{application_id}
+  //   doesn't return it.
+  /** What each instance runs. A rollout changes it, and makes a new version of the application. */
+  Configuration: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /**
+       * The image, such as `registry.cloudflare.com/<account>/<repository>@sha256:<digest>`.
+       *
+       * Constraint: An image in the account's Cloudflare registry or in a registry that the account configured. A `latest` tag is refused, and an image of another account's Cloudflare registry needs an experimental runtime.
+       */
+      image: v.string(),
+      /** A preset of vCPU, memory and disk: `lite` 1/16 vCPU, 256 MiB, 2 GB; `basic` 1/4 vCPU, 1 GiB, 4 GB; `standard-1` 1/2 vCPU, 4 GiB, 8 GB; `standard-2` 1 vCPU, 6 GiB, 12 GB; `standard-3` 2 vCPU, 8 GiB, 16 GB; `standard-4` 4 vCPU, 12 GiB, 20 GB. `dev` and `standard` are older names for `lite` and `standard-1`. */
+      instance_type: v.optional(
+        v.picklist(values["configuration.instance_type"]),
+      ),
+      /**
+       * The vCPUs of each instance, when no `instance_type` is set.
+       *
+       * Constraint: At least 1.
+       *
+       * Default: `0.0625`.
+       */
+      vcpu: v.optional(v.number()),
+      /**
+       * The memory of each instance, in MiB, when no `instance_type` is set.
+       *
+       * Constraint: At least 3 GiB for each of the first 4 vCPUs.
+       *
+       * Default: `256`.
+       */
+      memory_mib: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The disk of each instance, when no `instance_type` is set.
+       *
+       * Default: `{"size_mb":2000}`.
+       */
+      disk: v.optional(
+        v.object({
+          /**
+           * The disk size, in MB.
+           *
+           * Constraint: At least 512.
+           */
+          size_mb: v.pipe(v.number(), v.integer()),
+        }),
+      ),
+      /**
+       * The environment variables of each instance. Don't put secrets here: the GET returns them.
+       *
+       * Default: the read leaves it out.
+       */
+      environment_variables: v.optional(
+        v.array(
+          v.object({
+            /** The variable's name. */
+            name: v.string(),
+            /** The variable's value. */
+            value: v.string(),
+          }),
+        ),
+      ),
+      /**
+       * The command that the instance runs, passed to the entrypoint.
+       *
+       * Default: `[]`.
+       */
+      command: v.optional(v.array(v.string())),
+      /**
+       * The entrypoint of the instance, in place of the image's.
+       *
+       * Default: `[]`.
+       */
+      entrypoint: v.optional(v.array(v.string())),
+      /**
+       * The instance's network.
+       *
+       * Default: `{"assign_ipv4":"none","assign_ipv6":"none","mode":"private"}`.
+       */
+      network: v.optional(
+        v.object({
+          /** Whether the instance gets a public IPv4 address. */
+          assign_ipv4: v.optional(
+            v.picklist(values["configuration.network.assign_ipv4"]),
+          ),
+          /** Whether the instance gets a public IPv6 address. */
+          assign_ipv6: v.optional(
+            v.picklist(values["configuration.network.assign_ipv6"]),
+          ),
+          /** Whether the instance is reachable from outside. */
+          mode: v.optional(v.picklist(values["configuration.network.mode"])),
+        }),
+      ),
+      /**
+       * The SSH public keys that may connect to the instances.
+       *
+       * Default: the read leaves it out.
+       */
+      authorized_keys: v.optional(
+        v.array(
+          v.object({
+            /** A name for the key. */
+            name: v.optional(v.string()),
+            /** The SSH public key. */
+            public_key: v.string(),
+          }),
+        ),
+      ),
+      /**
+       * Whether Wrangler can connect to the instances with SSH, and on which port.
+       *
+       * Default: the read leaves it out.
+       */
+      wrangler_ssh: v.optional(
+        v.object({
+          /** Whether Wrangler can connect. */
+          enabled: v.optional(v.boolean()),
+          /** The port. */
+          port: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /**
+       * The instances' logging settings. The top-level `observability` replaces it, and a POST can't set both.
+       *
+       * Default: the read leaves it out.
+       */
+      observability: v.optional(
+        v.object({
+          /** The log settings. */
+          logs: v.optional(
+            v.object({
+              /** Whether the instances' logs are kept. */
+              enabled: v.optional(v.boolean()),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: A PATCH doesn't change the version.
+  /** The version of the configuration. The POST gives 1, and each rollout adds 1. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: While a rollout is active, the GET gives the rollout's ID as
+  //   `active_rollout_id`, with the configuration and `version` from before the
+  //   rollout. The read that first leaves out `active_rollout_id` gives the
+  //   rollout's configuration and its `target_version`.
+  /** The rollout that is in progress. The GET leaves it out when no rollout is in progress. */
+  ActiveRolloutId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the application was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the application last changed. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: ContainersApplicationCreateParams,
+): CreateApplicationInput => ({
+  account_id: params.AccountId,
+  name: params.ApplicationName,
+  scheduling_policy: params.SchedulingPolicy,
+  instances: params.Instances,
+  max_instances: params.MaxInstances,
+  rollout_active_grace_period: params.RolloutActiveGracePeriod,
+  observability: params.Observability,
+  constraints: params.Constraints,
+  durable_objects: params.DurableObjects && {
+    namespace_id: params.DurableObjects.namespace_id,
+  },
+  configuration: params.Configuration && {
+    image: params.Configuration.image,
+    instance_type: params.Configuration.instance_type,
+    vcpu: params.Configuration.vcpu,
+    memory_mib: params.Configuration.memory_mib,
+    disk: params.Configuration.disk,
+    environment_variables: params.Configuration.environment_variables,
+    command: params.Configuration.command,
+    entrypoint: params.Configuration.entrypoint,
+    network: params.Configuration.network,
+    authorized_keys: params.Configuration.authorized_keys,
+    observability: params.Configuration.observability,
+  },
+});
+
+const updateRequest = (
+  key: ContainersApplicationKey,
+  params: ContainersApplicationUpdateParams,
+): ModifyApplicationInput => ({
+  account_id: key.AccountId,
+  application_id: key.ApplicationId,
+  max_instances: params.MaxInstances,
+  rollout_active_grace_period: params.RolloutActiveGracePeriod,
+  observability: params.Observability,
+  constraints: params.Constraints,
+});
+
+const keyRequest = (key: ContainersApplicationKey) => ({
+  account_id: key.AccountId,
+  application_id: key.ApplicationId,
+});
+
+const readParams = (output: GetApplicationOutput) => ({
+  ApplicationName: output.name,
+  SchedulingPolicy: output.scheduling_policy,
+  Instances: output.instances,
+  MaxInstances: output.max_instances,
+  RolloutActiveGracePeriod: output.rollout_active_grace_period,
+  Observability: output.observability,
+  Constraints: output.constraints,
+  DurableObjects: output.durable_objects,
+  Version: output.version,
+  ActiveRolloutId: output.active_rollout_id,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+});
+
+/**
+ * Runs container instances for the objects of a Durable Object namespace, from
+ * an image, with a configuration that rollouts change.
+ *
+ * Follows the blueprint `cloudflare/containers/application` at version 1.5.0.
+ */
+export const ContainersApplication = containersApplication
+  .defineSchema(containersApplicationItems)
+  .defineOperations({
+    // TODO: the read can show the old state for 10 seconds after the create.
+    // TODO: The application's namespace must be container-enabled before the
+    //   POST: a deployed version of the namespace's Worker must list the class in
+    //   `containers`. Otherwise the POST is refused with 400 1607.
+    // TODO: In most of the tests' runs the GET found a new application at once.
+    //   Once in about ten it answered 404 1609 for about a second.
+    // TODO: Until the version that makes the namespace returns, a POST on the
+    //   namespace is refused with 400 1606, the answer for a namespace that will
+    //   never exist. Once the version has returned, the same POST, sent again on
+    //   1606, succeeds within 60 seconds; once the namespace list shows the
+    //   namespace as container-enabled, within 90 seconds.
+    // TODO: the request of POST /accounts/{account_id}/containers/applications
+    //   leaves out durable_objects.script_name, which no field maps. The Worker
+    //   that hosts the namespace. Sent with `class_name` in place of
+    //   `namespace_id`.
+    // TODO: the request of POST /accounts/{account_id}/containers/applications
+    //   leaves out durable_objects.class_name, which no field maps. The
+    //   namespace's Durable Object class. Sent with `script_name` in place of
+    //   `namespace_id`.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await containers.createApplication(
+          createRequest(params),
+        );
+        return { ApplicationId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetApplicationOutput | undefined;
+      try {
+        output = await containers.getApplication(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, containers.getApplication);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ContainersApplication was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id} only when
+    //   max_instances, rollout_active_grace_period, observability, constraints,
+    //   configuration.authorized_keys or configuration.wrangler_ssh change.
+    // TODO: after PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id}, make
+    //   POST
+    //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
+    //   when configuration changes, other than configuration.authorized_keys and
+    //   configuration.wrangler_ssh.
+    // TODO: after PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id}, make GET
+    //   /accounts/{account_id}/containers/applications/{application_id}/rollouts/{rollout_id}
+    //   when the caller stops waiting for the rollout while the application's GET
+    //   still gives `active_rollout_id`, to report the reason of the rollout's
+    //   step.
+    // TODO: The rollout's call returns once the rollout has started, before the
+    //   configuration changes. The GET gives the new configuration and version
+    //   only when the rollout completes, in the read that leaves out
+    //   `active_rollout_id`. In the tests' passing runs on 2026-12-10, a
+    //   `full_auto` rollout of an application without instances completed within
+    //   17 seconds, and of an application with 1 instance in 32 to 125 seconds:
+    //   32 to 48 seconds in the earlier runs, and 62 seconds (a rollout that
+    //   replaced another) and 124 seconds in the later run.
+    // TODO: A `full_auto` rollout moves to its next step only when enough
+    //   instances of the new version are healthy, and has no time limit that the
+    //   tests found. When the instance of the new version failed, the rollout
+    //   stayed `progressing` for 10 minutes, and the GET kept `active_rollout_id`
+    //   and the old configuration and version. The rollout's step gives the
+    //   reason, such as `current step(id=1) requires 1 instances (target: 1,
+    //   ratio: 0.75) with version 2. Count of target instances queried = 1. Count
+    //   of healthy target instances observed = 0.` So a caller that waits for
+    //   `active_rollout_id` to go needs a time limit.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id} leaves
+    //   out configuration.authorized_keys, since the param is immutable.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id} leaves
+    //   out configuration.wrangler_ssh, since the param is immutable.
+    update: async (key, _patch, params) => {
+      try {
+        await containers.modifyApplication(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The DELETE answers before the instances have stopped.
+    // TODO: A DELETE while a rollout is active, `pending` or `progressing`, is
+    //   accepted with the same answer, and the application is gone at once. The
+    //   rollout's own GET still answers afterwards, with the status that the
+    //   rollout had.
+    delete: async (key) => {
+      try {
+        await containers.deleteApplication(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, containers.deleteApplication);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type ContainersApplicationInstance = InstanceType<
+  typeof ContainersApplication
+>;

@@ -1,0 +1,495 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApiInput,
+  UpdateApiInput,
+  GetApiOutput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/api";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+
+export type APIGatewayV2ApiKey = {
+  ApiId: string;
+};
+
+export type APIGatewayV2ApiCreateParams = {
+  ApiKeySelectionExpression?: (typeof values)["ApiKeySelectionExpression"][number];
+  CorsConfiguration?: v.InferOutput<
+    (typeof apiGatewayV2ApiItems)["CorsConfiguration"]["value"]
+  >;
+  Description?: string;
+  DisableExecuteApiEndpoint?: boolean;
+  DisableSchemaValidation?: boolean;
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+  Name: string;
+  ProtocolType: (typeof values)["ProtocolType"][number];
+  RouteSelectionExpression?: string;
+  Tags?: Record<string, string>;
+  Version?: string;
+};
+
+export type APIGatewayV2ApiUpdateParams = {
+  ApiKeySelectionExpression?: (typeof values)["ApiKeySelectionExpression"][number];
+  CorsConfiguration?: v.InferOutput<
+    (typeof apiGatewayV2ApiItems)["CorsConfiguration"]["value"]
+  >;
+  Description?: string;
+  DisableExecuteApiEndpoint?: boolean;
+  DisableSchemaValidation?: boolean;
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+  Name: string;
+  RouteSelectionExpression?: string;
+  Version?: string;
+};
+
+export type APIGatewayV2ApiReadResult = {
+  ApiEndpoint?: string;
+  ApiGatewayManaged?: boolean;
+  CreatedDate?: Date;
+  ImportInfo?: Array<string>;
+  Warnings?: Array<string>;
+};
+
+export type APIGatewayV2ApiSchema = {
+  Key: APIGatewayV2ApiKey;
+  CreateParams: APIGatewayV2ApiCreateParams;
+  UpdateParams: APIGatewayV2ApiUpdateParams;
+  ReadResult: APIGatewayV2ApiReadResult;
+};
+
+// TODO: API Gateway assigns the ApiId, and doesn't keep Name unique: each
+//   CreateApi makes a new API, also with the Name of another. To find an API that
+//   it created before, a program keeps its ApiId, or pages through GetApis.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ApiId.
+const apiGatewayV2Api = resource<APIGatewayV2ApiSchema>({
+  type: "aws/apigatewayv2/APIGatewayV2Api",
+  provider: "@notation/aws/resources",
+});
+
+const apiGatewayV2ApiItems = {
+  // TODO: check: Ten lowercase letters and digits.
+  // TODO: UpdateApi, DeleteCorsConfiguration, TagResource and UntagResource
+  //   keep it.
+  /**
+   * The API's identifier, which API Gateway assigns.
+   *
+   * Constraint: Ten lowercase letters and digits.
+   */
+  ApiId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: An HTTP API's is
+  //   `https://{ApiId}.execute-api.{region}.amazonaws.com`, and a WebSocket API's
+  //   `wss://{ApiId}.execute-api.{region}.amazonaws.com`. The reads return it
+  //   when DisableExecuteApiEndpoint is `true`.
+  // TODO: UpdateApi, DeleteCorsConfiguration, TagResource and UntagResource
+  //   keep it.
+  /** The URL of the API's default endpoint, to which a stage's name is added. */
+  ApiEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A managed API can't be changed or deleted through API Gateway, only
+  //   through the service or tooling that created it.
+  /**
+   * Whether the API is managed by another service through API Gateway.
+   *
+   * Default: the read leaves it out.
+   */
+  ApiGatewayManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses when ProtocolType is HTTP in UpdateApi with
+  //   BadRequestException invalid input: any value, even the default.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value other than
+  //   `$request.header.x-api-key` and `$context.authorizer.usageIdentifierKey`.
+  // TODO: CreateApi of an HTTP API takes the default,
+  //   `$request.header.x-api-key`.
+  /**
+   * Where a WebSocket API reads the API key of a request from.
+   *
+   * Default: `$request.header.x-api-key`.
+   */
+  ApiKeySelectionExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ApiKeySelectionExpression),
+  },
+  // TODO: AWS refuses when ProtocolType is WEBSOCKET in every call that sets it
+  //   with BadRequestException invalid input: any value.
+  // TODO: UpdateApi changes only the members of CorsConfiguration that the
+  //   request gives, and an empty object changes nothing.
+  // TODO: With a CORS configuration, API Gateway answers preflight OPTIONS
+  //   requests itself, even when the API has no OPTIONS route, and ignores the
+  //   CORS headers that the integration answers with.
+  // TODO: CorsConfiguration.AllowCredentials: AWS refuses in every call that
+  //   sets it with BadRequestException invalid input: `true` when AllowOrigins
+  //   has `*`.
+  // TODO: CorsConfiguration.AllowCredentials: UpdateApi has no value that
+  //   removes it: -1 and 0 for MaxAge, and `false` for AllowCredentials, are
+  //   stored. To remove it and keep the other members, a program calls
+  //   DeleteCorsConfiguration and then UpdateApi with the other members.
+  // TODO: CorsConfiguration.AllowMethods: AWS refuses in every call that sets
+  //   it with BadRequestException invalid input: a string that isn't an HTTP
+  //   method, such as `FOO BAR`.
+  // TODO: CorsConfiguration.AllowOrigins: `*` allows every origin, and
+  //   `https://*` and `http://*` every origin with that scheme.
+  // TODO: CorsConfiguration.MaxAge: The API model gives the range -1 to 86400,
+  //   but -2 and 86401 are accepted and stored.
+  // TODO: CorsConfiguration.MaxAge: UpdateApi has no value that removes it: -1
+  //   and 0 for MaxAge, and `false` for AllowCredentials, are stored. To remove
+  //   it and keep the other members, a program calls DeleteCorsConfiguration and
+  //   then UpdateApi with the other members.
+  /**
+   * The CORS headers that an HTTP API answers browsers with, and the preflight OPTIONS requests it answers itself.
+   *
+   * Default: the read leaves it out.
+   */
+  CorsConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether the answer lets the browser send credentials. */
+      AllowCredentials: v.optional(v.boolean()),
+      /** The request headers that the browser may send. */
+      AllowHeaders: v.optional(v.array(v.string())),
+      /** The HTTP methods that the browser may use. */
+      AllowMethods: v.optional(v.array(v.string())),
+      /** The origins that may call the API, such as `https://www.example.com`, `*`, or `https://*`. */
+      AllowOrigins: v.optional(v.array(v.string())),
+      /** The answer's headers that the browser may read. */
+      ExposeHeaders: v.optional(v.array(v.string())),
+      /** How many seconds the browser may cache the answer to a preflight request. */
+      MaxAge: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: CreatedDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  // TODO: It has whole seconds.
+  // TODO: UpdateApi, DeleteCorsConfiguration, TagResource and UntagResource
+  //   keep it.
+  /** When the API was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: The API model gives at most 1024 characters, but a Description of
+  //   10000 is stored.
+  /**
+   * The API's description.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Whether clients can't call the API at its default `execute-api` endpoint, so that they must use a custom domain name.
+   *
+   * Default: `false`.
+   */
+  DisableExecuteApiEndpoint: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses when ProtocolType is HTTP in UpdateApi with
+  //   BadRequestException invalid input: `true` or `false`.
+  // TODO: No answer or read returns it, also after a WebSocket API took `true`,
+  //   though the API model lists it in the answers of CreateApi, GetApi,
+  //   UpdateApi and GetApis.
+  // TODO: CreateApi of an HTTP API takes `false`.
+  // TODO: GetApi doesn't return it.
+  /** Whether a WebSocket API's deployments skip the validation of its models. */
+  DisableSchemaValidation: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Only an HTTP API made or changed by ImportApi or ReimportApi has it.
+  /**
+   * The parts of an imported OpenAPI definition that API Gateway ignored.
+   *
+   * Default: the read leaves it out.
+   */
+  ImportInfo: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: A value that isn't `ipv4` or `dualstack`, such as `ipv6`, is ignored
+  //   without an error: CreateApi gives `ipv4`, and UpdateApi keeps the API's
+  //   value.
+  /**
+   * The IP address types of the clients that can call the API.
+   *
+   * Default: `ipv4`.
+   */
+  IpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IpAddressType),
+  },
+  // TODO: check: 1 to 700 bytes in UTF-8.
+  // TODO: AWS refuses in UpdateApi with BadRequestException invalid input: the
+  //   empty string.
+  // TODO: AWS refuses in CreateApi with BadRequestException invalid input: more
+  //   than 700 bytes in UTF-8.
+  // TODO: The API model gives 1 to 128 characters, but a Name of 700 bytes is
+  //   accepted.
+  /**
+   * The API's name.
+   *
+   * Constraint: 1 to 700 bytes in UTF-8.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: a value other than `HTTP` and `WEBSOCKET`, such as `REST`.
+  /** Whether the API is an HTTP API or a WebSocket API. */
+  ProtocolType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.ProtocolType),
+  },
+  // TODO: AWS refuses when ProtocolType is HTTP in every call that sets it with
+  //   BadRequestException invalid input: a value other than `${request.method}
+  //   ${request.path}` and `$request.method $request.path`.
+  // TODO: required when ProtocolType is WEBSOCKET, which the schema may not
+  //   check.
+  // TODO: An HTTP API takes `${request.method} ${request.path}`, with braces,
+  //   as well as its default, `$request.method $request.path`, without, and
+  //   stores each as given.
+  // TODO: A WebSocket API takes any string, also one that isn't a selection
+  //   expression.
+  // TODO: CreateApi of a WebSocket API without it is refused with
+  //   `BadRequestException` and the message `Invalid routeSelectionExpression`.
+  /**
+   * The expression whose value for a request selects the route, such as `$request.body.action` for a WebSocket API.
+   *
+   * Default: `$request.method $request.path`.
+   */
+  RouteSelectionExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: AWS refuses in CreateApi with BadRequestException invalid input: a
+  //   key that starts with `aws:`, in any letter case.
+  // TODO: AWS refuses in TagResource with BadRequestException invalid input: a
+  //   key that starts with `aws:`, in any letter case.
+  // TODO: AWS refuses in TagResource with BadRequestException invalid input: a
+  //   key of more than 128 characters.
+  // TODO: AWS refuses in TagResource with BadRequestException invalid input: a
+  //   value of more than 256 characters.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: CreateApi's answer has Tags only when the request gave tags. GetApi,
+  //   UpdateApi and GetApis return `{}` for an API without tags.
+  // TODO: Keys that differ only in letter case are two tags. An empty value is
+  //   stored.
+  // TODO: The API model documents values of 0 to 1600 characters, but a value
+  //   of 257 is refused.
+  // TODO: No answer returns the API's ARN, which TagResource, UntagResource and
+  //   GetTags take. The template `apiArn` of their `ResourceArn` is the one form
+  //   that they accept, with the region of the client and no account ID. An ARN
+  //   with another region, a trailing `/` or `/restapis/` is refused with
+  //   `BadRequestException`, one with the account ID with
+  //   `AccessDeniedException`, and one with the ID in upper case is
+  //   `NotFoundException`.
+  /**
+   * The API's tags.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: The API model gives 1 to 64 characters, but a Version of 1000 is
+  //   stored.
+  /**
+   * A version identifier for the API, which API Gateway only stores.
+   *
+   * Default: the read leaves it out.
+   */
+  Version: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Only an API made or changed by ImportApi or ReimportApi has it.
+  /**
+   * The warnings of the import that made or changed the API.
+   *
+   * Default: the read leaves it out.
+   */
+  Warnings: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayV2ApiCreateParams,
+): CreateApiInput => ({
+  ApiKeySelectionExpression: params.ApiKeySelectionExpression,
+  CorsConfiguration: params.CorsConfiguration,
+  Description: params.Description,
+  DisableSchemaValidation: params.DisableSchemaValidation,
+  DisableExecuteApiEndpoint: params.DisableExecuteApiEndpoint,
+  IpAddressType: params.IpAddressType,
+  Name: params.Name,
+  ProtocolType: params.ProtocolType,
+  RouteSelectionExpression: params.RouteSelectionExpression,
+  Tags: params.Tags,
+  Version: params.Version,
+});
+
+const updateRequest = (
+  key: APIGatewayV2ApiKey,
+  params: APIGatewayV2ApiUpdateParams,
+): UpdateApiInput => ({
+  ApiId: key.ApiId,
+  ApiKeySelectionExpression: params.ApiKeySelectionExpression,
+  CorsConfiguration: params.CorsConfiguration,
+  Description: params.Description ?? "",
+  DisableSchemaValidation: params.DisableSchemaValidation,
+  DisableExecuteApiEndpoint: params.DisableExecuteApiEndpoint,
+  IpAddressType: params.IpAddressType,
+  Name: params.Name,
+  RouteSelectionExpression: params.RouteSelectionExpression,
+  Version: params.Version ?? "",
+});
+
+const keyRequest = (key: APIGatewayV2ApiKey) => ({ ApiId: key.ApiId });
+
+const readParams = (output: GetApiOutput) => ({
+  ApiEndpoint: output.ApiEndpoint,
+  ApiGatewayManaged: output.ApiGatewayManaged,
+  ApiKeySelectionExpression: output.ApiKeySelectionExpression,
+  CorsConfiguration: output.CorsConfiguration,
+  CreatedDate: output.CreatedDate,
+  Description: output.Description,
+  DisableExecuteApiEndpoint: output.DisableExecuteApiEndpoint,
+  ImportInfo: output.ImportInfo,
+  IpAddressType: output.IpAddressType,
+  Name: output.Name,
+  ProtocolType: output.ProtocolType,
+  RouteSelectionExpression: output.RouteSelectionExpression,
+  Tags: output.Tags,
+  Version: output.Version,
+  Warnings: output.Warnings,
+});
+
+/**
+ * An HTTP API or a WebSocket API of API Gateway, which holds the routes,
+ * integrations, authorizers and stages that serve requests at its endpoint.
+ *
+ * Follows the blueprint `aws/apigatewayv2/api` at version 3.0.0.
+ */
+export const APIGatewayV2Api = apiGatewayV2Api
+  .defineSchema(apiGatewayV2ApiItems)
+  .defineOperations({
+    // TODO: the request of CreateApi leaves out CredentialsArn, which no field
+    //   maps. Quick create: the credentials of the integration that quick create
+    //   makes, the ARN of a role of the caller's account. API Gateway doesn't
+    //   check that the role exists.
+    // TODO: the request of CreateApi leaves out RouteKey, which no field maps.
+    //   Quick create: the route key of the route that quick create makes,
+    //   `$default` by default.
+    // TODO: the request of CreateApi leaves out Target, which no field maps.
+    //   Quick create: the URL or the Lambda function ARN of the HTTP_PROXY or
+    //   AWS_PROXY integration that quick create makes.
+    create: async (params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        const output = await apiGatewayV2.createApi(createRequest(params));
+        return { ApiId: output.ApiId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetApiOutput | undefined;
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        output = await apiGatewayV2.getApi(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getApi);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayV2Api was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdateApi, make DeleteCorsConfiguration when the CORS
+    //   configuration is removed, or MaxAge or AllowCredentials is removed from
+    //   it.
+    // TODO: after UpdateApi, make TagResource when tags are added or changed.
+    // TODO: after UpdateApi, make UntagResource when tags are removed.
+    // TODO: the request of UpdateApi leaves out CredentialsArn, which no field
+    //   maps. Quick create: changes the credentials of the integration that quick
+    //   create made.
+    // TODO: the request of UpdateApi leaves out RouteKey, which no field maps.
+    //   Quick create: a route key other than that of the route that quick create
+    //   made is refused.
+    // TODO: the request of UpdateApi leaves out Target, which no field maps.
+    //   Quick create: changes the URI of the integration that quick create made.
+    //   On an HTTP API without one, makes a `$default` route and its integration.
+    update: async (key, _patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.updateApi(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteApi deletes the API's routes, integrations and stages with
+    //   it: their reads answer `NotFoundException` with the message `Invalid API
+    //   identifier specified {account}:{ApiId}`.
+    delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.deleteApi(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.deleteApi);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayV2ApiInstance = InstanceType<typeof APIGatewayV2Api>;

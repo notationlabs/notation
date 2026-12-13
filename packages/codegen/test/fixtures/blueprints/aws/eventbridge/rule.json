@@ -1,0 +1,1899 @@
+{
+  "$schema": "../../../schema/blueprint.schema.json",
+  "id": "aws/eventbridge/rule",
+  "version": "2.2.0",
+  "provider": "AWS",
+  "service": "EventBridge",
+  "name": "Rule",
+  "title": "EventBridge rule",
+  "summary": "A rule of an event bus that matches the bus's events to an event pattern, or, on the default bus, fires on a schedule, and sends them to the rule's targets.",
+  "identity": {
+    "fields": ["EventBusName", "Name"],
+    "reuseDelay": {
+      "seconds": 0,
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/delete.test.ts",
+            "name": "PutRule of the name of a rule at once after DeleteRule creates a new rule, with none of the deleted rule's values",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      }
+    },
+    "notes": [
+      {
+        "behaviour": "A rule's name is unique on its bus only. A rule of the same name on another bus is another rule, with its own ARN, and deleting one leaves the other.",
+        "status": "verified",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/event-bus.test.ts",
+              "name": "a rule on the default bus and a rule of the same name on a custom bus are two rules, with their own ARNs, and deleting one leaves the other",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "referencedResources": [
+    {
+      "id": "aws/eventbridge/event-bus",
+      "name": "EventBus"
+    },
+    {
+      "id": "aws/iam/role",
+      "name": "Role"
+    }
+  ],
+  "fields": [
+    {
+      "name": "Name",
+      "description": "The name of the rule, unique on its event bus.",
+      "type": "string",
+      "constraints": "1 to 64 characters of A-Z, a-z, 0-9 and . - _.",
+      "role": "input",
+      "requiredBy": [
+        {
+          "call": "PutRule",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null"
+          },
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        },
+        {
+          "call": "DescribeRule",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null"
+          },
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        },
+        {
+          "call": "DeleteRule",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null"
+          },
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        },
+        {
+          "call": "EnableRule",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null"
+          },
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        },
+        {
+          "call": "DisableRule",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null"
+          },
+          "proof": {
+            "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ],
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "more than 64 characters",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value '{Name}' at 'name' failed to satisfy constraint: Member must have length less than or equal to 64"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule refuses a Name of 65 characters with ValidationException 400 '1 validation error detected: Value '{name}' at 'name' failed to satisfy constraint: Member must have length less than or equal to 64'",
+                "verifiedAt": "2026-12-09"
+              },
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule accepts a Name of 64 characters of A-Z, a-z, 0-9 and . - _",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                  "name": "PutRule refuses a Name of 65 characters with ValidationException 400 '1 validation error detected: Value '{name}' at 'name' failed to satisfy constraint: Member must have length less than or equal to 64'",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "valueOrPattern": "a character other than A-Z, a-z, 0-9 and . - _, such as a space or `/`",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value '{Name}' at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_A-Za-z0-9]+"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule refuse a Name with a character other than A-Z, a-z, 0-9 and . - _, such as a space or a /, with ValidationException 400 '... at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_A-Za-z0-9]+'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                  "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule refuse a Name with a character other than A-Z, a-z, 0-9 and . - _, such as a space or a /, with ValidationException 400 '... at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_A-Za-z0-9]+'",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "createOnly": true,
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "notes": []
+    },
+    {
+      "name": "EventBusName",
+      "description": "The name or ARN of the rule's event bus.",
+      "type": "string",
+      "constraints": "1 to 1,600 characters. A bus's name, or its ARN, `arn:aws:events:{region}:{account}:event-bus/{name}`.",
+      "role": "input",
+      "references": {
+        "resource": "aws/eventbridge/event-bus",
+        "field": "Name",
+        "whenMissing": {
+          "result": "refused",
+          "calls": ["PutRule"],
+          "error": {
+            "code": "ResourceNotFoundException",
+            "kind": "invalid input",
+            "message": "Event bus {EventBusName} does not exist."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/event-bus.test.ts",
+                "name": "PutRule with a bus that doesn't exist is ResourceNotFoundException 400 'Event bus {bus} does not exist.'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      },
+      "setOnCreateBy": ["PutRule"],
+      "createOnly": true,
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "value": "default",
+        "note": "The account's default event bus.",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "behaviour": "Every call of the rule accepts the bus's ARN as well as its name, and both address the same rule. DescribeRule and ListRules return the bus's name, also when the rule was created with the ARN.",
+          "status": "verified",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/event-bus.test.ts",
+                "name": "every call of the rule accepts the bus's ARN in EventBusName as well as its name, and DescribeRule and ListRules read EventBusName as the bus's name",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "EventPattern",
+      "description": "The event pattern, a JSON document, that the events that the rule matches fit.",
+      "type": "string",
+      "constraints": "A JSON event pattern of at most 4,096 characters.",
+      "role": "input",
+      "requiredWhen": {
+        "field": "ScheduleExpression",
+        "unset": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "an empty string, which counts as no EventPattern",
+          "when": {
+            "field": "ScheduleExpression",
+            "unset": true
+          },
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "Parameter(s) EventPattern or ScheduleExpression must be specified."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                  "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "valueOrPattern": "a string that isn't JSON, or a JSON document that isn't an event pattern, such as `{\"source\":\"x\"}`",
+          "error": {
+            "code": "InvalidEventPatternException",
+            "kind": "invalid input",
+            "message": "Event pattern is not valid. Reason: {reason}"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "PutRule with an EventPattern that isn't JSON, or isn't a valid pattern, is InvalidEventPatternException 400 'Event pattern is not valid. Reason: {reason}', and creates no rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                  "name": "PutRule with an EventPattern that isn't JSON, or isn't a valid pattern, is InvalidEventPatternException 400 'Event pattern is not valid. Reason: {reason}', and creates no rule",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "valueOrPattern": "more than 4,096 characters",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value '{EventPattern}' at 'eventPattern' failed to satisfy constraint: Member must have length less than or equal to 4096"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "PutRule accepts an EventPattern of 2,048 characters, the account's quota, refuses one of 2,049 with InvalidEventPatternException 400 'Parameter EventPattern for rule {name} exceeds limit of 2048.', and one of 4,097 with ValidationException 400 of the length, and creates no rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                  "name": "PutRule accepts an EventPattern of 2,048 characters, the account's quota, refuses one of 2,049 with InvalidEventPatternException 400 'Parameter EventPattern for rule {name} exceeds limit of 2048.', and one of 4,097 with ValidationException 400 of the length, and creates no rule",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "updatedBy": ["PutRule"],
+      "clearedBy": ["PutRule"],
+      "clearRequest": {
+        "omit": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule removes the Description and the EventPattern that the request leaves out, and sets State back to ENABLED when the request leaves it out",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "omitted": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule removes the Description and the EventPattern that the request leaves out, and sets State back to ENABLED when the request leaves it out",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/delete.test.ts",
+              "name": "PutRule of the name of a rule at once after DeleteRule creates a new rule, with none of the deleted rule's values",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "behaviour": "DescribeRule and ListRules return the pattern exactly as it was sent, with its whitespace and the order of its keys and values. A program that compares patterns compares them as JSON, or sends them in the form that it compares.",
+          "status": "verified",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "DescribeRule and ListRules return the EventPattern as it was sent, with its whitespace and the order of its keys and values",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ScheduleExpression",
+      "description": "The schedule on which the rule sends an event to its targets, such as `rate(5 minutes)` or `cron(0 20 * * ? *)`.",
+      "type": "string",
+      "constraints": "0 to 256 characters. A `rate(...)` or `cron(...)` expression.",
+      "role": "input",
+      "requiredWhen": {
+        "field": "EventPattern",
+        "unset": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "a string that isn't a valid rate or cron expression, such as `rate(1 minutes)` or `every day`",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "Parameter ScheduleExpression is not valid."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "PutRule with a ScheduleExpression that isn't a rate or cron expression is ValidationException 400 'Parameter ScheduleExpression is not valid.', and creates no rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                  "name": "PutRule with a ScheduleExpression that isn't a rate or cron expression is ValidationException 400 'Parameter ScheduleExpression is not valid.', and creates no rule",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "valueOrPattern": "any expression, when the rule's bus is a custom bus, by its name or its ARN, also with an EventPattern. The condition covers the default bus's name only: the default bus's ARN, `arn:aws:events:{region}:{account}:event-bus/default`, is accepted too",
+          "when": {
+            "field": "EventBusName",
+            "not": ["default"]
+          },
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "ScheduleExpression is supported only on the default event bus."
+          },
+          "proof": {
+            "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                "name": "PutRule with a ScheduleExpression on a custom bus, by its name or its ARN, is ValidationException 400 'ScheduleExpression is supported only on the default event bus.', also with an EventPattern, and creates no rule; on the default bus named `default` or by its ARN it is accepted",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+                  "name": "PutRule with a ScheduleExpression on a custom bus, by its name or its ARN, is ValidationException 400 'ScheduleExpression is supported only on the default event bus.', also with an EventPattern, and creates no rule; on the default bus named `default` or by its ARN it is accepted",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "updatedBy": ["PutRule"],
+      "clearedBy": ["PutRule"],
+      "clearRequest": {
+        "omit": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule with an EventPattern and without a ScheduleExpression removes the rule's ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "omitted": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "State",
+      "description": "Whether the rule matches events, and whether it matches the AWS management events that CloudTrail delivers.",
+      "type": "enum",
+      "values": [
+        "ENABLED",
+        "DISABLED",
+        "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+      ],
+      "role": "input",
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "a value that isn't one of the values",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value '{State}' at 'state' failed to satisfy constraint: Member must satisfy enum value set: [ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS, ENABLED, DISABLED]"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/state.test.ts",
+                "name": "PutRule with a State that isn't one of the values is ValidationException 400 '1 validation error detected: Value '{value}' at 'state' failed to satisfy constraint: Member must satisfy enum value set: [...]'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "updatedBy": ["PutRule", "EnableRule", "DisableRule"],
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "value": "ENABLED",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule removes the Description and the EventPattern that the request leaves out, and sets State back to ENABLED when the request leaves it out",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "behaviour": "EnableRule sets `ENABLED`, also on a rule whose State is `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`, so only PutRule sets that value. EnableRule and DisableRule succeed when the rule already has the State that they set.",
+          "status": "verified",
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/state.test.ts",
+                "name": "PutRule accepts State ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS on the default bus and on a custom bus, and DescribeRule reads it; EnableRule of such a rule sets State ENABLED",
+                "verifiedAt": "2026-12-09"
+              },
+              {
+                "path": "tests/aws/eventbridge/rule/state.test.ts",
+                "name": "DisableRule sets State DISABLED and EnableRule sets State ENABLED, each answering nothing and read at once, on the default bus and on a custom bus; each succeeds again when the rule already has that State",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Description",
+      "description": "The rule's description.",
+      "type": "string",
+      "constraints": "0 to 512 characters.",
+      "role": "input",
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "more than 512 characters",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "1 validation error detected: Value '{Description}' at 'description' failed to satisfy constraint: Member must have length less than or equal to 512"
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                "name": "PutRule refuses a Description of 513 characters with ValidationException 400 of the length, and accepts one of 512",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+                  "name": "PutRule refuses a Description of 513 characters with ValidationException 400 of the length, and accepts one of 512",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "updatedBy": ["PutRule"],
+      "clearedBy": ["PutRule"],
+      "clearRequest": {
+        "omit": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule removes the Description and the EventPattern that the request leaves out, and sets State back to ENABLED when the request leaves it out",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "omitted": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "RoleArn",
+      "description": "The ARN of the IAM role that the rule uses, which events.amazonaws.com must be able to assume.",
+      "type": "string",
+      "constraints": "1 to 1,600 characters. The ARN of a role whose trust policy lets events.amazonaws.com assume it.",
+      "role": "input",
+      "references": {
+        "resource": "aws/iam/role",
+        "field": "Arn",
+        "whenMissing": {
+          "result": "refused",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "Provided role '{RoleArn}' cannot be assumed by principal 'events.amazonaws.com'."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                  "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "rejectedInputs": [
+        {
+          "valueOrPattern": "the ARN of a role whose trust policy doesn't let events.amazonaws.com assume it",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "Provided role '{RoleArn}' cannot be assumed by principal 'events.amazonaws.com'."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                  "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "valueOrPattern": "a string that isn't an ARN, such as `not-an-arn`",
+          "error": {
+            "code": "ValidationException",
+            "kind": "invalid input",
+            "message": "Parameter {RoleArn} is not valid. Reason: Provided Arn is not in correct format."
+          },
+          "proof": {
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                "name": "PutRule with a RoleArn that isn't an ARN is ValidationException 400 'Parameter {value} is not valid. Reason: Provided Arn is not in correct format.'",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          },
+          "everySetter": {
+            "proof": {
+              "tests": [
+                {
+                  "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+                  "name": "PutRule with a RoleArn that isn't an ARN is ValidationException 400 'Parameter {value} is not valid. Reason: Provided Arn is not in correct format.'",
+                  "verifiedAt": "2026-12-09"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "updatedBy": ["PutRule"],
+      "clearedBy": ["PutRule"],
+      "clearRequest": {
+        "omit": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+              "name": "PutRule with the ARN of a role that events.amazonaws.com can assume sets RoleArn, which DescribeRule and ListRules read; PutRule of the rule without RoleArn removes it",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "omitted": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "Tags",
+      "description": "The rule's tags.",
+      "type": "list<object>",
+      "role": "input",
+      "fields": [
+        {
+          "name": "Key",
+          "type": "string",
+          "constraints": "1 to 128 characters.",
+          "role": "input",
+          "requiredBy": [
+            {
+              "call": "PutRule",
+              "proof": {
+                "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+              }
+            }
+          ],
+          "notes": []
+        },
+        {
+          "name": "Value",
+          "type": "string",
+          "constraints": "0 to 256 characters.",
+          "role": "input",
+          "requiredBy": [
+            {
+              "call": "PutRule",
+              "proof": {
+                "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+              }
+            }
+          ],
+          "notes": []
+        }
+      ],
+      "setOnCreateBy": ["PutRule"],
+      "notes": [
+        {
+          "behaviour": "No answer of the rule's calls returns the tags. ListTagsForResource, with the rule's Arn, reads them, and TagResource and UntagResource change them. Those calls are in the aws/eventbridge/event-bus blueprint, since a call can be in one blueprint of a service only.",
+          "status": "verified",
+          "proof": {
+            "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/tags.test.ts",
+                "name": "PutRule of a new rule with Tags sets them, on the default bus and on a custom bus: neither PutRule's answer nor DescribeRule nor ListRules returns them, and ListTagsForResource of the RuleArn reads them",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        },
+        {
+          "behaviour": "PutRule sets Tags only when it creates the rule. PutRule of an existing rule ignores Tags: it doesn't add, change or remove a tag, whether the request has other Tags or none.",
+          "status": "verified",
+          "proof": {
+            "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/tags.test.ts",
+                "name": "PutRule of an existing rule ignores its Tags: it doesn't add, change or remove a tag, with other Tags or with none, while it changes the rule's other fields",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Arn",
+      "description": "The ARN of the rule: `arn:aws:events:{region}:{account}:rule/{name}` on the default bus, and `arn:aws:events:{region}:{account}:rule/{bus}/{name}` on a custom bus.",
+      "type": "string",
+      "role": "output",
+      "immutable": {
+        "note": "A PutRule that changes the rule keeps it.",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule with other values changes EventPattern, State and Description at once, with the same RuleArn, on the default bus and on a custom bus",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "returnedBy": ["DescribeRule", "ListRules", "PutRule"],
+      "notes": []
+    },
+    {
+      "name": "ManagedBy",
+      "description": "The AWS service that manages the rule, for a rule that a service created.",
+      "type": "string",
+      "role": "output",
+      "returnedBy": ["DescribeRule", "ListRules"],
+      "readWhenNeverSet": {
+        "omitted": true,
+        "note": "A rule that the account created.",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+              "name": "PutRule of a new rule on a custom bus answers the RuleArn arn:aws:events:{region}:{account}:rule/{bus}/{name}; DescribeRule and ListRules with the bus's name read it with EventBusName the bus's name, and ListRules without CreatedBy",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "CreatedBy",
+      "description": "The ID of the account that created the rule.",
+      "type": "string",
+      "role": "output",
+      "returnedBy": ["DescribeRule"],
+      "notes": []
+    }
+  ],
+  "calls": [
+    {
+      "name": "PutRule",
+      "sends": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        },
+        {
+          "path": "EventPattern",
+          "field": "EventPattern"
+        },
+        {
+          "path": "ScheduleExpression",
+          "field": "ScheduleExpression"
+        },
+        {
+          "path": "State",
+          "field": "State"
+        },
+        {
+          "path": "Description",
+          "field": "Description"
+        },
+        {
+          "path": "RoleArn",
+          "field": "RoleArn"
+        },
+        {
+          "path": "Tags",
+          "field": "Tags"
+        }
+      ],
+      "returns": [
+        {
+          "path": "RuleArn",
+          "field": "Arn"
+        }
+      ],
+      "permission": "events:PutRule; events:TagResource with Tags; iam:PassRole with RoleArn",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+            "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+            "name": "PutRule of a new rule on a custom bus answers the RuleArn arn:aws:events:{region}:{account}:rule/{bus}/{name}; DescribeRule and ListRules with the bus's name read it with EventBusName the bus's name, and ListRules without CreatedBy",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/update.test.ts",
+            "name": "PutRule of an existing rule removes the Description and the EventPattern that the request leaves out, and sets State back to ENABLED when the request leaves it out",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/update.test.ts",
+            "name": "PutRule of an existing rule with an EventPattern and without a ScheduleExpression removes the rule's ScheduleExpression",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+            "name": "PutRule with the ARN of a role that events.amazonaws.com can assume sets RoleArn, which DescribeRule and ListRules read; PutRule of the rule without RoleArn removes it",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller allowed events:PutRule but not events:TagResource is refused PutRule with Tags of a new rule with AccessDeniedException for events:TagResource, and no rule is created; without Tags it creates the rule",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller allowed events:PutRule but not iam:PassRole is refused PutRule with a RoleArn with AccessDeniedException for iam:PassRole, and no rule is created",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "onOmittedFields": "removed"
+    },
+    {
+      "name": "DescribeRule",
+      "sends": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        }
+      ],
+      "returns": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "Arn",
+          "field": "Arn"
+        },
+        {
+          "path": "EventPattern",
+          "field": "EventPattern"
+        },
+        {
+          "path": "ScheduleExpression",
+          "field": "ScheduleExpression"
+        },
+        {
+          "path": "State",
+          "field": "State"
+        },
+        {
+          "path": "Description",
+          "field": "Description"
+        },
+        {
+          "path": "RoleArn",
+          "field": "RoleArn"
+        },
+        {
+          "path": "ManagedBy",
+          "field": "ManagedBy"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        },
+        {
+          "path": "CreatedBy",
+          "field": "CreatedBy"
+        }
+      ],
+      "permission": "events:DescribeRule",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DescribeRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+            "name": "PutRule of a new rule on the default bus answers only its RuleArn, arn:aws:events:{region}:{account}:rule/{name}; DescribeRule reads it at once with Name, Arn, EventPattern, State ENABLED, EventBusName default and CreatedBy the account, and without ManagedBy, Description, RoleArn and ScheduleExpression",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+            "name": "PutRule of a new rule on a custom bus answers the RuleArn arn:aws:events:{region}:{account}:rule/{bus}/{name}; DescribeRule and ListRules with the bus's name read it with EventBusName the bus's name, and ListRules without CreatedBy",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "notFound": {
+        "error": {
+          "code": "ResourceNotFoundException",
+          "kind": "not found",
+          "message": "Rule {Name} does not exist on EventBus {EventBusName}."
+        },
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/not-found.test.ts",
+              "name": "DescribeRule, EnableRule and DisableRule of a rule that doesn't exist are ResourceNotFoundException 400 'Rule {name} does not exist on EventBus {bus}.', with `default` for the default bus, and ListRules with its name as NamePrefix answers Rules []",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "EnableRule",
+      "sends": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        }
+      ],
+      "returns": [],
+      "permission": "events:EnableRule",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_EnableRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/state.test.ts",
+            "name": "DisableRule sets State DISABLED and EnableRule sets State ENABLED, each answering nothing and read at once, on the default bus and on a custom bus; each succeeds again when the rule already has that State",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "notFound": {
+        "error": {
+          "code": "ResourceNotFoundException",
+          "kind": "not found",
+          "message": "Rule {Name} does not exist on EventBus {EventBusName}."
+        },
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/not-found.test.ts",
+              "name": "DescribeRule, EnableRule and DisableRule of a rule that doesn't exist are ResourceNotFoundException 400 'Rule {name} does not exist on EventBus {bus}.', with `default` for the default bus, and ListRules with its name as NamePrefix answers Rules []",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "DisableRule",
+      "sends": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        }
+      ],
+      "returns": [],
+      "permission": "events:DisableRule",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DisableRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/state.test.ts",
+            "name": "DisableRule sets State DISABLED and EnableRule sets State ENABLED, each answering nothing and read at once, on the default bus and on a custom bus; each succeeds again when the rule already has that State",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "notFound": {
+        "error": {
+          "code": "ResourceNotFoundException",
+          "kind": "not found",
+          "message": "Rule {Name} does not exist on EventBus {EventBusName}."
+        },
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/not-found.test.ts",
+              "name": "DescribeRule, EnableRule and DisableRule of a rule that doesn't exist are ResourceNotFoundException 400 'Rule {name} does not exist on EventBus {bus}.', with `default` for the default bus, and ListRules with its name as NamePrefix answers Rules []",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "DeleteRule",
+      "sends": [
+        {
+          "path": "Name",
+          "field": "Name"
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        },
+        {
+          "path": "Force",
+          "type": "boolean",
+          "text": "Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it."
+        }
+      ],
+      "returns": [],
+      "permission": "events:DeleteRule",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DeleteRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/delete.test.ts",
+            "name": "DeleteRule answers nothing, and DeleteRule of a rule that doesn't exist, or no longer exists, succeeds, on the default bus and on a custom bus",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/delete.test.ts",
+            "name": "DeleteRule with Force true deletes a rule that no AWS service manages, as without Force",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "notFound": {
+        "succeeds": true,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/delete.test.ts",
+              "name": "DeleteRule answers nothing, and DeleteRule of a rule that doesn't exist, or no longer exists, succeeds, on the default bus and on a custom bus",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "ListRules",
+      "sends": [
+        {
+          "path": "NamePrefix",
+          "type": "string",
+          "text": "Lists only the rules whose names begin with the prefix."
+        },
+        {
+          "path": "EventBusName",
+          "field": "EventBusName"
+        },
+        {
+          "path": "NextToken",
+          "type": "string"
+        },
+        {
+          "path": "Limit",
+          "type": "integer",
+          "text": "1 to 100."
+        }
+      ],
+      "returns": [
+        {
+          "path": "Rules[].Name",
+          "field": "Name"
+        },
+        {
+          "path": "Rules[].Arn",
+          "field": "Arn"
+        },
+        {
+          "path": "Rules[].EventPattern",
+          "field": "EventPattern"
+        },
+        {
+          "path": "Rules[].State",
+          "field": "State"
+        },
+        {
+          "path": "Rules[].Description",
+          "field": "Description"
+        },
+        {
+          "path": "Rules[].ScheduleExpression",
+          "field": "ScheduleExpression"
+        },
+        {
+          "path": "Rules[].RoleArn",
+          "field": "RoleArn"
+        },
+        {
+          "path": "Rules[].ManagedBy",
+          "field": "ManagedBy"
+        },
+        {
+          "path": "Rules[].EventBusName",
+          "field": "EventBusName"
+        },
+        {
+          "path": "NextToken",
+          "type": "string",
+          "omittedFromResponseWhen": "No more pages remain."
+        }
+      ],
+      "permission": "events:ListRules",
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_ListRules.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/list.test.ts",
+            "name": "ListRules with Limit 1 pages through the 3 rules whose names begin with NamePrefix one at a time, in the order of their names, with a NextToken on each page but the last; the pages give each rule once and no other rule, on the default bus and on a custom bus",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/create-read.test.ts",
+            "name": "PutRule of a new rule on a custom bus answers the RuleArn arn:aws:events:{region}:{account}:rule/{bus}/{name}; DescribeRule and ListRules with the bus's name read it with EventBusName the bus's name, and ListRules without CreatedBy",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "pageParameter": "NextToken",
+      "notFound": {
+        "emptyListAt": "Rules",
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/not-found.test.ts",
+              "name": "DescribeRule, EnableRule and DisableRule of a rule that doesn't exist are ResourceNotFoundException 400 'Rule {name} does not exist on EventBus {bus}.', with `default` for the default bus, and ListRules with its name as NamePrefix answers Rules []",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "behaviour": "ListRules lists the rules of one bus, the default bus when the request leaves EventBusName out, in the order of their names.",
+          "status": "verified",
+          "proof": {
+            "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_ListRules.html",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/list.test.ts",
+                "name": "ListRules with Limit 1 pages through the 3 rules whose names begin with NamePrefix one at a time, in the order of their names, with a NextToken on each page but the last; the pages give each rule once and no other rule, on the default bus and on a custom bus",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "name": "create",
+      "steps": [{ "oneOfCalls": ["PutRule"] }],
+      "onCreateIfExists": {
+        "sameInput": "kept",
+        "differentInput": "changed",
+        "proof": {
+          "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule with the same input succeeds with the same RuleArn and leaves the rule as it was",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/update.test.ts",
+              "name": "PutRule of an existing rule with other values changes EventPattern, State and Description at once, with the same RuleArn, on the default bus and on a custom bus",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "readLag": {
+        "seconds": 0,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/read-lag.test.ts",
+              "name": "in 5 rounds, DescribeRule and ListRules read a rule at once after PutRule creates it, its new Description at once after PutRule changes it, and neither finds it at once after DeleteRule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "read",
+      "steps": [{ "oneOfCalls": ["DescribeRule"] }],
+      "notes": []
+    },
+    {
+      "name": "update",
+      "steps": [{ "oneOfCalls": ["PutRule"] }],
+      "readLag": {
+        "seconds": 0,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/read-lag.test.ts",
+              "name": "in 5 rounds, DescribeRule and ListRules read a rule at once after PutRule creates it, its new Description at once after PutRule changes it, and neither finds it at once after DeleteRule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": []
+    },
+    {
+      "name": "delete",
+      "steps": [{ "oneOfCalls": ["DeleteRule"] }],
+      "readLag": {
+        "seconds": 0,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/read-lag.test.ts",
+              "name": "in 5 rounds, DescribeRule and ListRules read a rule at once after PutRule creates it, its new Description at once after PutRule changes it, and neither finds it at once after DeleteRule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "notes": [
+        {
+          "behaviour": "The rule's targets are a separate resource, in the aws/eventbridge/target blueprint, and their delete operations complete before this one, since DeleteRule refuses a rule that has targets.",
+          "status": "verified",
+          "proof": {
+            "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DeleteRule.html",
+            "tests": [
+              {
+                "path": "tests/aws/eventbridge/rule/delete.test.ts",
+                "name": "DeleteRule of a rule with a target is refused with ValidationException 400 'Rule can't be deleted since it has targets.', on the default bus and on a custom bus, and the rule and its target remain; once the target is removed, DeleteRule deletes the rule",
+                "verifiedAt": "2026-12-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    { "name": "list", "steps": [{ "oneOfCalls": ["ListRules"] }], "notes": [] }
+  ],
+  "errors": [
+    {
+      "code": "ResourceNotFoundException",
+      "kind": "not found",
+      "status": 400,
+      "everyCall": {
+        "proof": {
+          "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+        }
+      },
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/not-found.test.ts",
+            "name": "DescribeRule, EnableRule and DisableRule of a rule that doesn't exist are ResourceNotFoundException 400 'Rule {name} does not exist on EventBus {bus}.', with `default` for the default bus, and ListRules with its name as NamePrefix answers Rules []",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/event-bus.test.ts",
+            "name": "DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with a bus that doesn't exist are ResourceNotFoundException 400 'Event bus {bus} does not exist.'",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      }
+    },
+    {
+      "code": "ResourceNotFoundException",
+      "kind": "invalid input",
+      "message": "Event bus {EventBusName} does not exist.",
+      "status": 400,
+      "calls": ["PutRule"],
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/event-bus.test.ts",
+            "name": "PutRule with a bus that doesn't exist is ResourceNotFoundException 400 'Event bus {bus} does not exist.'",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      }
+    },
+    {
+      "code": "ValidationException",
+      "kind": "invalid input",
+      "status": 400,
+      "missingFromApiModel": true,
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+            "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule refuse a Name with a character other than A-Z, a-z, 0-9 and . - _, such as a space or a /, with ValidationException 400 '... at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_A-Za-z0-9]+'",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+            "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule with a ScheduleExpression that isn't a rate or cron expression is ValidationException 400 'Parameter ScheduleExpression is not valid.', and creates no rule",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule with a ScheduleExpression on a custom bus, by its name or its ARN, is ValidationException 400 'ScheduleExpression is supported only on the default event bus.', also with an EventPattern, and creates no rule; on the default bus named `default` or by its ARN it is accepted",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+            "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/list.test.ts",
+            "name": "ListRules refuses a Limit of 0 or 101 with ValidationException 400 of the range",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/state.test.ts",
+            "name": "PutRule with a State that isn't one of the values is ValidationException 400 '1 validation error detected: Value '{value}' at 'state' failed to satisfy constraint: Member must satisfy enum value set: [...]'",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "callMayHaveApplied": {
+        "value": false,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+              "name": "PutRule refuses a Description of 513 characters with ValidationException 400 of the length, and accepts one of 512",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "everyCall": {
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+              "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule refuse a Name with a character other than A-Z, a-z, 0-9 and . - _, such as a space or a /, with ValidationException 400 '... at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\.\\-_A-Za-z0-9]+'",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/constraints.test.ts",
+              "name": "PutRule, DescribeRule, EnableRule, DisableRule and DeleteRule without a Name are ValidationException 400 '1 validation error detected: Value null at 'name' failed to satisfy constraint: Member must not be null'",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule without EventPattern and ScheduleExpression, or with an empty EventPattern, is ValidationException 400 'Parameter(s) EventPattern or ScheduleExpression must be specified.', for a new rule, which isn't created, and for an existing rule, which is unchanged",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule with a ScheduleExpression that isn't a rate or cron expression is ValidationException 400 'Parameter ScheduleExpression is not valid.', and creates no rule",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule with a ScheduleExpression on a custom bus, by its name or its ARN, is ValidationException 400 'ScheduleExpression is supported only on the default event bus.', also with an EventPattern, and creates no rule; on the default bus named `default` or by its ARN it is accepted",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/role-arn.test.ts",
+              "name": "PutRule with the ARN of a role that doesn't exist, or of a role that events.amazonaws.com can't assume, is ValidationException 400 'Provided role '{arn}' cannot be assumed by principal 'events.amazonaws.com'.', and creates no rule",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/state.test.ts",
+              "name": "PutRule with a State that isn't one of the values is ValidationException 400 '1 validation error detected: Value '{value}' at 'state' failed to satisfy constraint: Member must satisfy enum value set: [...]'",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/list.test.ts",
+              "name": "ListRules refuses a Limit of 0 or 101 with ValidationException 400 of the range",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "ValidationException",
+      "kind": "refused",
+      "reason": "The rule has targets.",
+      "message": "Rule can't be deleted since it has targets.",
+      "status": 400,
+      "missingFromApiModel": true,
+      "calls": ["DeleteRule"],
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_DeleteRule.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/delete.test.ts",
+            "name": "DeleteRule of a rule with a target is refused with ValidationException 400 'Rule can't be deleted since it has targets.', on the default bus and on a custom bus, and the rule and its target remain; once the target is removed, DeleteRule deletes the rule",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "callMayHaveApplied": {
+        "value": false,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/delete.test.ts",
+              "name": "DeleteRule of a rule with a target is refused with ValidationException 400 'Rule can't be deleted since it has targets.', on the default bus and on a custom bus, and the rule and its target remain; once the target is removed, DeleteRule deletes the rule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "InvalidEventPatternException",
+      "kind": "invalid input",
+      "message": "Event pattern is not valid. Reason: {reason}",
+      "status": 400,
+      "calls": ["PutRule"],
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule with an EventPattern that isn't JSON, or isn't a valid pattern, is InvalidEventPatternException 400 'Event pattern is not valid. Reason: {reason}', and creates no rule",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "callMayHaveApplied": {
+        "value": false,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule with an EventPattern that isn't JSON, or isn't a valid pattern, is InvalidEventPatternException 400 'Event pattern is not valid. Reason: {reason}', and creates no rule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "InvalidEventPatternException",
+      "kind": "quota",
+      "message": "Parameter EventPattern for rule {Name} exceeds limit of {limit}.",
+      "status": 400,
+      "calls": ["PutRule"],
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule accepts an EventPattern of 2,048 characters, the account's quota, refuses one of 2,049 with InvalidEventPatternException 400 'Parameter EventPattern for rule {name} exceeds limit of 2048.', and one of 4,097 with ValidationException 400 of the length, and creates no rule",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "callMayHaveApplied": {
+        "value": false,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+              "name": "PutRule accepts an EventPattern of 2,048 characters, the account's quota, refuses one of 2,049 with InvalidEventPatternException 400 'Parameter EventPattern for rule {name} exceeds limit of 2048.', and one of 4,097 with ValidationException 400 of the length, and creates no rule",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "AccessDeniedException",
+      "kind": "permission",
+      "message": "User: {principal_arn} is not authorized to perform: {action} on resource: {resource} because no identity-based policy allows the {action} action",
+      "status": 400,
+      "missingFromApiModel": true,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/CommonErrors.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller allowed events:PutRule but not events:TagResource is refused PutRule with Tags of a new rule with AccessDeniedException for events:TagResource, and no rule is created; without Tags it creates the rule",
+            "verifiedAt": "2026-12-09"
+          },
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a caller allowed events:PutRule but not iam:PassRole is refused PutRule with a RoleArn with AccessDeniedException for iam:PassRole, and no rule is created",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      },
+      "callMayHaveApplied": {
+        "value": false,
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller allowed events:PutRule but not events:TagResource is refused PutRule with Tags of a new rule with AccessDeniedException for events:TagResource, and no rule is created; without Tags it creates the rule",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller allowed events:PutRule but not iam:PassRole is refused PutRule with a RoleArn with AccessDeniedException for iam:PassRole, and no rule is created",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      },
+      "everyCall": {
+        "proof": {
+          "tests": [
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller with no permissions is refused PutRule, DescribeRule, EnableRule, DisableRule, DeleteRule and ListRules with AccessDeniedException 400, whose message names the action and the rule's ARN, or `rule/*` for ListRules, and the rule is unchanged",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller allowed events:PutRule but not events:TagResource is refused PutRule with Tags of a new rule with AccessDeniedException for events:TagResource, and no rule is created; without Tags it creates the rule",
+              "verifiedAt": "2026-12-09"
+            },
+            {
+              "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+              "name": "a caller allowed events:PutRule but not iam:PassRole is refused PutRule with a RoleArn with AccessDeniedException for iam:PassRole, and no rule is created",
+              "verifiedAt": "2026-12-09"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "UnrecognizedClientException",
+      "kind": "permission",
+      "message": "The security token included in the request is invalid.",
+      "status": 400,
+      "missingFromApiModel": true,
+      "proof": {
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/permission-errors.test.ts",
+            "name": "a made-up access key is refused ListRules with UnrecognizedClientException 400 'The security token included in the request is invalid.'",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      }
+    },
+    {
+      "code": "ConcurrentModificationException",
+      "kind": "retry",
+      "calls": ["PutRule", "EnableRule", "DisableRule", "DeleteRule"],
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+      }
+    },
+    {
+      "code": "InternalException",
+      "kind": "retry",
+      "everyCall": {
+        "proof": {
+          "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+        }
+      },
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+      }
+    },
+    {
+      "code": "ThrottlingException",
+      "kind": "retry",
+      "status": 400,
+      "missingFromApiModel": true,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/APIReference/CommonErrors.html"
+      }
+    },
+    {
+      "code": "LimitExceededException",
+      "kind": "quota",
+      "calls": ["PutRule"],
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+      }
+    },
+    {
+      "code": "ManagedRuleException",
+      "kind": "refused",
+      "reason": "An AWS service created the rule and manages it. DeleteRule deletes it only with Force.",
+      "calls": ["PutRule", "EnableRule", "DisableRule", "DeleteRule"],
+      "proof": {
+        "source": "https://github.com/aws/api-models-aws/blob/main/models/eventbridge/service/2015-10-07/eventbridge-2015-10-07.json"
+      }
+    }
+  ],
+  "limits": [
+    {
+      "scope": "resource",
+      "measure": "Rules on one event bus",
+      "max": "300, or 100 in af-south-1 and eu-south-1",
+      "error": {
+        "code": "LimitExceededException",
+        "kind": "quota"
+      },
+      "adjustable": true,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html"
+      }
+    },
+    {
+      "scope": "resource",
+      "measure": "Rules on one event bus whose event patterns have wildcards",
+      "max": "30",
+      "adjustable": false,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html"
+      }
+    },
+    {
+      "scope": "resource",
+      "measure": "Characters of the event pattern",
+      "max": "2,048 by default, and 4,096 at most",
+      "error": {
+        "code": "InvalidEventPatternException",
+        "kind": "quota",
+        "message": "Parameter EventPattern for rule {Name} exceeds limit of {limit}."
+      },
+      "adjustable": true,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html",
+        "tests": [
+          {
+            "path": "tests/aws/eventbridge/rule/pattern-schedule.test.ts",
+            "name": "PutRule accepts an EventPattern of 2,048 characters, the account's quota, refuses one of 2,049 with InvalidEventPatternException 400 'Parameter EventPattern for rule {name} exceeds limit of 2048.', and one of 4,097 with ValidationException 400 of the length, and creates no rule",
+            "verifiedAt": "2026-12-09"
+          }
+        ]
+      }
+    },
+    {
+      "scope": "call",
+      "measure": "Requests to EventBridge's control plane API, together",
+      "max": "50 requests per second",
+      "error": {
+        "code": "ThrottlingException",
+        "kind": "retry"
+      },
+      "adjustable": false,
+      "proof": {
+        "source": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html"
+      }
+    }
+  ]
+}

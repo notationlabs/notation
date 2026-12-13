@@ -366,6 +366,21 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   `logGroupIdentifiers`. With the prefix, the response can include other
     //   log groups whose names start with the name, so the program keeps the
     //   entry whose `logGroupName` equals the name.
+    // TODO: the request of DescribeLogGroups leaves out logGroupNamePrefix,
+    //   which no field maps. Returns the log groups whose names begin with the
+    //   prefix.
+    // TODO: the request of DescribeLogGroups leaves out logGroupNamePattern,
+    //   which no field maps. A case-sensitive substring of the name.
+    // TODO: the request of DescribeLogGroups leaves out includeLinkedAccounts,
+    //   which no field maps.
+    // TODO: the request of DescribeLogGroups leaves out accountIdentifiers,
+    //   which no field maps.
+    // TODO: the request of DescribeLogGroups leaves out limit, which no field
+    //   maps. 1 to 50. The default is 50.
+    // TODO: the request of DescribeLogGroups leaves out nextToken, which no
+    //   field maps.
+    // TODO: the request of DescribeLogGroups leaves out logGroupClass, since
+    //   the request is built from the key.
     read: async (key) => {
       let output: DescribeLogGroupsOutput | undefined;
       const cloudWatchLogs = cloudWatchLogsClient();
@@ -416,6 +431,9 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
     //   policy is set or changed; a change sends the revisionId from the read.
     // TODO: after AssociateKmsKey, make DeleteResourcePolicy when the resource
     //   policy is removed; with the revisionId from the read.
+    // TODO: the request of AssociateKmsKey leaves out resourceIdentifier, which
+    //   no field maps. Used instead of logGroupName to set the key for query
+    //   results.
     update: async (key, _patch, params) => {
       const cloudWatchLogs = cloudWatchLogsClient();
       try {

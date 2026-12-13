@@ -1,0 +1,733 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateQueueInput,
+  SetQueueAttributesInput,
+  GetQueueAttributesOutput,
+} from "@notation/blueprints-aws-sqs";
+import { values } from "@notation/blueprints-aws-sqs/queue";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sqsClient } from "src/resources/utils/aws-clients";
+
+export type SQSQueueKey = {
+  QueueUrl: string;
+};
+
+export type SQSQueueCreateParams = {
+  QueueName: string;
+  FifoQueue?: (typeof values)["FifoQueue"][number];
+  DelaySeconds?: string;
+  MaximumMessageSize?: string;
+  MessageRetentionPeriod?: string;
+  ReceiveMessageWaitTimeSeconds?: string;
+  VisibilityTimeout?: string;
+  Policy?: string;
+  RedrivePolicy?: string;
+  RedriveAllowPolicy?: string;
+  KmsMasterKeyId?: string;
+  KmsDataKeyReusePeriodSeconds?: string;
+  SqsManagedSseEnabled?: (typeof values)["SqsManagedSseEnabled"][number];
+  ContentBasedDeduplication?: (typeof values)["ContentBasedDeduplication"][number];
+  DeduplicationScope?: (typeof values)["DeduplicationScope"][number];
+  FifoThroughputLimit?: (typeof values)["FifoThroughputLimit"][number];
+  Tags?: Record<string, string>;
+};
+
+export type SQSQueueUpdateParams = {
+  DelaySeconds?: string;
+  MaximumMessageSize?: string;
+  MessageRetentionPeriod?: string;
+  ReceiveMessageWaitTimeSeconds?: string;
+  VisibilityTimeout?: string;
+  Policy?: string;
+  RedrivePolicy?: string;
+  RedriveAllowPolicy?: string;
+  KmsMasterKeyId?: string;
+  KmsDataKeyReusePeriodSeconds?: string;
+  SqsManagedSseEnabled?: (typeof values)["SqsManagedSseEnabled"][number];
+  ContentBasedDeduplication?: (typeof values)["ContentBasedDeduplication"][number];
+  DeduplicationScope?: (typeof values)["DeduplicationScope"][number];
+  FifoThroughputLimit?: (typeof values)["FifoThroughputLimit"][number];
+};
+
+export type SQSQueueReadResult = {
+  QueueArn?: string;
+  CreatedTimestamp?: string;
+  LastModifiedTimestamp?: string;
+  ApproximateNumberOfMessages?: string;
+  ApproximateNumberOfMessagesDelayed?: string;
+  ApproximateNumberOfMessagesNotVisible?: string;
+};
+
+export type SQSQueueSchema = {
+  Key: SQSQueueKey;
+  CreateParams: SQSQueueCreateParams;
+  UpdateParams: SQSQueueUpdateParams;
+  ReadResult: SQSQueueReadResult;
+};
+
+// TODO: A name is unique within one account and Region. The account and Region
+//   come from the credentials and the endpoint, not from the request.
+// TODO: Names are case-sensitive: names that differ only in letter case are two
+//   queues.
+// TODO: Every call other than CreateQueue and GetQueueUrl addresses the queue
+//   by `QueueUrl`, `https://sqs.{region}.amazonaws.com/{account}/{name}`, which
+//   CreateQueue and GetQueueUrl return. No call returns the name on its own: it
+//   is the last segment of the URL.
+// TODO: After the wait, the name makes a new queue with the same URL and ARN, a
+//   later `CreatedTimestamp`, the default attributes and no tags. A refused
+//   create doesn't restart the wait.
+// TODO: the key is QueueUrl, in place of QueueName of the blueprint's identity,
+//   since the read addresses the resource by it.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns QueueUrl.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const sqsQueue = resource<SQSQueueSchema>({
+  type: "aws/sqs/SQSQueue",
+  provider: "@notation/aws/resources",
+});
+
+const sqsQueueItems = {
+  // TODO: SetQueueAttributes, TagQueue and UntagQueue keep it.
+  /** The queue's URL, which the calls that address the queue take. */
+  QueueUrl: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 80 characters of a-z, A-Z, 0-9, - and _. A FIFO queue's
+  //   name ends in `.fifo`, which counts toward the 80.
+  // TODO: AWS refuses when FifoQueue is unset in CreateQueue with
+  //   InvalidParameterValue invalid input: more than 80 characters, a character
+  //   other than a-z, A-Z, 0-9, - and _, or a name that ends in `.fifo`.
+  // TODO: AWS refuses when FifoQueue is true in CreateQueue with
+  //   InvalidParameterValue invalid input: more than 80 characters including
+  //   `.fifo`, a character other than a-z, A-Z, 0-9, - and _ before `.fifo`, or a
+  //   name that doesn't end in `.fifo`.
+  // TODO: AWS refuses in CreateQueue with InvalidParameterValue invalid input:
+  //   an empty string.
+  // TODO: The JS SDK doesn't check the request against the API model: a
+  //   CreateQueue without `QueueName` is sent, and SQS refuses it.
+  // TODO: GetQueueAttributes doesn't return it.
+  /**
+   * The queue's name.
+   *
+   * Constraint: 1 to 80 characters of a-z, A-Z, 0-9, - and _. A FIFO queue's name ends in `.fifo`, which counts toward the 80.
+   */
+  QueueName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in CreateQueue with InvalidAttributeName invalid input:
+  //   `false`, which the API reference lists as a value; a standard queue leaves
+  //   `FifoQueue` out.
+  // TODO: `true` is accepted in any letter case, such as `TRUE`, and reads back
+  //   as `true`.
+  // TODO: SetQueueAttributes accepts `FifoQueue` `true` on a FIFO queue and
+  //   changes nothing. It refuses `false` on a FIFO queue with
+  //   `InvalidAttributeValue` and the message `Invalid value for the parameter
+  //   FifoQueue. Reason: Modifying queue type is not supported.`, and refuses
+  //   `FifoQueue` on a standard queue with `InvalidAttributeName` and the message
+  //   `Unknown Attribute FifoQueue.`.
+  /**
+   * Whether the queue is a FIFO queue.
+   *
+   * Default: the read leaves it out.
+   */
+  FifoQueue: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.FifoQueue),
+  },
+  // TODO: check: An integer from 0 to 900, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 0 or above 900, or a value that isn't an
+  //   integer, such as `abc`, `1.5`, an exponent such as `1e2`, or an empty
+  //   string.
+  // TODO: A leading plus sign or zero is accepted and dropped: `+7` and `07`
+  //   read back as `7`.
+  /**
+   * The number of seconds for which SQS delays the delivery of each new message.
+   *
+   * Constraint: An integer from 0 to 900, as a string.
+   *
+   * Default: `0`.
+   */
+  DelaySeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 1,024 to 1,048,576, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 1,024 or above 1,048,576, or a value that
+  //   isn't an integer, such as `abc`, `1.5`, an exponent such as `1e2`, or an
+  //   empty string.
+  // TODO: A leading plus sign or zero is accepted and dropped: `+7` and `07`
+  //   read back as `7`.
+  /**
+   * The largest message, in bytes, that SQS accepts.
+   *
+   * Constraint: An integer from 1,024 to 1,048,576, as a string.
+   *
+   * Default: `1048576`.
+   */
+  MaximumMessageSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 60 to 1,209,600, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 60 or above 1,209,600, or a value that isn't
+  //   an integer, such as `abc`, `1.5`, an exponent such as `1e2`, or an empty
+  //   string.
+  // TODO: A leading plus sign or zero is accepted and dropped: `+7` and `07`
+  //   read back as `7`.
+  // TODO: A change can take up to 15 minutes to apply to the messages in the
+  //   queue, and a shorter period can delete messages that are older than it.
+  //   GetQueueAttributes shows the new value at once.
+  /**
+   * The number of seconds for which SQS keeps a message.
+   *
+   * Constraint: An integer from 60 to 1,209,600, as a string.
+   *
+   * Default: `345600`.
+   */
+  MessageRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 0 to 20, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 0 or above 20, or a value that isn't an
+  //   integer, such as `abc`, `1.5`, an exponent such as `1e2`, or an empty
+  //   string.
+  // TODO: A leading plus sign or zero is accepted and dropped: `+7` and `07`
+  //   read back as `7`.
+  /**
+   * The number of seconds for which ReceiveMessage waits for a message to arrive.
+   *
+   * Constraint: An integer from 0 to 20, as a string.
+   *
+   * Default: `0`.
+   */
+  ReceiveMessageWaitTimeSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 0 to 43,200, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 0 or above 43,200, or a value that isn't an
+  //   integer, such as `abc`, `1.5`, an exponent such as `1e2`, or an empty
+  //   string.
+  // TODO: A leading plus sign or zero is accepted and dropped: `+7` and `07`
+  //   read back as `7`.
+  /**
+   * The number of seconds for which a received message is hidden from other consumers.
+   *
+   * Constraint: An integer from 0 to 43,200, as a string.
+   *
+   * Default: `30`.
+   */
+  VisibilityTimeout: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: A valid IAM policy document, as JSON.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: text that isn't JSON, JSON that isn't a policy such as `{}`
+  //   or `[]`, a statement without `Effect`, an unknown `Version`, or a principal
+  //   of an account that doesn't exist.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a statement without `Resource`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a statement with more than one `Resource`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: an `Action` that isn't an SQS action, such as
+  //   `s3:GetObject`.
+  // TODO: The read returns the policy as compact JSON with its keys in a fixed
+  //   order: `Version`, `Id`, `Statement`, and in each statement `Sid`, `Effect`,
+  //   `Principal`, `Action`, `Resource`. The entries of a list keep their order.
+  //   A policy without `Version` reads back with `"Version":"2008-10-17"`, a
+  //   principal given as an account ID reads back as
+  //   `arn:aws:iam::{account}:root`, and a `Statement` given as one object reads
+  //   back as a list of one. A program that compares the policy it sent with the
+  //   one it read must normalise both.
+  // TODO: A policy may name another account's principal, a service principal,
+  //   `*` or another queue's ARN as the `Resource`, or have no `Principal`.
+  /**
+   * The queue's access policy, an IAM policy document as JSON.
+   *
+   * Constraint: A valid IAM policy document, as JSON.
+   *
+   * Default: the read leaves it out.
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: JSON with exactly the keys `deadLetterTargetArn`, the ARN of a
+  //   queue of the same type, and `maxReceiveCount`, an integer from 1 to 1,000
+  //   as a number or a string. The API reference says the dead-letter queue must
+  //   be in the same account and Region.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a `maxReceiveCount` below 1 or above 1,000.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: JSON without `maxReceiveCount` or without
+  //   `deadLetterTargetArn`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: JSON with a key other than `deadLetterTargetArn` and
+  //   `maxReceiveCount`.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: text that isn't a JSON object.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a `deadLetterTargetArn` that isn't a queue ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a `deadLetterTargetArn` of a queue of the other type: a FIFO
+  //   queue for a standard queue, or a standard queue for a FIFO queue.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a `deadLetterTargetArn` of a queue whose RedriveAllowPolicy
+  //   is `denyAll`, or `byQueue` without this queue.
+  // TODO: when the aws/sqs/queue doesn't exist, AWS refuses the call with
+  //   InvalidParameterValue invalid input.
+  // TODO: The read returns the policy as compact JSON,
+  //   `{"deadLetterTargetArn":"{arn}","maxReceiveCount":{count}}`, with
+  //   `maxReceiveCount` a number even when it was sent as a string.
+  // TODO: A queue can be its own dead-letter queue.
+  /**
+   * The queue's dead-letter queue and the number of receives after which SQS moves a message there, as JSON with `deadLetterTargetArn` and `maxReceiveCount`.
+   *
+   * Constraint: JSON with exactly the keys `deadLetterTargetArn`, the ARN of a queue of the same type, and `maxReceiveCount`, an integer from 1 to 1,000 as a number or a string. The API reference says the dead-letter queue must be in the same account and Region.
+   *
+   * Default: the read leaves it out.
+   */
+  RedrivePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: JSON with `redrivePermission`, one of `allowAll`, `denyAll`
+  //   and `byQueue`, and, only with `byQueue`, `sourceQueueArns`, 1 to 10 queue
+  //   ARNs.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: `byQueue` with more than 10 `sourceQueueArns`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: `byQueue` without `sourceQueueArns`, or with an empty list.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: a `sourceQueueArns` entry that isn't an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
+  //   invalid input: `sourceQueueArns` with `allowAll` or `denyAll`.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: an unknown `redrivePermission`, or `{}`.
+  // TODO: The read returns the policy as compact JSON with `redrivePermission`
+  //   first, such as
+  //   `{"redrivePermission":"byQueue","sourceQueueArns":["{arn}"]}`.
+  // TODO: SQS checks the policy when a source queue sets its RedrivePolicy, not
+  //   afterwards: a source queue that already names this queue keeps its
+  //   RedrivePolicy.
+  /**
+   * Which source queues can use this queue as their dead-letter queue, as JSON with `redrivePermission` and `sourceQueueArns`.
+   *
+   * Constraint: JSON with `redrivePermission`, one of `allowAll`, `denyAll` and `byQueue`, and, only with `byQueue`, `sourceQueueArns`, 1 to 10 queue ARNs.
+   *
+   * Default: the read leaves it out.
+   */
+  RedriveAllowPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeName
+  //   invalid input: any key, with `SqsManagedSseEnabled` `true` in the same
+  //   request.
+  // TODO: when the aws/kms/key doesn't exist, AWS accepts the call.
+  // TODO: The value reads back as it was sent, whether it is a key ID, key ARN
+  //   or alias. A key that doesn't exist makes SendMessage fail with
+  //   `KmsNotFound`.
+  // TODO: Setting a key sets `SqsManagedSseEnabled` to `false`. Removing the
+  //   key leaves the queue unencrypted, with `SqsManagedSseEnabled` `false`.
+  // TODO: One SetQueueAttributes that sends `KmsMasterKeyId` `""` and
+  //   `SqsManagedSseEnabled` `true` removes the key and turns SSE-SQS on.
+  /**
+   * The KMS key that encrypts the queue's messages: its ID, ARN, alias or alias ARN.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsMasterKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 60 to 86,400, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value below 60 or above 86,400, or a value that isn't an
+  //   integer.
+  // TODO: Without a KMS key the value is accepted and kept, but the read leaves
+  //   it out. Once a key is set, it reads back as the value that was sent, not
+  //   `300`.
+  // TODO: Removing the KMS key removes the value from the read.
+  /**
+   * The number of seconds for which SQS reuses a data key before it calls KMS again.
+   *
+   * Constraint: An integer from 60 to 86,400, as a string.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsDataKeyReusePeriodSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Setting `true` on a queue with a KMS key removes `KmsMasterKeyId` and
+  //   `KmsDataKeyReusePeriodSeconds`.
+  // TODO: `false` reads back as `false`.
+  /**
+   * Whether SQS encrypts the queue's messages with keys that SQS owns (SSE-SQS).
+   *
+   * Default: `true`.
+   */
+  SqsManagedSseEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.SqsManagedSseEnabled),
+  },
+  // TODO: AWS refuses when FifoQueue is unset in every call that sets it with
+  //   InvalidAttributeName invalid input: any value on a standard queue.
+  // TODO: AWS refuses in SetQueueAttributes with InvalidAttributeValue invalid
+  //   input: `yes` or another value than `true` and `false` in any letter case.
+  // TODO: AWS refuses in CreateQueue with InvalidAttributeValue invalid input:
+  //   `yes` or another value than `true` and `false` in any letter case.
+  // TODO: accepted only when FifoQueue is true.
+  // TODO: `true` and `false` are accepted in any letter case and read back in
+  //   lower case.
+  /**
+   * Whether SQS deduplicates the messages of a FIFO queue by a SHA-256 hash of their bodies.
+   *
+   * Default: the read leaves it out.
+   */
+  ContentBasedDeduplication: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ContentBasedDeduplication),
+  },
+  // TODO: AWS refuses when FifoQueue is unset in every call that sets it with
+  //   InvalidAttributeName invalid input: any value on a standard queue.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value other than `queue` and `messageGroup`.
+  // TODO: AWS refuses when FifoThroughputLimit is perMessageGroupId in
+  //   SetQueueAttributes with InvalidAttributeValue invalid input: `queue`, when
+  //   the call sends `FifoThroughputLimit` `perMessageGroupId`, or sends no
+  //   `FifoThroughputLimit` and the queue's is `perMessageGroupId`. The condition
+  //   is the queue's limit after the call: the same call with
+  //   `FifoThroughputLimit` `perQueue` is accepted.
+  // TODO: accepted only when FifoQueue is true.
+  // TODO: SQS checks the pair of `DeduplicationScope` and `FifoThroughputLimit`
+  //   that the queue would have after a call, and refuses only `queue` with
+  //   `perMessageGroupId`. A queue with `messageGroup` and `perMessageGroupId`
+  //   goes back to `queue` and `perQueue` in one SetQueueAttributes that sends
+  //   both, or in two: `FifoThroughputLimit` `perQueue` alone, which leaves the
+  //   scope at `messageGroup`, then `DeduplicationScope` `queue` alone.
+  //   `DeduplicationScope` `queue` alone, or with `perMessageGroupId`, is refused
+  //   and changes nothing. SQS doesn't change `FifoThroughputLimit` itself when
+  //   the scope changes.
+  /**
+   * Whether a FIFO queue deduplicates messages across the queue or within each message group.
+   *
+   * Default: the read leaves it out.
+   */
+  DeduplicationScope: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.DeduplicationScope),
+  },
+  // TODO: AWS refuses when FifoQueue is unset in every call that sets it with
+  //   InvalidAttributeName invalid input: any value on a standard queue.
+  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
+  //   invalid input: a value other than `perQueue` and `perMessageGroupId`.
+  // TODO: AWS refuses when DeduplicationScope is unset in at least one of the
+  //   calls that set it with InvalidAttributeValue invalid input:
+  //   `perMessageGroupId`, when the call sends `DeduplicationScope` `queue`, or
+  //   sends no `DeduplicationScope` and the queue's is `queue`. The condition is
+  //   the queue's scope after the call: the same call with `DeduplicationScope`
+  //   `messageGroup` is accepted.
+  // TODO: accepted only when FifoQueue is true.
+  // TODO: One SetQueueAttributes can set `DeduplicationScope` to `messageGroup`
+  //   and `FifoThroughputLimit` to `perMessageGroupId` together. `perQueue` is
+  //   accepted with either scope: alone, even while the queue's limit is
+  //   `perMessageGroupId`, or in one call with `DeduplicationScope` `queue`,
+  //   which takes a queue out of high throughput. The `DeduplicationScope` note
+  //   gives each way back.
+  /**
+   * Whether a FIFO queue's throughput quota applies to the queue or to each message group.
+   *
+   * Default: the read leaves it out.
+   */
+  FifoThroughputLimit: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.FifoThroughputLimit),
+  },
+  // TODO: immutable, since it is changed by TagQueue, UntagQueue, which the
+  //   update doesn't make.
+  // TODO: check: Keys are 1 to 128 characters and values are 0 to 256
+  //   characters, of Unicode letters, digits, whitespace and _ . : / = + - @.
+  //   Keys can't start with `aws:` in any letter case; values can.
+  // TODO: AWS refuses in TagQueue with MissingParameter invalid input: an empty
+  //   map.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a key of more than 128 characters, or an empty key.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a value of more than 256 characters.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a key with a character other than Unicode letters, digits,
+  //   whitespace and _ . : / = + - @, such as `*` or `#`.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a value with a character other than Unicode letters, digits,
+  //   whitespace and _ . : / = + - @, such as `*` or `#`.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a key that starts with `aws:`.
+  // TODO: AWS refuses in CreateQueue, TagQueue with InvalidParameterValue
+  //   invalid input: a key that starts with `aws:` in another letter case, such
+  //   as `AWS:team`.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: TagQueue overwrites the value of a key that the queue already has.
+  // TODO: Keys are case-sensitive: `Team` and `team` are two tags, and
+  //   UntagQueue of `TEAM` removes neither.
+  // TODO: A value that starts with `aws:` is accepted and listed as sent. The
+  //   quotas page says that values can't use the prefix.
+  // TODO: GetQueueAttributes doesn't return it.
+  /**
+   * The queue's cost allocation tags.
+   *
+   * Constraint: Keys are 1 to 128 characters and values are 0 to 256 characters, of Unicode letters, digits, whitespace and _ . : / = + - @. Keys can't start with `aws:` in any letter case; values can.
+   *
+   * Default: the read leaves it out.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: SetQueueAttributes, TagQueue and UntagQueue keep it.
+  /** The queue's ARN. */
+  QueueArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: SetQueueAttributes, TagQueue and UntagQueue keep it.
+  /** When the queue was created, in seconds since the epoch, as a string. */
+  CreatedTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: SetQueueAttributes changes it, and it equals `CreatedTimestamp` on a
+  //   queue that hasn't been changed.
+  /** When the queue's attributes last changed, in seconds since the epoch, as a string. */
+  LastModifiedTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The approximate number of messages that can be received, as a string. */
+  ApproximateNumberOfMessages: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The approximate number of messages that are delayed and can't be received yet, as a string. */
+  ApproximateNumberOfMessagesDelayed: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The approximate number of messages that have been received and are not yet deleted or visible again, as a string. */
+  ApproximateNumberOfMessagesNotVisible: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: SQSQueueCreateParams): CreateQueueInput => ({
+  QueueName: params.QueueName,
+  Attributes: {
+    FifoQueue: params.FifoQueue,
+    DelaySeconds: params.DelaySeconds,
+    MaximumMessageSize: params.MaximumMessageSize,
+    MessageRetentionPeriod: params.MessageRetentionPeriod,
+    Policy: params.Policy,
+    ReceiveMessageWaitTimeSeconds: params.ReceiveMessageWaitTimeSeconds,
+    VisibilityTimeout: params.VisibilityTimeout,
+    RedrivePolicy: params.RedrivePolicy,
+    RedriveAllowPolicy: params.RedriveAllowPolicy,
+    KmsMasterKeyId: params.KmsMasterKeyId,
+    KmsDataKeyReusePeriodSeconds: params.KmsDataKeyReusePeriodSeconds,
+    SqsManagedSseEnabled: params.SqsManagedSseEnabled,
+    ContentBasedDeduplication: params.ContentBasedDeduplication,
+    DeduplicationScope: params.DeduplicationScope,
+    FifoThroughputLimit: params.FifoThroughputLimit,
+  },
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SQSQueueKey,
+  params: SQSQueueUpdateParams,
+): SetQueueAttributesInput => ({
+  QueueUrl: key.QueueUrl,
+  Attributes: {
+    DelaySeconds: params.DelaySeconds,
+    MaximumMessageSize: params.MaximumMessageSize,
+    MessageRetentionPeriod: params.MessageRetentionPeriod,
+    Policy: params.Policy ?? "",
+    ReceiveMessageWaitTimeSeconds: params.ReceiveMessageWaitTimeSeconds,
+    VisibilityTimeout: params.VisibilityTimeout,
+    RedrivePolicy: params.RedrivePolicy ?? "",
+    RedriveAllowPolicy: params.RedriveAllowPolicy ?? "",
+    KmsMasterKeyId: params.KmsMasterKeyId ?? "",
+    KmsDataKeyReusePeriodSeconds: params.KmsDataKeyReusePeriodSeconds,
+    SqsManagedSseEnabled: params.SqsManagedSseEnabled,
+    ContentBasedDeduplication: params.ContentBasedDeduplication,
+    DeduplicationScope: params.DeduplicationScope,
+    FifoThroughputLimit: params.FifoThroughputLimit,
+  },
+});
+
+const keyRequest = (key: SQSQueueKey) => ({ QueueUrl: key.QueueUrl });
+
+const readParams = (output: GetQueueAttributesOutput) => ({
+  FifoQueue: output.Attributes?.FifoQueue,
+  DelaySeconds: output.Attributes?.DelaySeconds,
+  MaximumMessageSize: output.Attributes?.MaximumMessageSize,
+  MessageRetentionPeriod: output.Attributes?.MessageRetentionPeriod,
+  ReceiveMessageWaitTimeSeconds:
+    output.Attributes?.ReceiveMessageWaitTimeSeconds,
+  VisibilityTimeout: output.Attributes?.VisibilityTimeout,
+  Policy: output.Attributes?.Policy,
+  RedrivePolicy: output.Attributes?.RedrivePolicy,
+  RedriveAllowPolicy: output.Attributes?.RedriveAllowPolicy,
+  KmsMasterKeyId: output.Attributes?.KmsMasterKeyId,
+  KmsDataKeyReusePeriodSeconds: output.Attributes?.KmsDataKeyReusePeriodSeconds,
+  SqsManagedSseEnabled: output.Attributes?.SqsManagedSseEnabled,
+  ContentBasedDeduplication: output.Attributes?.ContentBasedDeduplication,
+  DeduplicationScope: output.Attributes?.DeduplicationScope,
+  FifoThroughputLimit: output.Attributes?.FifoThroughputLimit,
+  QueueArn: output.Attributes?.QueueArn,
+  CreatedTimestamp: output.Attributes?.CreatedTimestamp,
+  LastModifiedTimestamp: output.Attributes?.LastModifiedTimestamp,
+  ApproximateNumberOfMessages: output.Attributes?.ApproximateNumberOfMessages,
+  ApproximateNumberOfMessagesDelayed:
+    output.Attributes?.ApproximateNumberOfMessagesDelayed,
+  ApproximateNumberOfMessagesNotVisible:
+    output.Attributes?.ApproximateNumberOfMessagesNotVisible,
+});
+
+/**
+ * A standard or FIFO message queue in one account and Region, with the
+ * delivery, retention, dead-letter, access and encryption settings that apply
+ * to its messages.
+ *
+ * Follows the blueprint `aws/sqs/queue` at version 1.4.0.
+ */
+export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
+  // TODO: when the resource exists, AWS answers a create with the same input
+  //   with "kept" and one with other input with "refused", with QueueNameExists
+  //   already exists.
+  // TODO: CreateQueue compares only the attributes in the request with the
+  //   queue's current values, not with the defaults. A request without
+  //   attributes is accepted whatever the queue's attributes are, and a request
+  //   that sends a default the queue no longer has is refused.
+  // TODO: CreateQueue accepts `tags` that are a subset of the queue's tags,
+  //   in any order, or none. Tags that the queue lacks, or a different value,
+  //   are refused with the message `A queue already exists with the same name
+  //   and a different value for tags ` (with a trailing space). When an
+  //   attribute differs too, the message names the attribute.
+  // TODO: CreateQueue with the name of an existing FIFO queue and without
+  //   `FifoQueue` is refused for the name with `InvalidParameterValue`, not
+  //   `QueueNameExists`.
+  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+  //   an "already exists" error, and deploy takes the existing resource over.
+  //   Throw another error in the catch to fail instead.
+  create: async (params) => {
+    const sqs = sqsClient();
+    try {
+      const output = await sqs.createQueue(createRequest(params));
+      return { QueueUrl: output.QueueUrl };
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+
+  // TODO: before GetQueueAttributes, make GetQueueUrl when the queue's URL
+  //   isn't known.
+  // TODO: after GetQueueAttributes, make ListQueueTags.
+  // TODO: the request of GetQueueAttributes leaves out AttributeNames, which
+  //   no field maps. The attributes to return. `All` returns every attribute.
+  //   Without it, the response has no attributes.
+  read: async (key) => {
+    let output: GetQueueAttributesOutput | undefined;
+    const sqs = sqsClient();
+    try {
+      output = await sqs.getQueueAttributes(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, sqs.getQueueAttributes);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
+    }
+    if (!output) {
+      throw new ResourceNotFoundError("SQSQueue was not found");
+    }
+    return { ...key, ...readParams(output) };
+  },
+
+  // TODO: make SetQueueAttributes only when an attribute is set, changed or
+  //   removed.
+  // TODO: before SetQueueAttributes, make GetQueueUrl when the queue's URL
+  //   isn't known.
+  // TODO: after SetQueueAttributes, make TagQueue when tags are added or
+  //   their values change.
+  // TODO: after SetQueueAttributes, make UntagQueue when tags are removed.
+  update: async (key, _patch, params) => {
+    const sqs = sqsClient();
+    try {
+      await sqs.setQueueAttributes(updateRequest(key, params));
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+  },
+
+  // TODO: before DeleteQueue, make GetQueueUrl when the queue's URL isn't
+  //   known.
+  delete: async (key) => {
+    const sqs = sqsClient();
+    try {
+      await sqs.deleteQueue(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, sqs.deleteQueue);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
+});
+
+export type SQSQueueInstance = InstanceType<typeof SQSQueue>;

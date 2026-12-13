@@ -1,0 +1,375 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutValueInput,
+  GetValueOutput,
+} from "@notation/blueprints-cloudflare/kv";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { kv } from "src/api/kv";
+import {
+  KVNamespace,
+  type KVNamespaceInstance,
+} from "src/resources/kv/kv-namespace";
+
+export type KVValueKey = {
+  AccountId: string;
+  NamespaceId: string;
+  KeyName: string;
+};
+
+export type KVValueCreateParams = {
+  AccountId: string;
+  NamespaceId: string;
+  KeyName: string;
+  Value: string;
+  Metadata?: unknown;
+  Expiration?: number;
+  ExpirationTtl?: number;
+};
+
+export type KVValueUpdateParams = {
+  Value: string;
+  Metadata?: unknown;
+  Expiration?: number;
+  ExpirationTtl?: number;
+};
+
+export type KVValueReadResult = {};
+
+export type KVValueSchema = {
+  Key: KVValueKey;
+  CreateParams: KVValueCreateParams;
+  UpdateParams: KVValueUpdateParams;
+  ReadResult: KVValueReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KVValueDependencies = {
+  namespace: KVNamespaceInstance;
+};
+
+const kvValue = resource<KVValueSchema>({
+  type: "cloudflare/kv/KVValue",
+  provider: "@notation/cloudflare/resources",
+  // The namespace's keys go with it: the value calls then answer 404, code
+  // 10013.
+  blocksDeleteOf: [KVNamespace.type],
+});
+
+const kvValueItems = {
+  /** The account that owns the namespace. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 hexadecimal characters.
+  // TODO: when the cloudflare/kv/namespace doesn't exist, Cloudflare refuses
+  //   the call with 10013 not found.
+  /**
+   * The namespace that holds the key.
+   *
+   * Constraint: 32 hexadecimal characters.
+   */
+  NamespaceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: At most 512 bytes. The bulk calls count its UTF-8. The other
+  //   calls count the key percent-encoded in the URL's path, as Cloudflare
+  //   encodes it, not as the client sent it: 3 bytes for each UTF-8 byte of a
+  //   non-ASCII character, so `é` is 6 and `😀` is 12; 3 for a space, a backtick
+  //   and each of `"`, `#`, `%`, `/`, `<`, `>`, `?`, `\`, `^`, `{` and `}`; and 1
+  //   for every other printable ASCII character, such as `+`, `&` or `!`. A
+  //   control character (0x01 to 0x1F, or 0x7F) counts as 1 byte in the bulk
+  //   calls and as 3 in the other calls.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/metadata/{key_name},
+  //   DELETE
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10030 invalid input: more than 512 bytes once percent-encoded.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk with 10030
+  //   invalid input: more than 512 bytes of UTF-8.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/metadata/{key_name},
+  //   DELETE
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with status 400 invalid input: a NUL (0x00).
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk with 10029
+  //   invalid input: a NUL (0x00).
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+  //   GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/metadata/{key_name},
+  //   DELETE
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10055 invalid input: a line feed (0x0A) or a carriage return (0x0D).
+  // TODO: The client sends the key in the URL's path percent-encoded, and the
+  //   namespace stores the key as it was before the encoding, such as `a/b%c
+  //   d?e#f`. A key can have a space, which the API model says it can't.
+  // TODO: A key that a bulk PUT wrote and that is longer than 512 bytes
+  //   percent-encoded, such as 256 `é`, is read and deleted only by bulk/get and
+  //   bulk/delete, as GET, GET metadata and DELETE refuse it.
+  // TODO: A key is stored as its bytes, without Unicode normalisation: `é`
+  //   (U+00E9) and `e` with a combining acute accent (U+0065 U+0301) are two
+  //   keys, and a grapheme of several code points, such as a family emoji with
+  //   zero-width joiners, is read back whole.
+  // TODO: A bulk PUT takes a key with a line feed (0x0A) or a carriage return
+  //   (0x0D), which GET, GET metadata and DELETE refuse, so only bulk/get and
+  //   bulk/delete read and delete it. The key list answers it as stored.
+  /**
+   * The key's name, unique in the namespace.
+   *
+   * Constraint: At most 512 bytes. The bulk calls count its UTF-8. The other calls count the key percent-encoded in the URL's path, as Cloudflare encodes it, not as the client sent it: 3 bytes for each UTF-8 byte of a non-ASCII character, so `é` is 6 and `😀` is 12; 3 for a space, a backtick and each of `"`, `#`, `%`, `/`, `<`, `>`, `?`, `\`, `^`, `{` and `}`; and 1 for every other printable ASCII character, such as `+`, `&` or `!`. A control character (0x01 to 0x1F, or 0x7F) counts as 1 byte in the bulk calls and as 3 in the other calls.
+   */
+  KeyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 25 MiB.
+  // TODO: An empty value is stored, and GET answers it as no bytes.
+  // TODO: A bulk PUT entry without a `value` is taken, and stores an empty
+  //   value. The API model says that each entry requires a `value`.
+  /**
+   * The bytes stored under the key.
+   *
+   * Constraint: Up to 25 MiB.
+   */
+  Value: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: Its JSON text is at most 1024 bytes.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10047 invalid input: text that isn't JSON.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10047 invalid input: JSON text of more than 1024 bytes.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk with 10047
+  //   invalid input: JSON text of more than 1024 bytes.
+  // TODO: GET metadata answers `null` both for a key whose metadata is JSON
+  //   `null` and for a key without metadata. Only the key list tells them apart,
+  //   as it shows `metadata: null` for the first.
+  // TODO: GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   doesn't return it.
+  /**
+   * Any JSON value that is stored with the key, such as an object, a string or null.
+   *
+   * Constraint: Its JSON text is at most 1024 bytes.
+   *
+   * Default: the read leaves it out.
+   */
+  Metadata: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.unknown(),
+  },
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10033 invalid input: a time less than 60 seconds ahead.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10033 invalid input: a time in the past.
+  /**
+   * When the key expires, in seconds since the UNIX epoch. The key is deleted after it.
+   *
+   * Default: the read leaves it out.
+   */
+  Expiration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: At least 60.
+  // TODO: Cloudflare refuses in every call that sets it with 10034 invalid
+  //   input: 1 to 59.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   with 10034 invalid input: 0.
+  // TODO: When a write sends both `expiration` and `expiration_ttl`,
+  //   `expiration_ttl` sets the expiry.
+  // TODO: GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}
+  //   doesn't return it.
+  /**
+   * How many seconds after the write the key expires. The calls read it back as `expiration`.
+   *
+   * Constraint: At least 60.
+   */
+  ExpirationTtl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+function utf8Text(bytes: Uint8Array): string;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined {
+  return bytes == null ? undefined : new TextDecoder().decode(bytes);
+}
+
+const createRequest = (params: KVValueCreateParams): PutValueInput => ({
+  account_id: params.AccountId,
+  namespace_id: params.NamespaceId,
+  key_name: params.KeyName,
+  value: utf8Bytes(params.Value),
+  metadata: params.Metadata,
+  expiration: params.Expiration,
+  expiration_ttl: params.ExpirationTtl,
+});
+
+const updateRequest = (
+  key: KVValueKey,
+  params: KVValueUpdateParams,
+): PutValueInput => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+  key_name: key.KeyName,
+  value: utf8Bytes(params.Value),
+  metadata: params.Metadata,
+  expiration: params.Expiration,
+  expiration_ttl: params.ExpirationTtl,
+});
+
+const keyRequest = (key: KVValueKey) => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+  key_name: key.KeyName,
+});
+
+const readParams = (output: GetValueOutput) => ({
+  Value: utf8Text(output.body),
+  Expiration: output.expiration,
+});
+
+/**
+ * A value stored under a key of a Workers KV namespace, with its metadata and
+ * expiry.
+ *
+ * Follows the blueprint `cloudflare/kv/value` at version 1.3.0.
+ */
+export const KVValue = kvValue
+  .defineSchema(kvValueItems)
+  .defineOperations({
+    // TODO: PUT
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk can make
+    //   the step instead of PUT
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "unknown" and one with other input with "changed".
+    // TODO: the read can show the old state for 60 seconds after the create.
+    // TODO: GET reads a new key at once, unless a GET of the key answered 404
+    //   shortly before the write: that answer is cached, and GET answers 404 for
+    //   up to a minute after the write. In the tests' runs it did for about 53
+    //   seconds.
+    // TODO: A new namespace can refuse the key calls with 404, code 10013, for
+    //   some seconds after its create. PUT, GET and the key list answer `get
+    //   namespace: 'namespace not found'`, and a bulk PUT answers `namespace not
+    //   found`. It happens rarely and in bursts. The test made 960 namespaces
+    //   over 5 runs, 10 to 40 at a time, and made a key call as soon as each
+    //   create answered. 50 of the namespaces refused a call. In a batch of 20
+    //   namespaces made at the same time, every namespace refused PUT, GET and
+    //   the key list for about 20.5 seconds, with the last refusal 20.7 seconds
+    //   after the create answered, and refused a bulk PUT for up to 1.8 seconds.
+    //   The other 30 namespaces refused only a bulk PUT, for up to 0.5 seconds.
+    //   Two of the runs had no refusals. The test fails when its run has none, so
+    //   it is a slow test, which runs only with `pok test --slow`.
+    create: async (params) => {
+      try {
+        await kv.putValue(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GET
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name},
+    //   make GET
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/metadata/{key_name}.
+    read: async (key) => {
+      let output: GetValueOutput | undefined;
+      try {
+        output = await kv.getValue(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kv.getValue);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KVValue was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk can make
+    //   the step instead of PUT
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}.
+    // TODO: the read can show the old state for 60 seconds after the update.
+    // TODO: A change of the value, the metadata or the expiry sends the others
+    //   again, as a write replaces the whole key.
+    update: async (key, _patch, params) => {
+      try {
+        await kv.putValue(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: POST
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk/delete
+    //   can make the step instead of DELETE
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}.
+    // TODO: the read can show the old state for 60 seconds after the delete.
+    delete: async (key) => {
+      try {
+        await kv.deleteValue(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kv.deleteValue);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KVValueDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.namespace.output.AccountId,
+    NamespaceId: deps.namespace.output.NamespaceId,
+  }));
+
+export type KVValueInstance = InstanceType<typeof KVValue>;

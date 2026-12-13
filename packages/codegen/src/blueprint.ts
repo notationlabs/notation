@@ -56,19 +56,51 @@ export function errorId(error: ErrorRef & { status?: number }): string {
   return `${error.code ?? `status ${error.status}`} ${error.kind}`;
 }
 
-const TYPE = /^(?:(list|map)<(?:string, )?)?([a-z]+)>?$/;
+const SCALAR = /^[a-z]+$/;
+const LIST = /^list<(.+)>$/;
+const MAP = /^map<string, (.+)>$/;
+const SHAPES = new Set(["", "list", "map", "map map"]);
 
-/** Splits a type such as `map<string, enum>` into `map` and `enum`. */
+/**
+ * Splits a type such as `map<string, map<string, enum>>` into its
+ * collections, outermost first, and the type of its innermost entries:
+ * `["map", "map"]` and `enum`.
+ */
 export function parseType(type: string): {
-  collection?: "list" | "map";
+  collections: ("list" | "map")[];
   item: string;
 } {
-  const match = TYPE.exec(type);
-  if (!match) throw new Error(`Unknown field type ${type}`);
-  return {
-    collection: match[1] as "list" | "map" | undefined,
-    item: match[2]!,
-  };
+  const collections: ("list" | "map")[] = [];
+  let rest = type;
+  for (;;) {
+    const list = LIST.exec(rest);
+    const map = list ? undefined : MAP.exec(rest);
+    if (list) collections.push("list");
+    else if (map) collections.push("map");
+    else break;
+    rest = (list ?? map)![1]!;
+  }
+  // The schema allows a list or a map of a scalar, and a map of maps of one.
+  const shape = collections.join(" ");
+  if (!SCALAR.test(rest) || !SHAPES.has(shape)) {
+    throw new Error(`Unknown field type ${type}`);
+  }
+  return { collections, item: rest };
+}
+
+/**
+ * Wraps the type or validator of a value's innermost entries in its
+ * collections, such as `Record<string, Record<string, string>>`.
+ */
+export function wrapCollections(
+  collections: ("list" | "map")[],
+  entry: string,
+  wrappers: { list: (entry: string) => string; map: (entry: string) => string },
+): string {
+  return collections.reduceRight(
+    (inner, collection) => wrappers[collection](inner),
+    entry,
+  );
 }
 
 /** The fields of a blueprint by path, such as `lifecycle.rules[].id`. */
@@ -161,7 +193,9 @@ export class FieldIndex {
 }
 
 function containerOf(path: string, field: Field): string {
-  return parseType(field.type).collection ? `${path}[]` : path;
+  // A path has one `[]` for a list or map field, however deep its entries
+  // are nested, as the blueprints' paths have.
+  return parseType(field.type).collections.length > 0 ? `${path}[]` : path;
 }
 
 /** True if the call refuses a request that leaves out the field. */
@@ -213,15 +247,16 @@ export class BlueprintEmitter {
    */
   value(path: string): string {
     const field = this.index.get(path);
-    const { collection, item } = parseType(field.type);
+    const { collections, item } = parseType(field.type);
     const entry =
       item === "object"
         ? this.object(this.index.container(path), field.role === "output")
         : this.scalar(path, item);
 
-    if (collection === "list") return `v.array(${entry})`;
-    if (collection === "map") return `v.record(v.string(), ${entry})`;
-    return entry;
+    return wrapCollections(collections, entry, {
+      list: (inner) => `v.array(${inner})`,
+      map: (inner) => `v.record(v.string(), ${inner})`,
+    });
   }
 
   // When members of the object are required for some values of a sibling
@@ -248,20 +283,34 @@ export class BlueprintEmitter {
       return `v.object({\n${members.map((path) => this.member(path, this.required(path))).join("\n")}\n})`;
     }
 
-    const cases = this.index.get(discriminator).values!.map((value) => {
-      const entries = members.map((path) => {
-        const field = this.index.get(path);
-        if (path === discriminator) {
-          return `${jsDocOf(field, "  ")}  ${propertyKey(field.name)}: v.literal(${JSON.stringify(value)}),`;
-        }
+    // A case has the members that the provider accepts with its value, as
+    // the client's request type has.
+    const accepted = (path: string, value: string) => {
+      const when = this.index.get(path).acceptedWhen;
+      return !(
+        when?.field === discriminator &&
+        when.is &&
+        !when.is.includes(value)
+      );
+    };
+    const enumField = this.index.get(discriminator);
+    const caseValues = sendableValues(enumField) ?? enumField.values!;
+    const cases = caseValues.map((value) => {
+      const entries = members
+        .filter((path) => accepted(path, value))
+        .map((path) => {
+          const field = this.index.get(path);
+          if (path === discriminator) {
+            return `${jsDocOf(field, "  ")}  ${propertyKey(field.name)}: v.literal(${JSON.stringify(value)}),`;
+          }
 
-        const required =
-          this.required(path) ||
-          (!!field.requiredWhen &&
-            field.requiredWhen.field === discriminator &&
-            field.requiredWhen.is!.includes(value));
-        return this.member(path, required);
-      });
+          const required =
+            this.required(path) ||
+            (!!field.requiredWhen &&
+              field.requiredWhen.field === discriminator &&
+              field.requiredWhen.is!.includes(value));
+          return this.member(path, required);
+        });
 
       return `v.object({\n${entries.join("\n")}\n})`;
     });
@@ -270,9 +319,10 @@ export class BlueprintEmitter {
   }
 
   /**
-   * Returns the sibling enum that every `requiredWhen` in the object depends
-   * on, when a `v.variant` can check all of them. Otherwise it adds each
-   * condition to `report` and returns undefined.
+   * Returns the sibling enum that the most `requiredWhen` conditions in the
+   * object depend on, when a `v.variant` can check them. It adds each
+   * condition that the variant doesn't check to `report`, and returns
+   * undefined when it checks none.
    */
   private discriminator(container: string, members: string[]) {
     const conditions = members
@@ -282,30 +332,36 @@ export class BlueprintEmitter {
       );
     if (conditions.length === 0) return undefined;
 
-    const target = conditions[0]!.when.field;
-    const enumField = this.index.has(target)
-      ? this.index.get(target)
-      : undefined;
-    const expressible =
+    const checkable = (target: string) =>
       members.includes(target) &&
-      enumField?.type === "enum" &&
-      this.required(target) &&
-      conditions.every(({ when }) => when.field === target && when.is);
-    if (expressible) return target;
+      this.index.get(target).type === "enum" &&
+      this.required(target);
+    const counts = new Map<string, number>();
+    for (const { when } of conditions) {
+      if (when.is && checkable(when.field)) {
+        counts.set(when.field, (counts.get(when.field) ?? 0) + 1);
+      }
+    }
+    const [target] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
 
     for (const { path, when } of conditions) {
+      if (target !== undefined && when.field === target && when.is) continue;
       this.report.push(
         `${path}: optional, since the validator can't check that it is required when ${describeCondition(when)}`,
       );
     }
-
-    return undefined;
+    return target;
   }
 
   // A blueprint's `values` are the values that the provider accepts, so a
   // field with values is checked against them, as the `values` export of the
-  // blueprint's module in its Blueprints package lists them.
+  // blueprint's module in its Blueprints package lists them. An input leaves
+  // out the values that only a read returns, which a request can't send.
   private scalar(path: string, item: string): string {
+    const sendable = sendableValues(this.index.get(path));
+    if (sendable) {
+      return `v.picklist([${sendable.map((value) => JSON.stringify(value)).join(", ")}])`;
+    }
     if (this.index.hasValues(path)) {
       this.usesValues = true;
       return `v.picklist(values${propertyAccess(path)})`;
@@ -361,7 +417,7 @@ export function requestType(
   timestamp: Timestamp,
 ): string {
   const field = index.get(path);
-  const { collection, item } = parseType(field.type);
+  const { collections, item } = parseType(field.type);
   let entry: string;
 
   if (item === "object") {
@@ -377,13 +433,18 @@ export function requestType(
   } else if (index.hasValues(path)) {
     uses.values = true;
     entry = `(typeof values)[${JSON.stringify(path)}][number]`;
+    const readOnly = sendableValues(field) && field.readOnlyValues!.values;
+    if (readOnly) {
+      entry = `Exclude<${entry}, ${readOnly.map((value) => JSON.stringify(value)).join(" | ")}>`;
+    }
   } else {
     entry = scalarType(field, timestamp);
   }
 
-  if (collection === "list") return `Array<${entry}>`;
-  if (collection === "map") return `Record<string, ${entry}>`;
-  return entry;
+  return wrapCollections(collections, entry, {
+    list: (inner) => `Array<${inner}>`,
+    map: (inner) => `Record<string, ${inner}>`,
+  });
 }
 
 function scalarType(field: Field, timestamp: Timestamp): string {
@@ -393,6 +454,18 @@ function scalarType(field: Field, timestamp: Timestamp): string {
   if (item === "timestamp") return timestamp.type;
   if (item === "json") return "unknown";
   return "string";
+}
+
+/**
+ * The values of an input field that a request can send, when the blueprint
+ * says that some of its values only a read returns.
+ */
+function sendableValues(field: Field): string[] | undefined {
+  if (field.role !== "input" || !field.readOnlyValues || !field.values) {
+    return undefined;
+  }
+  const readOnly = new Set<string>(field.readOnlyValues.values);
+  return field.values.filter((value) => !readOnly.has(value));
 }
 
 /** `.name`, or `["name"]` when the name isn't an identifier. */
