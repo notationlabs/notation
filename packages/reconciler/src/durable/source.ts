@@ -102,7 +102,6 @@ export async function* reconcileSource(
       dependsOn,
     });
   }
-  opts.reconciled.add(source);
 }
 
 /**
@@ -119,9 +118,11 @@ export async function* loadSourceCredential(
 ): AsyncGenerator<any, void, any> {
   const name = "value";
   const version = getCredentialVersion(source, name);
-  if (!opts.reconciled.has(source) || version === null) {
+  // The source's apply node sets the version, and runs before the nodes
+  // of its consumers.
+  if (version === null) {
     throw new Error(
-      `Cannot load the credential of ${source.id}: deploy has not reconciled the source`,
+      `Cannot load the credential of ${source.id}: deploy has not applied the source`,
     );
   }
   const event = { resource: source, emit: durableEmitter(step, opts.emit) };

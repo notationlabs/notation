@@ -111,6 +111,13 @@ const resourceRecordSchema = v.objectWithRest(
     params: durableRecord,
     output: durableRecord,
     dependsOn: v.optional(v.array(v.string())),
+    pendingUpdate: v.optional(
+      v.object({
+        dependsOn: v.array(v.string()),
+        fields: v.array(v.string()),
+      }),
+    ),
+    needsRead: v.optional(v.boolean()),
     lastOperation: v.picklist(["creating", "create", "update"]),
     lastOperationAt: v.string(),
     retired: v.optional(v.array(retiredInstanceSchema)),
@@ -118,6 +125,8 @@ const resourceRecordSchema = v.objectWithRest(
   durableValue,
 );
 ```
+
+`pendingUpdate` is set before an update and removed when its outcome is recorded. It is also set when destroy makes a retired instance the current one, as entries in `retired` do not record an interrupted update. `needsRead` means that a create or update succeeded and the read after it has not, so `output` has only the key, the sent params, credential markers and the outputs that the update could not change. See [Recovery](./recovery.md#unknown-update-outcomes).
 
 Using `objectWithRest` instead of `v.object` preserves extra driver-persisted fields permitted by the `[key: string]: DurableValue` index signature on `StateNode` and `PersistedResourceState`.
 

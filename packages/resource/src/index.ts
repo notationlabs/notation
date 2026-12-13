@@ -13,6 +13,7 @@ export * from "./credential-source";
 export * from "./standard-errors";
 export {
   collectResourceGraph,
+  declareDetached,
   evaluationEnded,
   getActiveResourceCollection,
   onEvaluationEnd,
@@ -52,6 +53,7 @@ export {
   isOutputRef,
   isPlainObject,
   isStateRef,
+  onlyReplaceChanges,
   resolveOutputRefs,
   deployLookup,
   planLookup,
@@ -63,6 +65,7 @@ export {
   type Derived,
   type Input,
   type OutputLookup,
+  type OutputReadListener,
   type RecordedOutputs,
   type Resolved,
   type ResolvedValues,

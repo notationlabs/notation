@@ -27,6 +27,7 @@ vi.mock("@notation/core", async (importOriginal) => {
     parseReplaceTarget: core.parseReplaceTarget,
     shellQuote: core.shellQuote,
     UnobtainableCredentialError: core.UnobtainableCredentialError,
+    ResourcesFailedError: core.ResourcesFailedError,
     resolveDeploymentId: (d: Deployment) => `${d.app}:${d.stage}`,
   };
 });
@@ -211,6 +212,42 @@ describe("replace flags", () => {
       ].join("\n"),
     );
     expect((error as Error).stack).toContain("--stage prod");
+  });
+
+  it("fails with one deploy command for the credentials of several failed resources", async () => {
+    const core =
+      await vi.importActual<typeof import("@notation/core")>("@notation/core");
+    const credential = (consumer: string) => ({
+      consumer,
+      producer: "app",
+      producerType: "github/App",
+      name: "privateKey",
+      reason: "not-held" as const,
+      instanceHash: "5d2e8b17",
+    });
+    const failed = new core.ResourcesFailedError({
+      workflow: "deploy",
+      failed: [
+        { resourceId: "a", name: "UnobtainableCredentialError", message: "" },
+        { resourceId: "b", name: "UnobtainableCredentialError", message: "" },
+      ],
+      blocked: [],
+      blockedReason: "",
+      credentials: [credential("a")],
+    });
+    deployApp.mockRejectedValueOnce(failed);
+
+    const error = await deploy(deployment, {
+      compile: false,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      config: "jobs.config.ts",
+    }).catch((e: Error) => e);
+
+    expect(core.UnobtainableCredentialError.is(error)).toBe(true);
+    expect((error as Error).cause).toBe(failed);
+    expect((error as Error).message).toContain(
+      "    notation deploy --config jobs.config.ts --stage prod --replace app@5d2e8b17",
+    );
   });
 
   it("gives no request without any flag", () => {

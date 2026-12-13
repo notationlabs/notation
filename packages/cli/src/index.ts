@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Option, program } from "commander";
+import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
@@ -57,6 +57,17 @@ const overrideLossProtectionOption = [
   "replace a resource that --replace names, though its class refuses the replace (repeatable)",
   collect,
 ] as const;
+const concurrencyOption = () =>
+  new Option(
+    "--concurrency <count>",
+    "how many resources to change at once (defaults to 10)",
+  ).argParser((value) => {
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < 1) {
+      throw new InvalidArgumentError("Give a whole number of at least 1.");
+    }
+    return count;
+  });
 const prettyOption = () =>
   new Option(
     "--pretty",
@@ -98,6 +109,7 @@ program
   .option(...replaceOption("@hash"))
   .option(...overrideLossProtectionOption)
   .option(...credentialOption("@hash"))
+  .addOption(concurrencyOption())
   .action(async (options) => {
     const project = await load(options);
     const deployment = resolveDeployment(project, { stage: options.stage });
@@ -105,6 +117,7 @@ program
       output: outputMode(options),
       compile: options.compile,
       driftDetection: options.driftDetection,
+      concurrency: options.concurrency,
       overrides: parseOverrides(options),
       config: options.config,
     });
@@ -117,10 +130,14 @@ program
   .description("Destroy Notation App")
   .option(...jsonOption)
   .addOption(prettyOption())
+  .addOption(concurrencyOption())
   .action(async (options) => {
     const project = await load(options);
     const deployment = resolveDeployment(project, { stage: options.stage });
-    await destroy(deployment, { output: outputMode(options) });
+    await destroy(deployment, {
+      output: outputMode(options),
+      concurrency: options.concurrency,
+    });
   });
 
 program

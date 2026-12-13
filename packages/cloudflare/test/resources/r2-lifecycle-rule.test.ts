@@ -121,6 +121,84 @@ describe("R2LifecycleRule", () => {
     expect(calls[1]!.headers["cf-r2-jurisdiction"]).toBe("default");
   });
 
+  describe("when deploy changes several rules at once", () => {
+    const NEXT_URL = LIFECYCLE_URL.replace("uploads", "backups");
+    type ApiRule = { id: string; enabled: boolean };
+
+    /**
+     * Answers as Cloudflare does, with one list of rules for each bucket. Each
+     * answer takes a moment, so operations that run at once interleave.
+     */
+    function mockBuckets(lists: Record<string, ApiRule[]>) {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        const method = init?.method ?? "GET";
+        calls.push({ method, url: String(url), headers: {}, body: undefined });
+        const list = lists[String(url)]!;
+        if (method === "PUT") {
+          lists[String(url)] = JSON.parse(init!.body as string).rules;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return ok(method === "PUT" ? {} : { rules: list });
+      });
+      return (url: string) => lists[url]!.map(({ id }) => id).sort();
+    }
+
+    const stored = (id: string) => ({ ...apiRule, id });
+    const named = (RuleId: string) => ({ ...params, RuleId });
+
+    it("keeps the rules that the other operations on the bucket write", async () => {
+      const idsOf = mockBuckets({
+        [LIFECYCLE_URL]: [stored("changed"), stored("gone"), stored("gone-2")],
+      });
+
+      await Promise.all([
+        rule.create(named("a")),
+        rule.create(named("b")),
+        rule.update!(
+          { ...key, RuleId: "changed" },
+          {} as any,
+          named("changed"),
+          params,
+        ),
+        rule.delete({ ...key, RuleId: "gone" }, {} as any),
+        rule.delete({ ...key, RuleId: "gone-2" }, {} as any),
+      ]);
+
+      expect(idsOf(LIFECYCLE_URL)).toEqual(["a", "b", "changed"]);
+    });
+
+    it("goes on with the next operation on the bucket after one fails", async () => {
+      const idsOf = mockBuckets({ [LIFECYCLE_URL]: [stored("taken")] });
+
+      const results = await Promise.allSettled([
+        rule.create(named("taken")),
+        rule.create(named("a")),
+      ]);
+
+      expect(results.map(({ status }) => status)).toEqual([
+        "rejected",
+        "fulfilled",
+      ]);
+      expect(idsOf(LIFECYCLE_URL)).toEqual(["a", "taken"]);
+    });
+
+    it("doesn't wait for the operations on another bucket", async () => {
+      mockBuckets({ [LIFECYCLE_URL]: [], [NEXT_URL]: [] });
+
+      await Promise.all([
+        rule.create(params),
+        rule.create({ ...params, BucketName: "app--dev--backups" }),
+      ]);
+
+      expect(calls.map(({ method }) => method)).toEqual([
+        "GET",
+        "GET",
+        "PUT",
+        "PUT",
+      ]);
+    });
+  });
+
   it("doesn't take over a rule with the same id", async () => {
     mockResponses([ok({ rules: [apiRule] })]);
 

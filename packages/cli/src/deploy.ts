@@ -19,6 +19,8 @@ export type DeployCommandOptions = {
   // Off when the caller (e.g. watch) has already compiled.
   compile?: boolean;
   driftDetection?: boolean;
+  /** How many resources deploy may change at once. */
+  concurrency?: number;
   logger?: Logger;
   /**
    * The overrides from `--replace`, `--override-loss-protection` and
@@ -53,6 +55,7 @@ export async function deploy(
         executionId,
         signal,
         driftDetection: opts.driftDetection,
+        concurrency: opts.concurrency,
         overrides: opts.overrides,
       }),
     ),

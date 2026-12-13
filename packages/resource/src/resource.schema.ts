@@ -95,6 +95,19 @@ export type SchemaItem<T = any> = {
       propertyType: "computed";
       presence: "required" | "optional";
       primaryKey?: true;
+      /**
+       * Declares that only a replace changes the output: no update of the
+       * resource changes it, and nothing outside the resource does either.
+       * A computed `primaryKey` is treated as immutable without the flag.
+       * `~state` can then read the output.
+       *
+       * Unlike a param's `immutable`, the flag never makes deploy replace
+       * the resource. It is a claim about the provider, which the types
+       * cannot check. Deploy checks it after each update: when the update
+       * changed the output, deploy records the new value and fails with an
+       * error that names the output.
+       */
+      immutable?: true;
     }
   | {
       /**

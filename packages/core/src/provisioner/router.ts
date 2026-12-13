@@ -43,6 +43,8 @@ export type NotationRouterOptions = {
 export type NotationRunOptions = {
   dryRun?: boolean;
   maxOperationAttempts?: number;
+  /** How many resources the run may change at once. */
+  concurrency?: number;
 };
 
 export type DeployRunOptions = NotationRunOptions & {
@@ -60,6 +62,7 @@ const RUN_OPTION_DEFAULTS = {
   dryRun: false,
   driftDetection: true,
   maxOperationAttempts: DEFAULT_MAX_OPERATION_ATTEMPTS,
+  concurrency: durable.DEFAULT_CONCURRENCY,
 };
 
 /** Fills in the run options that are not set with their default values. */
@@ -70,6 +73,7 @@ export function resolveRunOptions(
     dryRun: options.dryRun ?? RUN_OPTION_DEFAULTS.dryRun,
     maxOperationAttempts:
       options.maxOperationAttempts ?? RUN_OPTION_DEFAULTS.maxOperationAttempts,
+    concurrency: options.concurrency ?? RUN_OPTION_DEFAULTS.concurrency,
   };
 }
 

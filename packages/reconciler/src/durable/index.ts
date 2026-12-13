@@ -15,22 +15,74 @@
  *                              `--credential` overrides,
  *                              inside the deployment hold, only with
  *                              overrides
+ *   notation:unfinished-reads  which targets of `~state` refs have an
+ *                              unfinished read
+ *   notation:unfinished:<id>:* that read, before the snapshot below
  *   notation:recorded-outputs  the outputs that `~state` refs read, from
  *                              state at the start of the deploy
- *   notation:deploy:<id>:*     per-resource reconciliation steps
- *   notation:deploy:<id>:placeholder:*   the first pass over a cycle, for
- *                              a placeholder
- *   notation:deploy:<id>:settle:<n>:*    pass <n> after the first over a
- *                              cycle
+ *   notation:apply             the `step.dag` of deploy's apply graph
+ *   notation:apply:list        the single read of persisted state by the
+ *                              apply graph, to find the records that block
+ *                              a delete-first replace. Only made when a
+ *                              class blocks the delete of another
+ *   notation:deploy:<id>:*     the decide, replace-delete and apply nodes
+ *                              of a resource
+ *   notation:deploy:<id>:placeholder:*   those nodes, for the placeholder
+ *                              of a cycle
+ *   notation:deploy:<id>:full:*   the full-decide and full nodes, which
+ *                              decide and update a placeholder with its
+ *                              full params
+ *   notation:deploy:<id>:replace:dependents:<dependent id>:*   the node
+ *                              that deletes a record that blocks the
+ *                              delete-first replace of <id>
+ *   notation:deploy:<id>:replace:dependents:params:<dependent id>   the
+ *                              params that the dependent would be created
+ *                              again with, for its `rejectChange`
+ *   notation:deploy:<id>:obtain:<consumer id>[:full]:*   the node that
+ *                              gets the credentials of <id> that the
+ *                              operation of <consumer id> receives. With
+ *                              :full, the operation of the second phase
+ *                              of the placeholder <consumer id>
+ *   notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*
+ *                              the node that updates <id> to the versions
+ *                              of the credentials that the obtain nodes
+ *                              of the turn of <consumer id> left.
+ *                              <versions> is a hash of those versions
+ *   notation:deploy:<id>:repair:<changes>:*   the node that decides <id>
+ *                              again after refresh or repair nodes changed
+ *                              resources that it depends on. <changes> is
+ *                              a hash of those changes
+ *   *:recorded-versions        the versions of the credentials in the
+ *                              record of a resource that a refresh node
+ *                              reads
  *   notation:destroy:<id>:*    per-resource deletion steps
- *   notation:orphans:list      the one read of persisted state by the
- *                              orphan sweep, or by destroy
- *   notation:orphans:<id>:*    the delete of an orphan, by the sweep or by
- *                              destroy
+ *   notation:cleanup           the `step.dag` of the deletes of deploy's
+ *                              cleanup, or of destroy
+ *   notation:cleanup:changes   a hash of the changes by refresh and repair
+ *                              nodes that deploy's first cleanup followed
+ *   notation:cleanup:<changes>[:orphans:*|:retired:<id>:*]   the same
+ *                              steps as below, for the cleanup of a
+ *                              redelivery that made other changes
+ *   notation:orphans:list      the one read of persisted state by
+ *                              deploy's cleanup, or by destroy
+ *   notation:orphans:<id>:*    the delete of an orphan, by deploy's
+ *                              cleanup or by destroy
  *   notation:retired:<id>:*    the delete of the retired instances of a
- *                              record in code, by deploy's sweep
+ *                              record in code, by deploy's cleanup
  *   *:retired:<n>:*            the delete of a record's retired instance
  *                              <n>, oldest first
+ *   *:placeholder-uses         the read of the records of the placeholders
+ *                              that may still use a record that a replace
+ *                              deletes
+ *   *:dependency-records       the check, by a resource whose record this
+ *                              deploy deleted and whose dependency failed,
+ *                              that each dependency still has a record
+ *   *:blocking:list            the read of persisted state before a
+ *                              delete-first replace that a takeover
+ *                              decided inside the apply node, or that a
+ *                              refresh or repair node decided
+ *   *:drift-read:*             the drift read of a placeholder in its
+ *                              first node
  *   *:physical-names           the names that deploy generates for a
  *                              resource, or for its replacement
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
@@ -45,6 +97,13 @@
  *                              record
  *   state:persist:<id>:creating   conditional write of the "creating"
  *                              record, before a create is attempted
+ *   state:persist:<id>:updating   the dependencies and fields that an
+ *                              update may change, before the update
+ *   state:persist:<id>:observed   the outputs that such a read found
+ *   *:unfinished:*             the read of a resource whose last create or
+ *                              update was not read back
+ *   *:create:desired-find      lookup of changed params after the original
+ *                              create's lookup reported absence
  *   state:persist:<id>:taken-over conditional write of the record of a
  *                              resource that create took over
  *   state:persist:<id>:restored   conditional write of the record that a
@@ -54,10 +113,21 @@
  *   state:persist:<id>:retired:<n>   conditional write that removes
  *                              retired instance <n> from the record
  *   state:delete:<id>          conditional removal of one
- *   state:<write>:<id>:settle:<n>        a write in pass <n> over a cycle
+ *   state:<write>:<id>:full    a write by the nodes that decide and
+ *                              update a placeholder with its full params
+ *   state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]
+ *                              the write of a rotated version to the
+ *                              record of <id>, by its obtain node for
+ *                              <consumer id>
+ *   state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>
+ *                              a write by a refresh node
+ *   state:<write>:<id>[:<stage>]:repair:<changes>   a write by a repair
+ *                              node
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
  *                              takeover it follows
+ *   state:<write>:<id>[:<stage>]:cleanup:<changes>   a write by such a
+ *                              cleanup of a redelivery
  *   state:delete:<id>:replace:<replaced id>   the removal of a dependent
  *                              that blocks the delete of <replaced id>
  *   *:replace:delete:*         delete-first replacement, first half: the
@@ -82,6 +152,8 @@
  *                              `--credential` passed
  *   *:credential:<name>:rotate the rotate of a credential that a resource
  *                              needs, before deploy reaches that resource
+ *   *:credential:<id>:<name>:<n>:rotate   attempt <n> of an obtain node
+ *                              to rotate a credential and hold its value
  *   *:taken-over:*             the decision and change that follow a
  *                              takeover
  *
@@ -109,6 +181,8 @@
 import "./errors";
 export { deploy } from "./deploy";
 export { destroy } from "./destroy";
+export { DEFAULT_CONCURRENCY } from "./graph";
+export { ResourcesFailedError, type FailedResource } from "./graph";
 export {
   DEPLOYMENT_HOLD_LEASE_DURATION,
   DEPLOYMENT_HOLD_RENEW_INTERVAL,

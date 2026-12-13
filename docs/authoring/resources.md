@@ -121,6 +121,36 @@ In `create`, set `callbackContext` only once the provider call has applied. When
 
 Use `ResourceNotFoundError`, `ResourceAlreadyExistsError`, and `ResourceCreationUnknownError` to signal missing resources, takeover collisions, and uncertain timeouts.
 
+## Operations that run at once
+
+Deploy and destroy run the operations of up to 10 resources at once, and `--concurrency` changes that limit. Only a dependency puts two resources in order. **An operation must not rely on being the only one that runs**, also when both resources have the same type and the same parent.
+
+This matters when several resources share one object at the provider. Take a bucket whose lifecycle rules the provider stores as one list, so that each rule's `create` reads the list, adds its rule, and writes the list back:
+
+| `create` of rule `a` | `create` of rule `b` | List at the provider |
+| :--- | :--- | :--- |
+| reads `[]` | | `[]` |
+| | reads `[]` | `[]` |
+| writes `[a]` | | `[a]` |
+| | writes `[b]` | `[b]`, and rule `a` is lost |
+
+Both calls succeed, so deploy reports no error. To prevent this, make each operation on the shared object wait for the one before it:
+
+```ts [src/bucket-queue.ts]
+const queues = new Map<string, Promise<unknown>>();
+
+export function inBucketQueue<T>(bucket: string, change: () => Promise<T>): Promise<T> {
+  const previous = queues.get(bucket) ?? Promise.resolve();
+  const current = previous.then(change, change); // also goes on after a failure
+  queues.set(bucket, current);
+  return current;
+}
+```
+
+`create`, `update` and `delete` each put both their read and their write inside `change`. The queue covers one process, which is enough for one deploy. It does not cover a change that another tool makes at the same time.
+
+When the provider has a call that changes a single entry, or a write that fails if the object has changed since the read, use that instead of a queue.
+
 ## Loss protection
 
 Add `rejectChange` to `.defineOperations(...)` to block destructive replacements or orphan deletions when a resource is removed from code:

@@ -84,6 +84,7 @@ describe("deployApp run options", () => {
         dryRun: false,
         driftDetection: true,
         maxOperationAttempts: 30,
+        concurrency: 10,
         deploymentId: "orders-app:prod",
       });
     } finally {

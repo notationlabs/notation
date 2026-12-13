@@ -1,6 +1,8 @@
 import type { ResourceClass } from "@notation/resource";
 import type { StateNode } from "@notation/state";
+import { createBlocksDelete } from "./delete-cascade";
 import { buildDepthLevels } from "./dependency-graph";
+import { possibleEdges } from "./plan";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
 
 /**
@@ -10,8 +12,13 @@ import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
  */
 export type SweptRecord = { node: StateNode; orphan: boolean };
 
-export type SweepStep = SweptRecord &
-  (
+export type SweepStep = SweptRecord & {
+  /**
+   * True for a record in a cycle of edges, or that depends on one. The sweep
+   * deletes these first, one at a time, in the order of `orderDeletes`.
+   */
+  unordered: boolean;
+} & (
     | { Resource: ResourceClass<any, any, any> }
     | { Resource?: undefined; keptDependencies: string[] }
   );
@@ -31,7 +38,25 @@ export function sweepSteps(
   kept: Set<string>,
 ): SweepStep[] {
   const steps: SweepStep[] = [];
-  for (const record of orderSweep(swept, edgesById)) {
+  const blocksDelete = createBlocksDelete(
+    swept.map(({ node }) => node),
+    registry,
+  );
+  // Every record to keep is known before the first delete is listed. In a
+  // cycle, the order can put a dependency of an orphan with no class before
+  // the orphan.
+  const keptDependencies = new Map(
+    swept.flatMap(({ node, orphan }) =>
+      orphan && !resolveRecordClass(registry, node)
+        ? [[node.id, keep(node, edgesById, kept)] as const]
+        : [],
+    ),
+  );
+  for (const { unordered, ...record } of orderSweep(
+    swept,
+    edgesById,
+    blocksDelete,
+  )) {
     const { node } = record;
     const Resource = resolveRecordClass(registry, node);
     // An unregistered orphan is listed even when another orphan already
@@ -41,11 +66,12 @@ export function sweepSteps(
       if (!record.orphan) continue;
       steps.push({
         ...record,
-        keptDependencies: keep(node, edgesById, kept),
+        unordered,
+        keptDependencies: keptDependencies.get(node.id)!,
       });
       continue;
     }
-    if (!kept.has(node.id)) steps.push({ ...record, Resource });
+    if (!kept.has(node.id)) steps.push({ ...record, unordered, Resource });
   }
   return steps;
 }
@@ -73,7 +99,7 @@ export function sweptRecords(
 }
 
 function sweptEdges(node: StateNode, orphan: boolean): string[] {
-  const edges = new Set(orphan ? (node.dependsOn ?? []) : []);
+  const edges = new Set(orphan ? possibleEdges(node) : []);
   for (const instance of node.retired ?? []) {
     for (const id of instance.dependsOn) edges.add(id);
   }
@@ -96,25 +122,84 @@ export function keep(
   return keptDependencies;
 }
 
-/**
- * Orders the swept records so that each is deleted before the records it
- * depends on. An edge to a record that the sweep doesn't reach is ignored.
- *
- * A record with no edges was written before edges were recorded, and keeps
- * its storage order among the records it has no edges to. Records that form
- * a cycle, and the records that depend on them, cannot be ordered, and are
- * deleted first, in storage order.
- */
 function orderSweep(
   swept: SweptRecord[],
   edgesById: Map<string, string[]>,
-): SweptRecord[] {
-  const { levels, unordered } = buildDepthLevels(
-    swept,
-    ({ node }) => node.id,
-    ({ node }) => edgesById.get(node.id) ?? [],
+  blocksDelete: (dependentId: string, dependencyId: string) => boolean,
+): (SweptRecord & { unordered: boolean })[] {
+  const byId = new Map(swept.map((record) => [record.node.id, record]));
+  const { ordered, unordered } = orderDeletes(
+    [...byId.keys()],
+    edgesById,
+    blocksDelete,
   );
-  return [...unordered, ...levels.reverse().flat()];
+  return ordered.map((id) => ({
+    ...byId.get(id)!,
+    unordered: unordered.has(id),
+  }));
+}
+
+/**
+ * Orders deletes so that each record is deleted before the records it
+ * depends on. An edge to a record that `ids` doesn't hold is ignored.
+ *
+ * Records that form a loop, and the records that depend on them, cannot be
+ * ordered by the edges alone, and are deleted first. Among them, each record
+ * still comes after the records that depend on it, as far as the edges
+ * allow. Where they form a loop, the record taken next is one that no
+ * remaining record blocks the delete of. Its remaining dependents still refer
+ * to it, and its provider deletes it regardless. See `ResourceDeletion`.
+ *
+ * `recordedEdgesById` holds the edges that state records, which exist in the
+ * cloud. The other edges of `edgesById` come from code, and exist only if an
+ * update reached the cloud. Where blocking edges form a loop, a record that
+ * only an edge from code blocks is taken next.
+ *
+ * The order of `ids` breaks ties. It decides alone where the blocking edges
+ * of state form a loop, which no order can delete.
+ */
+export function orderDeletes(
+  ids: string[],
+  edgesById: ReadonlyMap<string, readonly string[]>,
+  blocksDelete: (dependentId: string, dependencyId: string) => boolean,
+  recordedEdgesById: ReadonlyMap<string, readonly string[]> = edgesById,
+): { ordered: string[]; unordered: Set<string> } {
+  const { levels, unordered } = buildDepthLevels(
+    ids,
+    (id) => id,
+    (id) => [...(edgesById.get(id) ?? [])],
+  );
+  const remaining = [...unordered];
+  const dependentsOf = (id: string) =>
+    remaining.filter(
+      (dependent) =>
+        dependent !== id && (edgesById.get(dependent) ?? []).includes(id),
+    );
+  const loop: string[] = [];
+  while (remaining.length > 0) {
+    const next =
+      remaining.find((id) => dependentsOf(id).length === 0) ??
+      remaining.find((id) =>
+        dependentsOf(id).every((dependent) => !blocksDelete(dependent, id)),
+      ) ??
+      // Only destroy passes edges from code in `edgesById`. The sweep
+      // passes no `recordedEdgesById`, which is then `edgesById`, so for
+      // the sweep this finds what the search above found.
+      remaining.find((id) =>
+        dependentsOf(id).every(
+          (dependent) =>
+            !blocksDelete(dependent, id) ||
+            !(recordedEdgesById.get(dependent) ?? []).includes(id),
+        ),
+      ) ??
+      remaining[0]!;
+    loop.push(next);
+    remaining.splice(remaining.indexOf(next), 1);
+  }
+  return {
+    ordered: [...loop, ...levels.reverse().flat()],
+    unordered: new Set(unordered),
+  };
 }
 
 function collectDependencies(

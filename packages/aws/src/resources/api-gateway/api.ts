@@ -66,6 +66,7 @@ const apiSchema = api.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   ApiGatewayManaged: {
     propertyType: "computed",

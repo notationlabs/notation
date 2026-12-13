@@ -44,8 +44,11 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 | `--replace <target>` | Forces replacement of a recorded resource matching state |
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |
+| `--concurrency <count>` | Sets how many resources deploy or destroy changes at once |
 
 `--no-compile` and `--no-drift-detection` work only on `deploy`; `--no-drift-detection` still runs new resources, parameter updates, and credential sources.
+
+`--concurrency` works on `deploy` and `destroy`, takes a whole number of at least `1`, and defaults to `10`. `--concurrency 1` changes one resource at a time.
 
 `--replace` is repeatable on `deploy` (`<id>@<hash>`) and `plan` (`<id>[@<hash>]`). It fails if `<id>` is missing from code or state, has an unfinished `"creating"` record, or is a credential source.
 
@@ -143,6 +146,7 @@ Pretty output formats plan summary lines and live reconciler events with distinc
 | `-/+` | `replace` or `drift-replace` with `replaceOrder: "delete-first"` |
 | `±` | `drift-recreate` |
 | `-` | `delete-orphan` or `delete-retired` |
+| `!` | `keep-orphan` |
 
 `noop` nodes that rotate or pass credentials use `~`; unchanged `noop` nodes without `rotates` are omitted from the item list and counted as `unchanged` in the final summary line.
 

@@ -42,6 +42,7 @@ Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage
 | `--replace <id>@<hash>` | Forces replacement of a recorded resource |
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <id>.<credential>@<hash>=<var>` | Supplies a non-rotatable credential from an environment variable |
+| `--concurrency <count>` | Sets how many resources deploy changes at once (default `10`) |
 
 ## Skipping compilation
 

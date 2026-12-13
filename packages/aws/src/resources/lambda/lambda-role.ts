@@ -58,6 +58,7 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   AssumeRolePolicyDocument: {
     propertyType: "param",
@@ -112,6 +113,7 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   RoleLastUsed: {
     propertyType: "computed",

@@ -1,4 +1,6 @@
 import {
+  UNKNOWN_AFTER_APPLY,
+  containsUnknownAfterApply,
   diffParams,
   forcesReplacement,
   type BaseResource,
@@ -28,13 +30,17 @@ export type PlanDecision =
   | "drift-replace"
   | "drift-recreate"
   | "delete-orphan"
+  | "keep-orphan"
   | "delete-retired"
   | "noop";
 
 /** Whether the decision leaves the resource in place, and so its credentials. */
 export function keepsResource(decision: PlanDecision): boolean {
   return (
-    decision === "noop" || decision === "update" || decision === "drift-update"
+    decision === "noop" ||
+    decision === "update" ||
+    decision === "drift-update" ||
+    decision === "keep-orphan"
   );
 }
 
@@ -45,6 +51,13 @@ export type PlanNode = {
   type: string;
   decision: PlanDecision;
   diff?: PlanDiff;
+  /**
+   * Set with the decisions `replace` and `drift-replace`: why deploy replaces
+   * the resource. If each field has `known: false`, deploy may find that it
+   * need not. This can also be a resource that does not exist yet, or that is
+   * gone: deploy creates it, and may then replace it in the same deploy,
+   * because an output that it read changed.
+   */
   replaceFields?: ReplaceField[];
   /**
    * Set with the decisions `replace` and `drift-replace`: whether deploy
@@ -103,9 +116,11 @@ export type PlanNode = {
    */
   placeholder?: true;
   /**
-   * Set for a create of a resource that has a "creating" record. An earlier
-   * deploy did not finish the create, so if the resource exists, deploy
-   * takes it over.
+   * Set for a resource that has a "creating" record. An earlier deploy did
+   * not finish the create, so if the resource exists, deploy takes it over.
+   * The decision is `create`, or `replace` if deploy then replaces the
+   * resource that it took over. If the resource does not exist, deploy only
+   * creates it.
    */
   mayTakeOver?: true;
   /**
@@ -147,6 +162,13 @@ export type ResourceAction =
        * does not hold.
        */
       remote: Record<string, unknown>;
+      /**
+       * The whole output of the read. The update checks its immutable
+       * outputs against these values in place of the record, because a
+       * remote that was created again outside notation can hold other values
+       * than the record.
+       */
+      observed: Record<string, unknown>;
     }
   | {
       decision: "replace";
@@ -170,8 +192,24 @@ export function decideAction(opts: {
   stateNode?: StateNode;
   params: Record<string, unknown>;
   replaceOverride?: ReplaceOverride;
+  /**
+   * Set when `params` leave out contributions, as a placeholder's params
+   * do. A change that is not a replace is then not checked with
+   * `rejectChange`, which would see the contributions as removed. The full
+   * params are checked when they are applied.
+   */
+  partial?: boolean;
+  /**
+   * Set when a param that is unknown until apply can still get the value in
+   * the record, as no dependency is created again. Plan sets it, and so does
+   * deploy's check before any change. A replace that only such params force is
+   * then not checked with `rejectChange`. Deploy checks it with the real
+   * values before it deletes anything.
+   */
+  mayKeep?: boolean;
 }): ResourceAction {
-  const { resource, stateNode, params, replaceOverride } = opts;
+  const { resource, stateNode, params, replaceOverride, partial, mayKeep } =
+    opts;
   // A create that left a "creating" record may or may not have made the
   // resource. Create runs again. It takes the resource over if a `find`, or
   // a read of the key in params, finds it first, or if the provider reports
@@ -182,7 +220,7 @@ export function decideAction(opts: {
 
   const { patch, diff, replaceFields } = diffParams(
     resource.schema,
-    stateNode.params,
+    previousParams(stateNode),
     params,
     { canUpdate: Boolean(resource.update) },
   );
@@ -191,7 +229,17 @@ export function decideAction(opts: {
   if (replaceFields.length > 0) {
     assertReplaceAllowed(resource, stateNode.params, params, replaceFields);
   }
-  if (!replaceOverride?.overrideLossProtection) {
+  const replace = Boolean(replaceOverride) || replaceFields.length > 0;
+  const onlyPossible =
+    mayKeep &&
+    !replaceOverride &&
+    replace &&
+    !replaceFields.some(({ known }) => known);
+  if (
+    !onlyPossible &&
+    !replaceOverride?.overrideLossProtection &&
+    (replace || !partial)
+  ) {
     assertChangeAllowed(
       resource.id,
       resource.rejectChange,
@@ -222,6 +270,141 @@ export function decideAction(opts: {
   }
 
   return { decision: "noop" };
+}
+
+/**
+ * Decides what plan shows for a resource that has a "creating" record, and
+ * whose class can look up what the earlier create made. If that create made
+ * the resource, deploy takes it over with the params of the create, and then
+ * replaces it if a param that forces a replace has changed since. Such a
+ * replace is only possible, as the create may have made nothing.
+ *
+ * `rejectChange` is not checked, because deploy may have nothing to replace.
+ * Deploy checks it before it deletes the resource.
+ */
+export function decideRecovery(
+  resource: BaseResource,
+  stateNode: StateNode,
+  params: Record<string, unknown>,
+): ResourceAction {
+  const { patch, diff, replaceFields } = diffParams(
+    resource.schema,
+    stateNode.params,
+    params,
+    { canUpdate: Boolean(resource.update) },
+  );
+  if (replaceFields.length === 0) return { decision: "create" };
+  return {
+    decision: "replace",
+    patch,
+    diff,
+    replaceFields: replaceFields.map((field) => ({ ...field, known: false })),
+  };
+}
+
+/** The params that the resource can have now, as far as state knows them. */
+function previousParams(stateNode: StateNode): Record<string, unknown> {
+  // Either side of an interrupted update can be live. Reassert the fields
+  // it could have touched, even when the new declaration reverted them.
+  const previous = { ...stateNode.params };
+  for (const field of stateNode.pendingUpdate?.fields ?? []) {
+    previous[field] = UNKNOWN_AFTER_APPLY;
+  }
+  return previous;
+}
+
+/**
+ * Returns the names of the params that an update of `resource` can change and
+ * that deploy compares, whether or not they are set. Returns none for a class
+ * with no update.
+ */
+export function updatableParams(resource: BaseResource): string[] {
+  // With every param unknown before, each one that is compared has changed.
+  const { changed, replaceFields } = diffParams(
+    resource.schema,
+    Object.fromEntries(
+      Object.keys(resource.schema).map((name) => [name, UNKNOWN_AFTER_APPLY]),
+    ),
+    {},
+    { canUpdate: Boolean(resource.update) },
+  );
+  const replacing = new Set(replaceFields.map(({ name }) => name));
+  return changed.filter((name) => !replacing.has(name));
+}
+
+/**
+ * Returns the params with which deploy changes nothing in the resource, if
+ * each param that is unknown until apply gets the value in the record.
+ * Returns undefined if deploy changes the resource whatever those values are.
+ */
+export function paramsWithoutChange(
+  resource: BaseResource,
+  stateNode: StateNode,
+  params: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  // A param that is unknown only in part is taken from the record whole, as
+  // a contribution can leave out or sort the items that are not known yet.
+  const settled = Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [
+      name,
+      containsUnknownAfterApply(value) ? stateNode.params[name] : value,
+    ]),
+  );
+  const { changed } = diffParams(
+    resource.schema,
+    previousParams(stateNode),
+    settled,
+    { canUpdate: Boolean(resource.update) },
+  );
+  return changed.length === 0 ? settled : undefined;
+}
+
+/**
+ * Combines an update that depends on params that are unknown until apply
+ * with what deploy does if they turn out not to change, which is to compare
+ * the resource with the provider. A replace because of drift is then only
+ * possible: deploy makes an update if one of the params does change.
+ */
+export function withPossibleDrift(
+  update: Extract<ResourceAction, { decision: "update" }>,
+  drift: ResourceAction,
+): ResourceAction {
+  if (drift.decision === "noop") return update;
+  const merged = withDrift(update, drift);
+  if (merged.decision !== "drift-replace") return merged;
+  return {
+    ...merged,
+    replaceFields: merged.replaceFields.map((field) =>
+      field.requested ? field : { ...field, known: false },
+    ),
+  };
+}
+
+/**
+ * What deploy does for drift, with the changes of `update` added to those
+ * that it makes for the drift.
+ */
+export function withDrift(
+  update: Extract<ResourceAction, { decision: "update" }>,
+  drift: ResourceAction,
+): ResourceAction {
+  if (drift.decision !== "drift-update" && drift.decision !== "drift-replace") {
+    return drift;
+  }
+  return {
+    ...drift,
+    patch: { ...drift.patch, ...update.patch },
+    diff: mergeDiffs(drift.diff, update.diff),
+  };
+}
+
+/** Both diffs, with the fields of `second` in place of those of `first`. */
+export function mergeDiffs(first: PlanDiff, second: PlanDiff): PlanDiff {
+  return {
+    added: { ...first.added, ...second.added },
+    deleted: { ...first.deleted, ...second.deleted },
+    updated: { ...first.updated, ...second.updated },
+  };
 }
 
 /**
@@ -320,7 +503,18 @@ export function decideDriftAction(opts: {
     return { decision: "drift-replace", patch, diff, replaceFields };
   }
   if (Object.keys(patch).length > 0) {
-    return { decision: "drift-update", patch, diff, remote };
+    return {
+      decision: "drift-update",
+      patch,
+      diff,
+      remote,
+      // A field that failed its validator falls back to the record.
+      observed: Object.fromEntries(
+        Object.entries(driftRead.output).filter(
+          ([name]) => !driftRead.invalidFields.includes(name),
+        ),
+      ),
+    };
   }
 
   return { decision: "noop" };
@@ -380,9 +574,20 @@ export function recordedEdges(
   node: StateNode,
   resourceById: Map<string, BaseResource>,
 ): string[] {
-  if (node.dependsOn) return node.dependsOn;
+  if (node.dependsOn) return possibleEdges(node);
   const resource = resourceById.get(node.id);
   return resource ? getDependencyIds(resource) : [];
+}
+
+export function possibleEdges(node: StateNode): string[] {
+  return node.pendingUpdate
+    ? [
+        ...new Set([
+          ...(node.dependsOn ?? []),
+          ...node.pendingUpdate.dependsOn,
+        ]),
+      ].sort()
+    : (node.dependsOn ?? []);
 }
 
 /** The edges of the retired instances that a state record lists. */

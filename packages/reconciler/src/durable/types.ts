@@ -19,6 +19,11 @@ export type DurableWorkflowOptions = {
   dryRun?: boolean;
   emit?: ReconcilerEventEmitter;
   maxOperationAttempts?: number;
+  /**
+   * How many nodes of a graph may have a provider call or a state write in
+   * flight at once. Defaults to `DEFAULT_CONCURRENCY`.
+   */
+  concurrency?: number;
 };
 
 export type DurableDeployOptions = DurableWorkflowOptions & {
@@ -46,6 +51,4 @@ export type DeployContext = DurableDeployOptions & {
    * source that `canPrefetch` accepts runs.
    */
   getPrefetched: () => Promise<PrefetchedValues>;
-  /** The resources that the deploy has reconciled so far. */
-  reconciled: Set<BaseResource>;
 };

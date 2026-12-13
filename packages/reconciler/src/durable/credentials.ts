@@ -1,5 +1,6 @@
 import {
   credentialMarker,
+  isCredentialMarker,
   isCredentialSource,
   validateValues,
   type BaseResource,
@@ -8,15 +9,15 @@ import {
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { scrubError } from "@notation/utils";
 import {
+  credentialKey,
   findCredentialConsumers,
   getCredentialsToMint,
+  getCredentialVersion,
   deferUnobtainable,
   holdCredential,
   holdsCredential,
   getOperationState,
   recordSecretStrings,
-  takesCredential,
-  findUnheldCredentials,
 } from "../credentials";
 import {
   emitLifecycleEvent,
@@ -30,11 +31,7 @@ import {
   unobtainableCredential,
 } from "../unobtainable-credential";
 import { loadSourceCredential } from "./source";
-import {
-  openStateSession,
-  reconcileResource,
-  type ResourceStateSession,
-} from "./reconcile";
+import { openStateSession, type ResourceStateSession } from "./reconcile";
 import { durableEmitter, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
 
@@ -49,10 +46,13 @@ type RecordedSession = Extract<ResourceStateSession, { node: StateNode }>;
  *    the credential is updated.
  * 2. Each other credential that needs a value is rotated. See
  *    `getCredentialsToMint` for when a credential needs one. A credential
- *    without `rotate` fails the deploy.
+ *    whose value deploy still holds needs none, and a credential without
+ *    `rotate` fails the deploy.
  *
  * The new version is recorded at once, as a rotation revokes the value
- * before it. A dry run changes nothing.
+ * before it. The write keeps the edges that the record has. The operation
+ * of the resource writes its edges in code once it succeeds. A dry run
+ * changes nothing.
  *
  * Returns the session with the record that these writes left.
  */
@@ -61,15 +61,18 @@ export async function* mintNeededCredentials(
   opts: DeployContext,
   session: RecordedSession,
   resource: BaseResource,
-  dependsOn: string[],
+  /**
+   * Set when an earlier node of this deploy has applied the `--credential`
+   * flags of the resource, as for the `full-decide` node of a placeholder
+   * that its first node did not keep. Each flag sets the value once.
+   */
+  repeat: boolean,
 ): AsyncGenerator<any, RecordedSession, any> {
   let current = session;
   const passed = (opts.overrides?.credential ?? []).filter(
     (target) => target.id === resource.id,
   );
-  // A cycle reconciles a resource more than once, and each flag sets the
-  // value once.
-  if (!opts.dryRun && !opts.reconciled.has(resource)) {
+  if (!opts.dryRun && !repeat) {
     for (const target of passed) {
       const scope = step.scope(`credential-passed:${target.name}`);
       const version = yield* applyPassedCredential(
@@ -83,7 +86,6 @@ export async function* mintNeededCredentials(
         resource,
         target.name,
         version,
-        dependsOn,
       );
     }
   }
@@ -91,6 +93,8 @@ export async function* mintNeededCredentials(
   const consumers = findCredentialConsumers(resource, opts.resources);
   if (consumers.length === 0) return current;
   const output = current.node.output;
+  // A value that deploy still holds reaches each consumer without a new one,
+  // as when the create of a cycle's placeholder returned it.
   const needed = yield* step.run("credentials:needed", async () =>
     (
       await getCredentialsToMint(
@@ -104,11 +108,13 @@ export async function* mintNeededCredentials(
         ),
         opts.recordedOutputs,
       )
-    ).map(({ name, consumer, reason }) => ({
-      name,
-      consumer: consumer.id,
-      reason,
-    })),
+    )
+      .filter(({ name }) => !holdsRecordedVersion(output, name))
+      .map(({ name, consumer, reason }) => ({
+        name,
+        consumer: consumer.id,
+        reason,
+      })),
   );
   for (const { name, consumer, reason } of needed) {
     if (passed.some((target) => target.name === name)) continue;
@@ -130,51 +136,64 @@ export async function* mintNeededCredentials(
     if (opts.dryRun) continue;
     const scope = step.scope(`credential:${name}`);
     const version = yield* rotateStep(scope, opts, resource, name);
-    current = yield* recordCredential(
-      current,
-      resource,
-      name,
-      version,
-      dependsOn,
-    );
+    current = yield* recordCredential(current, resource, name, version);
   }
   return current;
 }
 
+/** Whether deploy holds the value of the version that `output` records. */
+function holdsRecordedVersion(
+  output: Record<string, unknown>,
+  name: string,
+): boolean {
+  const marker = output[name];
+  return (
+    isCredentialMarker(marker) && holdsCredential(marker.$credential.version)
+  );
+}
+
 /**
- * Makes sure that deploy holds the value of every credential in `markers`,
- * the credentials that an operation of `consumer` is about to receive.
- * Deploy holds none for a credential that was made in an earlier deploy, or
- * in an earlier delivery of this one.
+ * Makes sure that deploy holds the value of each credential in `markers`,
+ * the credentials that an operation of `consumer` is about to receive. The
+ * operation takes the version that the producer's output holds now. Deploy
+ * holds no value for a credential that was made in an earlier deploy, or in
+ * an earlier delivery of this one.
  *
  * 1. A source's credential is loaded with `loadCredential`. Its version
- *    stays the same, so no other resource is updated.
+ *    stays the same.
  * 2. A credential with a `rotate` operation is rotated, and the new version
- *    is written to the record of its resource. Every resource that takes
- *    the credential and that deploy has already reconciled is reconciled
- *    again, so that it is updated with the new value.
+ *    is written to the record of its resource. The resources that took the
+ *    credential before are updated by their `refresh` nodes.
  *
  * Any other credential fails the operation that receives it, when the
  * operation runs. See `deferUnobtainable`.
  *
- * Returns true when a credential was rotated, so `markers` name
- * a version that is no longer the current one.
+ * Returns whether a credential needed a rotation. Without `mayRotate`, it
+ * rotates nothing, and returns `true` at the first credential that needs a
+ * rotation.
  */
 export async function* obtainCredentials(
   step: DurableStepRunner,
   opts: DeployContext,
   consumer: BaseResource,
   markers: readonly CredentialMarker[],
+  mayRotate: boolean,
 ): AsyncGenerator<any, boolean, any> {
   let rotated = false;
-  for (const { $credential } of findUnheldCredentials(markers)) {
+  const seen = new Set<string>();
+  for (const { $credential } of markers) {
     const { resource: id, name } = $credential;
+    if (seen.has(credentialKey($credential))) continue;
+    seen.add(credentialKey($credential));
     const producer = opts.resources.find((candidate) => candidate.id === id);
     if (!producer) {
       throw new Error(
         `${consumer.id} takes the credential ${name} of ${id}, which is not declared`,
       );
     }
+    // An earlier `obtain` node, or a redelivery of the decision, can leave
+    // the producer with a newer version than `markers` name.
+    if (holdsCredential(getCredentialVersion(producer, name))) continue;
     const base = step.scope(`credential:${encodeURIComponent(id)}:${name}`);
     if (isCredentialSource(producer)) {
       yield* loadSourceCredential(base, opts, producer);
@@ -205,6 +224,7 @@ export async function* obtainCredentials(
       );
       continue;
     }
+    if (!mayRotate) return true;
 
     rotated = true;
     // A redelivery finds the version of an earlier attempt in the journal,
@@ -215,28 +235,7 @@ export async function* obtainCredentials(
       if (!holdsCredential(version)) continue;
       const session = yield* openStateSession(scope, opts, producer);
       if (session.node && !isCreatingRecord(session.node)) {
-        yield* recordCredential(
-          session,
-          producer,
-          name,
-          version,
-          session.node.dependsOn ?? getDependencyIds(producer),
-        );
-      }
-      for (const sibling of opts.reconciled) {
-        if (sibling === consumer || !takesCredential(sibling, producer, name)) {
-          continue;
-        }
-        yield* reconcileResource(
-          scope.scope(
-            `refresh:${encodeURIComponent(sibling.id)}`,
-            `credential:${version}`,
-          ),
-          sibling,
-          // The first reconcile of the resource read it for drift.
-          { ...opts, driftDetection: false },
-          { quietNoop: true },
-        );
+        yield* recordCredential(session, producer, name, version);
       }
       break;
     }
@@ -345,14 +344,19 @@ async function* rotateStep(
   return version;
 }
 
-/** Writes the credential's version to the record of its resource. */
+/**
+ * Writes the credential's version to the record of its resource. The write
+ * comes before the resource's operation, which can fail, so the record keeps
+ * the edges that it has. A record written before edges were recorded
+ * takes the edges in code.
+ */
 async function* recordCredential(
   session: RecordedSession,
   resource: BaseResource,
   name: string,
   version: string,
-  dependsOn: string[],
 ): AsyncGenerator<any, RecordedSession, any> {
+  const dependsOn = session.node.dependsOn ?? getDependencyIds(resource);
   const output = {
     ...session.node.output,
     [name]: credentialMarker(resource.id, name, version),

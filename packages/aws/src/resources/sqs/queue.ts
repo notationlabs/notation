@@ -66,16 +66,22 @@ type QueueParams = QueueAttributeParams & {
   FifoQueue?: boolean;
 };
 
-// SQS returns the FIFO attributes only for a FIFO queue.
-type OptionalReadAttributes =
-  "ContentBasedDeduplication" | "DeduplicationScope" | "FifoThroughputLimit";
+// SQS returns these attributes only for a FIFO queue, and refuses them on a
+// standard queue, also with their default values.
+const FIFO_ATTRIBUTES = [
+  "ContentBasedDeduplication",
+  "DeduplicationScope",
+  "FifoThroughputLimit",
+] as const;
+
+type FifoAttribute = (typeof FIFO_ATTRIBUTES)[number];
 
 export type QueueSchema = AwsSchema<{
   Key: { QueueUrl: string };
   CreateParams: QueueParams;
   UpdateParams: QueueAttributeParams;
-  ReadResult: Required<Omit<QueueParams, OptionalReadAttributes>> &
-    Pick<QueueParams, OptionalReadAttributes> & {
+  ReadResult: Required<Omit<QueueParams, FifoAttribute>> &
+    Pick<QueueParams, FifoAttribute> & {
       QueueUrl: string;
       QueueArn: string;
     };
@@ -120,6 +126,7 @@ const queueSchema = queue.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   QueueName: {
     propertyType: "param",
@@ -330,6 +337,11 @@ export const Queue = queueSchema.defineOperations({
     for (const name of ATTRIBUTE_NAMES) {
       if (!(name in patch)) continue;
       const value = patch[name];
+      // The patch can have params that the queue never had, so a standard
+      // queue's patch can have a FIFO attribute that is undefined.
+      if (value === undefined && !params.FifoQueue && isFifoAttribute(name)) {
+        continue;
+      }
       attributes[name] =
         value === undefined ? ATTRIBUTE_DEFAULTS[name] : encode(value);
     }
@@ -358,6 +370,10 @@ export const Queue = queueSchema.defineOperations({
 });
 
 export type QueueInstance = InstanceType<typeof Queue>;
+
+function isFifoAttribute(name: string): name is FifoAttribute {
+  return (FIFO_ATTRIBUTES as readonly string[]).includes(name);
+}
 
 type QueueAttributes = Awaited<
   ReturnType<ReturnType<typeof sqsClient>["getQueueAttributes"]>

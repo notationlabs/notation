@@ -1,6 +1,10 @@
 import type { Schema } from "./resource.schema";
 import type { StandardSchemaV1 } from "./standard-schema";
-import { isUnknownAfterApply } from "./diff-params";
+import {
+  changedKeys,
+  isImmutableOutput,
+  isUnknownAfterApply,
+} from "./diff-params";
 import { isPlainObject, missingRequiredOutputs } from "./output-ref";
 import { isCredentialMarker } from "./credential";
 
@@ -426,6 +430,36 @@ export function assertRequiredOutputs(
       subject,
       "these required outputs are missing",
       missing,
+      hint,
+    );
+  }
+}
+
+/**
+ * Throws when `output` changed an output that the schema says only a replace
+ * changes: a computed output that is `immutable` or `primaryKey`. An output
+ * that has no value in `recorded` is not compared, so the update may set it
+ * for the first time.
+ */
+export function assertImmutableOutputs(
+  subject: ValidationSubject,
+  recorded: Record<string, unknown>,
+  output: Record<string, unknown>,
+  hint?: string,
+): void {
+  const before: Record<string, unknown> = {};
+  const after: Record<string, unknown> = {};
+  for (const [field, item] of Object.entries(subject.schema)) {
+    if (!isImmutableOutput(item) || recorded[field] === undefined) continue;
+    before[field] = recorded[field];
+    after[field] = output[field];
+  }
+  const changed = changedKeys(before, after);
+  if (changed.length > 0) {
+    throw new SchemaStructureError(
+      subject,
+      "these outputs changed, though the schema says that only a replace changes them",
+      changed,
       hint,
     );
   }

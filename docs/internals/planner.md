@@ -96,7 +96,7 @@ Running `assertOverrides` requires `deploymentId`.
 For a cycle unit, `loadUnit` first runs `loadOutput` on every member so later members' state outputs are available to earlier ones. `planKnownParams` (`packages/reconciler/src/planner.ts`) then prepares inputs for each resource:
 
 1. **Hidden credential check** – `assertNoHiddenCredential` rejects any `CredentialRef` targeting a `hidden` param. State omits hidden fields, which would trigger rotation on every deploy.
-2. **Type verification** – `loadOutput` calls `assertSameType`, throwing `ResourceTypeChangedError` if `stateNode.type !== resource.type`. For non-`"creating"` records, it also calls `setRecordedOutput`.
+2. **Type verification** – `loadOutput` calls `assertSameType`, throwing `ResourceTypeChangedError` if `stateNode.type !== resource.type`. For non-`"creating"` records, it also calls `setRecordedOutput`. If the record has `needsRead`, the outputs that deploy has not read are `UNKNOWN_AFTER_APPLY` (see [Recovery](./recovery.md#unfinished-reads)).
 3. **Partial parameter evaluation** – `resource.planParams({ recordedOutputs })` resolves known refs and leaves pending outputs as `UNKNOWN_AFTER_APPLY`.
 4. **Physical name overlay** – `assertNamesNotSupplied` rejects `physicalName` fields set by config or `deriveParams`. `fillPhysicalNames` applies `unknownNames(resource)` overridden by `recordedNames(names, stateNode)` (including `"creating"` records).
 5. **Validation** – `validateParams(resource, params, "plan")` checks all known values before deciding actions.
@@ -112,11 +112,38 @@ For a cycle unit, `loadUnit` first runs `loadOutput` on every member so later me
 | `update` | `patch` is non-empty and `replaceFields` is empty |
 | `noop` | Both `patch` and `replaceFields` are empty |
 
-When `isCreatingRecord(stateNode)` is true, `PlanNode.mayTakeOver` is set to `true`. `diffParams` runs with `{ canUpdate: Boolean(resource.update) }`, and `replaceOverride` appends `{ requested: true, known: true }` to `replaceFields`.
+When `isCreatingRecord(stateNode)` is true, `PlanNode.mayTakeOver` is set to `true`. If the class can look up the resource (`canRecoverCreate`), `createPlan` calls `decideRecovery` in place of `decideAction`. Deploy takes over the resource that the unfinished create made, and then replaces it if a param that forces a replace has changed since. So `decideRecovery` compares the params in the record with the new ones. If such a param differs, the node is a `replace`, and each `ReplaceField` has `known: false`, as the earlier create may have made nothing. Plan makes no lookup, and does not run `rejectChange` for this replace. It also shows no cascade, because deploy deletes no other records for a replace after a takeover, and fails it if one of them blocks the delete.
+
+`diffParams` runs with `{ canUpdate: Boolean(resource.update) }`, and `replaceOverride` appends `{ requested: true, known: true }` to `replaceFields`.
 
 Before returning, `decideAction` runs `assertReplaceAllowed` on known `replaceFields` with `rejectReplace`. Running this before `rejectChange` preserves param-level error messages. It then runs `assertChangeAllowed` unless `replaceOverride?.overrideLossProtection` is `true`.
 
 Credential sources run `planSource` instead. If `containsUnknownAfterApply(params)` is true, `planSource` clears output to `null` and returns `create` (no record) or `update` (existing record). Otherwise it runs `readAndDecideSource`.
+
+### Outputs After An Update
+
+The provider can change the outputs of a resource in an update. Another resource can take such an output in a param that forces a replace. So after planning an `update` or `drift-update`, `planResource` sets the outputs of the resource with `outputsAfterUpdate`:
+
+| Output | Planned value |
+| :--- | :--- |
+| Param or computed output that only a replace can change (`onlyReplaceChanges`) | The recorded value, or the value that the drift read found |
+| Credential | The recorded marker |
+| Any other param of a resource with no `read` | The planned param |
+| Any other output | Unknown |
+
+The output of a param is the value that the read after the update returns. A provider can return another value than the one that was sent, such as the same name in capitals. So plan does not use the planned param as the output, unless the resource has no `read`.
+
+A resource that takes an unknown output in a param that forces a replace is planned as `replace`, and its `ReplaceField` has `known: false`. `notation plan` prints this as "unknown, may force replacement". The outputs of that resource are then unknown too, so the plan also shows the replaces that can follow from it. Deploy makes the replace only if the value really changes.
+
+To keep such a replace out of the plan, the schema must say that the output is `immutable`. This is only correct if no update changes the output. Deploy checks it after each update.
+
+**Plan does not refuse a replace that is only possible because of an update.** `renewed` has the IDs of the resources that deploy creates or replaces, unless an unknown value turns out to be the recorded one. A resource is in it when it is created, when a known value or `--replace` replaces it, or when its replace is only possible and one of its dependencies is in `renewed`. For a replace that is not in `renewed`, plan leaves these checks to deploy, which has the real values:
+
+- `rejectChange` of the resource, and of the records that deploy deletes first for the replace.
+- The order of the deletes (`unorderable`).
+- Credentials that deploy cannot get for the new instance, and `--credential` values for a resource that is replaced.
+
+So such a deploy can still fail at that resource, after it has changed others.
 
 ### Drift Detection
 
@@ -139,6 +166,23 @@ function pick(
 
 Intersecting with `pick` prevents false drift when `read` omits a param or returns provider defaults for unset fields.
 
+**A resource that is gone gets new outputs.** Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
+
+**A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder with a known update does not show, as deploy repairs it in a later deploy.
+
+**Plan also reads a resource that may turn out not to change.** An `update` can depend only on params that are unknown until apply. If they get the values in the record, deploy finds no change, and then reads the resource for drift. `paramsWithoutChange` returns the params for that case, or `undefined` if a known difference makes the update certain. With those params, plan runs the same drift detection, and `withPossibleDrift` combines the result with the update:
+
+| Drift | Planned node |
+| :--- | :--- |
+| None | The `update` |
+| Only in fields that an update can change | `drift-update`, with the differences of both |
+| In a field that only a replace can change | `drift-replace`, with the differences of both, and `known: false` in each `ReplaceField` |
+| The resource is gone | `drift-recreate` |
+
+Such a `drift-replace` is only possible, so plan handles it like any other possible replace (see [Outputs After An Update](#outputs-after-an-update)). Deploy updates the resource instead if one of the unknown params changes. The drift then stays, and the next plan shows it.
+
+A param that is unknown only in part counts as unknown. So plan can show a replace that another change in the same param rules out.
+
 ### Credential Planning
 
 For each kept resource (`noop`, `update`, or `drift-update` per `keepsResource`) with a non-`"creating"` record, `createPlan` calls `mintedCredentials` (`packages/reconciler/src/unobtainable-credential.ts`) to compute `rotates`:
@@ -151,14 +195,29 @@ Whenever `rotates.length > 0`, `createPlan` marks those outputs `UNKNOWN_AFTER_A
 
 After planning any non-kept node, `planLateRotations` inspects `findCredentialMarkers(node.params)` for earlier kept producers that did not rotate that credential. For each match, it calls `rotatesForCreate`, appends the credential to `producerNode.rotates`, and re-plans kept siblings in `planned`. Sibling re-plans disable drift detection and merge drift diffs when `first.decision === "drift-update"`.
 
+Such a sibling gets a second update in deploy, which can change its outputs after another resource has read them. At the `repair` node of each resource that depends on one, `createPlan` plans the resource again in the same way (see [Apply Graph](./durable-execution.md#apply-graph)). So plan shows the update or the replace that the `repair` node may make. The node combines the first decision with that later change:
+
+| First decision | Later update | Later replace |
+| :--- | :--- | :--- |
+| `noop`, `update` | `update` | `replace` |
+| `drift-update` | `drift-update`, with both diffs | `replace`, with both diffs |
+| `create`, `drift-recreate` | The first decision | `replace` |
+| `replace`, `drift-replace` | The first decision | The first decision |
+
+A later replace of a resource that deploy has just created or replaced deletes the new instance. `planRepairOfNew` finds these. It compares the params of the first plan with the params now, and adds each param that can force the later replace to `replaceFields`, with `known: false`. Most params of a new resource are unknown in both plans, so it only counts a param whose refs or contributions take an output that deploy changes later. For a param that `deriveParams` gives, plan cannot tell what it read, so it counts the param if it is unknown. Plan can then show a replace that deploy never makes.
+
+Deploy makes the rotation at the first resource that it really creates again. If the replace that needs the rotation is only possible, the rotation can come later than in the plan. `uncertainRotations` has these rotations. At the next resource that deploy does not keep and that takes the credential, plan again treats the earlier consumers as changed.
+
 At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws `UnobtainableCredentialError`. Missing credentials are deduplicated by `<producer>.<name>`.
 
 ### Cycle Re-planning
 
-For a cycle unit, `createPlan` runs a second pass over members preceding a replaced member:
+`createPlan` plans resources in the order of the `decide` nodes of deploy's [apply graph](./durable-execution.md#apply-graph), so a resource that a cascade deletes is planned after the replace that deletes it. Before planning, it runs `assertCycleDeployable` on each unit, so a plan refuses the cycles that deploy refuses (see [Cycles](./durable-execution.md#cycles)).
+
+For a cycle in which another member is not a `noop`, `createPlan` plans the placeholder again at its `full-decide` node, before the resources outside the cycle that need it:
 
 - **Replaced output invalidation** – When `planResource` plans a replaced resource, it resets `resource.setOutput(null as any)`. It also replaces `physicalName` params with `unknownNames(resource)`.
-- **Predecessor re-evaluation** – After planning `unitNodes`, `createPlan` finds the last `replace` or `drift-replace` index. Every earlier `noop` or `update` member re-runs `planResource(members[index], cycle, false)` so its `PlanNode` sees unknown outputs instead of stale state.
+- **Placeholder re-evaluation** – A placeholder that decided `noop` or `update` re-runs `planResource(placeholder, cycle, false)`, so its `PlanNode` sees the new outputs of the members instead of stale state.
 
 ## Delete Cascades
 
@@ -170,11 +229,11 @@ Replacements choose an ordering strategy and, for delete-first replacements, sim
 
 ### Blocking Dependents
 
-For a `"delete-first"` replacement, `createPlan` computes cascading deletes from `edgesById` merged with `retiredEdgesById`:
+For a `"delete-first"` replacement, `createPlan` takes the records to delete from the `del-for` nodes of the apply graph. A record that the graph deletes only the retired instances of is left out, and a record that two replaces reach is deleted by the first, or by the one in `renewed` if the first is only possible:
 
 1. **Block predicate** – `createBlocksDelete` (`packages/reconciler/src/delete-cascade.ts`) checks `resolveResourceClass(registry, dependent.type)?.blocksDeleteOf.includes(dependency.type)`. Records with `kind === "credential-source"` or without a registered class never block deletes.
-2. **Transitive collection** – `collectDependents` (`packages/reconciler/src/dependency-graph.ts`) runs a DFS from `resource.id` along reverse edges where `follows(dependentId, dependencyId)` is true. It orders discovered IDs via `buildDepthLevels` and returns `[...unordered, ...levels.reverse().flat()]`.
-3. **Cascade node projection** – Each cascaded ID is recorded in `cascaded.set(id, resource.id)` and removed from `edgesById` and `retiredEdgesById`. Unreplaced cascades run `assertChangeAllowed(..., { replace: true })` and emit `decision: "replace"`, `replaceOrder: "delete-first"`, and `replacedDependency`.
+2. **Transitive collection** – `buildApplyGraph` follows the edges of each record, of its retired instances, and, for a record applied before the replace decides, its edges in code, through every record whose class blocks the delete of the next. A resource in code whose record uses the replaced resource, directly or through other records that block its delete, and whose code no longer reaches it, is usually applied before the delete, and the plan shows its update. Where that would make a loop in the graph, the fewest such resources that remove the loop are deleted first and created again, as deploy does. When the graph is left with a loop that goes through no cascade, `createPlan` throws the `ResourceCycleError` that deploy throws. When the loop goes through the cascade of a replace, the graph records the error in `unorderable`, and `createPlan` throws it only if it plans a delete-first replace of that resource that is in `renewed`, as deploy fails that resource only if it decides one.
+3. **Cascade node projection** – Each cascaded ID is recorded in `cascaded.set(id, resource.id)` and removed from `edgesById` and `retiredEdgesById`. Unreplaced cascades run `assertChangeAllowed(..., { replace: true })`, if the replace is in `renewed`, and emit `decision: "replace"`, `replaceOrder: "delete-first"`, and `replacedDependency`.
 
 ### Broken Dependents
 
@@ -191,15 +250,15 @@ After planning all declared units, `createPlan` simulates the end-of-deploy swee
 - **Orphans** – Combines `node.dependsOn ?? []` with every `instance.dependsOn` in `node.retired`.
 - **Declared records** – Uses only `retired` edges because the live resource now points to its replacement.
 
-`orderSweep` runs `buildDepthLevels` over those edges and returns `[...unordered, ...levels.reverse().flat()]`. Dependents delete before dependencies, while cycle orphans and records without recorded edges delete first in storage order.
+`orderSweep` calls `orderDeletes`, which runs `buildDepthLevels` over those edges. Dependents delete before dependencies. Records in a loop of edges, and the records that depend on them, delete first. Among them, each still comes after its dependents where the edges allow, and inside a loop, a record that no remaining record blocks the delete of (by `blocksDeleteOf`) goes next. Storage order breaks ties.
 
 ### Unregistered Types
 
-For each swept record in delete order, `sweepSteps` resolves a class with `resolveRecordClass` (`packages/reconciler/src/resource-registry.ts`):
+`sweepSteps` resolves the class of each swept record with `resolveRecordClass` (`packages/reconciler/src/resource-registry.ts`). It first finds every record to keep, and only then lists the deletes. In a cycle, the delete order can put a dependency of an unregistered orphan before the orphan.
 
 - **Credential source fallback** – Records with `kind === "credential-source"` receive a synthetic `RecordedSource` class whose delete requires no provider package.
 - **Dependency retention** – If an orphan has no registered class, `keep` (`packages/reconciler/src/orphan-sweep.ts`) walks `edgesById` via `collectDependencies` and adds the orphan plus transitive swept dependencies to `kept`. It always emits a step with `keptDependencies` so every missing type surfaces.
-- **Plan visibility** – `createPlan` checks `assertOrphanDeleteAllowed` on registered orphans and skips `kept` registered steps during simulation. Un-swept orphans still appear at the end of `Plan.nodes` as `delete-orphan` nodes.
+- **Plan visibility** – `createPlan` checks `assertOrphanDeleteAllowed` on registered orphans and skips `kept` registered steps during simulation. An orphan that the sweep leaves in place gets a `keep-orphan` node. The exception is an orphan in `cascaded`: a delete-first replace may delete it before the sweep, so it stays `delete-orphan`.
 
 ### Retired Instance Nodes
 

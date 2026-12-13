@@ -6,13 +6,15 @@ import {
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { findCredentialConsumers } from "../credentials";
-import { isCycle, orderDeployUnits } from "../cycles";
+import { assertCycleDeployable, orderDeployUnits } from "../cycles";
 import { assertDependenciesPresent } from "../dependency-graph";
 import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import {
   assertOrphanDeleteAllowed,
   decideAction,
+  getDependencyIds,
   keepsResource,
+  type ResourceAction,
 } from "../plan";
 import { loadUnit, planKnownParams } from "../planner";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
@@ -25,10 +27,10 @@ import {
   throwIfUnobtainable,
   type UnobtainableCredential,
 } from "../unobtainable-credential";
-import { reconcileCycle } from "./cycle";
 import { withDeploymentHold } from "./deployment-hold";
-import { reconcileResource, sweepOrphans } from "./reconcile";
-import { scopeStep } from "./step";
+import { cleanup } from "./cleanup";
+import { apply } from "./apply";
+import { finishStateReads } from "./unfinished-read";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -57,11 +59,12 @@ export async function* deploy(
         return null;
       });
     }
+    const finished = yield* finishStateReads(step, opts);
     // Read once, inside the hold, so that every `~state` ref reads the
     // records as they were at the start of the deploy, and a redelivery
     // reads the same ones.
     const recordedOutputs = yield* step.run("notation:recorded-outputs", () =>
-      readRecordedOutputs(opts.resources, opts.state),
+      readRecordedOutputs(opts.resources, opts.state, finished),
     );
     // What `prefetch` returns is kept in memory only.
     let prefetching: Promise<PrefetchedValues> | undefined;
@@ -90,24 +93,12 @@ export async function* deploy(
       ...opts,
       recordedOutputs,
       getPrefetched,
-      reconciled: new Set(),
     };
-    // Reconcile in dependency order, so a resource only runs once its
-    // dependencies have converged.
-    for (const unit of orderDeployUnits(opts.resources)) {
-      if (isCycle(unit)) {
-        yield* reconcileCycle(step, unit, deployOpts);
-        continue;
-      }
-      const [resource] = unit.members;
-      yield* reconcileResource(
-        scopeStep(step, `notation:deploy:${encodeURIComponent(resource!.id)}`),
-        resource!,
-        deployOpts,
-      );
-    }
-
-    yield* sweepOrphans(step, deployOpts);
+    // `apply` throws when a resource failed or was blocked, and the cleanup
+    // then does not run. A dependent that a failed apply did not move keeps
+    // the retired instance that it still uses.
+    const changes = yield* apply(step, deployOpts);
+    yield* cleanup(step, deployOpts, changes);
   });
 }
 
@@ -128,16 +119,23 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * checked later, just before the operation of the resource that holds it.
  *
  * A required output missing from the record of a resource with no `read` is
- * not checked here, on purpose. It is checked in `reconcileResource`, so a
+ * not checked here, on purpose. It is checked in `decideResource`, so a
  * deploy can fail there after it has deployed the resources before it. A
  * check here would need deploy's decision for the resource, which depends on
  * drift reads and on the outputs of dependencies that deploy creates again.
  * Neither is known yet, so the check would fail deploys that succeed. Plan
  * still checks before any change.
  *
+ * Each cycle is checked as `assertCycleDeployable` describes.
+ *
  * A credential without `rotate` that deploy needs and cannot get is checked
  * here as plan checks it, from the decisions without drift. As in plan, the
  * error lists every such credential.
+ *
+ * A param can be unknown here because the last create or update of a
+ * dependency was not read back. Only this deploy can finish that read, so a
+ * replace that depends only on such params is not refused here. The decide
+ * node checks it again with the values that the read returns.
  */
 async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
@@ -147,9 +145,14 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   // The credentials that get a new value before deploy reaches the resources
   // that take them, by the ID of their resource.
   const renewed = new Map<string, readonly string[]>();
+  // The resources that deploy creates, or creates again, as in plan. Their
+  // outputs change, so a replace that takes one of them is not only possible.
+  const recreated = new Set<string>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
-    for (const resource of await loadUnit(unit, opts.state)) {
+    const members = await loadUnit(unit, opts.state);
+    await assertCycleDeployable(unit, recordedOutputs);
+    for (const resource of members) {
       const { stateNode, params } = await planKnownParams(
         resource,
         opts.state,
@@ -158,14 +161,22 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
       );
       // A source is never replaced, so no change to it is checked.
       if (isCredentialSource(resource)) continue;
-      const decision = stateNode
-        ? decideAction({
-            resource,
-            stateNode,
-            params,
-            replaceOverride: findReplaceOverride(opts.overrides, resource.id),
-          }).decision
-        : "create";
+      const afterRecreated = getDependencyIds(resource).some((id) =>
+        recreated.has(id),
+      );
+      const action: ResourceAction = decideAction({
+        resource,
+        stateNode,
+        params,
+        replaceOverride: findReplaceOverride(opts.overrides, resource.id),
+        mayKeep: !afterRecreated,
+      });
+      const { decision } = action;
+      const onlyPossible =
+        !afterRecreated &&
+        "replaceFields" in action &&
+        !action.replaceFields.some(({ known }) => known);
+      if (!keepsResource(decision) && !onlyPossible) recreated.add(resource.id);
       renewed.set(
         resource.id,
         stateNode && !isCreatingRecord(stateNode) && keepsResource(decision)
@@ -192,7 +203,8 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
           params,
           records,
           renewed,
-          unobtainable,
+          // Deploy needs the value only if it creates the resource again.
+          onlyPossible ? [] : unobtainable,
         );
       }
     }

@@ -3,16 +3,16 @@
 Every task in this repository runs through `pok`. Run `pok` on its own to list
 the commands, or `pok <command> --help` for one of them.
 
-| Command             | What it does                                                |
-| ------------------- | ----------------------------------------------------------- |
-| `pok build`         | Build every package                                         |
-| `pok dev`           | Watch and rebuild every package                             |
-| `pok test run`      | Run the suite once, as CI and the pre-commit hook do        |
-| `pok test watch`    | Re-run tests on change                                      |
-| `pok test e2e`      | Build, then run the end-to-end tests, except the slow tests |
-| `pok test e2e-slow` | Build, then run the slow end-to-end tests                   |
-| `pok typecheck`     | Type-check every package                                    |
-| `pok format`        | Format the repository                                       |
+| Command          | What it does                                                |
+| ---------------- | ----------------------------------------------------------- |
+| `pok build`      | Build every package                                         |
+| `pok dev`        | Watch and rebuild every package                             |
+| `pok test run`   | Run the suite once, as CI and the pre-commit hook do        |
+| `pok test watch` | Re-run tests on change                                      |
+| `pok test e2e`   | Build, then run the end-to-end tests, except the slow tests |
+| `pok test slow`  | Run the slow tests, also the slow end-to-end tests          |
+| `pok typecheck`  | Type-check every package                                    |
+| `pok format`     | Format the repository                                       |
 
 ## Tests
 
@@ -26,6 +26,73 @@ files side by side, such as `test/resources/workers/worker-script.test.ts` and
   temp directory, run the built CLI's `deploy` and `destroy` in it, and check
   the result in a real account with the provider. `pok test run` and the
   pre-commit hook leave them out. Run them with `pok test e2e`.
+
+Two more names say what kind of test a file holds. `pok test run` runs both:
+
+- `<name>.property.test.ts` holds tests that check a property over many
+  generated cases, such as random states or every step that a deploy can crash
+  at.
+- `<name>.oracle.test.ts` holds tests that compare the code with a brute-force
+  search for the right answer.
+
+The tests of the reconciler are in folders by subject, under
+`packages/reconciler/test`:
+
+| Folder               | What its tests cover                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-graph/`       | The order in which deploy and destroy change resources, dependency cycles, and what runs at once                                 |
+| `credentials/`       | Credentials that resources issue, load, take and rotate                                                                          |
+| `plan/`              | What plan shows, and the overrides such as `--replace`                                                                           |
+| `recovery/`          | What follows an operation that was interrupted or failed, creates that take over a resource that exists, and the deployment hold |
+| `replace/`           | Replaces: delete-first, create-first, with dependents, and requested with `--replace`                                            |
+| `retired-instances/` | Instances that a replace left behind, and that are still to be deleted                                                           |
+| `state/`             | What deploy records about a resource, and how it writes and reads the records                                                    |
+| `values/`            | Values in params and outputs: validation, refs, contributions and generated names                                                |
+| `helpers/`           | No tests: the fake cloud, the runtimes in memory, and generators and checks                                                      |
+
+The files outside a folder cover one module or one subject each, such as
+`drift.test.ts`.
+
+### Slow tests
+
+A test of any kind that takes minutes has the tag `slow`, which
+`vitest.tags.ts` defines. `pok test run` and `pok test e2e` leave those tests
+out. To tag a whole file, put this comment at the top of it:
+
+```ts
+/** @module-tag slow */
+```
+
+To tag one test, pass `{ tags: ["slow"] }` as its second argument. A package
+with slow end-to-end tests also needs a `test:e2e:slow` script, as
+`packages/cloudflare` has.
+
+| Command               | What it runs                                           |
+| --------------------- | ------------------------------------------------------ |
+| `pok test slow local` | The slow tests that deploy to no provider account      |
+| `pok test slow e2e`   | Build, then the slow end-to-end tests                  |
+| `pok test slow`       | Both, and the end-to-end tests only if the others pass |
+
+`pok test slow local` runs the tests with the tag, and then goes beyond it.
+`apply-graph.property.test.ts` and `apply-graph.oracle.test.ts` in
+`packages/reconciler/test/apply-graph` build and deploy random states.
+`pok test run` runs them at a single seed, so that the suite stays quick, and
+`pok test slow local` runs them again at more seeds and counts. Run it when you change
+`buildApplyGraph`, or the reconciler code that the deploys go through. It can
+take an hour.
+
+It has a job for the tagged tests, and jobs for the random tests, each at one
+seed. Each job is a Vitest process, and `SLOW_JOBS` of them run at once
+(default 3). It writes a log of each job under `tmp/slow`, and a report of the
+counts for each seed. A job fails when a test fails, and also
+when no test that one of its `-t` filters matches passed, as Vitest skips the
+tests that `-t` does not match without failing.
+
+To run one slow file, pass the tag and its path to Vitest:
+
+```
+pnpm exec vitest run --tags-filter slow packages/reconciler/test/credentials/credential-crash.property.test.ts
+```
 
 ### End-to-end tests
 
@@ -42,17 +109,17 @@ variables from the environment:
 
 A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 
-`pok test e2e` leaves out the slow tests, which `vitest.e2e.config.ts` lists
-in `slow`. Each takes several minutes. Today they are the tests of the
-Cloudflare container resources, which build and push images and wait for
-rollouts, and the `R2CustomDomain` test, which waits for a certificate. Run
-them with `pok test e2e-slow` when you change the code they test.
+`pok test e2e` leaves out the tests with the tag `slow`. Today they are the
+tests of the Cloudflare container resources, which build and push images and
+wait for rollouts, and the `R2CustomDomain` test, which waits for a
+certificate. Run them with `pok test slow e2e` when you change the code they
+test.
 
 Both commands run a turbo task for each package that has end-to-end tests.
 turbo skips a package whose tests passed before with the same inputs, and
 prints the logs of that run. The inputs are the package's files, the files of
-the packages it depends on, `vitest.e2e.config.ts`, `CLOUDFLARE_ACCOUNT_ID`,
-`AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS`,
+the packages it depends on, `vitest.e2e.config.ts`, `vitest.tags.ts`,
+`CLOUDFLARE_ACCOUNT_ID`, `AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS`,
 `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` and
 whether the Docker daemon is running. turbo can't see a change at a provider, such as a
 change to its API. To run every package, set `TURBO_FORCE=true`:
@@ -67,6 +134,8 @@ To run one file, build, then pass its path to Vitest:
 pok build
 pnpm exec vitest run --config vitest.e2e.config.ts packages/cloudflare/test/resources/kv-namespace.e2e.test.ts
 ```
+
+Add `--tags-filter slow` for a file with the tag `slow`.
 
 The Cloudflare `ContainerImage` test and the container test of `$durableObject`
 build an image with Docker, and are skipped unless the Docker daemon is running.

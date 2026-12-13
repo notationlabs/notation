@@ -18,7 +18,10 @@ import {
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
-import { runPendingOperation } from "./operation.pending";
+import {
+  PendingAttemptsExhaustedError,
+  runPendingOperation,
+} from "./operation.pending";
 import { omitCredentials } from "../credentials";
 
 export type ReadOptions = {
@@ -85,7 +88,7 @@ export async function* readRemoteOperation(
             params.resource,
             params.resource.toResult(
               await params.resource.read!(
-                params.resource.key,
+                params.key ?? params.resource.key,
                 context,
                 params.resourceParams,
               ),
@@ -189,12 +192,24 @@ export async function findResourceKey(
 export async function* readDriftOperation(
   step: StepRunner,
   params: ResolvedResourceParams,
+  options?: ReadOptions,
 ): AsyncGenerator<unknown, DriftRead, unknown> {
   try {
-    const { output, invalidFields } = yield* readRemoteOperation(step, params);
+    const { output, invalidFields } = yield* readRemoteOperation(
+      step,
+      params,
+      options,
+    );
     return { kind: "present", output, invalidFields };
   } catch (error) {
-    if (ResourceNotFoundError.is(error)) return { kind: "absent" };
+    // With `retryNotFoundMs`, `readRemoteOperation` turns each
+    // `ResourceNotFoundError` into a pending error, also after the last read.
+    const cause =
+      options?.retryNotFoundMs !== undefined &&
+      error instanceof PendingAttemptsExhaustedError
+        ? error.pending.cause
+        : error;
+    if (ResourceNotFoundError.is(cause)) return { kind: "absent" };
     throw error;
   }
 }

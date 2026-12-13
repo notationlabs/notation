@@ -57,6 +57,8 @@ export type PersistedResourceState = Pick<
   | "output"
   | "lastOperation"
   | "lastOperationAt"
+  | "pendingUpdate"
+  | "needsRead"
 > & {
   // Not on StateNode itself, where it arrives through its index signature.
   group: ResourceGroupRef | null;
@@ -103,16 +105,22 @@ export type PersistState = (
 ) => AsyncGenerator<unknown, void, unknown>;
 
 /**
- * `restored` writes back the record that a failed create started from, or
- * that the replaced resource had. It clears the record if there is none.
- * `retired:<n>` removes retired instance <n>, from 0, once deploy has deleted
- * it.
+ * `created` records a create that the provider answered, before the read that
+ * follows it. `restored` writes back the record that a failed create started
+ * from, or that the replaced resource had. It clears the record if there is
+ * none. `retired:<n>` removes retired instance <n>, from 0, once deploy has
+ * deleted it.
  */
 export type PersistStage =
   | "creating"
+  | "created"
+  | "updating"
+  | "observed"
   | "taken-over"
   | "restored"
   | `retired:${number}`
+  // Destroy deleted the current instance, and a retired one takes its place.
+  | "promoted"
   // Records a credential's new version.
   | `credential:${string}`;
 
@@ -135,6 +143,11 @@ export type ResourceOperationBaseParams = {
  * and update add their write.
  */
 export type ResolvedResourceParams = ResourceOperationBaseParams & {
+  /**
+   * The key of the resource to read, when it is not the key in the
+   * resource's outputs.
+   */
+  key?: Record<string, unknown>;
   /** Also delivers the warnings of a read. */
   emit: EmitStep<OperationEvent>;
   resourceParams: Record<string, unknown>;
@@ -163,6 +176,12 @@ export type CreateResourceParams = ResolvedResourceParams & {
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;
+  /**
+   * Set when other resources can read the resource's outputs while the
+   * create runs, as in a refresh or a repair. A takeover then fails if the
+   * read lacks a required output.
+   */
+  outputsInUse?: boolean;
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {
@@ -173,6 +192,12 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    * its place otherwise.
    */
   recordedParams: Record<string, unknown>;
+  /**
+   * The output that the drift read found, set for a drift update. Where
+   * the remote's outputs before the update differ from the record, this
+   * holds the remote's values.
+   */
+  observedOutput?: Record<string, unknown>;
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;

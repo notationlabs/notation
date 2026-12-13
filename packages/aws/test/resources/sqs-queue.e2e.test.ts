@@ -46,7 +46,15 @@ describeE2e("SQS Queue", () => {
 
     await queue.update!(
       key,
-      { VisibilityTimeout: undefined, DelaySeconds: 5 } as any,
+      {
+        VisibilityTimeout: undefined,
+        DelaySeconds: 5,
+        // SQS refuses these on a standard queue, so the update must leave
+        // them out. A patch can have them, although the queue never did.
+        ContentBasedDeduplication: undefined,
+        DeduplicationScope: undefined,
+        FifoThroughputLimit: undefined,
+      } as any,
       { QueueName, DelaySeconds: 5 },
       {} as any,
     );

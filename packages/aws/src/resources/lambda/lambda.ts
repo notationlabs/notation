@@ -166,6 +166,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   Handler: {
     propertyType: "param",
