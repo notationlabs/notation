@@ -223,6 +223,18 @@ const KNOWN: Record<string, string[]> = Object.fromEntries(
   ]),
 );
 
+/**
+ * The changes that a process makes to the cloud before it fails explicitly,
+ * by case, pair and phase. Any other is a finding. The old build recorded
+ * its rotation of `p` under a step key that this build doesn't replay, so
+ * this build rotates `p` again. Its update of `c` then meets the record that
+ * the old execution advanced, and fails, which leaves `c` on the revoked
+ * value until the next deploy updates it.
+ */
+const CHANGES_BEFORE_FAILURE: Record<string, string[]> = {
+  "rotate/new-consumer-created old->new resume": ["rotate p"],
+};
+
 /** The errors with which a process may fail. Any other is a finding. */
 const EXPLICIT =
   /^(VersionConflict: State version conflict for \w+: expected \d+, got \d+|DeploymentHoldLostError: |Error: Step "notation:apply" no longer reaches its recorded outcome on replay)/;
@@ -393,7 +405,13 @@ function problems(
   return found;
 }
 
-type Phase = { outcome: string; error?: string; problems: string[] };
+type Phase = {
+  outcome: string;
+  error?: string;
+  problems: string[];
+  /** The calls of a failed process that change the cloud. */
+  changes?: string[];
+};
 
 /**
  * Deploys the code of `c` again in `dir` with `to`, as a user who runs the
@@ -452,6 +470,7 @@ function runCase(
     outcome: resumed.outcome,
     error: resumed.error,
     problems: problems(to, resumeDir, c.decl, resumed.outcome === "completed"),
+    changes: callsOf(resumeDir, "A:e1").filter((call) => MUTATIONS.test(call)),
   };
 
   const freshDir = path.join(base, "fresh");
@@ -468,6 +487,7 @@ function runCase(
     outcome: redelivered.outcome,
     error: redelivered.error,
     problems: problems(to, freshDir, c.decl, false),
+    changes: callsOf(freshDir, "B:e1").filter((call) => MUTATIONS.test(call)),
   };
   return {
     resume,
@@ -544,8 +564,13 @@ describe(`a deploy continued by another build, from ${OLD_REV}`, () => {
           expect(phase.problems, name).toEqual(
             KNOWN[`${c.name} ${pair} ${name}`] ?? [],
           );
+          // An explicit failure, such as a replay that no longer reaches
+          // its recorded outcome, must not have changed the cloud.
           if (phase.outcome === "failed") {
             expect(phase.error, name).toMatch(EXPLICIT);
+            expect(phase.changes, name).toEqual(
+              CHANGES_BEFORE_FAILURE[`${c.name} ${pair} ${name}`] ?? [],
+            );
           }
         }
         expect(phases["resume repeat"]!.outcome).toBe("completed");
