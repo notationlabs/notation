@@ -8,6 +8,7 @@ import type {
   ErrorRef,
   Field,
   Mapping,
+  RejectedInput,
   Unmapped,
 } from "@notation/blueprints-schema";
 
@@ -20,6 +21,7 @@ export type {
   ErrorRef,
   Field,
   Mapping,
+  RejectedInput,
   Unmapped,
 };
 
@@ -145,7 +147,12 @@ export class FieldIndex {
     return call;
   }
 
-  /** The errors that a call can return, in the blueprint's order. */
+  /**
+   * The errors that a call can return, in the blueprint's order. An error
+   * without `calls` counts for every call, both when it has `everyCall` and
+   * when the blueprint doesn't record its calls, so that the draft handles
+   * it wherever it can come.
+   */
   errorsOf(call: string): BlueprintError[] {
     return this.blueprint.errors.filter(
       (error) => !error.calls || error.calls.includes(call),

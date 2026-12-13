@@ -412,8 +412,8 @@ importers:
   packages/codegen:
     dependencies:
       '@notation/blueprints-schema':
-        specifier: github:notationlabs/blueprints#952a16b6de86d6a58115070db31d4405ee3de969&path:/schema
-        version: https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema
+        specifier: ^2.0.0
+        version: 2.0.0
     devDependencies:
       '@types/node':
         specifier: ^22.20.5
@@ -1852,9 +1852,8 @@ packages:
   '@notation/blueprints-schema@1.7.0':
     resolution: {integrity: sha512-WWTVBRDXN/fAk2jmBJ6hG2fdfMAXrkFMuGZ41WiEMGGMJjFRLAyTfEe6xB2LDeE2NWAKc45+pqhLmXbtqFBhJQ==}
 
-  '@notation/blueprints-schema@https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema':
-    resolution: {gitHosted: true, integrity: sha512-eHzisGtGx1e/E1cw6rgt4ixebDvY8nfnQoa+E0PB7ai52VaN8NVHVt89BLG8pWjYIz4pN0tPqNyMsYS/EGJfPA==, path: /schema, tarball: https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969}
-    version: 1.7.0
+  '@notation/blueprints-schema@2.0.0':
+    resolution: {integrity: sha512-zEDuLrEOveqKhUyp8bT+VBgtVlPifLxIRPD+vEYcc+S4WCN3l22UOY/M3clacl9f73BwmAowMjwp4kDU715XEA==}
 
   '@notation/docs@git+ssh://git@github.com/djgrant/docs.git#946af3ccfd527c6b83e2299c187169feabca07ef&path:/packages/docs':
     resolution: {commit: 946af3ccfd527c6b83e2299c187169feabca07ef, path: /packages/docs, repo: git@github.com:djgrant/docs.git, type: git}
@@ -6417,7 +6416,7 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
-  '@notation/blueprints-schema@https://codeload.github.com/notationlabs/blueprints/tar.gz/952a16b6de86d6a58115070db31d4405ee3de969#path:/schema':
+  '@notation/blueprints-schema@2.0.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7

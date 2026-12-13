@@ -16,6 +16,7 @@ import {
   type ErrorRef,
   type Field,
   type Mapping,
+  type RejectedInput,
   type Timestamp,
 } from "./blueprint.ts";
 import {
@@ -203,6 +204,11 @@ type Param = {
   role?: "primaryKey" | "secondaryKey";
   required: boolean;
   immutable: boolean;
+  /**
+   * For an output: the schema item has `immutable: true`, as the blueprint
+   * proves that only a replace changes the output.
+   */
+  declaredImmutable?: boolean;
   todos: string[];
 };
 
@@ -562,6 +568,29 @@ function keyParams(context: Context): Param[] {
   }));
 }
 
+// Deploy compares an immutable output with its record after each update, and
+// a Date from the record never compares equal to the Date that a read
+// returns. So a timestamp that the provider's client returns as a Date is
+// left without the flag.
+function declaresImmutable(context: Context, field: Field): boolean {
+  return Boolean(field.immutable) && !isDateTimestamp(context, field);
+}
+
+function outputTodos(context: Context, field: Field): string[] {
+  return field.immutable && isDateTimestamp(context, field)
+    ? [
+        `${field.name} is not immutable, though the blueprint says that only a replace changes it, as the check after an update counts an equal Date as changed`,
+      ]
+    : [];
+}
+
+function isDateTimestamp(context: Context, field: Field): boolean {
+  return (
+    parseType(field.type).item === "timestamp" &&
+    context.layout.timestamp.type === "Date"
+  );
+}
+
 function configAndComputedParams(
   context: Context,
   create: DraftOperation,
@@ -583,8 +612,12 @@ function configAndComputedParams(
         field,
         propertyType: "computed",
         required: false,
+        // No request sends an output, so it is kept out of updates like an
+        // immutable param. Whether the schema item says `immutable` is
+        // `declaredImmutable`.
         immutable: true,
-        todos: [],
+        declaredImmutable: declaresImmutable(context, field),
+        todos: outputTodos(context, field),
       });
     } else if (createSends.has(path)) {
       params.push(configParam(context, path, create, update));
@@ -791,7 +824,7 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
 
     for (const rejected of field.rejectedInputs ?? []) {
       out.push(
-        `${at}${index.blueprint.provider} refuses${rejected.when ? ` when ${describeCondition(rejected.when)}` : ""}${rejected.calls ? ` in ${rejected.calls.map(callRefName).join(", ")}` : ""} with ${refId(index, rejected.error)}: ${rejected.valueOrPattern}`,
+        `${at}${index.blueprint.provider} refuses${rejected.when ? ` when ${describeCondition(rejected.when)}` : ""}${rejectingCalls(rejected)} with ${refId(index, rejected.error)}: ${rejected.valueOrPattern}`,
       );
     }
 
@@ -840,6 +873,15 @@ function uncheckedRules(index: FieldIndex, path: string): string[] {
   }
 
   return out;
+}
+
+// Without `calls` or `everySetter`, the blueprint doesn't record which of the
+// calls that set the field reject the values, only that one of them does.
+function rejectingCalls(rejected: RejectedInput): string {
+  if (rejected.calls)
+    return ` in ${rejected.calls.map(callRefName).join(", ")}`;
+  if (rejected.everySetter) return " in every call that sets it";
+  return " in at least one of the calls that set it";
 }
 
 // A reference without a code is found by its kind and message.
@@ -1109,7 +1151,8 @@ function schemaItems(
     const flags = [
       `propertyType: "${param.propertyType}"`,
       `presence: "${param.required ? "required" : "optional"}"`,
-      param.propertyType === "param" && param.immutable
+      (param.propertyType === "param" && param.immutable) ||
+      param.declaredImmutable
         ? "immutable: true"
         : "",
       param.role ? `${param.role}: true` : "",

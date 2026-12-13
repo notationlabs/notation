@@ -79,10 +79,11 @@ const cloudWatchLogsLogGroup = resource<CloudWatchLogsLogGroupSchema>({
 const cloudWatchLogsLogGroupItems = {
   // TODO: check: 1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It
   //   can't start with `aws/` in any letter case.
-  // TODO: AWS refuses with InvalidParameterException invalid input: more than
-  //   512 characters.
-  // TODO: AWS refuses with InvalidParameterException invalid input: a character
-  //   other than a-z, A-Z, 0-9, _, -, /, . and #, such as a space, : or *.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterException invalid input: more than 512 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterException invalid input: a character other than a-z, A-Z,
+  //   0-9, _, -, /, . and #, such as a space, : or *.
   // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
   //   input: a name that starts with `aws/` in any letter case, such as `AWS/x`.
   //   `/aws/x` and `awsx` are accepted.
@@ -104,8 +105,8 @@ const cloudWatchLogsLogGroupItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: AWS refuses with InvalidParameterException invalid input: any other
-  //   value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterException invalid input: any other value.
   // TODO: A `DELIVERY` log group is only for Lambda logs that are delivered to
   //   Amazon S3 or Amazon Data Firehose. It doesn't support CloudWatch Logs
   //   Insights queries.
@@ -125,10 +126,12 @@ const cloudWatchLogsLogGroupItems = {
   // TODO: check: The ARN of a symmetric KMS key whose key policy allows the
   //   `logs.{region}.amazonaws.com` service principal to use it. Up to 256
   //   characters.
-  // TODO: AWS refuses with AccessDeniedException invalid input: the ARN of a
-  //   key whose key policy doesn't allow CloudWatch Logs to use it.
-  // TODO: AWS refuses with InvalidParameterException invalid input: a key ID or
-  //   an alias name instead of an ARN.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   AccessDeniedException invalid input: the ARN of a key whose key policy
+  //   doesn't allow CloudWatch Logs to use it.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterException invalid input: a key ID or an alias name instead
+  //   of an ARN.
   // TODO: AWS refuses in CreateLogGroup with InvalidParameterException invalid
   //   input: the ARN of an asymmetric key, also one with the key usage
   //   ENCRYPT_DECRYPT.

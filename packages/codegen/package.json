@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@notation/blueprints-schema": "github:notationlabs/blueprints#952a16b6de86d6a58115070db31d4405ee3de969&path:/schema"
+    "@notation/blueprints-schema": "^2.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5"
