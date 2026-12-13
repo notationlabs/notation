@@ -85,7 +85,22 @@ export type ReadInvalidValueEvent = {
   issues: string[];
 };
 
-export type OperationEvent = OperationLifecycleEvent | ReadInvalidValueEvent;
+/**
+ * Deploy creates a resource again over an earlier create that did not
+ * finish. The class has no `find`, and either the provider assigns the key
+ * or the class has no `read`, so deploy can't tell whether the earlier create
+ * made the resource. If it did, that resource is left with no record, and
+ * only a person can find and delete it.
+ */
+export type CreateRepeatedEvent = {
+  level: "warn";
+  event: "reconciler.create.repeated";
+  resourceId: string;
+  resourceType: ResourceType;
+};
+
+export type OperationEvent =
+  OperationLifecycleEvent | ReadInvalidValueEvent | CreateRepeatedEvent;
 
 export type DeployDecisionEvent = {
   level: "info";
@@ -175,6 +190,7 @@ export type ProviderLoadFailedEvent = {
 export type ReconcilerEvent =
   | OperationLifecycleEvent
   | ReadInvalidValueEvent
+  | CreateRepeatedEvent
   | DeployDecisionEvent
   | DriftDetectedEvent
   | HoldWaitingEvent

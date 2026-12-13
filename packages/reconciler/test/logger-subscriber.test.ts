@@ -301,6 +301,22 @@ describe("formatPrettyEvent", () => {
     ).toBe("! router-kv cloudflare/kv/namespace the value was empty");
   });
 
+  it("prints a warning that a create runs again", () => {
+    expect(
+      formatPrettyEvent({
+        level: "warn",
+        event: "reconciler.create.repeated",
+        resourceId: "token",
+        resourceType: "cloudflare/tokens/AccountToken",
+      }),
+    ).toBe(
+      "! creating token cloudflare/tokens/AccountToken again: an earlier " +
+        "create of it did not finish, and deploy can't look up what it made. " +
+        "If it made one, that one has no record, so find it at the provider " +
+        "and delete it by hand",
+    );
+  });
+
   it("prints a notice of a source's prefetch", () => {
     expect(
       formatPrettyEvent({

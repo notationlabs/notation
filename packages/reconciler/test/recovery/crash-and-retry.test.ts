@@ -7,6 +7,7 @@ import {
 } from "@notation/resource";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+import type { ReconcilerEvent } from "../../src/events";
 import { findReportedError } from "../../src/reported-error";
 import {
   RETRY_AFTER_MS,
@@ -134,7 +135,7 @@ describe("durable execution and replay", () => {
     runtime.close();
   });
 
-  it("creates again after an interrupted create when the resource cannot be looked up", async () => {
+  it("creates again, with a warning, after an interrupted create when the resource cannot be looked up", async () => {
     const create = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/effect-no-read",
@@ -142,20 +143,88 @@ describe("durable execution and replay", () => {
     })
       .defineSchema({})
       .defineOperations({ create, delete: async () => undefined });
+    const events: ReconcilerEvent[] = [];
     const runtime = createRuntime(
       [new TestResource("no-read")],
       "effect-no-read",
-      { failSettle: 1 },
+      { failSettle: 1, emit: (event) => void events.push(event) },
     );
 
     await expect(runtime.run("no-read-execution")).rejects.toMatchObject({
       name: "InfrastructureError",
     });
+    const repeated = (event: ReconcilerEvent) =>
+      event.event === "reconciler.create.repeated";
+    expect(events.filter(repeated)).toEqual([]);
     await runtime.run("no-read-execution");
     expect(create).toHaveBeenCalledTimes(2);
+    expect(events.filter(repeated)).toEqual([
+      {
+        level: "warn",
+        event: "reconciler.create.repeated",
+        resourceId: "no-read",
+        resourceType: "test/durable/effect-no-read",
+      },
+    ]);
     expect(await runtime.state.get("no-read")).toMatchObject({ version: 2 });
     runtime.close();
   });
+
+  // A later execution starts from the "creating" record that the first left.
+  it.each([
+    { name: "no find, so it warns", find: false, warnings: 1 },
+    { name: "a find, so it doesn't warn", find: true, warnings: 0 },
+  ])(
+    "creates again in a later execution over an unfinished create of a class with an assigned key and $name",
+    async ({ find, warnings }) => {
+      let made = 0;
+      const create = vi.fn(async () => ({ remoteId: `remote-${++made}` }));
+      const TestResource = resource({
+        type: "test/durable/assigned-key",
+        provider: "test",
+      })
+        .defineSchema({
+          remoteId: {
+            value: v.string(),
+            presence: "required",
+            propertyType: "computed",
+            primaryKey: true,
+          },
+        } as any)
+        .defineOperations({
+          create,
+          ...(find
+            ? {
+                find: async () => {
+                  throw new ResourceNotFoundError("not found");
+                },
+              }
+            : {}),
+          delete: async () => undefined,
+        } as any);
+      const events: ReconcilerEvent[] = [];
+      const runtime = createRuntime(
+        [new TestResource("assigned")],
+        "assigned-key",
+        { failSettle: 1, emit: (event) => void events.push(event) },
+      );
+
+      await expect(runtime.run("first")).rejects.toMatchObject({
+        name: "InfrastructureError",
+      });
+      await runtime.abandon("first");
+      await runtime.run("second");
+
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(
+        events.filter(({ event }) => event === "reconciler.create.repeated"),
+      ).toHaveLength(warnings);
+      expect(await runtime.state.get("assigned")).toMatchObject({
+        output: { remoteId: "remote-2" },
+      });
+      runtime.close();
+    },
+  );
 
   it("finds a resource made by a create with an unknown outcome", async () => {
     const create = vi.fn(async () => {

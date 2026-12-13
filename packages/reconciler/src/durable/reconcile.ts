@@ -9,7 +9,10 @@ import {
   declareDetached,
   fillPhysicalNames,
   findCredentialMarkers,
+  forEachOutputRef,
+  isCredentialRef,
   isCredentialSource,
+  isStateRef,
   validateParams,
   type BaseCredentialSource,
   type BaseResource,
@@ -528,16 +531,17 @@ export async function* replaceDelete(
 /**
  * The apply node of a resource: carries out its decision. For a delete-first
  * replace, the replace-delete node has already deleted the resource, and
- * this node only creates it again. With `inline`, this node deletes the
- * resource itself before it creates it again. A refresh and a takeover use
- * `inline`, because they decide the replace after the replace-delete node
- * has run.
+ * this node only creates it again. With `late`, this node deletes the
+ * resource itself before it creates it again. A refresh, a repair and a
+ * takeover pass `late`, as they decide the replace after the replace-delete
+ * node has run, and `late` says why for the errors of a replace that must
+ * wait.
  */
 export async function* applyDecided(
   step: DurableStepRunner,
   opts: DeployContext,
   decided: Decided,
-  { inline = false }: { inline?: boolean } = {},
+  { late }: { late?: LateCause } = {},
 ): AsyncGenerator<any, void, any> {
   switch (decided.kind) {
     case "source":
@@ -552,7 +556,7 @@ export async function* applyDecided(
         decided.session,
         decided.action,
         decided.shared,
-        { inline },
+        { late },
       );
       break;
   }
@@ -629,10 +633,12 @@ export async function* refreshResource(
     key,
     versions,
     cycle,
+    cause,
   }: {
     key: string;
     versions?: Record<string, string>;
     cycle?: DeployUnit;
+    cause: LateCause;
   },
 ): AsyncGenerator<any, boolean, any> {
   let pinned: Record<string, string> = {};
@@ -672,18 +678,23 @@ export async function* refreshResource(
   if (decided.kind === "action") {
     const { decision } = decided.action;
     if (decision === "noop") return false;
-    if (decision === "replace") assertLateReplaceAllowed(opts, resource, cycle);
+    if (decision === "replace") {
+      assertLateReplaceAllowed(opts, resource, cycle, decided.action, cause);
+    }
     if (
       yield* obtainCredentials(step, opts, resource, decided.received, false)
     ) {
       throw new Error(
-        `Cannot ${decision} ${resource.id} in this deploy: it uses an output that deploy changed after it applied ${resource.id}, and ${decision === "update" ? "the update" : "the replacement"} needs a credential whose value deploy does not have in memory. Deploy again to ${decision} it.`,
+        lateChangeError(resource, decided.action, cause, {
+          refusal: `${decision === "update" ? "the update" : "the replacement"} needs a credential whose value deploy does not have in memory. Deploy can't rotate the credential now, as that would revoke the value that the resources it applied before ${resource.id} use`,
+          remedy: `obtains the credential before it applies ${resource.id}`,
+        }),
       );
     }
   }
   // A delete-first replace runs here only when no record blocks the
   // delete. See `assertNoBlockingDependents`.
-  yield* applyDecided(step, opts, decided, { inline: true });
+  yield* applyDecided(step, opts, decided, { late: cause });
   return true;
 }
 
@@ -697,26 +708,36 @@ function assertLateReplaceAllowed(
   opts: DeployContext,
   resource: BaseResource,
   cycle: DeployUnit | undefined,
+  action: ResourceAction,
+  cause: LateCause,
 ): void {
   const dependents = opts.resources.filter((other) =>
     other.getDependencies().includes(resource),
   );
-  let reason: string | undefined;
+  const consumers = findCredentialConsumers(resource, opts.resources);
+  let reason: { refusal: string; remedy: string } | undefined;
   if (cycle?.placeholders.includes(resource)) {
-    reason = `the other resources in its cycle already use it`;
-  } else if (findCredentialConsumers(resource, opts.resources).length > 0) {
-    reason = `${listIds(findCredentialConsumers(resource, opts.resources))} already took its credentials`;
+    reason = {
+      refusal: "the other resources in its cycle already use it",
+      remedy: "replaces it before the other resources in its cycle use it",
+    };
+  } else if (consumers.length > 0) {
+    reason = {
+      refusal: `${listIds(consumers)} already took its credentials`,
+      remedy: `replaces it before ${listIds(consumers)} ${consumers.length === 1 ? "takes" : "take"} its credentials`,
+    };
   } else if (
     resource.deleteTakesDependents &&
     replaceOrder(resource) === "delete-first" &&
     dependents.length > 0
   ) {
-    reason = `its delete would take ${listIds(dependents)} with it`;
+    reason = {
+      refusal: `its delete would take ${listIds(dependents)} with it`,
+      remedy: `replaces it before it applies ${listIds(dependents)}`,
+    };
   }
   if (!reason) return;
-  throw new Error(
-    `Cannot replace ${resource.id} in this deploy: an output that it uses changed after deploy applied it, and ${reason}. Deploy again to replace it. ${sameErrorAgain(resource)}`,
-  );
+  throw new Error(lateChangeError(resource, action, cause, reason));
 }
 
 async function* emitDecision(
@@ -751,7 +772,7 @@ async function* applyAction(
   action: ResourceAction,
   shared: SharedParams,
   /** See `applyDecided`. */
-  { inline }: { inline: boolean },
+  { late }: { late?: LateCause },
 ): AsyncGenerator<any, void, any> {
   const { resource, dependsOn } = shared;
   switch (action.decision) {
@@ -815,8 +836,8 @@ async function* applyAction(
         yield* replaceCreateFirst(step, opts, session, shared);
         return;
       }
-      if (inline) {
-        yield* assertNoBlockingDependents(step, opts, resource);
+      if (late) {
+        yield* assertNoBlockingDependents(step, opts, resource, action, late);
         yield* deleteForReplace(step, opts, session, shared);
       }
       yield* createAfterDelete(step, opts, session, shared);
@@ -909,7 +930,7 @@ async function* reconcileTakenOver(
       prior: takenOver.node,
       recordedParams: takenOver.node?.params,
     },
-    { inline: true },
+    { late: { kind: "takeover" } },
   );
 }
 
@@ -1227,6 +1248,8 @@ async function* assertNoBlockingDependents(
   step: DurableStepRunner,
   opts: DeployContext,
   resource: BaseResource,
+  action: ResourceAction,
+  cause: LateCause,
 ): AsyncGenerator<any, void, any> {
   const registry = workflowRegistry(opts);
   // Lists state only when a class can block this delete, because listing
@@ -1243,20 +1266,122 @@ async function* assertNoBlockingDependents(
     registry,
   );
   if (blocking.length === 0) return;
+  const blocks = blocking.length === 1 ? "blocks" : "block";
   throw new Error(
-    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} ${blocking.length === 1 ? "blocks" : "block"} that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it. ${sameErrorAgain(resource)}`,
+    lateChangeError(resource, action, cause, {
+      refusal: `${listIds(blocking.map((id) => ({ id })))} ${blocks} its delete, as ${resource.id} is replaced by deleting it first. Deploy can delete those records first only before it applies ${resource.id}`,
+      remedy: `deletes ${listIds(blocking.map((id) => ({ id })))} first`,
+    }),
   );
 }
 
 /**
- * Says what to change when deploying again keeps failing. The next deploy
- * decides the replace before it applies the resources that use the output,
- * so it fails again only when it changes the output once more, as when the
- * replace needs a new credential value and the rotation updates the
- * resource whose output it uses.
+ * Why deploy changes a resource after its apply node has run, from what
+ * the graph and the journal show, so that a redelivery gives the same
+ * reason. Whether an `obtain` node rotated is not part of it, as a
+ * redelivery holds no values and can rotate where the first did not.
  */
-const sameErrorAgain = (resource: BaseResource) =>
-  `If the next deploy fails with this error again, each deploy changes an output that ${resource.id} uses after it applies ${resource.id}, and deploying again won't replace it. Change the configuration or the dependency so that ${resource.id} takes that output in a param that an update can change, or no longer uses it.`;
+export type LateCause =
+  /** Create found the resource and took it over. */
+  | { kind: "takeover" }
+  /**
+   * A refresh or a repair: deploy obtained new versions of credentials in
+   * the turns of these consumers, and that changed the resource's inputs.
+   * Empty when the nodes that changed them don't say whose turn it was.
+   */
+  | { kind: "turns"; turns: string[] };
+
+/**
+ * The error for a change that deploy decides after a resource's apply node
+ * and can't make in this deploy. It names the inputs that changed and
+ * which turn's rotation changed them. Only when the resource's own turn
+ * did does it say that deploying again will likely fail again, as each
+ * deploy that changes the resource then rotates again. A provider can still
+ * keep the outputs the same after the next update, so it says "likely".
+ */
+function lateChangeError(
+  resource: BaseResource,
+  action: ResourceAction,
+  cause: LateCause,
+  { refusal, remedy }: { refusal: string; remedy: string },
+): string {
+  const { id } = resource;
+  const decision = action.decision === "update" ? "update" : "replace";
+  const fields =
+    "replaceFields" in action
+      ? action.replaceFields.flatMap(({ name }) => (name ? [name] : []))
+      : "patch" in action
+        ? Object.keys(action.patch)
+        : [];
+  const inputs = describeInputs(resource, fields);
+  if (cause.kind === "takeover") {
+    const differ = fields.length === 1 ? "differs" : "differ";
+    return `Cannot ${decision} ${id} in this deploy: create took over an existing ${id} whose ${inputs.fields || "params"} ${differ} from the code, and ${refusal}. The next deploy decides the ${decision} before it applies ${id}, so it ${remedy}. Deploy again now.`;
+  }
+  const changed = `${inputs.text || "an output that it uses"} changed after deploy applied ${id}${describeTurns(id, cause.turns)}`;
+  const own =
+    cause.turns.length > 0 && cause.turns.every((turn) => turn === id);
+  const read = inputs.outputs || "the outputs it reads";
+  const advice = own
+    ? `Each deploy that changes ${id} rotates that credential again, which can change ${read} again, so deploying again will likely fail in the same way. Change the code so that ${id} takes ${read} in a param that an update can change, or no longer uses ${read === "the outputs it reads" ? "them" : read}. If the provider stops changing ${read} when it updates the resource, the next deploy can ${decision} ${id}, but if it fails with this cause again, it will keep failing until the code changes.`
+    : `The next deploy decides the ${decision} before it applies ${id}, so it ${remedy}. Deploy again now. Stop if that deploy fails with an error that names ${id}'s own change: deploying again won't help then, and that error says what to change.`;
+  const revoked = ` Until a deploy succeeds, ${id} and the resources that this failure leaves as they are keep their credential values, which can include a value that a rotation in this deploy revoked.`;
+  return `Cannot ${decision} ${id} in this deploy: ${changed}, and ${refusal}. ${advice}${revoked}`;
+}
+
+/**
+ * Names `fields` of `resource`, and the outputs of other resources that
+ * they take in its config. `text` reads "its param seen, which takes the
+ * revision of secret:a,", and is empty without fields.
+ */
+function describeInputs(
+  resource: BaseResource,
+  fields: string[],
+): { text: string; fields: string; outputs: string } {
+  if (fields.length === 0) return { text: "", fields: "", outputs: "" };
+  const config = (resource.config ?? {}) as Record<string, unknown>;
+  const asIds = (names: Iterable<string>) =>
+    listIds([...new Set(names)].map((id) => ({ id })));
+  // The fields by the outputs they read, so that fields that read the same
+  // outputs are named together.
+  const byOutputs = new Map<string, string[]>();
+  const all: string[] = [];
+  for (const field of fields) {
+    const read: string[] = [];
+    forEachOutputRef(config[field], (token) => {
+      if (isStateRef(token) || isCredentialRef(token)) return;
+      if (token.resourceId === resource.id) return;
+      read.push(`the ${token.path.join(".")} of ${token.resourceId}`);
+    });
+    all.push(...read);
+    const outputs = asIds(read);
+    byOutputs.set(outputs, [...(byOutputs.get(outputs) ?? []), field]);
+  }
+  const parts = [...byOutputs].map(([outputs, names]) =>
+    outputs
+      ? `${asIds(names)}, which ${names.length === 1 ? "takes" : "take"} ${outputs},`
+      : asIds(names),
+  );
+  const names = fields.length === 1 ? "param" : "params";
+  return {
+    text: `its ${names} ${parts.join(" and ")}`,
+    fields: `${names} ${asIds(fields)}`,
+    outputs: asIds(all),
+  };
+}
+
+/** Says whose change the rotation was for, or nothing when it isn't known. */
+function describeTurns(id: string, turns: string[]): string {
+  if (turns.length === 0) return "";
+  const others = turns.filter((turn) => turn !== id);
+  const whose = [
+    ...(turns.includes(id) ? [`${id}'s own change`] : []),
+    ...(others.length > 0
+      ? [`the change to ${listIds(others.map((other) => ({ id: other })))}`]
+      : []),
+  ];
+  return `, when deploy rotated a credential for ${whose.join(" and ")}`;
+}
 
 /**
  * Checks each record in `cascade`, before a delete-first replace deletes any
@@ -1758,6 +1883,7 @@ function persistResourceState(
         resource.id,
         current.version,
         result.actualVersion,
+        CONFLICT_EXPLANATION,
       );
     }
     ref.current = {
@@ -1767,6 +1893,17 @@ function persistResourceState(
     };
   };
 }
+
+// The deployment hold keeps other deploys out, so the record was moved by a
+// writer that the hold does not stop. One is this deploy itself: an earlier
+// delivery that ran another version of notation wrote the record under steps
+// that this version does not replay, so this version's write starts from an
+// older version.
+const CONFLICT_EXPLANATION =
+  "The record changed after this deploy read it, so the deploy stopped before this write. " +
+  "This happens when an earlier delivery of the same deploy ran another version of notation, " +
+  "or when something outside the deployment hold wrote the record. " +
+  "Run the command again: a new deploy starts from the record as it is now";
 
 function holdLost({ lease }: DurableWorkflowOptions): DeploymentHoldLostError {
   return new DeploymentHoldLostError(lease.deploymentId, lease.executionId);
@@ -1806,6 +1943,7 @@ function removeResourceState(
         resource.id,
         current.version,
         result.actualVersion,
+        CONFLICT_EXPLANATION,
       );
     }
   };

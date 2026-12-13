@@ -69,7 +69,7 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.date(),
-    volatile: true,
+    immutable: true,
   },
   /**
    * IAM can't remove a description, only set it to "". So a role without a
