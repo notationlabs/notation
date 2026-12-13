@@ -235,7 +235,7 @@ it("prints what can happen to the resource of an unfinished create", async () =>
     "    recovers a create that an earlier deploy did not finish",
     "-/+ replace test/plan/worker renamed (delete, then create)",
     "    name may force replacement",
-    "    recovers a create that an earlier deploy did not finish, and replaces the resource if that create made it",
+    "    recovers a create that an earlier deploy did not finish. If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds",
   ]);
 });
 

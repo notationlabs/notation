@@ -1,11 +1,9 @@
 import { defineCommand } from "@pokit/core";
-import { runE2e } from "./_lib/e2e";
 import { runSlowLocal } from "./_lib/slow";
 
+// The slow end-to-end tests deploy to real accounts, so only
+// `pok test slow e2e` runs them.
 export const command = defineCommand({
-  label: "Run the slow tests, and then the slow end-to-end tests",
-  run: async (r) => {
-    await runSlowLocal();
-    await runE2e(r, "test:e2e:slow");
-  },
+  label: "Run the slow tests, except the end-to-end tests",
+  run: () => runSlowLocal(),
 });

@@ -8,7 +8,7 @@
   "title": "CloudWatch Logs log group",
   "summary": "A named group of log streams in one account and Region, with the retention, encryption, access and data protection settings that apply to its log events.",
   "identity": {
-    "key": "logGroupName",
+    "fields": ["logGroupName"],
     "reuseDelay": {
       "seconds": 0,
       "proof": {
@@ -24,12 +24,14 @@
     "notes": [
       {
         "behaviour": "A name is unique within one account and Region. The account and Region come from the credentials and the endpoint, not from the request.",
+        "status": "verified",
         "proof": {
           "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html"
         }
       },
       {
         "behaviour": "Names are case-sensitive. `/x/Abc` and `/x/abc` are two log groups.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -42,6 +44,7 @@
       },
       {
         "behaviour": "The calls address the log group in three ways. DeleteLogGroup, the retention calls and the KMS calls take `logGroupName`. The calls with `logGroupIdentifier` take the name or `logGroupArn`. The tag calls and the resource policy calls take only `logGroupArn`, in `resourceArn`.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -65,6 +68,7 @@
       },
       {
         "behaviour": "Calls refuse `arn`, the form of the ARN that ends in `:*`. The tag calls and PutResourcePolicy return `ValidationException` with the message `Invalid resourceArn`. DescribeLogGroups and PutLogGroupDeletionProtection return `InvalidParameterException` with a message about the regular expression of the identifier.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -92,6 +96,7 @@
       },
       {
         "behaviour": "A log group created with the name of a deleted log group has the same `logGroupArn` and a new `creationTime`.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -104,14 +109,14 @@
       }
     ]
   },
-  "related": [{ "id": "aws/kms/key", "name": "Key" }],
+  "referencedResources": [{ "id": "aws/kms/key", "name": "Key" }],
   "fields": [
     {
       "name": "logGroupName",
       "description": "The log group's name.",
       "type": "string",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "CreateLogGroup",
           "error": {
@@ -214,13 +219,13 @@
           }
         }
       ],
-      "constraint": "1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It can't start with `aws/` in any letter case.",
-      "createCall": "CreateLogGroup",
-      "changeCall": null,
-      "readCall": ["DescribeLogGroups", "ListLogGroups"],
-      "refuses": [
+      "constraints": "1 to 512 characters of a-z, A-Z, 0-9, _, -, /, . and #. It can't start with `aws/` in any letter case.",
+      "setOnCreateBy": ["CreateLogGroup"],
+      "createOnly": true,
+      "returnedBy": ["DescribeLogGroups", "ListLogGroups"],
+      "rejectedInputs": [
         {
-          "input": "more than 512 characters",
+          "valueOrPattern": "more than 512 characters",
           "error": {
             "code": "InvalidParameterException",
             "kind": "invalid input",
@@ -237,7 +242,7 @@
           }
         },
         {
-          "input": "a character other than a-z, A-Z, 0-9, _, -, /, . and #, such as a space, : or *",
+          "valueOrPattern": "a character other than a-z, A-Z, 0-9, _, -, /, . and #, such as a space, : or *",
           "error": {
             "code": "InvalidParameterException",
             "kind": "invalid input",
@@ -254,7 +259,7 @@
           }
         },
         {
-          "input": "a name that starts with `aws/` in any letter case, such as `AWS/x`. `/aws/x` and `awsx` are accepted.",
+          "valueOrPattern": "a name that starts with `aws/` in any letter case, such as `AWS/x`. `/aws/x` and `awsx` are accepted.",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -272,7 +277,7 @@
           }
         },
         {
-          "input": "an empty string, in a response that lists the length error first",
+          "valueOrPattern": "an empty string, in a response that lists the length error first",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -290,7 +295,7 @@
           }
         },
         {
-          "input": "an empty string, in a response that lists the pattern error first",
+          "valueOrPattern": "an empty string, in a response that lists the pattern error first",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -310,8 +315,9 @@
       ],
       "notes": [
         {
-          "behaviour": "The service lists the two errors for an empty name in either order, so each order has an entry in `refuses`.",
-          "path": "refuses",
+          "behaviour": "The service lists the two errors for an empty name in either order, so each order has an entry in `rejectedInputs`.",
+          "appliesTo": "rejectedInputs",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -330,10 +336,10 @@
       "type": "enum",
       "values": ["STANDARD", "INFREQUENT_ACCESS", "ESSENTIALS", "DELIVERY"],
       "role": "input",
-      "createCall": "CreateLogGroup",
-      "changeCall": null,
-      "readCall": ["DescribeLogGroups", "ListLogGroups"],
-      "default": {
+      "setOnCreateBy": ["CreateLogGroup"],
+      "createOnly": true,
+      "returnedBy": ["DescribeLogGroups", "ListLogGroups"],
+      "readWhenNeverSet": {
         "value": "STANDARD",
         "proof": {
           "tests": [
@@ -345,9 +351,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "any other value",
+          "valueOrPattern": "any other value",
           "error": {
             "code": "InvalidParameterException",
             "kind": "invalid input",
@@ -367,6 +373,7 @@
       "notes": [
         {
           "behaviour": "A `DELIVERY` log group is only for Lambda logs that are delivered to Amazon S3 or Amazon Data Firehose. It doesn't support CloudWatch Logs Insights queries.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch_Logs_Log_Classes.html"
           }
@@ -378,7 +385,7 @@
       "description": "The ARN of the KMS key that encrypts the log events that are ingested after the key is set.",
       "type": "string",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "AssociateKmsKey",
           "proof": {
@@ -386,7 +393,7 @@
           }
         }
       ],
-      "constraint": "The ARN of a symmetric KMS key whose key policy allows the `logs.{region}.amazonaws.com` service principal to use it. Up to 256 characters.",
+      "constraints": "The ARN of a symmetric KMS key whose key policy allows the `logs.{region}.amazonaws.com` service principal to use it. Up to 256 characters.",
       "references": {
         "resource": "aws/kms/key",
         "field": "Arn",
@@ -415,15 +422,16 @@
         },
         "whenDeleted": {
           "behaviour": "The log events that were encrypted with the key can't be decrypted or read.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_AssociateKmsKey.html"
           }
         }
       },
-      "createCall": "CreateLogGroup",
-      "changeCall": "AssociateKmsKey",
-      "unsetCall": "DisassociateKmsKey",
-      "unsetRequest": {
+      "setOnCreateBy": ["CreateLogGroup"],
+      "updatedBy": ["AssociateKmsKey"],
+      "clearedBy": ["DisassociateKmsKey"],
+      "clearRequest": {
         "removes": true,
         "proof": {
           "tests": [
@@ -435,8 +443,8 @@
           ]
         }
       },
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "omitted": true,
         "proof": {
           "tests": [
@@ -448,9 +456,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "the ARN of a key whose key policy doesn't allow CloudWatch Logs to use it",
+          "valueOrPattern": "the ARN of a key whose key policy doesn't allow CloudWatch Logs to use it",
           "error": {
             "code": "AccessDeniedException",
             "kind": "invalid input",
@@ -472,7 +480,7 @@
           }
         },
         {
-          "input": "a key ID or an alias name instead of an ARN",
+          "valueOrPattern": "a key ID or an alias name instead of an ARN",
           "error": {
             "code": "InvalidParameterException",
             "kind": "invalid input",
@@ -499,7 +507,7 @@
           }
         },
         {
-          "input": "the ARN of an asymmetric key, also one with the key usage ENCRYPT_DECRYPT",
+          "valueOrPattern": "the ARN of an asymmetric key, also one with the key usage ENCRYPT_DECRYPT",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -517,7 +525,7 @@
           }
         },
         {
-          "input": "the ARN of a key that is pending deletion",
+          "valueOrPattern": "the ARN of a key that is pending deletion",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -538,12 +546,14 @@
       "notes": [
         {
           "behaviour": "After DisassociateKmsKey, the events that were encrypted with the key stay encrypted with it, so CloudWatch Logs still needs permission to use the key to read them.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DisassociateKmsKey.html"
           }
         },
         {
           "behaviour": "A new key can take up to 5 minutes to take effect for new log events. DescribeLogGroups shows the change at once.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -557,6 +567,7 @@
         },
         {
           "behaviour": "DescribeLogGroups returns the ARN exactly as it was sent.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -574,7 +585,7 @@
       "description": "The log group's tags.",
       "type": "map<string, string>",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "TagResource",
           "proof": {
@@ -582,10 +593,10 @@
           }
         }
       ],
-      "constraint": "1 to 50 entries. Keys are 1 to 128 characters and values are 0 to 256 characters, of letters, spaces, digits and _ . : / = + - @. Keys can't start with `aws:`.",
-      "createCall": "CreateLogGroup",
-      "changeCall": ["TagResource", "UntagResource"],
-      "omittedEntries": {
+      "constraints": "1 to 50 entries. Keys are 1 to 128 characters and values are 0 to 256 characters, of letters, spaces, digits and _ . : / = + - @. Keys can't start with `aws:`.",
+      "setOnCreateBy": ["CreateLogGroup"],
+      "updatedBy": ["TagResource", "UntagResource"],
+      "onOmittedEntries": {
         "entries": "kept",
         "proof": {
           "tests": [
@@ -597,8 +608,8 @@
           ]
         }
       },
-      "readCall": "ListTagsForResource",
-      "default": {
+      "returnedBy": ["ListTagsForResource"],
+      "readWhenNeverSet": {
         "value": "{}",
         "proof": {
           "tests": [
@@ -610,9 +621,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "an empty map",
+          "valueOrPattern": "an empty map",
           "calls": ["CreateLogGroup", "TagResource"],
           "error": {
             "code": "InvalidParameterException",
@@ -630,7 +641,7 @@
           }
         },
         {
-          "input": "more than 50 entries in the request",
+          "valueOrPattern": "more than 50 entries in the request",
           "calls": ["CreateLogGroup"],
           "error": {
             "code": "InvalidParameterException",
@@ -648,7 +659,7 @@
           }
         },
         {
-          "input": "a key of more than 128 characters",
+          "valueOrPattern": "a key of more than 128 characters",
           "calls": ["CreateLogGroup", "TagResource"],
           "error": {
             "code": "InvalidParameterException",
@@ -666,7 +677,7 @@
           }
         },
         {
-          "input": "a value of more than 256 characters",
+          "valueOrPattern": "a value of more than 256 characters",
           "calls": ["TagResource"],
           "error": {
             "code": "InvalidParameterException",
@@ -684,7 +695,7 @@
           }
         },
         {
-          "input": "a key that starts with `aws:`",
+          "valueOrPattern": "a key that starts with `aws:`",
           "calls": ["CreateLogGroup", "TagResource"],
           "error": {
             "code": "InvalidParameterException",
@@ -705,6 +716,7 @@
       "notes": [
         {
           "behaviour": "TagResource overwrites the value of a key that the log group already has.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -746,7 +758,7 @@
         "3653"
       ],
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "PutRetentionPolicy",
           "proof": {
@@ -767,9 +779,9 @@
           ]
         }
       },
-      "changeCall": "PutRetentionPolicy",
-      "unsetCall": "DeleteRetentionPolicy",
-      "unsetRequest": {
+      "updatedBy": ["PutRetentionPolicy"],
+      "clearedBy": ["DeleteRetentionPolicy"],
+      "clearRequest": {
         "removes": true,
         "proof": {
           "tests": [
@@ -781,8 +793,8 @@
           ]
         }
       },
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "omitted": true,
         "note": "The log events don't expire.",
         "proof": {
@@ -800,9 +812,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "any other number, such as 0, 2, -1 or 3654",
+          "valueOrPattern": "any other number, such as 0, 2, -1 or 3654",
           "error": {
             "code": "InvalidParameterException",
             "kind": "invalid input",
@@ -819,7 +831,7 @@
           }
         },
         {
-          "input": "any value, and its removal",
+          "valueOrPattern": "any value, and its removal",
           "when": { "field": "logGroupClass", "is": ["DELIVERY"] },
           "calls": ["PutRetentionPolicy", "DeleteRetentionPolicy"],
           "error": {
@@ -841,6 +853,7 @@
       "notes": [
         {
           "behaviour": "A `DELIVERY` log group returns `retentionInDays` 2. The API reference says that its log events are kept for one day.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -854,12 +867,14 @@
         },
         {
           "behaviour": "An account-level retention policy (PutAccountPolicy with `policyType` `RETENTION_POLICY`) that selects the log group overrides its retention. DescribeLogGroups then returns the policy's retention in `retentionInDays` and the policy's name in `retentionPolicyName`. PutRetentionPolicy still succeeds, and its value applies again when the account policy stops applying.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutRetentionPolicy.html"
           }
         },
         {
           "behaviour": "An account-level retention policy takes effect 24 hours after it is created or updated. Directly after PutAccountPolicy, DescribeLogGroups still returns the log group's own retention and no `retentionPolicyName`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -873,6 +888,7 @@
         },
         {
           "behaviour": "CloudWatch Logs deletes expired log events up to 72 hours after they expire.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutRetentionPolicy.html"
           }
@@ -884,8 +900,8 @@
       "description": "The name of the account-level retention policy that sets the log group's retention.",
       "type": "string",
       "role": "output",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "omitted": true,
         "proof": {
           "tests": [
@@ -904,7 +920,7 @@
       "description": "Whether DeleteLogGroup is refused.",
       "type": "boolean",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "PutLogGroupDeletionProtection",
           "proof": {
@@ -912,10 +928,10 @@
           }
         }
       ],
-      "createCall": "CreateLogGroup",
-      "changeCall": "PutLogGroupDeletionProtection",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "setOnCreateBy": ["CreateLogGroup"],
+      "updatedBy": ["PutLogGroupDeletionProtection"],
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "value": "false",
         "proof": {
           "tests": [
@@ -934,7 +950,7 @@
       "description": "Whether callers can send log events to the log group with a bearer token.",
       "type": "boolean",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "PutBearerTokenAuthentication",
           "proof": {
@@ -955,9 +971,9 @@
           ]
         }
       },
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "any value",
+          "valueOrPattern": "any value",
           "when": { "field": "logGroupClass", "is": ["DELIVERY"] },
           "calls": ["PutBearerTokenAuthentication"],
           "error": {
@@ -976,9 +992,9 @@
           }
         }
       ],
-      "changeCall": "PutBearerTokenAuthentication",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "updatedBy": ["PutBearerTokenAuthentication"],
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "value": "false",
         "proof": {
           "tests": [
@@ -1021,7 +1037,7 @@
           "description": "The policy, as a JSON string.",
           "type": "string",
           "role": "input",
-          "required": [
+          "requiredBy": [
             {
               "call": "PutDataProtectionPolicy",
               "proof": {
@@ -1029,10 +1045,10 @@
               }
             }
           ],
-          "constraint": "A JSON data protection policy with a `Version`, one statement with an `Audit` operation and one with a `Deidentify` operation, which name the same data identifiers.",
-          "changeCall": "PutDataProtectionPolicy",
-          "unsetCall": "DeleteDataProtectionPolicy",
-          "unsetRequest": {
+          "constraints": "A JSON data protection policy with a `Version`, one statement with an `Audit` operation and one with a `Deidentify` operation, which name the same data identifiers.",
+          "updatedBy": ["PutDataProtectionPolicy"],
+          "clearedBy": ["DeleteDataProtectionPolicy"],
+          "clearRequest": {
             "removes": true,
             "proof": {
               "tests": [
@@ -1044,8 +1060,8 @@
               ]
             }
           },
-          "readCall": "GetDataProtectionPolicy",
-          "default": {
+          "returnedBy": ["GetDataProtectionPolicy"],
+          "readWhenNeverSet": {
             "omitted": true,
             "proof": {
               "tests": [
@@ -1057,9 +1073,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "a document without `Version`",
+              "valueOrPattern": "a document without `Version`",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -1076,7 +1092,7 @@
               }
             },
             {
-              "input": "its removal from a log group that has never had a data protection policy. On a log group whose policy was deleted, the call succeeds.",
+              "valueOrPattern": "its removal from a log group that has never had a data protection policy. On a log group whose policy was deleted, the call succeeds.",
               "calls": ["DeleteDataProtectionPolicy"],
               "error": {
                 "code": "ResourceNotFoundException",
@@ -1102,6 +1118,7 @@
           "notes": [
             {
               "behaviour": "GetDataProtectionPolicy returns the document exactly as it was sent, with its whitespace.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1114,12 +1131,14 @@
             },
             {
               "behaviour": "When the account also has an account-level data protection policy (PutAccountPolicy with `policyType` `DATA_PROTECTION_POLICY`), both policies apply to the log group. An identifier in either policy is audited and masked.",
+              "status": "verified",
               "proof": {
                 "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutDataProtectionPolicy.html"
               }
             },
             {
               "behaviour": "PutDataProtectionPolicy replaces the whole document.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1132,6 +1151,7 @@
             },
             {
               "behaviour": "An account-level data protection policy also applies to the log group. Data that either policy names is masked.",
+              "status": "verified",
               "proof": {
                 "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutDataProtectionPolicy.html"
               }
@@ -1143,7 +1163,7 @@
           "description": "When the policy was last changed, in milliseconds since the Unix epoch.",
           "type": "long",
           "role": "output",
-          "readCall": ["GetDataProtectionPolicy", "PutDataProtectionPolicy"],
+          "returnedBy": ["GetDataProtectionPolicy", "PutDataProtectionPolicy"],
           "notes": []
         }
       ],
@@ -1155,8 +1175,8 @@
       "type": "enum",
       "values": ["ACTIVATED", "DELETED", "ARCHIVED", "DISABLED"],
       "role": "output",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "omitted": true,
         "proof": {
           "tests": [
@@ -1171,6 +1191,7 @@
       "notes": [
         {
           "behaviour": "The value is `ACTIVATED` after PutDataProtectionPolicy and `DELETED` after DeleteDataProtectionPolicy. After a delete, it isn't omitted again.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1217,7 +1238,7 @@
           "description": "The policy, as a JSON string, such as `{\"Fields\":[\"requestId\"]}`.",
           "type": "string",
           "role": "input",
-          "required": [
+          "requiredBy": [
             {
               "call": "PutIndexPolicy",
               "proof": {
@@ -1225,10 +1246,10 @@
               }
             }
           ],
-          "constraint": "1 to 51,200 characters of JSON. Each field name has up to 100 characters.",
-          "changeCall": "PutIndexPolicy",
-          "unsetCall": "DeleteIndexPolicy",
-          "unsetRequest": {
+          "constraints": "1 to 51,200 characters of JSON. Each field name has up to 100 characters.",
+          "updatedBy": ["PutIndexPolicy"],
+          "clearedBy": ["DeleteIndexPolicy"],
+          "clearRequest": {
             "removes": true,
             "proof": {
               "tests": [
@@ -1240,8 +1261,8 @@
               ]
             }
           },
-          "readCall": ["DescribeIndexPolicies", "PutIndexPolicy"],
-          "default": {
+          "returnedBy": ["DescribeIndexPolicies", "PutIndexPolicy"],
+          "readWhenNeverSet": {
             "omitted": true,
             "note": "DescribeIndexPolicies returns an empty list.",
             "proof": {
@@ -1254,9 +1275,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "a document that isn't JSON, or whose `Fields` isn't a list",
+              "valueOrPattern": "a document that isn't JSON, or whose `Fields` isn't a list",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -1273,7 +1294,7 @@
               }
             },
             {
-              "input": "its removal from a log group that has no field index policy, including one whose policy was deleted",
+              "valueOrPattern": "its removal from a log group that has no field index policy, including one whose policy was deleted",
               "calls": ["DeleteIndexPolicy"],
               "error": {
                 "code": "ResourceNotFoundException",
@@ -1294,6 +1315,7 @@
           "notes": [
             {
               "behaviour": "DescribeIndexPolicies returns the document exactly as it was sent.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1311,7 +1333,7 @@
           "description": "When the policy was last changed, in milliseconds since the Unix epoch.",
           "type": "long",
           "role": "output",
-          "readCall": ["DescribeIndexPolicies", "PutIndexPolicy"],
+          "returnedBy": ["DescribeIndexPolicies", "PutIndexPolicy"],
           "notes": []
         },
         {
@@ -1320,10 +1342,11 @@
           "type": "enum",
           "values": ["LOG_GROUP", "ACCOUNT"],
           "role": "output",
-          "readCall": ["DescribeIndexPolicies", "PutIndexPolicy"],
+          "returnedBy": ["DescribeIndexPolicies", "PutIndexPolicy"],
           "notes": [
             {
               "behaviour": "The log group's own policy has `source` `LOG_GROUP`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -1340,6 +1363,7 @@
       "notes": [
         {
           "behaviour": "The log group's own policy replaces any account-level field index policy for the log group.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutIndexPolicy.html"
           }
@@ -1376,16 +1400,16 @@
               "description": "Adds keys with static values to the log event.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The keys to add.",
                   "type": "list<object>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1393,16 +1417,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "key",
                       "description": "The key to add.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1410,17 +1434,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "value",
                       "description": "The value of the key.",
                       "type": "string",
-                      "constraint": "1 to 256 characters.",
+                      "constraints": "1 to 256 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1428,8 +1452,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
@@ -1437,9 +1461,9 @@
                       "description": "Whether the processor replaces the value when the target key already exists.",
                       "type": "boolean",
                       "role": "input",
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
-                      "default": {
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
+                      "readWhenNeverSet": {
                         "value": "false",
                         "proof": {
                           "tests": [
@@ -1464,16 +1488,16 @@
               "description": "Copies the values of fields to other fields.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The values to copy.",
                   "type": "list<object>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1481,16 +1505,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "source",
                       "description": "The key whose value is copied.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1498,17 +1522,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "target",
                       "description": "The key that the value is copied to.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1516,8 +1540,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
@@ -1525,9 +1549,9 @@
                       "description": "Whether the processor replaces the value when the target key already exists.",
                       "type": "boolean",
                       "role": "input",
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
-                      "default": {
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
+                      "readWhenNeverSet": {
                         "value": "false",
                         "proof": {
                           "tests": [
@@ -1552,57 +1576,57 @@
               "description": "Parses comma-separated values into fields. It is a parser.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "quoteCharacter",
                   "description": "The character that encloses the text of one column.",
                   "type": "string",
-                  "constraint": "1 character.",
+                  "constraints": "1 character.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "delimiter",
                   "description": "The character between columns. `\\t` and `\\s` are also accepted.",
                   "type": "string",
-                  "constraint": "1 to 2 characters.",
+                  "constraints": "1 to 2 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "columns",
                   "description": "The names of the columns, in order.",
                   "type": "list<string>",
-                  "constraint": "0 to 100 entries.",
+                  "constraints": "0 to 100 entries.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "source",
                   "description": "The field to parse.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "destination",
                   "description": "The parent field that the parsed fields are put under.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -1613,16 +1637,16 @@
               "description": "Converts a date and time in a field to another format.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The key whose value is converted.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1630,17 +1654,17 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "target",
                   "description": "The key that the converted value is put in.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1648,27 +1672,27 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "targetFormat",
                   "description": "The format of the converted value.",
                   "type": "string",
-                  "constraint": "1 to 64 characters.",
+                  "constraints": "1 to 64 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "matchPatterns",
                   "description": "The patterns that the source value is matched against.",
                   "type": "list<string>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1676,38 +1700,38 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "sourceTimezone",
                   "description": "The time zone of the source value.",
                   "type": "string",
-                  "constraint": "At least 1 character.",
+                  "constraints": "At least 1 character.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "targetTimezone",
                   "description": "The time zone of the converted value.",
                   "type": "string",
-                  "constraint": "At least 1 character.",
+                  "constraints": "At least 1 character.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "locale",
                   "description": "The locale of the source value.",
                   "type": "string",
-                  "constraint": "At least 1 character.",
+                  "constraints": "At least 1 character.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -1718,16 +1742,16 @@
               "description": "Removes fields from the log event.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "withKeys",
                   "description": "The keys to remove.",
                   "type": "list<string>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1735,8 +1759,8 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -1747,26 +1771,26 @@
               "description": "Parses unstructured text with a grok pattern. It is a parser.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "match",
                   "description": "The grok pattern, such as `%{WORD:verb}`.",
                   "type": "string",
-                  "constraint": "1 to 512 characters.",
+                  "constraints": "1 to 512 characters.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1774,11 +1798,11 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
-                  "refuses": [
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
+                  "rejectedInputs": [
                     {
-                      "input": "a pattern that isn't defined, such as `%{NOTAPATTERN:x}`",
+                      "valueOrPattern": "a pattern that isn't defined, such as `%{NOTAPATTERN:x}`",
                       "error": {
                         "code": "InvalidParameterException",
                         "kind": "invalid input",
@@ -1805,16 +1829,16 @@
               "description": "Converts a list of objects in a field to a map.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The key of the list.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1822,17 +1846,17 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "key",
                   "description": "The member of each object whose value becomes a key of the map.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1840,28 +1864,28 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "valueKey",
                   "description": "The member of each object whose value becomes the value in the map. When it is left out, the whole object is the value.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "target",
                   "description": "The key that the map is put in.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
@@ -1869,9 +1893,9 @@
                   "description": "Whether the map keeps one object for each key instead of a list.",
                   "type": "boolean",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
-                  "default": {
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
+                  "readWhenNeverSet": {
                     "value": "false",
                     "proof": {
                       "tests": [
@@ -1891,8 +1915,8 @@
                   "type": "enum",
                   "values": ["first", "last"],
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -1903,16 +1927,16 @@
               "description": "Converts the values of fields to lowercase.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "withKeys",
                   "description": "The keys of the fields.",
                   "type": "list<string>",
-                  "constraint": "1 to 10 entries.",
+                  "constraints": "1 to 10 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1920,8 +1944,8 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -1932,16 +1956,16 @@
               "description": "Moves fields to other keys.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The fields to move.",
                   "type": "list<object>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -1949,16 +1973,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "source",
                       "description": "The key to move.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1966,17 +1990,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "target",
                       "description": "The key to move it to.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -1984,8 +2008,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
@@ -1993,9 +2017,9 @@
                       "description": "Whether the processor replaces the value when the target key already exists.",
                       "type": "boolean",
                       "role": "input",
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
-                      "default": {
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
+                      "readWhenNeverSet": {
                         "value": "false",
                         "proof": {
                           "tests": [
@@ -2020,17 +2044,17 @@
               "description": "Parses Amazon CloudFront access logs. It is a parser for a type of AWS vended log.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse. When it is left out, the processor parses the whole log event.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2041,27 +2065,27 @@
               "description": "Parses JSON into fields. It is a parser.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "destination",
                   "description": "The parent field that the parsed fields are put under.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2072,67 +2096,67 @@
               "description": "Parses key-value pairs, such as `a=1&b=2`, into fields. It is a parser.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "destination",
                   "description": "The parent field that the parsed fields are put under.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "fieldDelimiter",
                   "description": "The string between pairs.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "keyValueDelimiter",
                   "description": "The string between the key and the value of a pair.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "keyPrefix",
                   "description": "A prefix added to each parsed key.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "nonMatchValue",
                   "description": "The value given to a pair that can't be split.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
@@ -2140,9 +2164,9 @@
                   "description": "Whether the processor replaces the value when the target key already exists.",
                   "type": "boolean",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
-                  "default": {
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
+                  "readWhenNeverSet": {
                     "value": "false",
                     "proof": {
                       "tests": [
@@ -2164,17 +2188,17 @@
               "description": "Parses Amazon Route 53 Resolver query logs. It is a parser for a type of AWS vended log.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse. When it is left out, the processor parses the whole log event.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2185,17 +2209,17 @@
               "description": "Converts log events to the Open Cybersecurity Schema Framework (OCSF) format. It is a parser.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
@@ -2210,7 +2234,7 @@
                     "AWSWAF"
                   ],
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2218,8 +2242,8 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
@@ -2228,7 +2252,7 @@
                   "type": "enum",
                   "values": ["V1.1", "V1.5"],
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2236,18 +2260,18 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 },
                 {
                   "name": "mappingVersion",
                   "description": "The version of the mapping to OCSF.",
                   "type": "string",
-                  "constraint": "1 to 10 characters. Matches `^\\d+\\.\\d+(\\.\\d+)?$`.",
+                  "constraints": "1 to 10 characters. Matches `^\\d+\\.\\d+(\\.\\d+)?$`.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2258,17 +2282,17 @@
               "description": "Parses Amazon RDS for PostgreSQL logs. It is a parser for a type of AWS vended log.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse. When it is left out, the processor parses the whole log event.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2279,17 +2303,17 @@
               "description": "Parses Amazon VPC flow logs. It is a parser for a type of AWS vended log.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse. When it is left out, the processor parses the whole log event.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2300,17 +2324,17 @@
               "description": "Parses AWS WAF logs. It is a parser for a type of AWS vended log.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "source",
                   "description": "The field to parse. When it is left out, the processor parses the whole log event.",
                   "type": "string",
-                  "constraint": "1 to 128 characters.",
+                  "constraints": "1 to 128 characters.",
                   "role": "input",
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2321,16 +2345,16 @@
               "description": "Renames fields.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The fields to rename.",
                   "type": "list<object>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2338,16 +2362,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "key",
                       "description": "The key to rename.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2355,17 +2379,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "renameTo",
                       "description": "The new key.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2373,8 +2397,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
@@ -2382,9 +2406,9 @@
                       "description": "Whether the processor replaces the value when the target key already exists.",
                       "type": "boolean",
                       "role": "input",
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
-                      "default": {
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
+                      "readWhenNeverSet": {
                         "value": "false",
                         "proof": {
                           "tests": [
@@ -2409,16 +2433,16 @@
               "description": "Splits the values of fields into lists.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The fields to split.",
                   "type": "list<object>",
-                  "constraint": "1 to 10 entries.",
+                  "constraints": "1 to 10 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2426,16 +2450,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "source",
                       "description": "The key of the field.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2443,17 +2467,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "delimiter",
                       "description": "The string to split the value on.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2461,8 +2485,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     }
                   ],
@@ -2476,16 +2500,16 @@
               "description": "Replaces matches of a regular expression in the values of fields.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The replacements.",
                   "type": "list<object>",
-                  "constraint": "1 to 10 entries.",
+                  "constraints": "1 to 10 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2493,16 +2517,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "source",
                       "description": "The key of the field.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2510,17 +2534,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "from",
                       "description": "The regular expression to match.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2528,17 +2552,17 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
                       "name": "to",
                       "description": "The string that replaces each match.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2546,8 +2570,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     }
                   ],
@@ -2561,16 +2585,16 @@
               "description": "Removes leading and trailing whitespace from the values of fields.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "withKeys",
                   "description": "The keys of the fields.",
                   "type": "list<string>",
-                  "constraint": "1 to 10 entries.",
+                  "constraints": "1 to 10 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2578,8 +2602,8 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2590,16 +2614,16 @@
               "description": "Converts the values of fields to another type.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "entries",
                   "description": "The fields to convert.",
                   "type": "list<object>",
-                  "constraint": "1 to 5 entries.",
+                  "constraints": "1 to 5 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2607,16 +2631,16 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "fields": [
                     {
                       "name": "key",
                       "description": "The key of the field.",
                       "type": "string",
-                      "constraint": "1 to 128 characters.",
+                      "constraints": "1 to 128 characters.",
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2624,8 +2648,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     },
                     {
@@ -2634,7 +2658,7 @@
                       "type": "enum",
                       "values": ["boolean", "integer", "double", "string"],
                       "role": "input",
-                      "required": [
+                      "requiredBy": [
                         {
                           "call": "PutTransformer",
                           "proof": {
@@ -2642,8 +2666,8 @@
                           }
                         }
                       ],
-                      "changeCall": "PutTransformer",
-                      "readCall": "GetTransformer",
+                      "updatedBy": ["PutTransformer"],
+                      "returnedBy": ["GetTransformer"],
                       "notes": []
                     }
                   ],
@@ -2657,16 +2681,16 @@
               "description": "Converts the values of fields to uppercase.",
               "type": "object",
               "role": "input",
-              "changeCall": "PutTransformer",
-              "readCall": "GetTransformer",
+              "updatedBy": ["PutTransformer"],
+              "returnedBy": ["GetTransformer"],
               "fields": [
                 {
                   "name": "withKeys",
                   "description": "The keys of the fields.",
                   "type": "list<string>",
-                  "constraint": "1 to 10 entries.",
+                  "constraints": "1 to 10 entries.",
                   "role": "input",
-                  "required": [
+                  "requiredBy": [
                     {
                       "call": "PutTransformer",
                       "proof": {
@@ -2674,8 +2698,8 @@
                       }
                     }
                   ],
-                  "changeCall": "PutTransformer",
-                  "readCall": "GetTransformer",
+                  "updatedBy": ["PutTransformer"],
+                  "returnedBy": ["GetTransformer"],
                   "notes": []
                 }
               ],
@@ -2683,8 +2707,8 @@
             }
           ],
           "role": "input",
-          "constraint": "1 to 20 processors. The first processor is a parser: `csv`, `grok`, `parseJSON`, `parseKeyValue`, `parseToOCSF`, or a parser for a type of AWS vended log. The parsers for types of AWS vended log are `parseCloudfront`, `parsePostgres`, `parseRoute53`, `parseVPC` and `parseWAF`. A transformer has at most one of them, and it must be first. `addKeys` and `copyValue` may each appear only once.",
-          "required": [
+          "constraints": "1 to 20 processors. The first processor is a parser: `csv`, `grok`, `parseJSON`, `parseKeyValue`, `parseToOCSF`, or a parser for a type of AWS vended log. The parsers for types of AWS vended log are `parseCloudfront`, `parsePostgres`, `parseRoute53`, `parseVPC` and `parseWAF`. A transformer has at most one of them, and it must be first. `addKeys` and `copyValue` may each appear only once.",
+          "requiredBy": [
             {
               "call": "PutTransformer",
               "proof": {
@@ -2692,8 +2716,8 @@
               }
             }
           ],
-          "changeCall": "PutTransformer",
-          "omittedEntries": {
+          "updatedBy": ["PutTransformer"],
+          "onOmittedEntries": {
             "entries": "removed",
             "proof": {
               "tests": [
@@ -2705,8 +2729,8 @@
               ]
             }
           },
-          "unsetCall": "DeleteTransformer",
-          "unsetRequest": {
+          "clearedBy": ["DeleteTransformer"],
+          "clearRequest": {
             "removes": true,
             "proof": {
               "tests": [
@@ -2718,8 +2742,8 @@
               ]
             }
           },
-          "readCall": "GetTransformer",
-          "default": {
+          "returnedBy": ["GetTransformer"],
+          "readWhenNeverSet": {
             "value": "[]",
             "note": "GetTransformer returns an empty `transformerConfig`.",
             "proof": {
@@ -2732,9 +2756,9 @@
               ]
             }
           },
-          "refuses": [
+          "rejectedInputs": [
             {
-              "input": "an empty list",
+              "valueOrPattern": "an empty list",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2751,7 +2775,7 @@
               }
             },
             {
-              "input": "more than 20 processors",
+              "valueOrPattern": "more than 20 processors",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2768,7 +2792,7 @@
               }
             },
             {
-              "input": "a list whose first processor isn't a parser",
+              "valueOrPattern": "a list whose first processor isn't a parser",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2785,7 +2809,7 @@
               }
             },
             {
-              "input": "a parser for a type of AWS vended log, such as `parseVPC`, that isn't the first processor",
+              "valueOrPattern": "a parser for a type of AWS vended log, such as `parseVPC`, that isn't the first processor",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2802,7 +2826,7 @@
               }
             },
             {
-              "input": "two parsers for types of AWS vended log",
+              "valueOrPattern": "two parsers for types of AWS vended log",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2819,7 +2843,7 @@
               }
             },
             {
-              "input": "more than one `addKeys` processor, or more than one `copyValue` processor",
+              "valueOrPattern": "more than one `addKeys` processor, or more than one `copyValue` processor",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2836,7 +2860,7 @@
               }
             },
             {
-              "input": "a processor with no member",
+              "valueOrPattern": "a processor with no member",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2853,7 +2877,7 @@
               }
             },
             {
-              "input": "a processor with more than one member",
+              "valueOrPattern": "a processor with more than one member",
               "error": {
                 "code": "InvalidParameterException",
                 "kind": "invalid input",
@@ -2870,7 +2894,7 @@
               }
             },
             {
-              "input": "its removal from a log group that has no transformer, including one whose transformer was deleted",
+              "valueOrPattern": "its removal from a log group that has no transformer, including one whose transformer was deleted",
               "calls": ["DeleteTransformer"],
               "error": {
                 "code": "ResourceNotFoundException",
@@ -2891,6 +2915,7 @@
           "notes": [
             {
               "behaviour": "GetTransformer returns the processors in the order they were sent. Apart from the members that have a `default`, it adds none. For example, it doesn't add `source` to `parseJSON` or `grok`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2908,6 +2933,7 @@
             },
             {
               "behaviour": "PutTransformer accepts more than five parser-type processors and more than one `grok` processor.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2926,8 +2952,8 @@
           "description": "When the transformer was created, in milliseconds since the Unix epoch.",
           "type": "long",
           "role": "output",
-          "readCall": "GetTransformer",
-          "default": {
+          "returnedBy": ["GetTransformer"],
+          "readWhenNeverSet": {
             "omitted": true,
             "proof": {
               "tests": [
@@ -2942,6 +2968,7 @@
           "notes": [
             {
               "behaviour": "A PutTransformer that replaces a transformer keeps `creationTime`. A PutTransformer after DeleteTransformer sets a new `creationTime`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -2964,8 +2991,8 @@
           "description": "When the transformer was last changed, in milliseconds since the Unix epoch. It equals `creationTime` until the transformer is replaced.",
           "type": "long",
           "role": "output",
-          "readCall": "GetTransformer",
-          "default": {
+          "returnedBy": ["GetTransformer"],
+          "readWhenNeverSet": {
             "omitted": true,
             "proof": {
               "tests": [
@@ -2983,12 +3010,14 @@
       "notes": [
         {
           "behaviour": "The log group's own transformer replaces any account-level transformer (PutAccountPolicy with `policyType` `TRANSFORMER_POLICY`) for the log group. After DeleteTransformer, an account-level transformer that applies to the log group takes effect.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteTransformer.html"
           }
         },
         {
           "behaviour": "GetTransformer returns only the log group's own transformer, not an account-level transformer that applies to the log group.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_GetTransformer.html"
           }
@@ -3006,10 +3035,10 @@
           "description": "The IAM policy, as a JSON string.",
           "type": "string",
           "role": "input",
-          "constraint": "1 to 51,200 characters of JSON. Only the actions `logs:PutLogEvents` and `logs:CreateLogStream`, and only AWS service principals.",
-          "changeCall": "PutResourcePolicy",
-          "unsetCall": "DeleteResourcePolicy",
-          "unsetRequest": {
+          "constraints": "1 to 51,200 characters of JSON. Only the actions `logs:PutLogEvents` and `logs:CreateLogStream`, and only AWS service principals.",
+          "updatedBy": ["PutResourcePolicy"],
+          "clearedBy": ["DeleteResourcePolicy"],
+          "clearRequest": {
             "removes": true,
             "proof": {
               "tests": [
@@ -3021,8 +3050,8 @@
               ]
             }
           },
-          "readCall": "DescribeResourcePolicies",
-          "default": {
+          "returnedBy": ["DescribeResourcePolicies"],
+          "readWhenNeverSet": {
             "omitted": true,
             "note": "DescribeResourcePolicies returns an empty list.",
             "proof": {
@@ -3038,6 +3067,7 @@
           "notes": [
             {
               "behaviour": "DescribeResourcePolicies returns the document in a normalised form. For example, an `Action` list with one entry is returned as a string. A program parses both documents before it compares them.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -3055,7 +3085,7 @@
           "description": "The policy's revision.",
           "type": "string",
           "role": "output",
-          "readCall": ["DescribeResourcePolicies", "PutResourcePolicy"],
+          "returnedBy": ["DescribeResourcePolicies", "PutResourcePolicy"],
           "precondition": {
             "calls": ["PutResourcePolicy", "DeleteResourcePolicy"],
             "error": {
@@ -3081,6 +3111,7 @@
           "notes": [
             {
               "behaviour": "The first revision is `1`. Each PutResourcePolicy adds 1, also when the document is unchanged. A policy made after a delete starts again at `1`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -3103,7 +3134,7 @@
           "description": "When the policy was last changed, in milliseconds since the Unix epoch.",
           "type": "long",
           "role": "output",
-          "readCall": ["DescribeResourcePolicies", "PutResourcePolicy"],
+          "returnedBy": ["DescribeResourcePolicies", "PutResourcePolicy"],
           "notes": []
         }
       ],
@@ -3114,10 +3145,11 @@
       "description": "The log group's ARN followed by `:*`, for use in IAM policies.",
       "type": "string",
       "role": "output",
-      "readCall": "DescribeLogGroups",
+      "returnedBy": ["DescribeLogGroups"],
       "notes": [
         {
           "behaviour": "The value is `logGroupArn` followed by `:*`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3135,7 +3167,7 @@
       "description": "The log group's ARN, `arn:{partition}:logs:{region}:{account_id}:log-group:{logGroupName}`.",
       "type": "string",
       "role": "output",
-      "required": [
+      "requiredBy": [
         {
           "call": "TagResource",
           "proof": {
@@ -3155,7 +3187,7 @@
           }
         }
       ],
-      "readCall": ["DescribeLogGroups", "ListLogGroups"],
+      "returnedBy": ["DescribeLogGroups", "ListLogGroups"],
       "notes": []
     },
     {
@@ -3163,7 +3195,7 @@
       "description": "When the log group was created, in milliseconds since the Unix epoch.",
       "type": "long",
       "role": "output",
-      "readCall": "DescribeLogGroups",
+      "returnedBy": ["DescribeLogGroups"],
       "notes": []
     },
     {
@@ -3171,8 +3203,8 @@
       "description": "The number of bytes of log events that the log group stores. Events that have expired aren't counted.",
       "type": "long",
       "role": "output",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "value": "0",
         "proof": {
           "tests": [
@@ -3191,8 +3223,8 @@
       "description": "The number of metric filters on the log group.",
       "type": "integer",
       "role": "output",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "value": "0",
         "proof": {
           "tests": [
@@ -3212,8 +3244,8 @@
       "type": "list<enum>",
       "values": ["ACCOUNT_DATA_PROTECTION"],
       "role": "output",
-      "readCall": "DescribeLogGroups",
-      "default": {
+      "returnedBy": ["DescribeLogGroups"],
+      "readWhenNeverSet": {
         "omitted": true,
         "proof": {
           "tests": [
@@ -3276,6 +3308,7 @@
       "notes": [
         {
           "behaviour": "The JS SDK doesn't check the request against the API model. The service checks it and returns `InvalidParameterException`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3356,10 +3389,10 @@
         {
           "path": "nextToken",
           "type": "string",
-          "omittedWhen": "No more pages remain."
+          "omittedFromResponseWhen": "No more pages remain."
         }
       ],
-      "pages": "nextToken",
+      "pageParameter": "nextToken",
       "permission": "logs:DescribeLogGroups",
       "proof": {
         "tests": [
@@ -3382,7 +3415,7 @@
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html"
       },
       "notFound": {
-        "empty": "logGroups",
+        "emptyListAt": "logGroups",
         "proof": {
           "tests": [
             {
@@ -3401,6 +3434,7 @@
       "notes": [
         {
           "behaviour": "The results are sorted by name.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3413,6 +3447,7 @@
         },
         {
           "behaviour": "`logGroupIdentifiers` can't be sent with `logGroupNamePrefix` or `logGroupNamePattern`. The call is refused with `InvalidParameterException` and the message `No other input filter parameter can be provided with LogGroupIdentifiers`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3425,6 +3460,7 @@
         },
         {
           "behaviour": "With `logGroupNamePattern`, each log group in the response has only `arn`, `creationTime`, `logGroupArn`, `logGroupClass`, `logGroupName` and `metricFilterCount`. The API reference says that only `arn`, `creationTime` and `logGroupName` are returned.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3438,6 +3474,7 @@
         },
         {
           "behaviour": "For a few seconds after a create, a `logGroupNamePattern` search doesn't return the new log group.",
+          "status": "assumed",
           "proof": {
             "tests": [
               {
@@ -3446,11 +3483,11 @@
                 "verifiedAt": "2026-12-07"
               }
             ]
-          },
-          "assumed": true
+          }
         },
         {
           "behaviour": "`logGroupNamePattern` can't be sent with `logGroupNamePrefix`. The call is refused with `InvalidParameterException` and the message `LogGroup name prefix and LogGroup name pattern are mutually exclusive parameters.`",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3463,6 +3500,7 @@
         },
         {
           "behaviour": "A `logGroupClass` filter of `INFREQUENT_ACCESS` or `ESSENTIALS` returns the log groups of both classes. For a few seconds after a create, the filter doesn't return the new log group.",
+          "status": "assumed",
           "proof": {
             "tests": [
               {
@@ -3471,8 +3509,7 @@
                 "verifiedAt": "2026-12-07"
               }
             ]
-          },
-          "assumed": true
+          }
         }
       ]
     },
@@ -3538,10 +3575,10 @@
         {
           "path": "nextToken",
           "type": "string",
-          "omittedWhen": "No more pages remain."
+          "omittedFromResponseWhen": "No more pages remain."
         }
       ],
-      "pages": "nextToken",
+      "pageParameter": "nextToken",
       "permission": "logs:ListLogGroups",
       "proof": {
         "tests": [
@@ -3554,7 +3591,7 @@
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_ListLogGroups.html"
       },
       "notFound": {
-        "empty": "logGroups",
+        "emptyListAt": "logGroups",
         "proof": {
           "tests": [
             {
@@ -3568,6 +3605,7 @@
       "notes": [
         {
           "behaviour": "The results are sorted by name. The last `nextToken` can lead to a page with no log groups.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3580,6 +3618,7 @@
         },
         {
           "behaviour": "A new log group appears in the results 1 to 2 seconds after the create. DescribeLogGroups returns it at once.",
+          "status": "assumed",
           "proof": {
             "tests": [
               {
@@ -3588,12 +3627,12 @@
                 "verifiedAt": "2026-12-07"
               }
             ]
-          },
-          "assumed": true
+          }
         },
         {
           "behaviour": "The API model gives the members of `dataSources` and `logGroupTags`, and which of them each entry needs.",
-          "path": "sends",
+          "appliesTo": "sends",
+          "status": "verified",
           "proof": {
             "source": "https://github.com/aws/api-models-aws/blob/979577af9ac5ec120c86b7af03993078058966cf/models/cloudwatch-logs/service/2014-03-28/cloudwatch-logs-2014-03-28.json"
           }
@@ -3703,6 +3742,7 @@
       "notes": [
         {
           "behaviour": "The call succeeds on a log group that has no retention.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3757,6 +3797,7 @@
       "notes": [
         {
           "behaviour": "`logGroupName` and `resourceIdentifier` can't be sent together. The call is refused with `ValidationException` and the message `resourceIdentifier should not be specified with any other log group attributes`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3810,6 +3851,7 @@
       "notes": [
         {
           "behaviour": "The call succeeds on a log group that has no key.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -3912,6 +3954,7 @@
       "notes": [
         {
           "behaviour": "A key in `tagKeys` that the log group doesn't have is ignored.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4170,6 +4213,7 @@
       "notes": [
         {
           "behaviour": "On a log group without a policy, the response has no members at all.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4306,10 +4350,10 @@
         {
           "path": "nextToken",
           "type": "string",
-          "omittedWhen": "No more pages remain."
+          "omittedFromResponseWhen": "No more pages remain."
         }
       ],
-      "pages": "nextToken",
+      "pageParameter": "nextToken",
       "permission": "logs:DescribeIndexPolicies",
       "proof": {
         "tests": [
@@ -4340,6 +4384,7 @@
       "notes": [
         {
           "behaviour": "`indexPolicies[].logGroupIdentifier` is the log group's ARN without the trailing `:*`, also when the request sends its name.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4352,6 +4397,7 @@
         },
         {
           "behaviour": "When the log group has no policy of its own and an account-level field index policy applies to it, the call returns the account-level policy, with `source` `ACCOUNT` and its `policyName`.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeIndexPolicies.html"
           }
@@ -4398,6 +4444,7 @@
       "notes": [
         {
           "behaviour": "Queries can use the indexes made before the delete for up to 30 days.",
+          "status": "verified",
           "proof": {
             "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteIndexPolicy.html"
           }
@@ -4614,6 +4661,7 @@
       "notes": [
         {
           "behaviour": "With `resourceArn`, the call is refused when `policyName` is sent, with `InvalidParameterException` and the message `Both policy name and resource arn cannot be specified at the same time.` The API reference says that `policyName` is required.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4627,6 +4675,7 @@
         },
         {
           "behaviour": "The response leaves out `resourcePolicy.revisionId`. The revision is in the top-level `revisionId`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4679,10 +4728,10 @@
         {
           "path": "nextToken",
           "type": "string",
-          "omittedWhen": "No more pages remain."
+          "omittedFromResponseWhen": "No more pages remain."
         }
       ],
-      "pages": "nextToken",
+      "pageParameter": "nextToken",
       "permission": "logs:DescribeResourcePolicies",
       "proof": {
         "tests": [
@@ -4695,7 +4744,7 @@
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeResourcePolicies.html"
       },
       "notFound": {
-        "empty": "resourcePolicies",
+        "emptyListAt": "resourcePolicies",
         "proof": {
           "tests": [
             {
@@ -4709,6 +4758,7 @@
       "notes": [
         {
           "behaviour": "With `resourceArn`, the request must send `policyScope` `RESOURCE`. Without it, the call is refused with `InvalidParameterException` and the message `Cannot provide ResourceArn for PolicyScope ACCOUNT`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4771,7 +4821,8 @@
       "notes": [
         {
           "behaviour": "AWS sends `No policy found for ResourceArn` both when the log group doesn't exist and when an existing log group has no resource policy, so `not found` from this call also means that the group has no policy.",
-          "path": "notFound",
+          "appliesTo": "notFound",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4794,6 +4845,7 @@
         },
         {
           "behaviour": "The call is refused without `expectedRevisionId`, with `InvalidParameterException` and the message `Invalid ExpectedRevisionId`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4806,6 +4858,7 @@
         },
         {
           "behaviour": "On a log group without a resource policy, and on a log group that doesn't exist, the call is refused with `ResourceNotFoundException` and the message `No policy found for ResourceArn`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4823,11 +4876,11 @@
     {
       "name": "create",
       "steps": [
-        { "call": "CreateLogGroup" },
+        { "oneOfCalls": ["CreateLogGroup"] },
         {
-          "call": "PutRetentionPolicy",
+          "oneOfCalls": ["PutRetentionPolicy"],
           "when": "retentionInDays is set",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4841,9 +4894,9 @@
           }
         },
         {
-          "call": "PutBearerTokenAuthentication",
+          "oneOfCalls": ["PutBearerTokenAuthentication"],
           "when": "bearerTokenAuthenticationEnabled is true",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4857,9 +4910,9 @@
           }
         },
         {
-          "call": "PutDataProtectionPolicy",
+          "oneOfCalls": ["PutDataProtectionPolicy"],
           "when": "a data protection policy is set",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4873,9 +4926,9 @@
           }
         },
         {
-          "call": "PutIndexPolicy",
+          "oneOfCalls": ["PutIndexPolicy"],
           "when": "a field index policy is set",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4889,9 +4942,9 @@
           }
         },
         {
-          "call": "PutTransformer",
+          "oneOfCalls": ["PutTransformer"],
           "when": "a transformer is set",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4905,9 +4958,9 @@
           }
         },
         {
-          "call": "PutResourcePolicy",
+          "oneOfCalls": ["PutResourcePolicy"],
           "when": "a resource policy is set",
-          "after": {
+          "dependsOn": {
             "calls": ["CreateLogGroup"],
             "proof": {
               "tests": [
@@ -4921,9 +4974,9 @@
           }
         }
       ],
-      "whenExists": {
+      "onCreateIfExists": {
         "sameInput": "refused",
-        "otherInput": "refused",
+        "differentInput": "refused",
         "error": {
           "code": "ResourceAlreadyExistsException",
           "kind": "already exists"
@@ -4955,16 +5008,20 @@
     {
       "name": "read",
       "steps": [
-        { "call": "DescribeLogGroups" },
-        { "call": "ListTagsForResource" },
-        { "call": "GetDataProtectionPolicy" },
-        { "call": "DescribeIndexPolicies" },
-        { "call": "GetTransformer", "when": "logGroupClass is STANDARD" },
-        { "call": "DescribeResourcePolicies" }
+        { "oneOfCalls": ["DescribeLogGroups"] },
+        { "oneOfCalls": ["ListTagsForResource"] },
+        { "oneOfCalls": ["GetDataProtectionPolicy"] },
+        { "oneOfCalls": ["DescribeIndexPolicies"] },
+        {
+          "oneOfCalls": ["GetTransformer"],
+          "when": "logGroupClass is STANDARD"
+        },
+        { "oneOfCalls": ["DescribeResourcePolicies"] }
       ],
       "notes": [
         {
           "behaviour": "DescribeLogGroups sends the name in `logGroupNamePrefix` or in `logGroupIdentifiers`. With the prefix, the response can include other log groups whose names start with the name, so the program keeps the entry whose `logGroupName` equals the name.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -4987,55 +5044,61 @@
       "name": "update",
       "steps": [
         {
-          "call": "PutRetentionPolicy",
+          "oneOfCalls": ["PutRetentionPolicy"],
           "when": "retentionInDays is set or changed"
         },
         {
-          "call": "DeleteRetentionPolicy",
+          "oneOfCalls": ["DeleteRetentionPolicy"],
           "when": "retentionInDays is removed"
         },
-        { "call": "AssociateKmsKey", "when": "kmsKeyId is set or changed" },
-        { "call": "DisassociateKmsKey", "when": "kmsKeyId is removed" },
         {
-          "call": "TagResource",
+          "oneOfCalls": ["AssociateKmsKey"],
+          "when": "kmsKeyId is set or changed"
+        },
+        { "oneOfCalls": ["DisassociateKmsKey"], "when": "kmsKeyId is removed" },
+        {
+          "oneOfCalls": ["TagResource"],
           "when": "tags are added or their values change"
         },
-        { "call": "UntagResource", "when": "tags are removed" },
+        { "oneOfCalls": ["UntagResource"], "when": "tags are removed" },
         {
-          "call": "PutLogGroupDeletionProtection",
+          "oneOfCalls": ["PutLogGroupDeletionProtection"],
           "when": "deletionProtectionEnabled changes"
         },
         {
-          "call": "PutBearerTokenAuthentication",
+          "oneOfCalls": ["PutBearerTokenAuthentication"],
           "when": "bearerTokenAuthenticationEnabled changes"
         },
         {
-          "call": "PutDataProtectionPolicy",
+          "oneOfCalls": ["PutDataProtectionPolicy"],
           "when": "the data protection policy is set or changed"
         },
         {
-          "call": "DeleteDataProtectionPolicy",
+          "oneOfCalls": ["DeleteDataProtectionPolicy"],
           "when": "the data protection policy is removed"
         },
         {
-          "call": "PutIndexPolicy",
+          "oneOfCalls": ["PutIndexPolicy"],
           "when": "the field index policy is set or changed"
         },
         {
-          "call": "DeleteIndexPolicy",
+          "oneOfCalls": ["DeleteIndexPolicy"],
           "when": "the field index policy is removed"
         },
         {
-          "call": "PutTransformer",
+          "oneOfCalls": ["PutTransformer"],
           "when": "the transformer is set or changed"
         },
-        { "call": "DeleteTransformer", "when": "the transformer is removed" },
         {
-          "call": "PutResourcePolicy",
+          "oneOfCalls": ["DeleteTransformer"],
+          "when": "the transformer is removed"
+        },
+        {
+          "oneOfCalls": ["PutResourcePolicy"],
           "when": "the resource policy is set or changed; a change sends the revisionId from the read"
         },
         {
-          "call": "DeleteResourcePolicy",
+          "oneOfCalls": ["DeleteResourcePolicy"],
           "when": "the resource policy is removed; with the revisionId from the read"
         }
       ],
@@ -5082,12 +5145,12 @@
       "name": "delete",
       "steps": [
         {
-          "call": "PutLogGroupDeletionProtection",
+          "oneOfCalls": ["PutLogGroupDeletionProtection"],
           "when": "deletionProtectionEnabled is true; with false"
         },
         {
-          "call": "DeleteLogGroup",
-          "after": {
+          "oneOfCalls": ["DeleteLogGroup"],
+          "dependsOn": {
             "calls": ["PutLogGroupDeletionProtection"],
             "proof": {
               "tests": [
@@ -5116,6 +5179,7 @@
       "notes": [
         {
           "behaviour": "DeleteLogGroup deletes the log group's log events, tags, retention, resource policy and transformer with it.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5139,7 +5203,11 @@
         }
       ]
     },
-    { "name": "list", "steps": [{ "call": "DescribeLogGroups" }], "notes": [] }
+    {
+      "name": "list",
+      "steps": [{ "oneOfCalls": ["DescribeLogGroups"] }],
+      "notes": []
+    }
   ],
   "errors": [
     {
@@ -5209,7 +5277,8 @@
       },
       "notes": [
         {
-          "behaviour": "The message describes the value that isn't valid. The checks from the API model have messages that begin `1 validation error detected: Value at '{member}' failed to satisfy constraint:`. The fields' `refuses` entries and the calls' notes record the messages.",
+          "behaviour": "The message describes the value that isn't valid. The checks from the API model have messages that begin `1 validation error detected: Value at '{member}' failed to satisfy constraint:`. The fields' `rejectedInputs` entries and the calls' notes record the messages.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5250,7 +5319,7 @@
       "message": "The resultant tag set must not have more than 50 user tags.",
       "status": 400,
       "calls": ["TagResource"],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -5263,6 +5332,7 @@
       "notes": [
         {
           "behaviour": "The API model lists `TooManyTagsException` for TagResource, but the service returns `InvalidParameterException`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5287,7 +5357,7 @@
         "ListTagsForResource",
         "PutResourcePolicy"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -5336,7 +5406,7 @@
         "GetTransformer",
         "DeleteTransformer"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -5384,6 +5454,7 @@
       "notes": [
         {
           "behaviour": "PutDataProtectionPolicy returns the message `Log group '{log_group_name}' for owner '{account_id}' cannot be found`. PutIndexPolicy returns `Log group cannot be found.`",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5432,7 +5503,8 @@
       },
       "notes": [
         {
-          "behaviour": "Each call has its own message, which the `refuses` entries of `dataProtectionPolicy.policyDocument`, `indexPolicy.policyDocument` and `transformer.transformerConfig` give. A missing log group gives the same code with another message, which each call's `notFound` gives.",
+          "behaviour": "Each call has its own message, which the `rejectedInputs` entries of `dataProtectionPolicy.policyDocument`, `indexPolicy.policyDocument` and `transformer.transformerConfig` give. A missing log group gives the same code with another message, which each call's `notFound` gives.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5455,6 +5527,7 @@
         },
         {
           "behaviour": "Removing a policy or transformer that the log group doesn't have is `refused`, so a caller that is removing the value can treat this error as the value being removed already. The entry has no message, so it also describes a `ResourceNotFoundException` from these calls whose message no other entry gives, as `core/match.ts` matches an entry without a message to every error of its code that no other entry describes.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5529,6 +5602,7 @@
       "notes": [
         {
           "behaviour": "Concurrent calls that change the same log group can return this error.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5592,6 +5666,7 @@
       "notes": [
         {
           "behaviour": "Of concurrent PutResourcePolicy calls that each could succeed alone, one succeeds and the rest return this error, because the first changes the policy's revisionId. Sending a refused call again returns the error again. Of concurrent DeleteResourcePolicy calls, one succeeds and the rest return `ResourceNotFoundException`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5624,6 +5699,7 @@
         },
         {
           "behaviour": "Concurrent PutRetentionPolicy calls on the same log group don't make PutResourcePolicy or DeleteResourcePolicy fail.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -5641,7 +5717,7 @@
       "kind": "permission",
       "message": "User: {principal_arn} is not authorized to perform: {action} on resource: {resource_arn} because no identity-based policy allows the {action} action",
       "status": 400,
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -5712,7 +5788,7 @@
       "kind": "permission",
       "message": "The security token included in the request is invalid.",
       "status": 400,
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -5727,7 +5803,7 @@
       "code": "ThrottlingException",
       "kind": "retry",
       "message": "Rate exceeded",
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/CommonErrors.html"
       }
@@ -5773,8 +5849,8 @@
   ],
   "limits": [
     {
-      "kind": "resource",
-      "what": "log groups per account per Region",
+      "scope": "resource",
+      "measure": "log groups per account per Region",
       "max": "1,000,000",
       "error": { "code": "LimitExceededException", "kind": "quota" },
       "adjustable": true,
@@ -5783,8 +5859,8 @@
       }
     },
     {
-      "kind": "resource",
-      "what": "tags per log group",
+      "scope": "resource",
+      "measure": "tags per log group",
       "max": "50",
       "error": {
         "code": "InvalidParameterException",
@@ -5802,16 +5878,16 @@
       }
     },
     {
-      "kind": "resource",
-      "what": "fields in a field index policy",
+      "scope": "resource",
+      "measure": "fields in a field index policy",
       "max": "20",
       "proof": {
         "source": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutIndexPolicy.html"
       }
     },
     {
-      "kind": "resource",
-      "what": "resource policies per log group",
+      "scope": "resource",
+      "measure": "resource policies per log group",
       "max": "1",
       "proof": {
         "tests": [
@@ -5825,8 +5901,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "CreateLogGroup calls per account per Region",
+      "scope": "call",
+      "measure": "CreateLogGroup calls per account per Region",
       "max": "10 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
@@ -5835,8 +5911,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "DeleteLogGroup calls per account per Region",
+      "scope": "call",
+      "measure": "DeleteLogGroup calls per account per Region",
       "max": "10 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
@@ -5845,8 +5921,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "DescribeLogGroups calls per account per Region",
+      "scope": "call",
+      "measure": "DescribeLogGroups calls per account per Region",
       "max": "10 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": true,
@@ -5855,8 +5931,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "PutRetentionPolicy calls per account per Region",
+      "scope": "call",
+      "measure": "PutRetentionPolicy calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5865,8 +5941,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "DeleteRetentionPolicy calls per account per Region",
+      "scope": "call",
+      "measure": "DeleteRetentionPolicy calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5875,8 +5951,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "AssociateKmsKey calls per account per Region",
+      "scope": "call",
+      "measure": "AssociateKmsKey calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5885,8 +5961,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "TagResource calls per account per Region",
+      "scope": "call",
+      "measure": "TagResource calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5895,8 +5971,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "UntagResource calls per account per Region",
+      "scope": "call",
+      "measure": "UntagResource calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5905,8 +5981,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "ListTagsForResource calls per account per Region",
+      "scope": "call",
+      "measure": "ListTagsForResource calls per account per Region",
       "max": "30 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5915,8 +5991,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "PutDataProtectionPolicy calls per account per Region",
+      "scope": "call",
+      "measure": "PutDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5925,8 +6001,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "GetDataProtectionPolicy calls per account per Region",
+      "scope": "call",
+      "measure": "GetDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5935,8 +6011,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "DeleteDataProtectionPolicy calls per account per Region",
+      "scope": "call",
+      "measure": "DeleteDataProtectionPolicy calls per account per Region",
       "max": "5 per second",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,
@@ -5945,8 +6021,8 @@
       }
     },
     {
-      "kind": "call",
-      "what": "PutBearerTokenAuthentication calls per account per Region",
+      "scope": "call",
+      "measure": "PutBearerTokenAuthentication calls per account per Region",
       "max": "5 per second, with bursts of 10",
       "error": { "code": "ThrottlingException", "kind": "retry" },
       "adjustable": false,

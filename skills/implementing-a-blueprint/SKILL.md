@@ -28,7 +28,7 @@ The resource is notation's code and is edited by hand. The generator only writes
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
-4. Whenever you need a behaviour that the blueprint marks `unknown` or `assumed`, or doesn't hold, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
+4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
 5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
 6. Report each fact you needed that the blueprint lacked.
 

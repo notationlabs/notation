@@ -7,7 +7,8 @@ export const tagOptions = {
   tags: [
     {
       name: "slow",
-      description: "Takes minutes. Only `pok test slow` runs it.",
+      description:
+        "Takes minutes. Only `pok test slow` and `pok test slow e2e` run it.",
     },
   ],
   // `--tags-filter slow` replaces this.
