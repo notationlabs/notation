@@ -118,7 +118,7 @@ Both commands run a turbo task for each package that has end-to-end tests.
 turbo skips a package whose tests passed before with the same inputs, and
 prints the logs of that run. The inputs are the package's files, the files of
 the packages it depends on, `vitest.e2e.config.ts`, `vitest.tags.ts`,
-`CLOUDFLARE_ACCOUNT_ID`, `AWS_REGION`, `NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS`,
+`CLOUDFLARE_ACCOUNT_ID`, `AWS_REGION`,
 `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` and
 whether the Docker daemon is running. turbo can't see a change at a provider, such as a
 change to its API. To run every package, set `TURBO_FORCE=true`:
@@ -139,9 +139,17 @@ Add `--tags-filter slow` for a file with the tag `slow`.
 The Cloudflare `ContainerImage` test and the container test of `$durableObject`
 build an image with Docker, and are skipped unless the Docker daemon is running.
 
-The `R2Bucket` test of a change to the storage class is skipped unless
-`NOTATION_E2E_CLOUDFLARE_R2_INFREQUENT_ACCESS` is set. It creates an
-InfrequentAccess bucket, which has a monthly minimum charge.
+A test with the tag `cost` uses a resource that the provider bills for
+outside its free tier, and no command runs it. Today it is the `R2Bucket` test
+of a change to the storage class, which makes an InfrequentAccess bucket.
+InfrequentAccess has no free tier, and R2 rounds its operations up to a
+million, so one run costs about $10 in each billing period. To run the file
+with it, build, then pass a filter that admits `cost`:
+
+```
+pok build
+pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!slow && !bench' packages/cloudflare/test/resources/r2-bucket.e2e.test.ts
+```
 
 The accounts need:
 
