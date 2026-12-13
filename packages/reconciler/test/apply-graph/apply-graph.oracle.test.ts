@@ -12,7 +12,7 @@ import {
 } from "../../src/cycles";
 import type { ResourceRegistry } from "../../src/resource-registry";
 import { defineWorld } from "../helpers/fake-cloud";
-import { inputFromScenario, oracle } from "../helpers/order-search";
+import { inputFromScenario, searchOrders } from "../helpers/order-search";
 import {
   GRAPH_COUNT,
   MUTATE,
@@ -27,7 +27,7 @@ import {
 
 describe("apply graph, random scenarios", () => {
   // Deploy refuses the replace of a resource Y when the placeholder P of its
-  // cycle still uses a record that the replace deletes. The oracle tries
+  // cycle still uses a record that the replace deletes. The search tries
   // every order of the operations, so it shows whether the refusal is needed.
   it(
     "refuses a replace for a placeholder where no order of the deletes keeps the placeholder, but for a known gap",
@@ -68,7 +68,7 @@ describe("apply graph, random scenarios", () => {
             // Y is replaced, and the placeholders are kept.
             forced: [replaced],
           };
-          const withKept = oracle({
+          const withKept = searchOrders({
             ...input,
             keepPlaceholder: true,
             neverDeleted: [...kept],
@@ -77,10 +77,11 @@ describe("apply graph, random scenarios", () => {
             counts.missedOrder++;
             orders.push(`${replaced} for ${[...kept]}\n${named(scenario)}`);
           }
-          if (oracle(input).feasible === true) counts.orderWithNewPlaceholder++;
+          if (searchOrders(input).feasible === true)
+            counts.orderWithNewPlaceholder++;
         }
       }
-      report("refusals for a placeholder, against the oracle", counts);
+      report("refusals for a placeholder, against the search", counts);
 
       expect(counts.refused).toBeGreaterThan(0);
       // Creating the placeholder again always works. Deploy does not do that.
