@@ -803,6 +803,18 @@ function configParam(
       `${create.call.name} doesn't send ${unsent.join(", ")}, which the value accepts`,
     );
   }
+  if (
+    update &&
+    immutable &&
+    update.call.sends.some(
+      (entry) => isMapped(entry) && entry.field === path,
+    ) &&
+    unchangedBy(field, update.call)
+  ) {
+    todos.push(
+      `${update.call.name} sends it, and the update leaves it out, since ${update.call.name} doesn't change it`,
+    );
+  }
   if (update && immutable) {
     const changed = outermostInside(context.index, path, (inside) =>
       namesCall(context.index.get(inside).updatedBy, update.call.name)
@@ -1360,6 +1372,14 @@ function requestEntries(
       if (!fromKey && param.immutable && inside.length === mappings.length) {
         continue;
       }
+      if (!fromKey && param.immutable && unchangedBy(param.field, call)) {
+        continue;
+      }
+      if (!fromKey && param.immutable) {
+        throw new Error(
+          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly or an updatedBy without ${call.name} would`,
+        );
+      }
     }
     if (!expression) {
       throw new Error(
@@ -1374,6 +1394,21 @@ function requestEntries(
     }
   }
   return entries;
+}
+
+/**
+ * Whether a request of the call can leave out the field without changing it:
+ * the call accepts a request without it, and the blueprint records that no
+ * call changes the field, or which calls do, without the call. Without that
+ * record, a call that sends the whole resource, such as EventBridge's
+ * PutRule, may clear a field that it doesn't send.
+ */
+function unchangedBy(field: Field, call: Call): boolean {
+  if (isRequiredBy(field, call.name)) return false;
+  if (field.createOnly) return true;
+  return (
+    field.updatedBy !== undefined && !namesCall(field.updatedBy, call.name)
+  );
 }
 
 // The fields that a call sends inside a param's object go in one object, such

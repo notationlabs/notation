@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   loadBlueprint,
   type Blueprint,
+  type CallRef,
+  type Field,
   type RejectedInput,
 } from "../src/blueprint.ts";
 import { draft, draftPaths, type DraftOptions } from "../src/draft.ts";
@@ -20,6 +22,7 @@ const customDomain = loadBlueprint(
   `${fixtures}cloudflare/r2/custom-domain.json`,
 );
 const logGroup = loadBlueprint(`${fixtures}aws/cloudwatch-logs/log-group.json`);
+const rule = loadBlueprint(`${fixtures}aws/eventbridge/rule.json`);
 const secret = loadBlueprint(`${fixtures}cloudflare/secrets-store/secret.json`);
 
 // Options for a package that has the given files.
@@ -711,6 +714,51 @@ describe("a create whose body is a list of resources", () => {
 
     expect(() => draft(blueprint, options())).toThrow(
       "sends body[].value, but [] means every entry of a list",
+    );
+  });
+});
+
+describe("an update call that sends an immutable param", () => {
+  // EventBridge's PutRule creates and updates a rule, and sends Tags, which
+  // only TagResource and UntagResource of the event bus change.
+  const withUpdatedBy = (updatedBy: CallRef[] | undefined) => {
+    const blueprint: Blueprint = structuredClone(rule);
+    const tags = blueprint.fields.find((field) => field.name === "Tags")!;
+    tags.updatedBy = updatedBy as Field["updatedBy"];
+    return blueprint;
+  };
+
+  it("is refused when the blueprint doesn't record which calls change the param", () => {
+    expect(() => draft(withUpdatedBy(undefined), options())).toThrow(
+      "PutRule sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutRule leaves Tags unchanged",
+    );
+  });
+
+  it("leaves the param out, with a TODO, when the blueprint records that other calls change it", () => {
+    const { code } = draft(
+      withUpdatedBy([
+        { blueprintId: "aws/eventbridge/event-bus", call: "TagResource" },
+        { blueprintId: "aws/eventbridge/event-bus", call: "UntagResource" },
+      ]),
+      options(),
+    );
+
+    expect(code).toContain("Tags: params.Tags,");
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "Tags",
+    );
+    expect(code).toMatch(
+      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
+    );
+  });
+
+  it("leaves the param out when no call changes it", () => {
+    const blueprint = withUpdatedBy(undefined);
+    blueprint.fields.find((field) => field.name === "Tags")!.createOnly = true;
+    const { code } = draft(blueprint, options());
+
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "Tags",
     );
   });
 });
