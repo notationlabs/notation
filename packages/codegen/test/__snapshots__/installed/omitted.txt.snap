@@ -1,0 +1,41 @@
+aws/apigatewayv2/api create: CreateApi leaves out CredentialsArn, which no field maps. Quick create: the credentials of the integration that quick create makes, the ARN of a role of the caller's account. API Gateway doesn't check that the role exists.
+aws/apigatewayv2/api create: CreateApi leaves out RouteKey, which no field maps. Quick create: the route key of the route that quick create makes, `$default` by default.
+aws/apigatewayv2/api create: CreateApi leaves out Target, which no field maps. Quick create: the URL or the Lambda function ARN of the HTTP_PROXY or AWS_PROXY integration that quick create makes.
+aws/apigatewayv2/api update: UpdateApi leaves out CredentialsArn, which no field maps. Quick create: changes the credentials of the integration that quick create made.
+aws/apigatewayv2/api update: UpdateApi leaves out RouteKey, which no field maps. Quick create: a route key other than that of the route that quick create made is refused.
+aws/apigatewayv2/api update: UpdateApi leaves out Target, which no field maps. Quick create: changes the URI of the integration that quick create made. On an HTTP API without one, makes a `$default` route and its integration.
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePrefix, which no field maps. Returns the log groups whose names begin with the prefix.
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePattern, which no field maps. A case-sensitive substring of the name.
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out includeLinkedAccounts, which no field maps
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out accountIdentifiers, which no field maps
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out limit, which no field maps. 1 to 50. The default is 50.
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out nextToken, which no field maps
+aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupClass, since the request is built from the key
+aws/cloudwatch-logs/log-group update: AssociateKmsKey leaves out resourceIdentifier, which no field maps. Used instead of logGroupName to set the key for query results.
+aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
+aws/eventbridge/target read: ListTargetsByRule leaves out Limit, which no field maps. 1 to 100.
+aws/eventbridge/target delete: RemoveTargets leaves out Force, which no field maps. Lets the call remove a target of a rule that an AWS service manages, which is refused with ManagedRuleException without it.
+aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out PathPrefix, which no field maps. Returns the policies whose paths begin with the prefix. The default is `/`, which returns every policy.
+aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out Marker, which no field maps
+aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out MaxItems, which no field maps. 1 to 1,000. The default is 100.
+aws/iam/role update: UpdateRole leaves out ResetMaxSigninSessionDuration, which no field maps. `true` removes the role's `MaxSigninSessionDuration`.
+aws/lambda/event-source-mapping create: CreateEventSourceMapping leaves out SelfManagedEventSource, which no field maps. The self-managed Kafka cluster's bootstrap servers. Not a field: the schema can't type its `Endpoints`, a map of lists.
+aws/lambda/event-source-mapping create: CreateEventSourceMapping leaves out SelfManagedEventSource.Endpoints, which no field maps. `KAFKA_BOOTSTRAP_SERVERS`, with a list of the servers' `host:port`.
+aws/lambda/function create: CreateFunction leaves out Publish, which no field maps. `true` publishes version 1 of the function from its initial configuration as part of the call. It isn't stored on the function: the version is a resource of its own.
+aws/lambda/function create: CreateFunction leaves out PublishTo, which no field maps. Publishes to `$LATEST.PUBLISHED`.
+aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps. A version or alias of the function. The unpublished version, `$LATEST`, by default.
+aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
+aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/sqs/queue read: GetQueueAttributes leaves out AttributeNames, which no field maps. The attributes to return. `All` returns every attribute. Without it, the response has no attributes.
+cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.script_name, which no field maps. The Worker that hosts the namespace. Sent with `class_name` in place of `namespace_id`.
+cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.class_name, which no field maps. The namespace's Durable Object class. Sent with `script_name` in place of `namespace_id`.
+cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.authorized_keys, since the param is immutable
+cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.wrangler_ssh, since the param is immutable
+cloudflare/containers/registry create: POST /accounts/{account_id}/containers/registries leaves out is_public, which no field maps. Only `false`, the default: a public registry needs no configuration.
+cloudflare/secrets-store/store delete: DELETE /accounts/{account_id}/secrets_store/stores/{store_id} leaves out force, which no field maps. Deletes the store's secrets with the store.
+cloudflare/workers/deployment create: POST /accounts/{account_id}/workers/scripts/{script_name}/deployments leaves out force, which no field maps. Creates the deployment even when Cloudflare would block it, such as a rollback to a version from before a secret changed.
+cloudflare/workers/version create: POST /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out deploy, which no field maps. Deploys the version to all of the Worker's traffic, with a new deployment.
+cloudflare/workers/version create: POST /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out env, which no field maps. The bindings keyed by name, each without its `name`. It carries the same bindings as `bindings`. A request sends one of them.
+cloudflare/workers/version read: GET /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id} leaves out include, which no field maps. Adds `modules` to the answer.
+cloudflare/workers/worker delete: DELETE /accounts/{account_id}/workers/workers/{worker_id} leaves out force, which no field maps. Deletes the Worker even when other Workers still refer to it.
