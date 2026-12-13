@@ -16,7 +16,7 @@ Each marker identifies the producing `resource`, the credential property `name`,
 
 When a takeover or read lacks a marker, `addCredentialMarkers` inserts a `null` version. This signals that Notation holds no value and must mint or load one before a consumer can use it.
 
-`omitCredentials` strips a resource's own credential fields, and `getOperationState` replaces taken credential markers with `undefined` before `update`, `delete`, or `rotate`. `assertNoHiddenCredential` rejects any `hidden: true` param referencing a `CredentialRef` because hidden params are omitted from state and would trigger rotation on every deploy.
+`omitCredentials` strips a resource's own credential fields, and `getOperationState` replaces taken credential markers with `undefined` before `update`, `delete`, or `rotate`. `assertNoHiddenCredential` rejects any `hidden: true` param referencing a `CredentialRef` because hidden params are omitted from state and would trigger rotation on every deploy. `assertNoReplaceOnlyCredential` rejects a credential in a param that only a replace changes (`immutable`, `primaryKey`, `secondaryKey`, or any param of a resource without `update`), whether it comes from config or a contribution: each new version, including one minted for another consumer, would replace the resource. It checks the refs in config and in contributions of values, and the markers in the planned params, which catch a function contribution once the producer has a record. `planKnownParams` runs both checks, so plan and deploy's `notation:validate` fail before any change.
 
 ## In-Memory Credential Tracking
 
@@ -47,11 +47,15 @@ On `create`, `holdCreated(resource, result)` extracts each schema `credential` p
 
 ## Credential Acquisition
 
-`obtainCredentials` (`packages/reconciler/src/durable/credentials.ts`) runs immediately before a non-`noop` consumer operation whenever `findUnheldCredentials(received)` finds markers missing from `held`:
+A consumer's `decide` node lists in `received` the credentials that its operation receives: every marker in its params for a create or a replace, and the markers whose version changed for an update. The `obtain` node of each producer then runs `obtainCredentials` (`packages/reconciler/src/durable/credentials.ts`) on that producer's markers. A credential whose current version, in the producer's output, is held needs nothing. For any other credential:
 
 - **Credential sources** – Calls `loadSourceCredential`, which invokes `source.loadCredential`, validates under `"load"`, calls `recordSecretStrings`, and stores the value in `held` under the source's deterministic `version`.
 - **Non-rotatable credentials** – Calls `deferUnobtainable` with `reason: "not-held"` so the error surfaces only if `revealCredentials` runs.
-- **Rotatable credentials** – Loops `attempt = 0, 1, ...` calling `rotateStep` until `holdsCredential(version)` is true, skipping journaled attempts without an in-memory value. Once held, it updates the producer record, refreshes sibling consumers (`refresh:<id>`, `driftDetection: false`), and updates markers in `params`, `unnamedParams`, and `action.patch` via `refreshCredentialMarkers`.
+- **Rotatable credentials** – Loops `attempt = 0, 1, ...` calling `rotateStep` until `holdsCredential(version)` is true, skipping journaled attempts without an in-memory value. Once held, it writes the new version to the producer's record. If an earlier consumer of the producer failed, it rotates nothing and the consumer is blocked.
+
+The consumer's `apply` node sets each received credential to the version that the `obtain` node returned. The consumers that took the old value are updated by their `refresh` nodes. See [Durable Execution](./durable-execution.md#apply-graph) for the nodes and their order.
+
+A placeholder's second phase decides again in its `full-decide` node, and can receive a credential that its first phase did not. Examples are a credential that only a contribution sets, or a value that the drift read of the first phase found the remote lost. The `obtain` node of each producer then acts on that decision as it does for any consumer, and the `full` node takes the versions it returned.
 
 ## Source Prefetching
 
@@ -82,7 +86,7 @@ A `SourcePrefetchError` names each failed source, its type and its message:
 | Command | Call site | Runs before |
 | :--- | :--- | :--- |
 | `plan` | `createPlan` (`packages/reconciler/src/planner.ts`), after `readRecordedOutputs` | The first `planResource` |
-| `deploy` | `deploy()` (`packages/reconciler/src/durable/deploy.ts`), inside `withDeploymentHold`, with the recorded outputs of the `notation:recorded-outputs` step. In the `notation:prefetch` step right after it, until that step has once succeeded. After that, at the first `read` or `loadCredential` that runs in a delivery | The first `reconcileResource` or `reconcileCycle`, until the `notation:prefetch` step has once succeeded |
+| `deploy` | `deploy()` (`packages/reconciler/src/durable/deploy.ts`), inside `withDeploymentHold`, with the recorded outputs of the `notation:recorded-outputs` step. In the `notation:prefetch` step right after it, until that step has once succeeded. After that, at the first `read` or `loadCredential` that runs in a delivery | The first node of the apply graph that reads or loads a source, until the `notation:prefetch` step has once succeeded |
 | `destroy` | Not called | |
 
 **The eager call in `deploy()` is in the `notation:prefetch` step, but the step journals only `null`.** The durable runtime runs `deploy()` from the top on every delivery of the workflow, and replays the steps that finished from the journal. The result of `prefetch` is only in memory, so a delivery uses nothing that an earlier delivery fetched. A delivery ends when the deploy suspends, so a deploy has more than one delivery when it wakes after a suspend, such as a retry delay.

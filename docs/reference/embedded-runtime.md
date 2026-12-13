@@ -294,6 +294,7 @@ export type DeploymentHoldLease = {
   readonly duration: number;
   readonly clock: () => number;
   readonly released: boolean; // set by release(); a waiting run then never takes the hold
+  readonly lost: boolean; // set by release(), or once assertHeld() or a renewal finds the hold lost
   assertHeld(): Promise<void>;
   stop(): Promise<void>;
   release(): Promise<void>;
@@ -312,7 +313,7 @@ Every `renewInterval`, the lease reads the hold record and, if `executionId` is 
 
 ### Checking the lease
 
-Inside the hold, the workflow calls `lease.assertHeld()` before each step it runs, other than event delivery. A step that replays its recorded result doesn't call it. When `assertHeld()` throws, `DeploymentHoldLostError` fails the execution, and the workflow's release step leaves the record alone because another execution is the holder.
+Inside the hold, the workflow calls `lease.assertHeld()` before each step it runs, other than event delivery. A step that replays its recorded result doesn't call it. The hold can also be lost while a provider call runs, so each write of a resource record checks `lease.lost`, and fails if it is true. The record then keeps what it had before the call, and the next deploy or destroy recovers from that. When the check fails, `DeploymentHoldLostError` fails the execution, and the workflow's release step leaves the record alone because another execution is the holder.
 
 ### Stopping a run
 

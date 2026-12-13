@@ -176,6 +176,69 @@ it("prints the dependents whose references a replacement breaks", async () => {
   ]);
 });
 
+it("prints a replace because of drift that deploy may not make", async () => {
+  planApp.mockResolvedValueOnce({
+    createdAt: "",
+    nodes: [true, false].map((known) => ({
+      id: known ? "certain" : "possible",
+      type: "test/plan/worker",
+      decision: "drift-replace" as const,
+      replaceFields: [{ name: "name", known }],
+      params: {},
+      dependsOn: [],
+    })),
+  });
+  const lines: string[] = [];
+  const logger = { ...console, info: (line: string) => lines.push(line) };
+
+  await plan(deployment, { logger });
+
+  expect(lines.slice(1, 5)).toEqual([
+    "-/+ drift-replace test/plan/worker certain",
+    "    name forces replacement",
+    "-/+ drift-replace test/plan/worker possible",
+    "    name changed outside notation, may force replacement",
+  ]);
+});
+
+it("prints what can happen to the resource of an unfinished create", async () => {
+  planApp.mockResolvedValueOnce({
+    createdAt: "",
+    nodes: [
+      {
+        id: "same",
+        type: "test/plan/worker",
+        decision: "create",
+        mayTakeOver: true,
+        params: {},
+        dependsOn: [],
+      },
+      {
+        id: "renamed",
+        type: "test/plan/worker",
+        decision: "replace",
+        replaceFields: [{ name: "name", known: false }],
+        replaceOrder: "delete-first",
+        mayTakeOver: true,
+        params: {},
+        dependsOn: [],
+      },
+    ],
+  });
+  const lines: string[] = [];
+  const logger = { ...console, info: (line: string) => lines.push(line) };
+
+  await plan(deployment, { logger });
+
+  expect(lines.slice(1, 6)).toEqual([
+    "+ create test/plan/worker same",
+    "    recovers a create that an earlier deploy did not finish",
+    "-/+ replace test/plan/worker renamed (delete, then create)",
+    "    name may force replacement",
+    "    recovers a create that an earlier deploy did not finish, and replaces the resource if that create made it",
+  ]);
+});
+
 it("prints the order of each replace", async () => {
   planApp.mockResolvedValueOnce({
     createdAt: "",
@@ -239,6 +302,13 @@ it("prints the delete of a retired instance, and counts it in the summary", asyn
         params: {},
         dependsOn: [],
       },
+      {
+        id: "topic",
+        type: "test/plan/topic",
+        decision: "keep-orphan",
+        params: {},
+        dependsOn: [],
+      },
     ],
   });
   const lines: string[] = [];
@@ -250,7 +320,9 @@ it("prints the delete of a retired instance, and counts it in the summary", asyn
     "- delete-retired test/plan/role role",
     "    the instance that a replace retired at 2026-11-13T00:00:00.000Z, deleted at the end of the deploy",
     "- delete-orphan test/plan/queue queue",
-    "\nPlan: 0 to create, 0 to update, 0 to replace, 0 to recreate, 2 to delete, 1 unchanged.",
+    "! keep-orphan test/plan/topic topic",
+    "    not in the code, but left in place: deploy cannot find its class, or that of an orphan that depends on it",
+    "\nPlan: 0 to create, 0 to update, 0 to replace, 0 to recreate, 2 to delete, 1 to leave in place, 1 unchanged.",
   ]);
 });
 

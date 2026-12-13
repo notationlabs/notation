@@ -276,6 +276,7 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
     presence: "required",
     propertyType: "computed",
     value: v.string(),
+    immutable: true,
   },
 });
 

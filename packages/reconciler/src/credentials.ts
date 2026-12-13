@@ -3,6 +3,7 @@ import {
   credentialMarker,
   credentialNames,
   findCredentialMarkers,
+  forcesReplacement,
   forEachOutputRef,
   isCredentialMarker,
   isCredentialRef,
@@ -17,12 +18,12 @@ import {
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { recordSecretValue, sortedJson } from "@notation/utils";
+import type { CredentialConsumers } from "./apply-graph";
 
 // The values of credentials, by version. They are kept here only, for the
 // life of the process, so a deploy in a new process starts with none. A
-// process runs one deploy: `getCredentialsToMint` reads records and not this
-// map, so a second deploy in the process would rotate a credential whose
-// value is still held.
+// process runs one deploy, so a value held here is one that this deploy
+// obtained, and deploy gives it to a consumer without minting another.
 const held = new Map<string, unknown>();
 
 // The error that an operation of each resource throws when it reveals a
@@ -199,13 +200,13 @@ export async function holdCreated(
 
 /**
  * Copies a value, with the held value in place of each credential marker.
- * Throws for a marker whose value is not held: the error that
- * `deferUnobtainable` set, if any. `taker` is the resource whose operation
- * receives the copy.
+ * `taker` is the resource whose operation receives the copy. For a marker
+ * whose value is not held, it throws the error that `deferUnobtainable` set
+ * for `taker`, or a generic one.
  *
- * With `recorded`, a marker that `recorded` holds at the same path is
- * `undefined` in the copy: the record of `taker` shows that it already has
- * that version there.
+ * With `recorded`, a marker that is also at the same path in `recorded` is
+ * `undefined` in the copy, as the record of `taker` shows that it already
+ * has that version there.
  */
 export function revealCredentials<T>(
   value: T,
@@ -227,8 +228,8 @@ export function revealCredentials<T>(
 }
 
 /**
- * The credential markers in `value` that `recorded` does not hold at the
- * same path.
+ * The credential markers in `value` that are not at the same path in
+ * `recorded`.
  */
 export function getChangedCredentials(
   value: unknown,
@@ -303,6 +304,46 @@ export function assertNoHiddenCredential(resource: BaseResource): void {
   }
 }
 
+/**
+ * Throws when a param that only a replace changes takes a credential, from
+ * config or from a contribution. Such a param is `immutable`, `primaryKey`
+ * or `secondaryKey`, or any param of a resource with no `update`. Each new
+ * value of the credential would replace the resource, and a rotation for
+ * any other consumer gives the credential a new value. Deploy could then
+ * destroy the resource and its data without warning. `params` are the
+ * params that plan knows, which have a marker for a credential that a
+ * function contribution gives.
+ */
+export function assertNoReplaceOnlyCredential(
+  resource: BaseResource,
+  params: Record<string, unknown>,
+): void {
+  // A source is never replaced.
+  if (isCredentialSource(resource)) return;
+  for (const [field, item] of Object.entries(resource.schema)) {
+    if (item.propertyType !== "param") continue;
+    if (resource.update && !forcesReplacement(item)) continue;
+    const taken = [
+      ...resource
+        .getOutputRefs({ param: field })
+        .filter(isCredentialRef)
+        .map((ref) => [String(ref.path[0]), ref.resource.id]),
+      ...findCredentialMarkers(params[field]).map(({ $credential }) => [
+        $credential.name,
+        $credential.resource,
+      ]),
+    ];
+    if (taken.length === 0) continue;
+    const [name, producer] = taken[0]!;
+    const reason = resource.update
+      ? `${field} is a param that only a replace changes`
+      : `${resource.type} has no update, so only a replace changes ${field}`;
+    throw new Error(
+      `${resource.id} cannot take the credential ${name} of ${producer} in ${field}: ${reason}, and each new value of the credential would replace ${resource.id}. Take the credential in a param that an update can change.`,
+    );
+  }
+}
+
 /** The credentials in `markers` whose values are not held, each once. */
 export function findUnheldCredentials(
   markers: readonly CredentialMarker[],
@@ -318,20 +359,112 @@ export function findUnheldCredentials(
 }
 
 /**
- * Copies a value, with each credential marker replaced by the marker that
- * its resource's output holds now.
+ * The version of each credential marker in `value`, by credential. An
+ * operation's step returns this for the params that it sent, so that the
+ * journal keeps the versions that reached the provider.
  */
-export function refreshCredentialMarkers<T>(
+export function getSentVersions(value: unknown): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const { $credential } of findCredentialMarkers(value)) {
+    if ($credential.version === null) continue;
+    versions[credentialKey($credential)] = $credential.version;
+  }
+  return versions;
+}
+
+/**
+ * Copies a value, with each credential marker set to the version that `sent`
+ * holds for its credential. The state write of an operation records params
+ * through this, so that a redelivery whose step comes from the journal
+ * records the versions that the first delivery sent. A redelivery can rotate
+ * a credential again, after which the params hold a version that the
+ * provider never received.
+ *
+ * Without `sent`, as for a step recorded before steps returned versions,
+ * the value is returned as it is.
+ */
+export function withSentVersions<T>(
   value: T,
-  resources: readonly BaseResource[],
+  sent: Record<string, string> | undefined,
+): T {
+  if (!sent) return value;
+  return withCredentialVersions(value, sent);
+}
+
+/**
+ * Copies a value, with each credential marker set to the version that
+ * `versions` holds for its credential, by `credentialKey`. A marker of a
+ * credential that `versions` does not name stays as it is.
+ */
+export function withCredentialVersions<T>(
+  value: T,
+  versions: Record<string, string>,
 ): T {
   return mapCredentialMarkers(value, (marker) => {
-    const { resource: id, name } = marker.$credential;
-    const resource = resources.find((candidate) => candidate.id === id);
-    const output = resource?.output as Record<string, unknown> | null;
-    const current = output?.[name];
-    return isCredentialMarker(current) ? current : marker;
+    const version = versions[credentialKey(marker.$credential)];
+    return version === undefined
+      ? marker
+      : credentialMarker(
+          marker.$credential.resource,
+          marker.$credential.name,
+          version,
+        );
   }) as T;
+}
+
+/** The key of a credential in a map of versions. */
+export function credentialKey({
+  resource,
+  name,
+}: Pick<CredentialMarker["$credential"], "resource" | "name">): string {
+  return JSON.stringify([resource, name]);
+}
+
+/**
+ * The version that the producer's output holds for each of its credentials,
+ * by `credentialKey`. A credential with no version is left out.
+ */
+export function getCredentialVersions(
+  producer: BaseResource,
+): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const name of credentialNames(producer.schema)) {
+    const version = getCredentialVersion(producer, name);
+    if (version !== null) {
+      versions[credentialKey({ resource: producer.id, name })] = version;
+    }
+  }
+  return versions;
+}
+
+/**
+ * Copies an update's patch, with each field of `params` added that is not in
+ * the patch and takes a credential whose version `recorded` does not hold
+ * there. After a rotation, the params and the patch hold the new version.
+ * The record of the update holds the params, so a field that takes the
+ * rotated credential and is not in the patch would be recorded with a
+ * version that the remote never received, while the remote keeps the
+ * revoked value.
+ *
+ * No field that only a replace changes takes a credential, as plan refuses
+ * one (see `assertNoReplaceOnlyCredential`), so every field here can be sent
+ * in an update.
+ */
+export function withRotatedFields(
+  patch: Record<string, unknown>,
+  params: Record<string, unknown>,
+  recorded: Record<string, unknown> | undefined,
+  resource: BaseResource,
+): Record<string, unknown> {
+  const added = { ...patch };
+  const comparable = toComparableParams(resource.schema, params);
+  for (const [name, value] of Object.entries(comparable)) {
+    if (name in added) continue;
+    if (getChangedCredentials(value, recorded?.[name]).length > 0) {
+      added[name] = value;
+    }
+  }
+  return added;
 }
 
 /** Whether the resource's config or contributions hold the credential. */
@@ -381,8 +514,8 @@ export function getConsumerNeed(
 
 /**
  * The credentials of `producer` that need a new value, each with the first
- * resource that needs it and the reason. A resource takes the credential,
- * and one of these holds:
+ * resource that needs it and the reason. A credential needs a new value
+ * when a resource takes it and one of these is true:
  *
  * 1. The output in the producer's record has no version for it.
  * 2. A resource that takes it has no record, or a "creating" record.
@@ -462,4 +595,30 @@ export function findCredentialConsumers(
     (candidate) =>
       candidate !== producer && takesCredential(candidate, producer),
   );
+}
+
+/**
+ * The resources in code that take a credential of each resource in code.
+ * `rotates` is set for a producer with a `rotate` operation. Only such a
+ * producer can change a version that a consumer has taken, so only its
+ * consumers get `refresh` nodes.
+ */
+export function credentialConsumers(
+  resources: BaseResource[],
+): CredentialConsumers[] {
+  return resources.flatMap((producer) => {
+    const consumers = findCredentialConsumers(producer, resources);
+    if (consumers.length === 0) return [];
+    return [
+      {
+        producer: producer.id,
+        consumers: consumers.map(({ id }) => id),
+        rotates:
+          !isCredentialSource(producer) &&
+          credentialNames(producer.schema).some((name) =>
+            Boolean(producer.rotate?.[name]),
+          ),
+      },
+    ];
+  });
 }

@@ -87,12 +87,24 @@ export function throwIfUnobtainable(
   overrides: Overrides | undefined,
 ): void {
   if (credentials.length === 0) return;
+  throw new UnobtainableCredentialError(
+    uniqueCredentials(credentials),
+    overrides,
+  );
+}
+
+/**
+ * Lists each credential once, with the first resource that needs it.
+ */
+export function uniqueCredentials(
+  credentials: readonly UnobtainableCredential[],
+): UnobtainableCredential[] {
   const unique = new Map<string, UnobtainableCredential>();
   for (const credential of credentials) {
     const key = `${credential.producer}.${credential.name}`;
     if (!unique.has(key)) unique.set(key, credential);
   }
-  throw new UnobtainableCredentialError([...unique.values()], overrides);
+  return [...unique.values()];
 }
 
 /**

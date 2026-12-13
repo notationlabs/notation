@@ -38,6 +38,7 @@ const eventBusSchema = eventBus.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
 } as const);
 
@@ -86,6 +87,7 @@ const defaultEventBusSchema = defaultEventBus.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
 } as const);
 

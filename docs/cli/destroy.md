@@ -51,6 +51,7 @@ Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles firs
 | `--stage <stage>` | Targets a specific stage instead of `defaultStage` |
 | `--json` | Emits versioned NDJSON events on `stdout` |
 | `--pretty` | Forces readable terminal lines |
+| `--concurrency <count>` | Sets how many resources destroy deletes at once (default `10`) |
 
 If neither `--stage` nor `defaultStage` is set, the command exits with an error before compiling or acquiring a stage hold.
 

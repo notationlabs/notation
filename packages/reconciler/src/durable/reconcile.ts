@@ -6,11 +6,12 @@
 import {
   SchemaStructureError,
   assertRequiredOutputs,
-  collectResourceGraph,
+  declareDetached,
   fillPhysicalNames,
   findCredentialMarkers,
   isCredentialSource,
   validateParams,
+  type BaseCredentialSource,
   type BaseResource,
   type CredentialMarker,
   type DurableObject,
@@ -26,15 +27,20 @@ import {
   type RetiredInstance,
   type StateNode,
 } from "@notation/state";
-import { remainingDependencies } from "../cycles";
+import {
+  listIds,
+  placeholderReads,
+  remainingDependencies,
+  type DeployUnit,
+} from "../cycles";
 import { collectDependents } from "../dependency-graph";
 import { createBlocksDelete } from "../delete-cascade";
 import type { EmitStep, OperationLifecycleEvent } from "../events";
-import { sweepSteps, sweptRecords } from "../orphan-sweep";
 import {
   resolveRecordClass,
   resolveResourceClass,
   workflowRegistry,
+  type ResourceRegistry,
 } from "../resource-registry";
 import { assertSameType } from "../resource-type";
 import {
@@ -42,6 +48,7 @@ import {
   createResourceOperation,
   deleteResourceOperation,
   emitLifecycleEvent,
+  readDriftOperation,
   readResourceOperation,
   toPersistedState,
   updateResourceOperation,
@@ -59,8 +66,10 @@ import {
   getDependencyIds,
   hasSameEdges,
   keepsResource,
+  possibleEdges,
   recordedEdges,
   retiredEdges,
+  updatableParams,
   type DriftRead,
   type ResourceAction,
 } from "../plan";
@@ -74,12 +83,19 @@ import {
   unknownNames,
 } from "../physical-names";
 import {
+  addCredentialMarkers,
+  credentialKey,
+  findCredentialConsumers,
   getChangedCredentials,
-  refreshCredentialMarkers,
+  getSentVersions,
   setRecordedOutput,
+  withCredentialVersions,
+  withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
 import { mintNeededCredentials, obtainCredentials } from "./credentials";
+import { DeploymentHoldLostError } from "./deployment-hold";
+import { finishRead } from "./unfinished-read";
 import { reconcileSource } from "./source";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import {
@@ -105,6 +121,8 @@ export type ResourceStateSession =
 
 type SnapshotRef = { current: ResourceSnapshot };
 
+type RecordedSession = Extract<ResourceStateSession, { node: StateNode }>;
+
 type SharedParams = Omit<CreateResourceParams, "persist"> & {
   /**
    * The params before the names are filled in, so that a replacement can
@@ -115,48 +133,113 @@ type SharedParams = Omit<CreateResourceParams, "persist"> & {
   recordedParams?: Record<string, unknown>;
 };
 
-export type ReconcileOptions = {
+export type DecideOptions = {
   /** Leaves out the decision event when the decision is noop. */
   quietNoop?: boolean;
-  /** Called with the decision before deploy acts on it. Throws to stop. */
-  onDecision?: (decision: ResourceAction["decision"]) => void;
   /**
-   * Leaves out the contributions that depend on one of these, to create or
-   * update the placeholder of a cycle. The decision event is marked as a
-   * placeholder.
+   * The cycle of the resource. Each output of one of its placeholders that
+   * the params read is checked, as `placeholderReads` describes.
    */
-  excludeContributionsFrom?: ReadonlySet<BaseResource>;
+  cycle?: DeployUnit;
   /**
-   * Called when deploy replaces the resource delete-first, after the delete,
-   * with the IDs of the dependents that the replacement deleted because they
-   * block the delete. Deploy creates the resource without the contributions
-   * that depend on one of the returned resources. A create-first replace
-   * deletes nothing, and does not call it.
+   * Decides for the first node of a placeholder of `cycle`: the params leave
+   * out the contributions that depend on a member of the cycle, and the
+   * decision acts only to create or replace the placeholder. A placeholder
+   * that has a record and exists is left as it is. The decision event is
+   * marked as a placeholder.
    */
-  replaceWithout?: (deleted: ReadonlySet<string>) => ReadonlySet<BaseResource>;
+  placeholder?: boolean;
   /**
    * The caller's read of the remote. Deploy decides drift from it, and does
    * not read the resource again. A resource that the read found gone is
    * created again, whatever its params.
    */
   driftRead?: DriftRead;
+  /**
+   * The records that a delete-first replace of the resource deletes first,
+   * because they block its delete. Each one's `rejectChange` is checked
+   * before any of them is deleted.
+   */
+  cascade?: readonly StateNode[];
+  /**
+   * Set when no order deletes the records that block a delete-first replace
+   * of the resource. Deciding such a replace fails with this error.
+   */
+  unorderable?: Error;
+  /**
+   * Set when deploy has acted on a decision of the resource before: in the
+   * second node of a placeholder that the first node did not keep, or in a
+   * refresh. A `--replace` and a `--credential` of the resource then do not
+   * act again.
+   */
+  repeat?: boolean;
+  /**
+   * Set for a refresh or a repair: the version that the params take for
+   * each credential, by `credentialKey`, in place of the version in the
+   * producer's output. It is empty for a repair. Neither gets a new value
+   * for the resource's own credentials.
+   */
+  pinned?: Record<string, string>;
 };
 
 /**
- * Reconciles one resource: load the persisted record, decide, read the
- * remote when the decision needs it, announce the decision, then act. `step`
- * must already be scoped to the resource.
+ * What a resource's decide node returns, for its other nodes:
+ *
+ * - `source`: a source, which its apply node reads.
+ * - `kept`: the first node of a placeholder that has a record and exists,
+ *   which is left as it is, with the drift read for its second node.
+ * - `action`: what deploy does with the resource, with the record that it
+ *   was decided against.
  */
-export async function* reconcileResource(
+export type Decided =
+  | { kind: "source"; resource: BaseCredentialSource }
+  | { kind: "kept"; resource: BaseResource; driftRead?: DriftRead }
+  | {
+      kind: "action";
+      resource: BaseResource;
+      session: ResourceStateSession;
+      action: ResourceAction;
+      shared: SharedParams;
+      placeholder: boolean;
+      /**
+       * The credentials that the operation receives. The `obtain` nodes of
+       * their producers make sure that deploy has their values in memory.
+       */
+      received: CredentialMarker[];
+    };
+
+/**
+ * Whether the decision replaces the resource by deleting it first. Only then
+ * do the resource's replace-delete node, and the nodes that delete the
+ * records that block it, act.
+ */
+export function deletesFirst(decided: Decided | undefined): boolean {
+  return (
+    decided?.kind === "action" &&
+    Boolean(decided.session.node) &&
+    (decided.action.decision === "replace" ||
+      decided.action.decision === "drift-replace") &&
+    replaceOrder(decided.resource) === "delete-first"
+  );
+}
+
+/**
+ * The decide node of a resource: loads the persisted record, decides, reads
+ * the remote when the decision needs it, lists the credentials that the
+ * resource receives, and announces the decision. `step` must already be
+ * scoped to the resource.
+ *
+ * It changes no resource but its own, and only to record or rotate one of
+ * its credentials before the resources that take it. The credentials that it
+ * receives are obtained by the `obtain` nodes of their producers.
+ */
+export async function* decideResource(
   step: DurableStepRunner,
   resource: BaseResource,
   opts: DeployContext,
-  options: ReconcileOptions = {},
-): AsyncGenerator<any, void, any> {
-  if (isCredentialSource(resource)) {
-    yield* reconcileSource(step, resource, opts);
-    return;
-  }
+  options: DecideOptions = {},
+): AsyncGenerator<any, Decided, any> {
+  if (isCredentialSource(resource)) return { kind: "source", resource };
   const emit = durableEmitter(step, opts.emit);
   let session = yield* openStateSession(step, opts, resource);
   // Repeats the notation:validate check, because validate ran before the
@@ -164,86 +247,157 @@ export async function* reconcileResource(
   assertSameType(resource, session.node);
   const creating = isCreatingRecord(session.node);
   if (session.node && !creating) {
-    setRecordedOutput(resource, session.node.output);
+    // The outputs in a record that was not read back are incomplete. In a
+    // refresh or a repair, other resources can read the outputs that the
+    // resource has, so it keeps those until the read is finished.
+    if (!session.node.needsRead || !options.pinned) {
+      setRecordedOutput(resource, session.node.output);
+    }
+    if (session.node.needsRead) {
+      const { node, driftRead } = yield* finishRead(
+        step.scope("unfinished"),
+        opts,
+        resource,
+        session as RecordedSession,
+      );
+      session = { ...session, node } as RecordedSession;
+      if (driftRead.kind === "absent" || (opts.driftDetection ?? true)) {
+        options = { ...options, driftRead };
+      }
+    }
   }
+  const placeholder = Boolean(options.placeholder && options.cycle);
+  const excluded = placeholder
+    ? new Set<BaseResource>(options.cycle!.members)
+    : undefined;
 
   // Resolved once and then carried: deriveParams is user code and need not be
   // deterministic, so an operation resolving them again could persist params
   // other than the ones the decision was taken against. The step also pins
-  // the answer across a replay.
-  const configParams = yield* step.run("params", () =>
-    resource.getParams({
-      excludeContributionsFrom: options.excludeContributionsFrom,
+  // the answer and the check of what the params read the same across a
+  // replay.
+  const configParams = yield* step.run("params", async () => {
+    const reads = placeholderReads(options.cycle, resource);
+    const params = await resource.getParams({
+      excludeContributionsFrom: excluded,
       recordedOutputs: opts.recordedOutputs,
-    }),
-  );
+      onOutputRead: reads.listener,
+    });
+    reads.check();
+    return params;
+  });
+  const unnamedParams = options.pinned
+    ? withCredentialVersions(configParams, options.pinned)
+    : configParams;
   const names = nameFields(resource);
-  assertNamesNotSupplied(resource, names, configParams);
+  assertNamesNotSupplied(resource, names, unnamedParams);
   // A name in the record wins over a new one, so that a resource that
   // exists, or that an earlier deploy started to create, is not renamed.
   const recorded = recordedNames(names, session.node);
-  let params = fillPhysicalNames(configParams, {
+  const params = fillPhysicalNames(unnamedParams, {
     ...(yield* generateNamesStep(
       step,
       opts,
       resource,
       names.filter(({ field }) => !(field in recorded)),
-      configParams,
+      unnamedParams,
     )),
     ...recorded,
   });
   // A placeholder's params leave out some contributions, so they can fail a
   // check that the full params pass.
-  await validateParams(resource, params, "deploy", {
-    partial: Boolean(options.excludeContributionsFrom),
-  });
+  await validateParams(resource, params, "deploy", { partial: placeholder });
   // A placeholder's record leaves out the edges to the peers that its params
   // leave out, as those may not exist yet.
   const dependsOn = getDependencyIds(
     resource,
-    options.excludeContributionsFrom
-      ? remainingDependencies(resource, options.excludeContributionsFrom)
-      : undefined,
+    excluded ? remainingDependencies(resource, excluded) : undefined,
   );
 
-  // A cycle reconciles a resource more than once, and each `--replace` replaces
-  // it once.
-  const replaceOverride = opts.reconciled.has(resource)
+  // Each `--replace` replaces the resource once.
+  const replaceOverride = options.repeat
     ? undefined
     : findReplaceOverride(opts.overrides, resource.id);
   // The params that an update compares credentials with: it receives the
   // value of each credential whose version they do not hold. Read before
   // `mintNeededCredentials`, which records the versions that it makes.
-  const recordedParams = session.node?.params;
+  // An unrecorded update may have sent any version of the credentials in its
+  // fields, so the update that follows it receives their values again.
+  const unsure = new Set(session.node?.pendingUpdate?.fields);
+  const recordedParams =
+    session.node &&
+    Object.fromEntries(
+      Object.entries(session.node.params).filter(([name]) => !unsure.has(name)),
+    );
   let action = decideAction({
     resource,
     stateNode: session.node,
     params,
     replaceOverride,
+    partial: placeholder,
   });
 
   // Its own scope: when the gate fires, the operation that follows the drift
   // read reads the remote again, and the two reads must not share step keys.
   const driftStep = step.scope("drift-read");
-  const { driftRead } = options;
-  if (driftRead?.kind === "absent") {
-    action = { decision: "drift-recreate" };
-  } else if (driftRead) {
-    if (action.decision === "noop") {
-      action = decideDriftAction({ resource, params, driftRead });
+  if (placeholder && session.node && !creating) {
+    // The members after the placeholder refer to it, so deploy must know
+    // whether it still exists before it reaches them. A param that a
+    // contribution sets never forces a replace, so the params without them
+    // decide a replace as the full params would.
+    const driftRead =
+      options.driftRead ??
+      ((opts.driftDetection ?? true) && resource.read
+        ? yield* readDriftOperation(driftStep, {
+            resource,
+            resourceParams: session.node.params,
+            persistedOutput: session.node.output,
+            // No dryRun: a dry run suppresses mutations, not reads.
+            emit: durableEmitter(driftStep, opts.emit),
+            maxOperationAttempts: opts.maxOperationAttempts,
+          })
+        : undefined);
+    if (driftRead?.kind === "absent") {
+      action = { decision: "drift-recreate" };
+    } else if (driftRead && action.decision !== "replace") {
+      const drift = decideDriftAction({ resource, params, driftRead });
+      if (drift.decision === "drift-replace") action = drift;
     }
-  } else if (!replaceOverride) {
-    action = yield* applyDriftDetection(driftStep, {
-      action,
-      driftDetection: opts.driftDetection,
-      resource,
-      resourceParams: params,
-      persistedOutput: session.node?.output,
-      // No dryRun: a dry run suppresses mutations, not reads, and reading is
-      // how a dry run reports drift at all.
-      emit: durableEmitter(driftStep, opts.emit),
-      maxOperationAttempts: opts.maxOperationAttempts,
-    });
+    if (keepsResource(action.decision)) {
+      // The other members read the outputs before the second node of the
+      // placeholder runs, which would otherwise read a missing one.
+      if (findMissingOutputs(resource, session.node.output)) {
+        assertOutputsRecoverable(resource, session.node);
+        yield* recoverOutputs(step, opts, session as RecordedSession, {
+          resource,
+          resourceParams: session.node.params,
+          dependsOn: session.node.dependsOn ?? dependsOn,
+          maxOperationAttempts: opts.maxOperationAttempts,
+        });
+      }
+      return { kind: "kept", resource, driftRead };
+    }
+  } else {
+    const { driftRead } = options;
+    if (driftRead?.kind === "absent") {
+      action = { decision: "drift-recreate" };
+    } else if (driftRead) {
+      if (action.decision === "noop") {
+        action = decideDriftAction({ resource, params, driftRead });
+      }
+    } else if (!replaceOverride) {
+      action = yield* applyDriftDetection(driftStep, {
+        action,
+        driftDetection: opts.driftDetection,
+        resource,
+        resourceParams: params,
+        persistedOutput: session.node?.output,
+        // No dryRun: a dry run suppresses mutations, not reads, and reading
+        // is how a dry run reports drift at all.
+        emit: durableEmitter(driftStep, opts.emit),
+        maxOperationAttempts: opts.maxOperationAttempts,
+      });
+    }
   }
 
   if (
@@ -259,16 +413,24 @@ export async function* reconcileResource(
     });
   }
 
-  if (!opts.reconciled.has(resource) && !keepsResource(action.decision)) {
+  if (!options.repeat && !keepsResource(action.decision)) {
     assertNoPassedCredential(opts.overrides, resource);
   }
-  if (session.node && !creating && keepsResource(action.decision)) {
+  // A refresh skips this. It runs after the decide nodes of the resources
+  // that take this resource's credentials, and this resource's decide node
+  // already got new values for them.
+  if (
+    !options.pinned &&
+    session.node &&
+    !creating &&
+    keepsResource(action.decision)
+  ) {
     session = yield* mintNeededCredentials(
       step,
       opts,
       session,
       resource,
-      dependsOn,
+      Boolean(options.repeat),
     );
   }
 
@@ -276,7 +438,6 @@ export async function* reconcileResource(
   // operation receives all of them. A drift update compares with the read,
   // so that it receives the value of a credential that the remote lost, such
   // as a Worker secret deleted outside notation.
-  let unnamedParams = configParams;
   const updates =
     action.decision === "update" || action.decision === "drift-update";
   const comparedParams =
@@ -284,29 +445,14 @@ export async function* reconcileResource(
       ? { ...recordedParams, ...action.remote }
       : recordedParams;
   const received: CredentialMarker[] =
-    "patch" in action && updates
-      ? getChangedCredentials(action.patch, comparedParams)
-      : findCredentialMarkers(params);
-  if (
-    !opts.dryRun &&
-    action.decision !== "noop" &&
-    (yield* obtainCredentials(step, opts, resource, received))
-  ) {
-    params = refreshCredentialMarkers(params, opts.resources);
-    unnamedParams = refreshCredentialMarkers(unnamedParams, opts.resources);
-    if ("patch" in action) {
-      action = {
-        ...action,
-        patch: refreshCredentialMarkers(action.patch, opts.resources),
-      };
-    }
-  }
+    opts.dryRun || action.decision === "noop"
+      ? []
+      : "patch" in action && updates
+        ? getChangedCredentials(action.patch, comparedParams)
+        : findCredentialMarkers(params);
 
-  options.onDecision?.(action.decision);
   if (action.decision !== "noop" || !options.quietNoop) {
-    yield* emitDecision(emit, resource, action, {
-      placeholder: Boolean(options.excludeContributionsFrom),
-    });
+    yield* emitDecision(emit, resource, action, { placeholder });
   }
 
   // The check for a resource with no `read` runs here and not in
@@ -318,12 +464,14 @@ export async function* reconcileResource(
     assertOutputsRecoverable(resource, session.node);
   }
 
-  yield* applyAction(
-    step,
-    opts,
+  const decided: Decided = {
+    kind: "action",
+    resource,
     session,
     action,
-    {
+    placeholder,
+    received,
+    shared: {
       executionId: opts.executionId,
       resource,
       unnamedParams,
@@ -335,12 +483,240 @@ export async function* reconcileResource(
       maxOperationAttempts: opts.maxOperationAttempts,
       prior: session.node,
       recordedParams: comparedParams,
+      outputsInUse: Boolean(options.pinned),
     },
-    // The params of a placeholder already leave out the contributions that
-    // depend on a member of the cycle.
-    options.excludeContributionsFrom ? undefined : options.replaceWithout,
+  };
+  // Wrapped, as other nodes may have changed resources by now, unlike when
+  // the graph refuses the whole deploy with the same class. The class alone
+  // does not say that nothing changed: a placeholder's second phase and the
+  // cycle check of the params step also throw it from a node.
+  if (deletesFirst(decided) && options.unorderable) {
+    throw new Error(options.unorderable.message, {
+      cause: options.unorderable,
+    });
+  }
+  if (deletesFirst(decided) && options.cascade?.length) {
+    yield* assertCascadeAllowed(
+      step.scope("replace:dependents"),
+      opts,
+      options.cascade,
+    );
+  }
+  return decided;
+}
+
+/**
+ * The replace-delete node of a resource: when its decision replaces it by
+ * deleting it first, deletes the retired instances that its record lists
+ * and then the resource. The records that block the delete are already
+ * deleted.
+ */
+export async function* replaceDelete(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  decided: Decided,
+): AsyncGenerator<any, void, any> {
+  if (decided.kind !== "action" || !deletesFirst(decided)) return;
+  yield* deleteForReplace(
+    step,
+    opts,
+    decided.session as RecordedSession,
+    decided.shared,
   );
-  opts.reconciled.add(resource);
+}
+
+/**
+ * The apply node of a resource: carries out its decision. For a delete-first
+ * replace, the replace-delete node has already deleted the resource, and
+ * this node only creates it again. With `inline`, this node deletes the
+ * resource itself before it creates it again. A refresh and a takeover use
+ * `inline`, because they decide the replace after the replace-delete node
+ * has run.
+ */
+export async function* applyDecided(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  decided: Decided,
+  { inline = false }: { inline?: boolean } = {},
+): AsyncGenerator<any, void, any> {
+  switch (decided.kind) {
+    case "source":
+      yield* reconcileSource(step, decided.resource, opts);
+      return;
+    case "kept":
+      break;
+    case "action":
+      yield* applyAction(
+        step,
+        opts,
+        decided.session,
+        decided.action,
+        decided.shared,
+        { inline },
+      );
+      break;
+  }
+}
+
+/**
+ * The decision with each credential that its operation receives set to the
+ * version in `versions`, by `credentialKey`. That is the version that the
+ * `obtain` node of its producer returned. A credential that the operation
+ * does not receive keeps the version that the decision read from the record.
+ * An update's patch also gains each field that takes a credential whose
+ * version changed, as `withRotatedFields` describes.
+ */
+export function withObtainedVersions(
+  decided: Decided,
+  versions: Record<string, string>,
+): Decided {
+  if (decided.kind !== "action" || decided.received.length === 0) {
+    return decided;
+  }
+  const pinned: Record<string, string> = {};
+  for (const { $credential } of decided.received) {
+    const key = credentialKey($credential);
+    if (versions[key] !== undefined) pinned[key] = versions[key];
+  }
+  const pin = <T>(value: T) => withCredentialVersions(value, pinned);
+  const { action, shared } = decided;
+  const resourceParams = pin(shared.resourceParams);
+  return {
+    ...decided,
+    action:
+      "patch" in action
+        ? {
+            ...action,
+            patch:
+              action.decision === "update" || action.decision === "drift-update"
+                ? withRotatedFields(
+                    pin(action.patch),
+                    resourceParams,
+                    shared.recordedParams,
+                    shared.resource,
+                  )
+                : pin(action.patch),
+          }
+        : action,
+    received: pin(decided.received),
+    shared: {
+      ...shared,
+      resourceParams,
+      unnamedParams: pin(shared.unnamedParams),
+    },
+  };
+}
+
+/**
+ * Decides a resource again after its apply node, and applies the decision.
+ * Returns whether it changed the resource.
+ *
+ * With `versions`, the versions of producers' credentials by
+ * `credentialKey`, it is a refresh. It does nothing unless the resource's
+ * record has a different version of one of them. The other credentials that
+ * the resource takes keep the versions in its record, as the refresh nodes
+ * of their own producers change those. Without `versions`, it is a repair,
+ * which takes every output as it is now.
+ *
+ * `step` must already be scoped to `key`, which names this refresh or
+ * repair of the resource within the deploy.
+ */
+export async function* refreshResource(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  resource: BaseResource,
+  {
+    key,
+    versions,
+    cycle,
+  }: {
+    key: string;
+    versions?: Record<string, string>;
+    cycle?: DeployUnit;
+  },
+): AsyncGenerator<any, boolean, any> {
+  let pinned: Record<string, string> = {};
+  if (versions) {
+    // Reads the record, not the params that the resource was applied with.
+    // After a redelivery, the operation may have come from the journal with
+    // an older version than the params have. Returns only the versions,
+    // because the result is copied into the journal.
+    const recorded = yield* step.run("recorded-versions", async () => {
+      const record = await opts.state.get(resource.id);
+      if (!record || isCreatingRecord(record)) return null;
+      return getSentVersions(record.params);
+    });
+    if (recorded) {
+      const newer = Object.entries(versions).filter(
+        ([id, version]) =>
+          recorded[id] !== undefined && recorded[id] !== version,
+      );
+      if (newer.length === 0) return false;
+      pinned = { ...recorded, ...Object.fromEntries(newer) };
+    }
+    // Without a full record, an earlier delivery stopped in a replace that
+    // a refresh or a repair decided, so this one finishes it.
+  }
+  const decided = yield* decideResource(
+    step,
+    resource,
+    {
+      ...opts,
+      // The resource's own decide node read it for drift.
+      driftDetection: false,
+      // Tells the effects of a create apart from those of the apply node.
+      executionId: `${opts.executionId}/${key}`,
+    },
+    { cycle, quietNoop: true, repeat: true, pinned },
+  );
+  if (decided.kind === "action") {
+    const { decision } = decided.action;
+    if (decision === "noop") return false;
+    if (decision === "replace") assertLateReplaceAllowed(opts, resource, cycle);
+    if (
+      yield* obtainCredentials(step, opts, resource, decided.received, false)
+    ) {
+      throw new Error(
+        `Cannot ${decision} ${resource.id} in this deploy: it uses an output that deploy changed after it applied ${resource.id}, and ${decision === "update" ? "the update" : "the replacement"} needs a credential whose value deploy does not have in memory. Deploy again to ${decision} it.`,
+      );
+    }
+  }
+  // A delete-first replace runs here only when no record blocks the
+  // delete. See `assertNoBlockingDependents`.
+  yield* applyDecided(step, opts, decided, { inline: true });
+  return true;
+}
+
+/**
+ * Throws when a refresh or a repair must not replace `resource`, as
+ * resources that deploy has already applied would go on using what the
+ * replace deletes. The next deploy replaces it in its decide node, before
+ * those resources.
+ */
+function assertLateReplaceAllowed(
+  opts: DeployContext,
+  resource: BaseResource,
+  cycle: DeployUnit | undefined,
+): void {
+  const dependents = opts.resources.filter((other) =>
+    other.getDependencies().includes(resource),
+  );
+  let reason: string | undefined;
+  if (cycle?.placeholders.includes(resource)) {
+    reason = `the other resources in its cycle already use it`;
+  } else if (findCredentialConsumers(resource, opts.resources).length > 0) {
+    reason = `${listIds(findCredentialConsumers(resource, opts.resources))} already took its credentials`;
+  } else if (
+    resource.deleteTakesDependents &&
+    replaceOrder(resource) === "delete-first" &&
+    dependents.length > 0
+  ) {
+    reason = `its delete would take ${listIds(dependents)} with it`;
+  }
+  if (!reason) return;
+  throw new Error(
+    `Cannot replace ${resource.id} in this deploy: an output that it uses changed after deploy applied it, and ${reason}. Deploy again to replace it.`,
+  );
 }
 
 async function* emitDecision(
@@ -374,7 +750,8 @@ async function* applyAction(
   session: ResourceStateSession,
   action: ResourceAction,
   shared: SharedParams,
-  replaceWithout?: ReconcileOptions["replaceWithout"],
+  /** See `applyDecided`. */
+  { inline }: { inline: boolean },
 ): AsyncGenerator<any, void, any> {
   const { resource, dependsOn } = shared;
   switch (action.decision) {
@@ -384,17 +761,46 @@ async function* applyAction(
         ...shared,
         persist: session.persist,
       });
-      if (tookOver) {
-        yield* reconcileTakenOver(step, opts, shared, replaceWithout);
-      }
+      if (tookOver) yield* reconcileTakenOver(step, opts, shared);
       return;
     }
     case "update":
     case "drift-update":
+      // Written before the call, as a later deploy or destroy, perhaps of
+      // other code, must know what this update may have changed if its
+      // outcome is never recorded. The dependencies alone do not show it: a
+      // resource can depend on two others in both versions of the code, and
+      // an update can point it from one to the other.
+      if (!opts.dryRun && session.node) {
+        const prior = session.node;
+        yield* session.persist(
+          {
+            ...toPersistedState(prior, prior.dependsOn ?? []),
+            pendingUpdate: {
+              dependsOn: [
+                ...new Set([
+                  ...(prior.pendingUpdate?.dependsOn ?? []),
+                  ...dependsOn,
+                ]),
+              ].sort(),
+              fields: [
+                ...new Set([
+                  ...(prior.pendingUpdate?.fields ?? []),
+                  ...Object.keys(action.patch),
+                ]),
+              ],
+            },
+          },
+          "updating",
+        );
+      }
       yield* updateResourceOperation(step, {
         ...shared,
         patch: action.patch,
         recordedParams: shared.recordedParams ?? session.node?.params ?? {},
+        ...(action.decision === "drift-update"
+          ? { observedOutput: action.observed }
+          : {}),
         persist: session.persist,
       });
       return;
@@ -407,9 +813,13 @@ async function* applyAction(
       }
       if (replaceOrder(resource) === "create-first") {
         yield* replaceCreateFirst(step, opts, session, shared);
-      } else {
-        yield* replaceDeleteFirst(step, opts, session, shared, replaceWithout);
+        return;
       }
+      if (inline) {
+        yield* assertNoBlockingDependents(step, opts, resource);
+        yield* deleteForReplace(step, opts, session, shared);
+      }
+      yield* createAfterDelete(step, opts, session, shared);
       return;
     case "noop":
       if (!session.node) return;
@@ -463,7 +873,6 @@ async function* reconcileTakenOver(
   parent: DurableStepRunner,
   opts: DeployContext,
   shared: SharedParams,
-  replaceWithout?: ReconcileOptions["replaceWithout"],
 ): AsyncGenerator<any, void, any> {
   // The state key keeps the writes that follow a takeover apart from the
   // writes of the create that took the resource over. It nests, because a
@@ -482,6 +891,8 @@ async function* reconcileTakenOver(
   });
   const emit = durableEmitter(step, opts.emit);
   yield* emitDecision(emit, resource, action);
+  // A delete-first replace runs here only when no record blocks the delete,
+  // as the records that do are deleted only by the apply graph.
   yield* applyAction(
     step,
     opts,
@@ -498,7 +909,7 @@ async function* reconcileTakenOver(
       prior: takenOver.node,
       recordedParams: takenOver.node?.params,
     },
-    replaceWithout,
+    { inline: true },
   );
 }
 
@@ -527,7 +938,10 @@ async function* recoverOutputs(
   step: DurableStepRunner,
   opts: DeployContext,
   session: Extract<ResourceStateSession, { node: StateNode }>,
-  shared: SharedParams,
+  shared: Pick<
+    SharedParams,
+    "resource" | "resourceParams" | "dependsOn" | "maxOperationAttempts"
+  >,
 ): AsyncGenerator<any, void, any> {
   const { resource } = shared;
   const readStep = step.scope("output-read");
@@ -539,17 +953,21 @@ async function* recoverOutputs(
     emit: durableEmitter(readStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
   });
-  setRecordedOutput(resource, { ...session.node.output, ...readResult });
+  const output = addCredentialMarkers(resource, {
+    ...session.node.output,
+    ...readResult,
+  });
 
-  const missing = findMissingOutputs(resource, resource.output);
+  const missing = findMissingOutputs(resource, output);
   if (!opts.dryRun) {
     yield* session.persist({
       ...toPersistedState(session.node, shared.dependsOn),
       ...declaredFields(resource),
-      output: resource.toState(resource.output),
+      output: resource.toState(output),
     });
   }
   if (missing) throw missing;
+  resource.setOutput(output);
 }
 
 /**
@@ -597,37 +1015,6 @@ export function sameGroup(
 }
 
 /**
- * `shared` with the params and edges of the resource without the
- * contributions that depend on one of `excluded`.
- */
-async function* withoutContributions(
-  step: DurableStepRunner,
-  opts: DeployContext,
-  shared: SharedParams,
-  excluded: ReadonlySet<BaseResource>,
-  names: Record<string, unknown>,
-): AsyncGenerator<any, SharedParams, any> {
-  const { resource } = shared;
-  const unnamed = yield* step.run("replace:params", () =>
-    resource.getParams({
-      excludeContributionsFrom: excluded,
-      recordedOutputs: opts.recordedOutputs,
-    }),
-  );
-  const params = fillPhysicalNames(unnamed, names);
-  await validateParams(resource, params, "deploy", { partial: true });
-  return {
-    ...shared,
-    unnamedParams: unnamed,
-    resourceParams: params,
-    dependsOn: getDependencyIds(
-      resource,
-      remainingDependencies(resource, excluded),
-    ),
-  };
-}
-
-/**
  * Replaces the resource without deleting it first:
  *
  * 1. Generate new physical names.
@@ -635,7 +1022,7 @@ async function* withoutContributions(
  *    record's retired instances in the same write.
  * 3. Create the replacement.
  *
- * No dependent is deleted. The sweep at the end of the deploy deletes the
+ * No dependent is deleted. The cleanup at the end of the deploy deletes the
  * replaced resource.
  *
  * A failed create writes back the record of the replaced resource. A create
@@ -643,8 +1030,8 @@ async function* withoutContributions(
  * resource stays retired.
  *
  * Contributions that refer to the resource's own outputs take the outputs of
- * the replaced resource. A cycle updates the replacement with its own outputs
- * in the next pass.
+ * the replaced resource. In a cycle, the full node of the placeholder then
+ * updates the replacement with its own outputs.
  */
 async function* replaceCreateFirst(
   step: DurableStepRunner,
@@ -686,7 +1073,7 @@ async function* replaceCreateFirst(
     persist: session.persist,
   });
   if (opts.dryRun) {
-    // Reports the delete that the sweep makes at the end of the deploy.
+    // Reports the delete that the cleanup makes at the end of the deploy.
     yield* emitLifecycleEvent(
       { resource: shared.resource, emit },
       "delete",
@@ -707,34 +1094,41 @@ function retiredInstance(
     params: node.params,
     output: node.output,
     // A record written before edges were recorded takes the edges in code.
-    dependsOn: node.dependsOn ?? dependsOn,
+    dependsOn: node.dependsOn ? possibleEdges(node) : dependsOn,
     retiredAt,
   };
 }
 
 /**
- * Replaces the resource by deleting it first:
+ * The `pendingUpdate` for a retired instance that becomes the current one. An
+ * update of the instance may have been interrupted before it was retired. The
+ * list of retired instances does not say so, as it keeps only the possible
+ * edges. So the next deploy must send every param that an update can change,
+ * also those that the record does not have.
  *
- * 1. Delete the dependents that block the delete. Deploy creates them again
- *    when it reaches them.
- * 2. Delete the retired instances that the record lists.
- * 3. Delete the resource.
- * 4. Create the resource again, in a new store instance, so observers can
- *    tell the replacement from the resource it replaced.
+ * Returns undefined if no update can change the resource. An uncertain param
+ * would then force a replace.
  */
-async function* replaceDeleteFirst(
+function uncertainUpdate(
+  resource: BaseResource,
+  instance: RetiredInstance,
+): StateNode["pendingUpdate"] {
+  const fields = updatableParams(resource);
+  if (fields.length === 0) return undefined;
+  return { dependsOn: instance.dependsOn, fields };
+}
+
+/**
+ * The first half of a delete-first replace: deletes the retired instances
+ * that the record lists, and then the resource. The records that block the
+ * delete must already be deleted.
+ */
+async function* deleteForReplace(
   step: DurableStepRunner,
   opts: DeployContext,
-  session: Extract<ResourceStateSession, { node: StateNode }>,
+  session: RecordedSession,
   shared: SharedParams,
-  replaceWithout?: ReconcileOptions["replaceWithout"],
 ): AsyncGenerator<any, void, any> {
-  const deleted = yield* deleteBlockingDependents(
-    step.scope("replace:dependents"),
-    opts,
-    shared.resource,
-  );
-
   const deleteStep = step.scope("replace:delete");
   // A class lists retired instances only while it has a `physicalName`
   // param. One that has lost it deletes them with the record.
@@ -753,7 +1147,19 @@ async function* replaceDeleteFirst(
     maxOperationAttempts: shared.maxOperationAttempts,
     remove: session.remove,
   });
+}
 
+/**
+ * The second half of a delete-first replace: creates the resource again, in
+ * a new store instance, so observers can tell the replacement from the
+ * resource it replaced.
+ */
+async function* createAfterDelete(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  session: RecordedSession,
+  shared: SharedParams,
+): AsyncGenerator<any, void, any> {
   const createStep = step.scope("replace:create");
   const names = yield* generateNamesStep(
     createStep,
@@ -762,14 +1168,10 @@ async function* replaceDeleteFirst(
     nameFields(shared.resource),
     shared.unnamedParams,
   );
-  const renamed = {
+  const created = {
     ...shared,
     resourceParams: fillPhysicalNames(shared.unnamedParams, names),
   };
-  const excluded = replaceWithout?.(new Set(deleted));
-  const created = excluded?.size
-    ? yield* withoutContributions(step, opts, renamed, excluded, names)
-    : renamed;
   // The delete removed the store instance that `session` read, so a write
   // against it would conflict. The record is read again for the create.
   const recreated = yield* openStateSession(createStep, opts, shared.resource);
@@ -784,45 +1186,26 @@ async function* replaceDeleteFirst(
     replaces: { ...session.node, retired: [] },
     persist: recreated.persist,
   });
-  // No `replaceWithout`: the params in `created` already leave out the
-  // contributions that a replace of the resource must leave out.
   if (tookOver) yield* reconcileTakenOver(createStep, opts, created);
 }
 
 /**
- * Deletes the resources that block the delete of `resource`: each depends on
- * it in state, or on another of them, and its type lists the type of what it
- * depends on in `blocksDeleteOf`. A record also depends on what its retired
- * instances depend on, and is deleted with them. They are deleted in reverse
- * order of the edges in state. Each of them that is still declared has no
- * record afterwards, so deploy creates it again when it reaches it, after
- * `resource` has been created again. Each orphan among them is gone before
- * the sweep reaches it. Every other dependent stays in place, including one
- * with no class. Returns the IDs of the deleted dependents.
- *
- * Records are listed when the replacement starts. Deploy has written the
- * edges in code for every resource it has reached by then, and a resource it
- * has not reached still holds the edges of the resource that exists.
+ * The records that block the delete of `id` by the edges in `records`: each
+ * depends on it, or on another of them, by its edges or the edges of its
+ * retired instances, and its type lists the type of what it depends on in
+ * `blocksDeleteOf`.
  */
-async function* deleteBlockingDependents(
-  step: DurableStepRunner,
-  opts: DeployContext,
-  resource: BaseResource,
-): AsyncGenerator<any, string[], any> {
-  const registry = workflowRegistry(opts);
-  // Skips listing state, which copies every record into the journal.
-  const blockable = [...registry.values()].some((Class) =>
-    Class.blocksDeleteOf.includes(resource.type),
-  );
-  if (!blockable) return [];
-
-  const records = yield* step.run("list", () => opts.state.values());
+function findBlockingRecords(
+  id: string,
+  records: StateNode[],
+  resources: BaseResource[],
+  registry: ResourceRegistry,
+): string[] {
   const resourceById = new Map(
-    opts.resources.map((desired) => [desired.id, desired]),
+    resources.map((resource) => [resource.id, resource]),
   );
-  const recordById = new Map(records.map((node) => [node.id, node]));
-  const dependents = collectDependents(
-    resource.id,
+  return collectDependents(
+    id,
     new Map(
       records.map((node) => [
         node.id,
@@ -831,11 +1214,57 @@ async function* deleteBlockingDependents(
     ),
     createBlocksDelete(records, registry),
   );
+}
 
-  // Checks each one before it deletes any, so that a rejected change fails
-  // before the cascade changes anything.
-  for (const id of dependents) {
-    const record = recordById.get(id)!;
+/**
+ * Throws when records block the delete of `resource`, so that a delete-first
+ * replace outside the apply graph does not delete it while they use it.
+ * Only the apply graph can delete those records first, and only when the
+ * resource's decide node decides the replace. A replace that is decided
+ * later, after a takeover or in a refresh, waits for the next deploy.
+ */
+async function* assertNoBlockingDependents(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  resource: BaseResource,
+): AsyncGenerator<any, void, any> {
+  const registry = workflowRegistry(opts);
+  // Lists state only when a class can block this delete, because listing
+  // copies every record into the journal.
+  const blockable = [...registry.values()].some((Class) =>
+    Class.blocksDeleteOf.includes(resource.type),
+  );
+  if (!blockable) return;
+  const records = yield* step.run("blocking:list", () => opts.state.values());
+  const blocking = findBlockingRecords(
+    resource.id,
+    records,
+    opts.resources,
+    registry,
+  );
+  if (blocking.length === 0) return;
+  throw new Error(
+    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} ${blocking.length === 1 ? "blocks" : "block"} that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it.`,
+  );
+}
+
+/**
+ * Checks each record in `cascade`, before a delete-first replace deletes any
+ * of them: an orphan's delete with the `rejectChange` of its class, and a
+ * resource in code with its own `rejectChange`, as the replace that
+ * creates it again.
+ */
+async function* assertCascadeAllowed(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  cascade: readonly StateNode[],
+): AsyncGenerator<any, void, any> {
+  const registry = workflowRegistry(opts);
+  const resourceById = new Map(
+    opts.resources.map((desired) => [desired.id, desired]),
+  );
+  for (const record of cascade) {
+    const id = record.id;
     const declared = resourceById.get(id);
     if (!declared) {
       assertOrphanDeleteAllowed(registry, record);
@@ -864,32 +1293,17 @@ async function* deleteBlockingDependents(
       replace: true,
     });
   }
-
-  for (const id of dependents) {
-    const record = recordById.get(id)!;
-    yield* deleteResource(
-      // Two replacements in one deploy can each delete the same dependent.
-      step.scope(
-        encodeURIComponent(id),
-        `replace:${encodeURIComponent(resource.id)}`,
-      ),
-      await instantiateRecord(resolveRecordClass(registry, record)!, record),
-      opts,
-      "deploy",
-      { reason: "dependency-replaced", replacedDependency: resource.id },
-    );
-  }
-  return dependents;
 }
 
 /**
  * Deletes one resource. A resource with no persisted record was never created
  * — or has already been deleted — and is skipped, which is also what makes
  * the sweep of a partly-deleted deployment idempotent. The retired instances
- * that the record lists are deleted first. `step` must already be scoped to
- * the resource.
- * If the record's type differs from `declared`'s type, the record's own class
- * deletes it.
+ * that the record lists are deleted first. If the record's type differs from
+ * `declared`'s type, the record's own class deletes it. `step` must already
+ * be scoped to the resource.
+ *
+ * Returns whether it removed a record. A dry run removes none.
  */
 export async function* deleteResource(
   step: DurableStepRunner,
@@ -898,38 +1312,94 @@ export async function* deleteResource(
   workflow: "deploy" | "destroy",
   /** Added to the delete's lifecycle events. */
   cause: Pick<OperationLifecycleEvent, "reason" | "replacedDependency"> = {},
-): AsyncGenerator<any, void, any> {
+): AsyncGenerator<any, boolean, any> {
   const session = yield* openStateSession(step, opts, declared);
-  if (!session.node) return;
+  if (!session.node) return false;
   // The classes in code win in the registry, so a record of the declared
   // type resolves to the declared class.
   const Resource = resolveRecordClass(workflowRegistry(opts), session.node);
   if (!Resource) {
     throw new Error(
       `No class is registered for type ${session.node.type}, the type of ` +
-        `the state record of ${declared.id}. The orphan sweep keeps such a ` +
+        `the state record of ${declared.id}. Cleanup keeps such a ` +
         `record, so destroy should not reach it.`,
     );
   }
   const resource =
     session.node.type === declared.type
       ? declared
-      : await instantiateRecord(Resource, session.node);
+      : instantiateRecord(Resource, session.node);
   resource.setOutput(session.node.output);
 
-  yield* deleteRetiredInstances(step, opts, session, Resource, workflow);
+  const refused = yield* deleteRetiredInstances(
+    step,
+    opts,
+    session,
+    Resource,
+    workflow,
+  );
   const emit = durableEmitter(step, opts.emit);
-  yield* deleteResourceOperation(step, {
-    resource,
-    deletion: yield* readDeletion(step, opts, resource),
-    dryRun: opts.dryRun,
-    emit: (event) => emit({ ...event, ...cause }),
-    maxOperationAttempts: opts.maxOperationAttempts,
-    remove: session.remove,
-    creatingParams: isCreatingRecord(session.node)
-      ? session.node.params
-      : undefined,
-  });
+  const { node } = session;
+  // State cannot tell which instance of a record a dependent uses, so destroy
+  // can reach a record whose retired instance is still in use while its
+  // current one is not. Deleting the current instance anyway lets the next
+  // destroy make progress. The oldest retired instance that is left becomes
+  // the record's current instance.
+  const [promoted, ...rest] = refused?.remaining ?? [];
+  let writing = false;
+  try {
+    yield* deleteResourceOperation(step, {
+      resource,
+      deletion: yield* readDeletion(step, opts, resource),
+      dryRun: opts.dryRun,
+      emit: (event) => emit({ ...event, ...cause }),
+      maxOperationAttempts: opts.maxOperationAttempts,
+      remove: promoted
+        ? () => {
+            writing = true;
+            return session.persist(
+              {
+                ...toPersistedState(
+                  {
+                    ...node,
+                    pendingUpdate: uncertainUpdate(resource, promoted),
+                    needsRead: undefined,
+                    lastOperation: "create",
+                    config: promoted.config,
+                    params: promoted.params,
+                    output: promoted.output,
+                  },
+                  promoted.dependsOn,
+                ),
+                retired: rest,
+              },
+              "promoted",
+            );
+          }
+        : session.remove,
+      creatingParams: isCreatingRecord(node) ? node.params : undefined,
+    });
+  } catch (error) {
+    if (!refused || writing || mustPropagate(error)) throw error;
+    // Both errors are reported, the refusal first, as it came first.
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${refused.error.message} Destroy then failed to delete the current instance: ${reason}. The record stays in state with its instances that are left, and the next destroy tries to delete them again.`,
+      { cause: error },
+    );
+  }
+  if (refused) {
+    const kept =
+      rest.length === 0
+        ? "the retired instance as its current one. The next destroy tries to delete it"
+        : "the retired instances, the oldest as its current one. The next destroy tries to delete them";
+    throw new Error(
+      `${refused.error.message} Destroy deleted the current instance, and the record keeps ${kept} again.`,
+      { cause: refused.error.cause },
+    );
+  }
+  // In a dry run, the record stays.
+  return !opts.dryRun;
 }
 
 /**
@@ -978,7 +1448,7 @@ function retiredDependents(node: StateNode, id: string) {
 /**
  * `readDeletion` for a retired instance. The dependents in code are left
  * out, as they have moved to the replacement. The retired instances of other
- * records that depend on the resource are added. The sweep deletes them
+ * records that depend on the resource are added. The cleanup deletes them
  * first, except when retired instances depend on each other, as the retired
  * members of a cycle do.
  */
@@ -994,7 +1464,7 @@ async function* readRetiredDeletion(
       if (node.id === resource.id) return [];
       const { id, type } = node;
       return [
-        ...(!inCode.has(id) && (node.dependsOn ?? []).includes(resource.id)
+        ...(!inCode.has(id) && possibleEdges(node).includes(resource.id)
           ? [{ id, type, params: node.params }]
           : []),
         ...retiredDependents(node, resource.id),
@@ -1012,8 +1482,14 @@ async function* readRetiredDeletion(
  * 2. Remove the instance from the list, with a write against the record that
  *    the previous step left.
  *
- * When the provider refuses a delete, the instance stays retired, and the
- * error names the resources in code that depend on the resource.
+ * When the provider refuses a delete, the instance stays retired, the error
+ * names the resources in code that depend on the resource, and the later
+ * instances are still deleted. State cannot tell which instance of a record
+ * a dependent uses, so the refused instance can be one that a later
+ * instance of another record uses, while this record's later instances are
+ * free. Deploy then throws one error that names every refusal. Destroy gets
+ * it back, with the instances that are left, and goes on to the current
+ * instance.
  */
 async function* deleteRetiredInstances(
   step: DurableStepRunner,
@@ -1021,12 +1497,18 @@ async function* deleteRetiredInstances(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   Resource: ResourceClass<any, any, any>,
   workflow: "deploy" | "destroy",
-): AsyncGenerator<any, void, any> {
+): AsyncGenerator<
+  any,
+  { error: Error; remaining: RetiredInstance[] } | undefined,
+  any
+> {
   const { node } = session;
   const instances = node.retired ?? [];
+  const kept: RetiredInstance[] = [];
+  const refusals: unknown[] = [];
   for (const [index, instance] of instances.entries()) {
     const scoped = step.scope(`retired:${index}`);
-    const retired = await instantiateRecord(Resource, { ...node, ...instance });
+    const retired = instantiateRecord(Resource, { ...node, ...instance });
     const emit = durableEmitter(scoped, opts.emit);
     const deletion = yield* readRetiredDeletion(scoped, opts, retired);
     let writing = false;
@@ -1044,7 +1526,7 @@ async function* deleteRetiredInstances(
               // Every record that lists retired instances was written by
               // code that records edges.
               ...toPersistedState(node, node.dependsOn!),
-              retired: instances.slice(index + 1),
+              retired: [...kept, ...instances.slice(index + 1)],
             },
             `retired:${index}`,
           );
@@ -1052,34 +1534,61 @@ async function* deleteRetiredInstances(
       });
     } catch (error) {
       // Only the provider's refusal is explained. A failed state write, such
-      // as a `VersionConflict`, an infrastructure error and a cancellation
-      // keep their class, which the runtime and the deployment hold act on.
-      if (
-        writing ||
-        InfrastructureError.is(error) ||
-        error instanceof WorkflowCancelledError
-      ) {
-        throw error;
-      }
-      throw retiredDeleteError(opts, node.id, error, workflow);
+      // as a `VersionConflict`, an infrastructure error, a lost hold and a
+      // cancellation keep their class, which the runtime, the deployment hold
+      // and the graphs of deploy and destroy act on.
+      if (writing || mustPropagate(error)) throw error;
+      kept.push(instance);
+      refusals.push(error);
     }
   }
+  if (refusals.length === 0) return undefined;
+  const refusal = retiredDeleteError(opts, node.id, refusals, workflow);
+  // Destroy goes on to the current instance. See `deleteResource`.
+  if (workflow === "destroy") return { error: refusal, remaining: kept };
+  throw refusal;
 }
 
+/**
+ * Whether an error from a delete must be rethrown as it is, so that the
+ * runtime, the deployment hold and the graphs of deploy and destroy can act
+ * on its class. This is the case for an infrastructure error, a lost hold
+ * and a cancellation.
+ */
+function mustPropagate(error: unknown): boolean {
+  return (
+    InfrastructureError.is(error) ||
+    DeploymentHoldLostError.is(error) ||
+    error instanceof WorkflowCancelledError
+  );
+}
+
+/**
+ * The error for the refused deletes of a record's retired instances, which
+ * names each refusal. Its cause is the first refusal.
+ */
 function retiredDeleteError(
   opts: DurableWorkflowOptions,
   id: string,
-  error: unknown,
+  errors: unknown[],
   workflow: "deploy" | "destroy",
 ): Error {
-  const reason = error instanceof Error ? error.message : String(error);
+  const [error] = errors;
+  const reason = errors
+    .map((each) => (each instanceof Error ? each.message : String(each)))
+    .join("; ");
+  const what =
+    errors.length === 1
+      ? "a retired instance"
+      : `${errors.length} retired instances`;
   // Destroy has deleted every record that depends on the record before it
-  // reaches the record, except the other members of its cycle.
+  // reaches the record, except the other members of its cycle. It then
+  // deletes the current instance, and `deleteResource` adds the outcome of
+  // that delete to this message.
   if (workflow === "destroy") {
-    return new Error(
-      `Cannot delete a retired instance of ${id}: ${reason}. The instance and its record stay in state, and the next destroy tries to delete them again.`,
-      { cause: error },
-    );
+    return new Error(`Cannot delete ${what} of ${id}: ${reason}.`, {
+      cause: error,
+    });
   }
   const dependents = opts.resources
     .filter(
@@ -1089,95 +1598,32 @@ function retiredDeleteError(
     .sort();
   const named =
     dependents.length > 0
-      ? ` These resources in code depend on ${id}, and deploy treats them as using its replacement: ${dependents.join(", ")}. If one of them still uses the retired instance, change it so that deploy updates it.`
+      ? ` These resources in code depend on ${id}, and deploy treats them as using its replacement: ${dependents.join(", ")}. If one of them still uses ${errors.length === 1 ? "the retired instance" : "a retired instance"}, change it so that deploy updates it.`
       : "";
+  const stays =
+    errors.length === 1
+      ? "The instance stays retired, and the next deploy tries to delete it"
+      : "The instances stay retired, and the next deploy tries to delete them";
   return new Error(
-    `Cannot delete a retired instance of ${id}: ${reason}.${named} The instance stays retired, and the next deploy tries to delete it again.`,
+    `Cannot delete ${what} of ${id}: ${reason}.${named} ${stays} again.`,
     { cause: error },
   );
 }
 
 /**
- * Deletes the orphans and the retired instances, in reverse order of the
- * edges their records hold. For each record it reaches, the sweep:
- *
- * 1. Deletes the retired instances that the record lists.
- * 2. Deletes the record and its resource, if the record is an orphan.
- *
- * The edges of a record in code are not used, as the resource in code uses
- * the replacement of each retired instance.
- *
- * A state node whose type has no registry entry is left in place and surfaced
- * as a warning, because deleting it would need a resource class we cannot
- * resolve. Every orphan or retired instance it depends on is left in place
- * too, and the warning names them. A source's record needs no class, and is
- * always deleted.
- */
-export async function* sweepOrphans(
-  step: DurableStep,
-  opts: DurableWorkflowOptions,
-): AsyncGenerator<any, void, any> {
-  const scope = scopeStep(step, "notation:orphans");
-  const resourceById = new Map(
-    opts.resources.map((resource) => [resource.id, resource]),
-  );
-  const persisted = yield* scope.run("list", () => opts.state.values());
-  const registry = workflowRegistry(opts);
-  const { swept, edgesById } = sweptRecords(
-    persisted,
-    new Set(resourceById.keys()),
-  );
-
-  for (const sweep of sweepSteps(swept, registry, edgesById, new Set())) {
-    const { node } = sweep;
-    if (!sweep.Resource) {
-      yield* warnUnregistered(
-        scope,
-        opts,
-        node,
-        sweep.keptDependencies,
-        "deploy",
-      );
-      continue;
-    }
-    if (!sweep.orphan) {
-      yield* deleteRetiredOf(
-        step,
-        opts,
-        resourceById.get(node.id)!,
-        sweep.Resource,
-      );
-      continue;
-    }
-    // Repeats the check of notation:validate, because the record may have
-    // changed since validate ran before the hold.
-    assertOrphanDeleteAllowed(registry, node);
-    yield* deleteResource(
-      scope.scope(encodeURIComponent(node.id)),
-      await instantiateRecord(sweep.Resource, node),
-      opts,
-      "deploy",
-    );
-  }
-}
-
-/**
  * Deletes the retired instances that the record of `resource` lists, with
- * `Resource`, and leaves the record in place.
+ * `Resource`, and leaves the record in place. `step` must already be scoped
+ * to the record.
  */
-async function* deleteRetiredOf(
-  step: DurableStep,
+export async function* deleteRetiredOf(
+  step: DurableStepRunner,
   opts: DurableWorkflowOptions,
   resource: BaseResource,
   Resource: ResourceClass<any, any, any>,
 ): AsyncGenerator<any, void, any> {
-  const scope = scopeStep(
-    step,
-    `notation:retired:${encodeURIComponent(resource.id)}`,
-  );
-  const session = yield* openStateSession(scope, opts, resource);
+  const session = yield* openStateSession(step, opts, resource);
   if (!session.node) return;
-  yield* deleteRetiredInstances(scope, opts, session, Resource, "deploy");
+  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy");
 }
 
 export async function* warnUnregistered(
@@ -1206,18 +1652,15 @@ export async function* warnUnregistered(
  * Makes a resource from its state record, so that it can be deleted with no
  * declaration in code.
  */
-export async function instantiateRecord(
+export function instantiateRecord(
   Resource: NonNullable<ReturnType<typeof resolveResourceClass>>,
   node: StateNode,
-): Promise<BaseResource> {
+): BaseResource {
   // The recorded config was checked when it was declared, and may not pass
-  // a validator that has changed since.
-  let resource!: BaseResource;
-  await collectResourceGraph(
-    () => {
-      resource = new Resource(node.id, { config: node.config });
-    },
-    { declarationChecks: false },
+  // a validator that has changed since, so `declareDetached` turns the
+  // checks off.
+  const resource = declareDetached(
+    () => new Resource(node.id, { config: node.config }) as BaseResource,
   );
   resource.setOutput(node.output);
   return resource;
@@ -1270,6 +1713,10 @@ function stateKey(
  * Create and update take the same path. For a new resource the snapshot has
  * `null` state, so a writer that created the record first causes a version
  * conflict.
+ *
+ * The hold can be lost while a provider call runs, so a write checks the
+ * lease again. The record then stays as the last write left it, and the next
+ * deploy recovers from it.
  */
 function persistResourceState(
   step: DurableStepRunner,
@@ -1290,7 +1737,11 @@ function persistResourceState(
     const result = yield* store.updateFrom(
       stateKey(step, "persist", resource, stage),
       current,
-      () => withoutEmptyRetired(record),
+      // Does not run for a write that an earlier delivery made.
+      () => {
+        if (opts.lease.lost) throw holdLost(opts);
+        return withoutEmptyRetired(record);
+      },
     );
     if (!result.updated) {
       throw new VersionConflict(
@@ -1307,6 +1758,11 @@ function persistResourceState(
   };
 }
 
+function holdLost({ lease }: DurableWorkflowOptions): DeploymentHoldLostError {
+  return new DeploymentHoldLostError(lease.deploymentId, lease.executionId);
+}
+
+/** Like `persistResourceState`, checks the lease before it changes state. */
 function removeResourceState(
   step: DurableStepRunner,
   opts: DurableWorkflowOptions,
@@ -1319,6 +1775,18 @@ function removeResourceState(
     });
     const { current } = ref;
     assertNoRetired(resource, current);
+    // A removal has no callback to check the lease in. If the record has
+    // moved, an earlier delivery removed it, or another execution wrote it,
+    // and `deleteFrom` then changes nothing.
+    if (opts.lease.lost) {
+      const now = await opts.state.snapshot(resource.id);
+      if (
+        now.instanceId === current.instanceId &&
+        now.version === current.version
+      ) {
+        throw holdLost(opts);
+      }
+    }
     const result = yield* store.deleteFrom(
       stateKey(step, "delete", resource),
       current,

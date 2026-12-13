@@ -102,6 +102,46 @@ export async function collectResourceGraph(
   }
 }
 
+/**
+ * Calls `make`, which declares resources, in a collection of its own with
+ * declaration checks off, and returns what `make` returns. The engine uses it
+ * to make a resource from a state record.
+ *
+ * `make` must be synchronous, and must not register an `onEvaluationEnd`
+ * callback.
+ */
+export function declareDetached<T>(make: () => T): T {
+  const collection: ResourceCollection = {
+    graph: { resourceGroups: [], resources: [] },
+    closed: false,
+    evaluationEnded: false,
+    endOfEvaluation: [],
+    pendingValidations: [],
+    declarationChecks: false,
+    stores: new Map(),
+  };
+  // No `await` runs between setting the collection and restoring the one
+  // before it, so code running concurrently never sees this collection.
+  const previous = activeCollection;
+  activeCollection = collection;
+  try {
+    const made = make();
+    if (made instanceof Promise) {
+      throw new Error("declareDetached() requires a synchronous function.");
+    }
+    if (collection.endOfEvaluation.length > 0) {
+      throw new Error(
+        "declareDetached() cannot run onEvaluationEnd callbacks, and one was registered.",
+      );
+    }
+    collection.evaluationEnded = true;
+    return made;
+  } finally {
+    collection.closed = true;
+    activeCollection = previous;
+  }
+}
+
 export function getActiveResourceCollection(): ResourceCollection | undefined {
   return activeCollection;
 }

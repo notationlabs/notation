@@ -94,6 +94,7 @@ Pretty output prefixes each changed resource line with a decision symbol and omi
 | `-/+` | Replaces a resource delete-first |
 | `±` | Recreates a resource deleted outside Notation |
 | `-` | Deletes an orphan or retired instance |
+| `!` | Leaves an orphan in place, because its class, or that of an orphan that depends on it, is not available |
 
 When a kept resource mints or receives credentials without other changes, `plan` prints `~ rotate` or `~ pass`.
 
@@ -106,6 +107,21 @@ When a replacement-forcing field is unknown before apply, pretty mode warns that
 ```text [pretty]
 -/+ replace aws/eventBridge/rule orders-rule (delete, then create)
     EventBusName unknown, may force replacement
+```
+
+A resource can also have drift in such a field while its other changes are unknown before apply. Deploy then replaces the resource only if those values turn out not to change, and updates it if they do:
+
+```text [pretty]
+-/+ drift-replace aws/eventBridge/rule orders-rule (delete, then create)
+    EventBusName changed outside notation, may force replacement
+```
+
+If an earlier deploy stopped during a create, the resource may or may not exist. When the code has changed a replacement-forcing field since then, deploy replaces the resource if it finds it:
+
+```text [pretty]
+-/+ replace aws/eventBridge/rule orders-rule (delete, then create)
+    Name may force replacement
+    recovers a create that an earlier deploy did not finish, and replaces the resource if that create made it
 ```
 
 ## Replacement previews

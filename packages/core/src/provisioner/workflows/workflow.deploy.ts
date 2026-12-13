@@ -36,6 +36,7 @@ export async function deployApp({
   dryRun,
   driftDetection,
   maxOperationAttempts,
+  concurrency,
   overrides,
 }: DeployAppOptions): Promise<void> {
   // Code that runs while infra is evaluated, such as `workerNames` in
@@ -47,6 +48,7 @@ export async function deployApp({
     dryRun,
     driftDetection,
     maxOperationAttempts,
+    concurrency,
     overrides,
   };
   await runHoldingDeployment({

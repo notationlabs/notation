@@ -53,6 +53,7 @@ import {
   recordedLookup,
   stateOutputRef,
   type AnyOutputRef,
+  type OutputReadListener,
   type CredentialRef,
   type DeepInputWith,
   type OutputLookup,
@@ -276,6 +277,8 @@ export interface BaseResource {
     excludeContributionsFrom?: ReadonlySet<BaseResource>;
     /** The outputs that `~state` refs resolve to. */
     recordedOutputs?: RecordedOutputs;
+    /** See `OutputReadListener`. */
+    onOutputRead?: OutputReadListener;
   }): Promise<DurableObject>;
   toState(output: {}): {};
   toResult(result: {}): DurableObject;
@@ -335,16 +338,18 @@ export interface BaseResource {
   planParams(options?: {
     /** The outputs that `~state` refs resolve to. */
     recordedOutputs?: RecordedOutputs;
+    /** See `OutputReadListener`. */
+    onOutputRead?: OutputReadListener;
   }): Promise<Record<string, unknown>>;
   /** See `Resource.outputRef`. */
   outputRef(key: string): unknown;
   /** See `Resource.credentials`. */
   readonly credentials: {};
   /**
-   * The output refs that the resource's config and its contributions of
-   * values hold.
+   * The output refs in the resource's config and in its contributions of
+   * values. With `param`, only the refs in that param.
    */
-  getOutputRefs(): AnyOutputRef[];
+  getOutputRefs(options?: { param?: string }): AnyOutputRef[];
   /** See `Resource["~state"]`. */
   readonly "~state": { outputRef(key: string): unknown };
   /**
@@ -564,13 +569,16 @@ export abstract class Resource<
     return refs as any;
   }
 
-  getOutputRefs(): AnyOutputRef[] {
+  getOutputRefs({ param }: { param?: string } = {}): AnyOutputRef[] {
     this.#sealed = true;
     const found: AnyOutputRef[] = [];
-    forEachOutputRef(this.config, (token) => found.push(token));
+    const push = (token: AnyOutputRef) => found.push(token);
+    const config = this.config as Record<string, unknown> | undefined;
+    forEachOutputRef(param === undefined ? config : config?.[param], push);
     for (const contribution of this.#contributions) {
       if ("compute" in contribution) continue;
-      forEachOutputRef(contribution.values, (token) => found.push(token));
+      const { values } = contribution;
+      forEachOutputRef(param === undefined ? values : values[param], push);
     }
     return found;
   }
@@ -586,8 +594,9 @@ export abstract class Resource<
    * in a contribution: `getDependencies` throws when config holds one.
    *
    * `outputRef` can read only a param that is `immutable`, `primaryKey` or
-   * `secondaryKey`, or that has `physicalName`, and that is not `hidden`.
-   * It throws for any other key, though the type accepts every output.
+   * `secondaryKey`, or that has `physicalName`, or a computed output that is
+   * `immutable` or `primaryKey`, and that is not `hidden`. It throws for any
+   * other key, though the type accepts every output.
    */
   get "~state"(): {
     outputRef<K extends keyof T["output"] & string>(
@@ -700,21 +709,27 @@ export abstract class Resource<
   async getParams({
     excludeContributionsFrom,
     recordedOutputs,
+    onOutputRead,
   }: {
     excludeContributionsFrom?: ReadonlySet<BaseResource>;
     recordedOutputs?: RecordedOutputs;
+    onOutputRead?: OutputReadListener;
   } = {}): Promise<T["params"]> {
     this.#sealed = true;
-    const config = this.#resolveRefs(this.config, false, recordedOutputs);
+    const reads = { recordedOutputs, onOutputRead };
+    const config = this.#resolveRefs(this.config, false, reads);
     const derivedParams = await this.deriveParams({
       id: this.id,
       config: deriveParamsConfigView(this, config) as C,
-      deps: deployViews(this.dependencies) as ResolvedDependencies<D>,
+      deps: deployViews(
+        this.dependencies,
+        onOutputRead,
+      ) as ResolvedDependencies<D>,
     });
     return (await this.#combineParams(config, derivedParams, {
       plan: false,
       excludeContributionsFrom,
-      recordedOutputs,
+      ...reads,
     })) as T["params"];
   }
 
@@ -735,12 +750,15 @@ export abstract class Resource<
    */
   async planParams({
     recordedOutputs,
-  }: { recordedOutputs?: RecordedOutputs } = {}): Promise<
-    Record<string, unknown>
-  > {
+    onOutputRead,
+  }: {
+    recordedOutputs?: RecordedOutputs;
+    onOutputRead?: OutputReadListener;
+  } = {}): Promise<Record<string, unknown>> {
     this.#sealed = true;
-    const config = this.#resolveRefs(this.config, true, recordedOutputs);
-    const views = createPlanViews();
+    const reads = { recordedOutputs, onOutputRead };
+    const config = this.#resolveRefs(this.config, true, reads);
+    const views = createPlanViews(onOutputRead);
     const derivedParams = await tryAtPlan(views, () =>
       this.deriveParams({
         id: this.id,
@@ -749,11 +767,11 @@ export abstract class Resource<
       }),
     );
     if (derivedParams === undefined) {
-      return this.#cautiousPlanParams(recordedOutputs);
+      return this.#cautiousPlanParams(reads);
     }
     const params = await this.#combineParams(config, derivedParams, {
       plan: true,
-      recordedOutputs,
+      ...reads,
     });
     return markUnknownOutputRefs(withoutUndefined(params)) as Record<
       string,
@@ -762,11 +780,15 @@ export abstract class Resource<
   }
 
   async #cautiousPlanParams(
-    recordedOutputs: RecordedOutputs | undefined,
+    reads: OutputReads,
   ): Promise<Record<string, unknown>> {
     const params: Record<string, unknown> = {};
     const config = this.config as Record<string, unknown>;
-    const contributions = await this.#evaluateContributions(true);
+    const contributions = await this.#evaluateContributions(
+      true,
+      undefined,
+      reads.onOutputRead,
+    );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param") continue;
       const value = item.collect
@@ -776,9 +798,9 @@ export abstract class Resource<
             config[key],
             contributions,
             true,
-            recordedOutputs,
+            reads,
           )
-        : this.#resolveRefs(config[key], true, recordedOutputs);
+        : this.#resolveRefs(config[key], true, reads);
       params[key] =
         value === undefined
           ? UNKNOWN_AFTER_APPLY
@@ -790,13 +812,12 @@ export abstract class Resource<
   async #combineParams(
     config: unknown,
     derivedParams: Record<string, unknown>,
-    options: {
+    options: OutputReads & {
       plan: boolean;
       excludeContributionsFrom?: ReadonlySet<BaseResource>;
-      recordedOutputs?: RecordedOutputs;
     },
   ): Promise<Record<string, unknown>> {
-    const { plan, excludeContributionsFrom, recordedOutputs } = options;
+    const { plan, excludeContributionsFrom, ...reads } = options;
     const params: Record<string, unknown> = {
       ...(config as Record<string, unknown>),
       ...derivedParams,
@@ -804,6 +825,7 @@ export abstract class Resource<
     const contributions = await this.#evaluateContributions(
       plan,
       excludeContributionsFrom,
+      reads.onOutputRead,
     );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param" || !item.collect) continue;
@@ -813,13 +835,10 @@ export abstract class Resource<
         params[key],
         contributions,
         plan,
-        recordedOutputs,
+        reads,
       );
     }
-    return this.#resolveRefs(params, plan, recordedOutputs) as Record<
-      string,
-      unknown
-    >;
+    return this.#resolveRefs(params, plan, reads) as Record<string, unknown>;
   }
 
   /**
@@ -832,17 +851,18 @@ export abstract class Resource<
   #resolveRefs(
     value: unknown,
     plan: boolean,
-    recordedOutputs: RecordedOutputs | undefined,
+    { recordedOutputs, onOutputRead }: OutputReads,
   ): unknown {
     const lookup: OutputLookup = plan ? planLookup : deployLookup;
-    const lookupRecorded = recordedLookup(recordedOutputs);
-    return resolveOutputRefs(value, (token) =>
-      isStateRef(token)
-        ? lookupRecorded(token)
-        : isOwnNameRef(this, token)
-          ? { known: true, value: ownPhysicalName(token.path[0]!) }
-          : lookup(token),
-    );
+    const lookupRecorded = recordedLookup(recordedOutputs, { plan });
+    return resolveOutputRefs(value, (token) => {
+      if (isStateRef(token)) return lookupRecorded(token);
+      if (isOwnNameRef(this, token)) {
+        return { known: true, value: ownPhysicalName(token.path[0]!) };
+      }
+      onOutputRead?.(token.resource, token.path[0]!);
+      return lookup(token);
+    });
   }
 
   /**
@@ -854,6 +874,7 @@ export abstract class Resource<
   async #evaluateContributions(
     plan: boolean,
     exclude?: ReadonlySet<BaseResource>,
+    onOutputRead?: OutputReadListener,
   ): Promise<EvaluatedContributions> {
     const evaluated: EvaluatedContributions = { items: [], unknown: false };
     for (const contribution of this.#contributions) {
@@ -864,7 +885,7 @@ export abstract class Resource<
       }
       if (!plan) {
         const values = contribution.compute({
-          deps: deployViews(contribution.deps),
+          deps: deployViews(contribution.deps, onOutputRead),
         });
         evaluated.items.push({
           values: this.#checkContribution(values),
@@ -872,7 +893,7 @@ export abstract class Resource<
         });
         continue;
       }
-      const views = createPlanViews();
+      const views = createPlanViews(onOutputRead);
       const values = await tryAtPlan(views, () =>
         contribution.compute({ deps: views.of(contribution.deps) }),
       );
@@ -899,7 +920,7 @@ export abstract class Resource<
     configured: unknown,
     contributions: EvaluatedContributions,
     plan: boolean,
-    recordedOutputs: RecordedOutputs | undefined,
+    reads: OutputReads,
   ): unknown {
     if (contributions.unknown) return UNKNOWN_AFTER_APPLY;
     const items = sortContributions(
@@ -919,7 +940,7 @@ export abstract class Resource<
     }
     if (items.length === 0) return undefined;
     return collect(
-      items.map((item) => this.#resolveRefs(item.value, plan, recordedOutputs)),
+      items.map((item) => this.#resolveRefs(item.value, plan, reads)),
       {
         resourceId: this.id,
         param: key,
@@ -980,6 +1001,11 @@ function dependsOnAny(
     resources.has(dependency),
   );
 }
+
+type OutputReads = {
+  recordedOutputs?: RecordedOutputs;
+  onOutputRead?: OutputReadListener;
+};
 
 type EvaluatedContributions = {
   items: ContributedValues[];

@@ -8,6 +8,7 @@ import type {
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
+import { inBucketQueue } from "./bucket-queue";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
@@ -275,9 +276,9 @@ function checkHasTransition(
  * One lifecycle rule of an R2 bucket. Cloudflare stores a bucket's rules as
  * one list, so each operation reads the list, changes this rule, and writes
  * the list back. Rules that other resources or the dashboard manage are
- * kept. Deploy runs one operation at a time, so two rules of one deploy
- * don't overwrite each other, but a change made elsewhere between the read
- * and the write is lost.
+ * kept. Deploy can change several rules at once, so the operations on one
+ * bucket wait for each other, and don't overwrite each other's rules. A
+ * change made elsewhere between the read and the write is lost.
  *
  * A new bucket has Cloudflare's rule `Default Multipart Abort Rule`, which
  * aborts multipart uploads after seven days. This resource leaves it alone,
@@ -299,33 +300,35 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       const { AccountId, BucketName, Jurisdiction, RuleId, ...rest } = params;
       const key = { AccountId, BucketName, Jurisdiction, RuleId };
       checkHasTransition(key, rest);
-      let rules: StoredRule[];
-      try {
-        ({ rules } = await r2.getBucketLifecycle(bucketRequest(key)));
-      } catch (error) {
-        const known = matchError(error, r2.getBucketLifecycle);
-        if (known?.kind === "not found") {
-          throw bucketLagError(key.BucketName, error);
+      await inBucketQueue(key, async () => {
+        let rules: StoredRule[];
+        try {
+          ({ rules } = await r2.getBucketLifecycle(bucketRequest(key)));
+        } catch (error) {
+          const known = matchError(error, r2.getBucketLifecycle);
+          if (known?.kind === "not found") {
+            throw bucketLagError(key.BucketName, error);
+          }
+          throw mapToStandardError(error, { known });
         }
-        throw mapToStandardError(error, { known });
-      }
-      if (rules.some((rule) => rule.id === RuleId)) {
-        throw new Error(
-          `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
-        );
-      }
-      try {
-        await r2.putBucketLifecycle({
-          ...bucketRequest(key),
-          rules: [...rules, toApiRule(RuleId, rest)],
-        });
-      } catch (error) {
-        const known = matchError(error, r2.putBucketLifecycle);
-        if (known?.kind === "not found") {
-          throw bucketLagError(key.BucketName, error);
+        if (rules.some((rule) => rule.id === RuleId)) {
+          throw new Error(
+            `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
+          );
         }
-        throw mapToStandardCreateError(error, { known });
-      }
+        try {
+          await r2.putBucketLifecycle({
+            ...bucketRequest(key),
+            rules: [...rules, toApiRule(RuleId, rest)],
+          });
+        } catch (error) {
+          const known = matchError(error, r2.putBucketLifecycle);
+          if (known?.kind === "not found") {
+            throw bucketLagError(key.BucketName, error);
+          }
+          throw mapToStandardCreateError(error, { known });
+        }
+      });
     },
 
     read: async (key) => {
@@ -346,45 +349,49 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
     // the attempt after it reads the rules again.
     update: async (key, _patch, params) => {
       checkHasTransition(key, params);
-      try {
-        const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
-        await r2.putBucketLifecycle({
-          ...bucketRequest(key),
-          rules: [
-            ...rules.filter((rule) => rule.id !== key.RuleId),
-            toApiRule(key.RuleId, params),
-          ],
-        });
-      } catch (error) {
-        const known = matchError(error, [
-          r2.getBucketLifecycle,
-          r2.putBucketLifecycle,
-        ]);
-        if (known?.kind === "not found") {
-          throw bucketLagError(key.BucketName, error);
+      await inBucketQueue(key, async () => {
+        try {
+          const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+          await r2.putBucketLifecycle({
+            ...bucketRequest(key),
+            rules: [
+              ...rules.filter((rule) => rule.id !== key.RuleId),
+              toApiRule(key.RuleId, params),
+            ],
+          });
+        } catch (error) {
+          const known = matchError(error, [
+            r2.getBucketLifecycle,
+            r2.putBucketLifecycle,
+          ]);
+          if (known?.kind === "not found") {
+            throw bucketLagError(key.BucketName, error);
+          }
+          throw mapToStandardError(error, { known });
         }
-        throw mapToStandardError(error, { known });
-      }
+      });
     },
 
     delete: async (key) => {
-      try {
-        const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
-        if (!rules.some((rule) => rule.id === key.RuleId)) return;
-        await r2.putBucketLifecycle({
-          ...bucketRequest(key),
-          rules: rules.filter((rule) => rule.id !== key.RuleId),
-        });
-      } catch (error) {
-        const known = matchError(error, [
-          r2.getBucketLifecycle,
-          r2.putBucketLifecycle,
-        ]);
-        if (known?.kind === "not found") {
-          return;
+      await inBucketQueue(key, async () => {
+        try {
+          const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+          if (!rules.some((rule) => rule.id === key.RuleId)) return;
+          await r2.putBucketLifecycle({
+            ...bucketRequest(key),
+            rules: rules.filter((rule) => rule.id !== key.RuleId),
+          });
+        } catch (error) {
+          const known = matchError(error, [
+            r2.getBucketLifecycle,
+            r2.putBucketLifecycle,
+          ]);
+          if (known?.kind === "not found") {
+            return;
+          }
+          throw mapToStandardError(error, { known });
         }
-        throw mapToStandardError(error, { known });
-      }
+      });
     },
   })
   .requireDependencies<R2LifecycleRuleDependencies>()

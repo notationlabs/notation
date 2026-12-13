@@ -16,7 +16,11 @@
     },
     "test:e2e": {
       "dependsOn": ["build", "^build", "transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest.e2e.config.ts"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest.e2e.config.ts",
+        "$TURBO_ROOT$/vitest.tags.ts"
+      ],
       "env": [
         "CLOUDFLARE_ACCOUNT_ID",
         "AWS_REGION",
@@ -35,9 +39,13 @@
       ],
       "outputs": []
     },
-    "test:e2e-slow": {
+    "test:e2e:slow": {
       "dependsOn": ["build", "^build", "transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest.e2e.config.ts"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest.e2e.config.ts",
+        "$TURBO_ROOT$/vitest.tags.ts"
+      ],
       "env": [
         "CLOUDFLARE_ACCOUNT_ID",
         "AWS_REGION",

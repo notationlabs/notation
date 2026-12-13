@@ -35,8 +35,10 @@ At runtime, deploy resolves `CredentialRef` tokens into `CredentialMarker` objec
 
 `stateOutputRef` enforces two schema role constraints:
 
-- **No hidden params** – throws if `item?.propertyType === "param" && item.hidden`, because hidden params are omitted from state records.
-- **Replace-only fields** – throws unless `item?.propertyType === "param"` and at least one of `immutable`, `primaryKey`, `secondaryKey`, or `physicalName` is set. This prevents reading mutable params or computed outputs that would lag by one deploy.
+- **No hidden items** – throws if `item?.hidden`, because hidden params and outputs are omitted from state records.
+- **Replace-only fields** – throws unless the item is a `"param"` with at least one of `immutable`, `primaryKey`, `secondaryKey`, or `physicalName`, or a `"computed"` output that `isImmutableOutput` accepts (`immutable` or `primaryKey`). This prevents reading a value that an update changes, which would lag by one deploy.
+
+`immutable` on a computed output does not change any decision of plan or deploy. It is a claim about the provider that the types cannot check, so `updateResourceOperation` checks it after each update. `assertImmutableOutputs` compares every immutable computed output, and the computed `primaryKey`, with the value in the record. It compares only the outputs that the record holds a value for. When one differs, the update writes the record with the outputs it read, and then throws a `SchemaStructureError` that names each output that changed.
 
 A `StateRef` adds no dependency (`isDependencyRef` returns `false`) and cannot be passed to `text` or `all`. It can only appear in a contribution – `getFixedDependencies()` throws if a `StateRef` is placed in `resource.config`.
 

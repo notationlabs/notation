@@ -602,7 +602,7 @@ describe("SQS queue", () => {
     });
   });
 
-  it("removes removed redrive policies, and resets the FIFO attributes", async () => {
+  it("removes removed redrive policies, and resets the FIFO attributes of a FIFO queue", async () => {
     const calls = mockClient();
 
     await queue.update!(
@@ -615,7 +615,7 @@ describe("SQS queue", () => {
         DeduplicationScope: undefined,
         FifoThroughputLimit: undefined,
       } as any,
-      { QueueName: "orders" },
+      { QueueName: "orders.fifo", FifoQueue: true },
       {} as any,
     );
 
@@ -627,6 +627,29 @@ describe("SQS queue", () => {
       DeduplicationScope: "queue",
       FifoThroughputLimit: "perQueue",
     });
+  });
+
+  it("leaves the FIFO attributes out of the update of a standard queue", async () => {
+    const calls = mockClient();
+    const fifoAttributes = {
+      ContentBasedDeduplication: undefined,
+      DeduplicationScope: undefined,
+      FifoThroughputLimit: undefined,
+    };
+    const update = (patch: object) =>
+      queue.update!(
+        { QueueUrl: url },
+        patch as any,
+        { QueueName: "orders" },
+        {} as any,
+      );
+
+    await update({ DelaySeconds: undefined, ...fifoAttributes });
+    await update(fifoAttributes);
+
+    expect(calls.map(({ input }) => input.Attributes)).toEqual([
+      { DelaySeconds: "0" },
+    ]);
   });
 
   it("rejects a maxReceiveCount that SQS does not allow", () => {

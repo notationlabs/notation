@@ -3,6 +3,7 @@ import {
   planApp,
   findCredentialOverride,
   resolveDeploymentId,
+  ResourcesFailedError,
   shellQuote,
   UnobtainableCredentialError,
   type Deployment,
@@ -32,6 +33,7 @@ const decisionSymbols: Record<PlanNode["decision"], string> = {
   "drift-replace": "-/+",
   "drift-recreate": "±",
   "delete-orphan": "-",
+  "keep-orphan": "!",
   "delete-retired": "-",
   noop: " ",
 };
@@ -83,7 +85,9 @@ export async function plan(
 
 /**
  * Runs `run`, and throws an UnobtainableCredentialError from it again as a
- * new error whose deploy commands have `--config` and `--stage`.
+ * new error whose deploy commands have `--config` and `--stage`. A
+ * ResourcesFailedError whose resources failed with such errors is rethrown
+ * in the same way, and the new error lists each of their credentials once.
  */
 export async function withDeployCommands<T>(
   deployment: Deployment,
@@ -93,10 +97,14 @@ export async function withDeployCommands<T>(
   try {
     return await run();
   } catch (error) {
-    if (!UnobtainableCredentialError.is(error)) throw error;
+    const unobtainable =
+      UnobtainableCredentialError.is(error) || ResourcesFailedError.is(error)
+        ? error
+        : undefined;
+    if (!unobtainable?.credentials?.length) throw error;
     throw new UnobtainableCredentialError(
-      error.credentials,
-      error.overrides,
+      unobtainable.credentials,
+      unobtainable.overrides,
       `notation deploy ${targetFlags(deployment, config)}`,
       { cause: error },
     );
@@ -149,6 +157,16 @@ function retiredDeleteTime(result: Plan, id: string): string {
     : "deleted before the resource is replaced, or at the end of the deploy if it is not replaced";
 }
 
+/** Says how a changed field leads to the replace that the node shows. */
+function replaceReason(node: PlanNode, known: boolean): string {
+  if (known) return "forces replacement";
+  if (node.decision === "drift-replace") {
+    return "changed outside notation, may force replacement";
+  }
+  if (node.mayTakeOver) return "may force replacement";
+  return "unknown, may force replacement";
+}
+
 function printPlanSummary(
   result: Plan,
   logger: Logger,
@@ -189,6 +207,11 @@ function printPlanSummary(
         `    ${passed.join(", ")} gets the value that --credential passes`,
       );
     }
+    if (node.decision === "keep-orphan") {
+      logger.info(
+        "    not in the code, but left in place: deploy cannot find its class, or that of an orphan that depends on it",
+      );
+    }
     if (node.retiredAt) {
       logger.info(
         `    the instance that a replace retired at ${node.retiredAt}, ${retiredDeleteTime(result, node.id)}`,
@@ -199,11 +222,7 @@ function printPlanSummary(
         logger.info("    replaced by --replace");
         continue;
       }
-      logger.info(
-        field.known
-          ? `    ${field.name} forces replacement`
-          : `    ${field.name} unknown, may force replacement`,
-      );
+      logger.info(`    ${field.name} ${replaceReason(node, field.known)}`);
     }
     if (node.brokenDependents) {
       const certain = node.replaceFields?.some((field) => field.known);
@@ -213,7 +232,7 @@ function printPlanSummary(
     }
     if (node.mayTakeOver) {
       logger.info(
-        `    recovers a create that an earlier deploy did not finish`,
+        `    recovers a create that an earlier deploy did not finish${node.decision === "replace" ? ", and replaces the resource if that create made it" : ""}`,
       );
     }
     if (node.replacedDependency) {
@@ -242,6 +261,9 @@ function printPlanSummary(
     `${count("replace") + count("drift-replace")} to replace`,
     `${count("drift-recreate")} to recreate`,
     `${count("delete-orphan") + count("delete-retired")} to delete`,
+    ...(count("keep-orphan") > 0
+      ? [`${count("keep-orphan")} to leave in place`]
+      : []),
     `${count("noop")} unchanged`,
   ].join(", ");
 

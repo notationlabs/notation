@@ -135,9 +135,9 @@ Thenables are detected via `typeof value.then === "function"`. To combine multip
 | Dependency edge | Adds no dependency edge to the target resource |
 | Snapshot lookup | Reads the state snapshot captured when `plan` or `deploy` begins |
 | Placement | Allowed only in `contribute()`, never in `resource.config` |
-| Allowed keys | Target `key` must be a non-hidden, replace-triggering schema `param` |
+| Allowed keys | Target `key` must be a non-hidden `param` that forces a replace, or a non-hidden `computed` output that is `immutable` or `primaryKey` |
 
-When the target has no full state record, `StateRef` resolves to `undefined`; if the target is replaced in the same deploy, `StateRef` holds the pre-replacement value. Valid target params must have `hidden` unset and at least one of `immutable`, `primaryKey`, `secondaryKey`, or `physicalName`. `StateRef` tokens also cannot be passed to `text`, `map()`, or `all()`.
+When the target has no full state record, `StateRef` resolves to `undefined`; if the target is replaced in the same deploy, `StateRef` holds the pre-replacement value. Valid target params must have `hidden` unset and at least one of `immutable`, `primaryKey`, `secondaryKey`, or `physicalName`. Valid computed outputs must have `hidden` unset and `immutable` or `primaryKey`. `StateRef` tokens also cannot be passed to `text`, `map()`, or `all()`.
 
 ## String conversion errors
 

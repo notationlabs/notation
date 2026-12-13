@@ -1,7 +1,10 @@
 import {
+  assertImmutableOutputs,
   assertRequiredOutputs,
   deployLookup,
+  onlyReplaceChanges,
   resolveOutputRefs,
+  type BaseResource,
   type DurableObject,
 } from "@notation/resource";
 import {
@@ -10,13 +13,19 @@ import {
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
-import { runPendingOperation } from "./operation.pending";
+import {
+  appliedSentVersions,
+  markSentVersions,
+  runPendingOperation,
+} from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
-import { firstDeferredError } from "./deferred-checks";
+import { recordMutation } from "./deferred-checks";
 import {
   getCredentialOutputs,
   getOperationState,
+  getSentVersions,
   revealCredentials,
+  withSentVersions,
 } from "../credentials";
 
 export async function* updateResourceOperation(
@@ -37,86 +46,149 @@ export async function* updateResourceOperation(
       throw new Error(`${params.resource.type} has no update operation`);
     }
 
-    yield* runPendingOperation(
+    const versions = appliedSentVersions();
+    const result = yield* runPendingOperation(
       step,
       "update:remote",
-      (context) =>
-        params.resource.update!(
-          params.resource.key,
-          revealCredentials(
-            params.patch,
-            params.resource,
-            params.recordedParams,
-          ),
-          revealCredentials(
-            params.resourceParams,
-            params.resource,
-            params.recordedParams,
-          ),
-          getOperationState(params.resource),
-          context,
-        ),
+      async (context) => {
+        const sent = getSentVersions(params.resourceParams);
+        try {
+          await params.resource.update!(
+            params.resource.key,
+            revealCredentials(
+              params.patch,
+              params.resource,
+              params.recordedParams,
+            ),
+            revealCredentials(
+              params.resourceParams,
+              params.resource,
+              params.recordedParams,
+            ),
+            getOperationState(params.resource),
+            context,
+          );
+        } catch (error) {
+          throw markSentVersions(error, sent);
+        }
+        return { sent };
+      },
       params.maxOperationAttempts,
+      versions.pending,
     );
+    // On a redelivery, the replayed steps return the versions that the
+    // first delivery sent, so the record holds those versions.
+    params = {
+      ...params,
+      resourceParams: withSentVersions(
+        params.resourceParams,
+        versions.sent(
+          // A step recorded before steps returned versions holds no `sent`.
+          (result as { sent?: Record<string, string> } | undefined)?.sent,
+        ),
+      ),
+    };
 
-    params.resource.setOutput({
+    // The resource keeps its outputs from before the update until the read
+    // has every new one. Another resource can decide in the meantime, and a
+    // missing output could make it decide a replace.
+    let output: Record<string, unknown> = {
       ...getCredentialOutputs(params.resource),
       ...params.resource.key,
       ...params.resourceParams,
-    });
+    };
 
     // When a check fails, the update was still made, so it is recorded with
     // the outputs known at that point.
-    const deferredError = yield* firstDeferredError([
-      async function* () {
-        try {
-          const readResult = yield* readResourceOperation(step, {
-            resource: params.resource,
-            resourceParams: params.resourceParams,
-            persistedOutput: params.persistedOutput,
-            emit: params.emit,
-            maxOperationAttempts: params.maxOperationAttempts,
-          });
-          params.resource.setOutput({
-            ...params.resource.output,
-            ...readResult,
-          });
-        } catch (error) {
-          params.resource.setOutput({
-            ...params.persistedOutput,
-            ...params.resource.output,
-          });
-          throw error;
-        }
-      },
-      async function* () {
-        assertRequiredOutputs(params.resource, params.resource.output);
-      },
-    ]);
-
-    yield* params.persist({
-      id: params.resource.id,
-      group: params.resource.group,
-      type: params.resource.type,
-      provider: params.resource.provider,
-      lastOperation: "update",
-      lastOperationAt: new Date().toISOString(),
-      // State records the real outputs in place of output refs.
-      config: resolveOutputRefs(
-        params.resource.config,
-        deployLookup,
-      ) as DurableObject,
-      params: params.resource.toState(params.resourceParams),
-      output: params.resource.toState(params.resource.output),
-      dependsOn: params.dependsOn,
-    });
-    // Thrown only once the record is written, so that state still records
-    // the update.
-    if (deferredError) throw deferredError;
+    let outputsRead = false;
+    yield* recordMutation(
+      params.persist,
+      () => ({
+        id: params.resource.id,
+        group: params.resource.group,
+        type: params.resource.type,
+        provider: params.resource.provider,
+        lastOperation: "update",
+        lastOperationAt: new Date().toISOString(),
+        config: resolveOutputRefs(
+          params.resource.config,
+          deployLookup,
+        ) as DurableObject,
+        params: params.resource.toState(params.resourceParams),
+        output: params.resource.toState(output),
+        dependsOn: params.dependsOn,
+      }),
+      [
+        async function* () {
+          try {
+            const readResult = yield* readResourceOperation(step, {
+              resource: params.resource,
+              key: params.resource.keyOf(output),
+              resourceParams: params.resourceParams,
+              persistedOutput: params.persistedOutput,
+              emit: params.emit,
+              maxOperationAttempts: params.maxOperationAttempts,
+            });
+            output = { ...output, ...readResult };
+            assertRequiredOutputs(params.resource, output);
+            outputsRead = true;
+            params.resource.setOutput(output);
+          } catch (error) {
+            // The read that finishes the update later compares with these. An
+            // incomplete read can have returned a changed immutable output,
+            // which must not replace the value to compare with.
+            output = {
+              ...definedOutputs(output),
+              ...immutableOutputs(params.resource, {
+                ...params.persistedOutput,
+                ...params.observedOutput,
+              }),
+            };
+            throw error;
+          }
+        },
+        async function* () {
+          if (!params.persistedOutput) return;
+          // For a drift update, the check takes the outputs that the drift
+          // read found in place of the record's. If an immutable output
+          // differs from the record, the resource was created again outside
+          // notation, and the update did not change that output.
+          assertImmutableOutputs(
+            params.resource,
+            { ...params.persistedOutput, ...params.observedOutput },
+            output,
+            "An update changed them, and state records the new values. The schema must not make this claim for an output that an update can change, as a resource that reads the output through ~state then reads a stale value",
+          );
+        },
+      ],
+      () => Boolean(params.resource.read) && !outputsRead,
+    );
 
     yield* emitLifecycleEvent(params, "update", "success");
   } catch (err) {
     yield* emitErrorEvent(params, "update", err);
     throw err;
   }
+}
+
+const definedOutputs = (output: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(output).filter(([, value]) => value !== undefined),
+  );
+
+/** The values in `output` of the outputs that only a replace changes. */
+function immutableOutputs(
+  resource: BaseResource,
+  output: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(resource.schema)
+      .filter(
+        ([name, item]) =>
+          item.propertyType === "computed" &&
+          onlyReplaceChanges(item) &&
+          output[name] !== undefined,
+      )
+      .map(([name]) => [name, output[name]]),
+  );
 }

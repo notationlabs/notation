@@ -20,6 +20,7 @@ export type PlanDecision =
   | "drift-replace"
   | "drift-recreate"
   | "delete-orphan"
+  | "keep-orphan"
   | "delete-retired"
   | "noop";
 
@@ -65,11 +66,11 @@ export type PlanNode = {
 `Plan.createdAt` is an ISO-8601 timestamp, and `Plan.nodes` lists planned actions in reconciliation order:
 
 - **Deployment units** – Declared resources appear in topological unit order, with `delete-retired` nodes placed immediately before any `delete-first` replacement of the same resource.
-- **Sweep nodes** – Remaining `delete-retired` instances and `delete-orphan` records appear at the end in deletion sweep order, followed by any unregistered orphans kept by the sweep.
+- **Sweep nodes** – Remaining `delete-retired` instances and `delete-orphan` records appear at the end in deletion sweep order, with a `keep-orphan` node for each orphan that the sweep leaves in place.
 
 ## Plan decisions
 
-Every `PlanNode` carries one of nine `PlanDecision` values:
+Every `PlanNode` carries one of ten `PlanDecision` values:
 
 | Decision | Description |
 | :--- | :--- |
@@ -77,13 +78,14 @@ Every `PlanNode` carries one of nine `PlanDecision` values:
 | `update` | Desired parameters differ from persisted state on mutable fields only |
 | `replace` | Immutable change, missing `update`, `--replace`, or cascade forces recreation |
 | `drift-update` | Desired parameters match state, but remote `read` returned drifted mutable fields |
-| `drift-replace` | Desired parameters match state, but remote `read` detected drift on a replacement-forcing field |
+| `drift-replace` | Desired parameters match state, or can match it once unknown values resolve, but remote `read` detected drift on a replacement-forcing field |
 | `drift-recreate` | State holds a record, but remote `read` threw `ResourceNotFoundError` |
 | `delete-orphan` | Recorded resource is no longer declared in code |
+| `keep-orphan` | Recorded resource is no longer declared in code, but deploy leaves it in place, because its class is not available or an orphan whose class is not available depends on it |
 | `delete-retired` | Superseded instance retired by an earlier `create-first` replacement awaiting deletion |
 | `noop` | Desired parameters and remote state match |
 
-When `create` applies to an unfinished `"creating"` record, the node sets `mayTakeOver: true`. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, and `"drift-update"`, indicating that the existing resource instance and its credentials remain in place.
+When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. Deploy then replaces the resource if that create made it, and only creates the new one if it did not. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, `"drift-update"`, and `"keep-orphan"`, indicating that the existing resource instance and its credentials remain in place.
 
 ## Plan node fields
 
@@ -104,7 +106,7 @@ Optional fields are omitted from JSON output unless applicable to the node:
 | `rotates` | Credential names receiving new values on a kept resource |
 | `cycle` | IDs of all other members in the same dependency cycle |
 | `placeholder` | Marks a cycle placeholder created before cross-cycle contributions |
-| `mayTakeOver` | Marks `create` when an unfinished `"creating"` record exists |
+| `mayTakeOver` | Marks `create` or `replace` when an unfinished `"creating"` record exists |
 | `instanceHash` | 8-character lowercase hex hash for declared resources with a completed record |
 | `params` | Resolved parameters with post-apply unknowns marked as `{ "$unknown": "after-apply" }` |
 | `dependsOn` | Sorted, deduplicated dependency IDs |
@@ -117,7 +119,7 @@ Field rules and defaults:
 - **`replaceOrder`** – Defaults to `"create-first"` when the resource has a `physicalName` param or `replaceCreatesFirst: true`, and `"delete-first"` otherwise or when forced by `replacedDependency`.
 - **`retiredAt` and `retiredIndex`** – Present only on `delete-retired` nodes.
 - **`instanceHash`** – Absent on `"creating"` records, orphans, and retired instances.
-- **`params`** – Holds persisted parameters on `delete-orphan` and `delete-retired` nodes.
+- **`params`** – Holds persisted parameters on `delete-orphan`, `keep-orphan`, and `delete-retired` nodes.
 
 ## Post-apply unknowns
 
@@ -128,13 +130,14 @@ export const UNKNOWN_AFTER_APPLY = { $unknown: "after-apply" } as const;
 export type UnknownAfterApply = typeof UNKNOWN_AFTER_APPLY;
 ```
 
-Three sources produce `{ "$unknown": "after-apply" }` during planning:
+These sources produce `{ "$unknown": "after-apply" }` during planning:
 
+- **Updated dependencies** – Outputs that an update can change. This includes parameters that the dependency's `read` returns, as the provider can return another value than the one sent. Outputs that only a replacement changes stay known.
 - **Uncreated or replaced dependencies** – `OutputRef` and `Derived` values pointing to a dependency being created, replaced, or lacking a required output in state.
 - **Generated physical names** – Every `physicalName` parameter on a resource being created or replaced.
 - **Rotated or passed credentials** – Credential outputs on kept resources listed in `rotates`.
 
-When `{ "$unknown": "after-apply" }` appears inside a replacement-forcing parameter, `replaceFields` sets `known: false` because replacement depends on the resolved runtime value. When a credential source's parameters contain `{ "$unknown": "after-apply" }`, the planner skips `read` and plans `create` (no record) or `update` (existing record).
+When `{ "$unknown": "after-apply" }` appears inside a replacement-forcing parameter, `replaceFields` sets `known: false` because replacement depends on the resolved runtime value. On a `drift-replace` node, `known: false` means that the field drifted, and that deploy replaces the resource only if the unknown parameters resolve to the values in state. Otherwise it updates the resource. When a credential source's parameters contain `{ "$unknown": "after-apply" }`, the planner skips `read` and plans `create` (no record) or `update` (existing record).
 
 ## Cascade constraints
 

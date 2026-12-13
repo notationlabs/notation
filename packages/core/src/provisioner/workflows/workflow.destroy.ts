@@ -35,13 +35,18 @@ export async function destroyApp({
   emit = createLoggerReconcilerSubscriber(),
   dryRun,
   maxOperationAttempts,
+  concurrency,
 }: DestroyAppOptions) {
   const graph = await getResourceGraph(
     deployment.entryPoint,
     { app: deployment.app, stage: deployment.stage },
     { declarationChecks: false },
   );
-  const options: NotationRunOptions = { dryRun, maxOperationAttempts };
+  const options: NotationRunOptions = {
+    dryRun,
+    maxOperationAttempts,
+    concurrency,
+  };
   await runHoldingDeployment({
     deployment,
     runtime,

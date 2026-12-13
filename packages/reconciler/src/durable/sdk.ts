@@ -2,6 +2,8 @@ import type { WorkflowFn } from "@notation/durable";
 
 export {
   WorkflowCancelledError,
+  WorkflowEffectError,
+  WorkflowValueError,
   defineStore,
   registerErrorClass,
 } from "@notation/durable";

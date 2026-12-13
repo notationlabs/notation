@@ -1,7 +1,10 @@
 import {
   forcesReplacement,
   hasTag,
+  onlyReplaceChanges,
   type BaseResource,
+  type OutputReadListener,
+  type RecordedOutputs,
 } from "@notation/resource";
 import { buildDepthLevels } from "./dependency-graph";
 
@@ -46,6 +49,26 @@ export class ResourceCycleError extends Error {
  * a cycle has no member that can be created as a placeholder.
  */
 export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
+  return orderUnits(resources, "throw");
+}
+
+/**
+ * Orders resources for destroy, as the reverse of a deploy. Unlike
+ * `orderDeployUnits`, it accepts a cycle that deploy cannot create, and keeps
+ * the members that it cannot order in their input order. Such a cycle can
+ * exist only in code, as deploy refuses it before any change, so it must not
+ * stop the delete of what an earlier deploy created. Destroy takes the order
+ * of the deletes that block each other from state. See `orderDeletes`.
+ */
+export function orderDestroyUnits(resources: BaseResource[]): DeployUnit[] {
+  return orderUnits(resources, "keep").reverse();
+}
+
+/** `unresolvable` says what to do with a cycle that deploy cannot create. */
+function orderUnits(
+  resources: BaseResource[],
+  unresolvable: "throw" | "keep",
+): DeployUnit[] {
   const ids = new Set<string>();
   for (const { id } of resources) {
     if (ids.has(id)) throw new Error(`Duplicate resource id: ${id}`);
@@ -83,7 +106,7 @@ export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
   return levels.flat().map((index): DeployUnit => {
     const members = components[index]!;
     if (!isLoop(members, edgesOf)) return { members, placeholders: [] };
-    return resolveCycle(members);
+    return resolveCycle(members, unresolvable);
   });
 }
 
@@ -91,11 +114,16 @@ export function orderDeployUnits(resources: BaseResource[]): DeployUnit[] {
  * Picks the placeholders of a cycle. While the members still form a loop,
  * the first member of the loop, in input order, that can be a placeholder
  * and whose contributions close the loop becomes one. Its contributions no
- * longer count as edges.
+ * longer count as edges. With `unresolvable` "keep", a loop in which no
+ * member can be a placeholder stays a loop.
  */
-function resolveCycle(members: BaseResource[]): DeployUnit {
+function resolveCycle(
+  members: BaseResource[],
+  unresolvable: "throw" | "keep",
+): DeployUnit {
   const inCycle = new Set(members);
   const placeholders = new Set<BaseResource>();
+  const kept = new Set<BaseResource>();
   const edgesOf = (resource: BaseResource) =>
     (placeholders.has(resource)
       ? resource.getFixedDependencies()
@@ -106,7 +134,11 @@ function resolveCycle(members: BaseResource[]): DeployUnit {
     // With no loop left, each component has one member, and the components
     // come after the components they depend on.
     const components = findStronglyConnected(members, edgesOf);
-    const loops = components.filter((component) => isLoop(component, edgesOf));
+    const loops = components.filter(
+      (component) =>
+        isLoop(component, edgesOf) &&
+        !component.every((member) => kept.has(member)),
+    );
     if (loops.length === 0) {
       const ordered = components.flat();
       return {
@@ -122,6 +154,10 @@ function resolveCycle(members: BaseResource[]): DeployUnit {
           blocker: placeholderBlocker(member, loop, inCycle),
         }));
       const chosen = candidates.find(({ blocker }) => !blocker);
+      if (!chosen && unresolvable === "keep") {
+        for (const member of loop) kept.add(member);
+        continue;
+      }
       if (!chosen) {
         throw unresolvableCycleError(
           loop,
@@ -216,8 +252,130 @@ function unresolvableCycleError(
   );
 }
 
+/** The types whose delete `resource`'s class says it blocks. */
+function blocksDeleteOf(resource: BaseResource): readonly string[] {
+  return (
+    (resource.constructor as { blocksDeleteOf?: readonly string[] })
+      .blocksDeleteOf ?? []
+  );
+}
+
+/**
+ * Throws `ResourceCycleError` for a cycle that deploy cannot replace a member
+ * of in a fixed order:
+ *
+ * - Some members form a loop of edges in code, in which the type of each
+ *   member blocks the delete of the member that it depends on. A replace
+ *   that has to delete these members cannot delete any of them first.
+ * - A placeholder takes a contribution from a member whose delete it blocks.
+ *   Deploy applies the placeholder before it decides the member, so the
+ *   placeholder would still use the member when a replace deletes it.
+ *
+ * These checks depend only on code and types, so deploy and plan refuse
+ * such a cycle before anything changes, whether or not this deploy replaces
+ * a member.
+ */
+export function assertCycleDeletesOrdered(cycle: DeployUnit): void {
+  if (!isCycle(cycle)) return;
+  const members = new Set(cycle.members);
+  const blocks = (dependent: BaseResource, dependency: BaseResource) =>
+    blocksDeleteOf(dependent).includes(dependency.type);
+  const blockingEdges = (member: BaseResource) =>
+    member
+      .getDependencies()
+      .filter(
+        (dependency) =>
+          members.has(dependency) &&
+          dependency !== member &&
+          blocks(member, dependency),
+      );
+  const loop = findStronglyConnected(cycle.members, blockingEdges).find(
+    (component) => component.length > 1,
+  );
+  if (loop) {
+    throw new ResourceCycleError(
+      `The resources ${listIds(loop)} depend on each other, and each blocks the delete of the one it depends on. Deploy could not delete any of them first when a replace has to delete them. Break the loop, or remove the dependency that blocks a delete.`,
+    );
+  }
+  for (const placeholder of cycle.placeholders) {
+    const fixed = new Set(placeholder.getFixedDependencies());
+    const blocked = placeholder
+      .getDependencies()
+      .filter(
+        (dependency) =>
+          members.has(dependency) &&
+          dependency !== placeholder &&
+          !fixed.has(dependency) &&
+          blocks(placeholder, dependency),
+      );
+    if (blocked.length > 0) {
+      throw new ResourceCycleError(
+        `${placeholder.id} takes contributions from ${listIds(blocked)}, which are in a cycle with it, and its type blocks their delete. Deploy creates ${placeholder.id} first in the cycle, so it would still use ${listIds(blocked)} when a replace deletes them.`,
+      );
+    }
+  }
+}
+
+/**
+ * Collects the outputs of the placeholders of `cycle` that a member reads
+ * while its params are computed. Pass `listener` to `getParams` or
+ * `planParams` of the member, then call `check`, which throws
+ * `ResourceCycleError` when the member read an output that an update of the
+ * placeholder can change. Deploy updates each placeholder once, after the
+ * other members, and does not update the members again, so such an output
+ * would be read before it changes.
+ */
+export function placeholderReads(
+  cycle: DeployUnit | undefined,
+  reader: BaseResource,
+): { listener?: OutputReadListener; check: () => void } {
+  if (!cycle || !isCycle(cycle) || !cycle.members.includes(reader)) {
+    return { check: () => {} };
+  }
+  const placeholders = new Set(cycle.placeholders);
+  const read = new Map<BaseResource, Set<string>>();
+  return {
+    listener: (resource, key) => {
+      if (!placeholders.has(resource)) return;
+      const item = resource.schema[key];
+      if (item && onlyReplaceChanges(item)) return;
+      if (!read.has(resource)) read.set(resource, new Set());
+      read.get(resource)!.add(key);
+    },
+    check: () => {
+      const [first] = read;
+      if (!first) return;
+      const [placeholder, keys] = first;
+      const outputs = [...keys].sort().map((key) => `${placeholder.id}.${key}`);
+      throw new ResourceCycleError(
+        `${reader.id} reads ${outputs.join(", ")}, an output of ${placeholder.id}, which is in a cycle with it. Deploy creates ${placeholder.id} first without its contributions, and updates it once the other members exist, so ${reader.id} would read a value from before that update. A member of a cycle can read only an output of ${placeholder.id} that only a replace changes, such as a name: a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey.`,
+      );
+    },
+  };
+}
+
+/**
+ * Runs the checks of `assertCycleDeletesOrdered` and `placeholderReads` on
+ * a cycle, with the params as plan knows them. The outputs of the members
+ * must already be loaded from state. Plan cannot compute params past a read
+ * of an output that no record holds yet. So on a first deploy, the reads
+ * that come after it are checked only when deploy computes the params.
+ */
+export async function assertCycleDeployable(
+  unit: DeployUnit,
+  recordedOutputs: RecordedOutputs,
+): Promise<void> {
+  if (!isCycle(unit)) return;
+  assertCycleDeletesOrdered(unit);
+  for (const member of unit.members) {
+    const reads = placeholderReads(unit, member);
+    await member.planParams({ recordedOutputs, onOutputRead: reads.listener });
+    reads.check();
+  }
+}
+
 /** The IDs of `resources`, as "a, b and c". */
-export function listIds(resources: BaseResource[]): string {
+export function listIds(resources: { id: string }[]): string {
   const ids = resources.map(({ id }) => id);
   if (ids.length <= 1) return ids.join("");
   return `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;

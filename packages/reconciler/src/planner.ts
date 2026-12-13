@@ -5,7 +5,9 @@ import {
   diffParams,
   fillPhysicalNames,
   findCredentialMarkers,
+  isCredentialMarker,
   isCredentialSource,
+  onlyReplaceChanges,
   validateParams,
   type BaseCredentialSource,
   type BaseResource,
@@ -16,29 +18,43 @@ import {
   type StateBackend,
   type StateNode,
 } from "@notation/state";
+import { buildApplyGraph, placeholderUseError } from "./apply-graph";
+import { assertDependenciesPresent } from "./dependency-graph";
 import {
-  assertDependenciesPresent,
-  collectDependents,
-} from "./dependency-graph";
-import { isCycle, orderDeployUnits, type DeployUnit } from "./cycles";
-import { createBlocksDelete } from "./delete-cascade";
+  assertCycleDeployable,
+  isCycle,
+  orderDeployUnits,
+  type DeployUnit,
+} from "./cycles";
 import {
   assertNoHiddenCredential,
+  assertNoReplaceOnlyCredential,
+  credentialConsumers,
+  credentialKey,
   findCredentialConsumers,
   setRecordedOutput,
   takesCredential,
 } from "./credentials";
 import { toEmitStep, type ReconcilerEventEmitter } from "./events";
-import { applyDriftDetection } from "./operations";
+import {
+  applyDriftDetection,
+  canRecoverCreate,
+  otherInstances,
+} from "./operations";
 import { sweepSteps, sweptRecords } from "./orphan-sweep";
 import {
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   decideAction,
+  decideRecovery,
   getDependencyIds,
   keepsResource,
+  mergeDiffs,
+  paramsWithoutChange,
   recordedEdges,
   retiredEdges,
+  withDrift,
+  withPossibleDrift,
   type Plan,
   type PlanNode,
   type ResourceAction,
@@ -182,10 +198,34 @@ export async function createPlan({
   );
   const stateById = new Map(stateNodes.map((node) => [node.id, node]));
   const classes = workflowRegistry({ resources, registry });
-  const blocksDelete = createBlocksDelete(stateNodes, classes);
+  const units = orderDeployUnits(resources);
+  // Loads the outputs of each unit from state, and checks each cycle as
+  // deploy does before it changes anything. A cycle is checked after the
+  // outputs of the units before it are loaded.
+  for (const unit of units) {
+    for (const member of await loadUnit(unit, state)) {
+      if (!isCycle(unit)) await loadOutput(member, state);
+    }
+    await assertCycleDeployable(unit, recordedOutputs);
+  }
+  // Builds deploy's apply graph. Plan uses it to find the records that each
+  // delete-first replace deletes first, and to plan each resource after
+  // every node that deploy runs before it decides the resource.
+  const graph = buildApplyGraph({
+    units,
+    records: stateNodes,
+    registry: classes,
+    credentials: credentialConsumers(resources),
+  });
   // The resources that deploy deletes before a replaced resource, by ID, with
   // the ID of the replaced resource.
   const cascaded = new Map<string, string>();
+  // The resources that deploy creates, or creates again, unless a value that
+  // plan does not know turns out to be the one in the record. A resource is
+  // not in here if its replace depends only on what an update of another
+  // returns, as many updates change no output. Plan shows such a replace, but
+  // does not refuse it, because the deploy may well succeed.
+  const renewed = new Set<string>();
 
   // As deploy does in `reconcileSource`: plan reads every source.
   const planSource = async (
@@ -249,32 +289,68 @@ export async function createPlan({
     );
     const { stateNode } = known;
     let { params } = known;
+    const dependsOn = getDependencyIds(resource);
+    const afterRenewed = dependsOn.some((id) => renewed.has(id));
     const replaceOverride = findReplaceOverride(overrides, resource.id);
-    const action: ResourceAction = await runOperation(
+    // Deploy creates the resource, or takes over what an earlier create made.
+    const recovers = isCreatingRecord(stateNode);
+    const decided =
+      recovers && canRecoverCreate(resource)
+        ? decideRecovery(resource, stateNode!, params)
+        : decideAction({
+            resource,
+            stateNode,
+            params,
+            replaceOverride,
+            mayKeep: !afterRenewed,
+          });
+    // Deploy reads the resource for drift when it finds no change. If only
+    // params that plan does not know can change the resource, deploy may find
+    // no change, so plan reads it too.
+    const unchangedParams =
+      decided.decision === "update"
+        ? paramsWithoutChange(resource, stateNode!, params)
+        : undefined;
+    // Deploy reads a cycle's placeholder before it updates it, as the other
+    // members refer to it. If the read finds it gone, or with drift that
+    // forces a replace, deploy creates it again before any update.
+    const updatesPlaceholder =
+      decided.decision === "update" &&
+      Boolean(cycle?.placeholders.includes(resource));
+    const detected = await runOperation(
       applyDriftDetection(createStepRunner(), {
-        action: decideAction({
-          resource,
-          stateNode,
-          params,
-          replaceOverride,
-        }),
+        action:
+          unchangedParams || updatesPlaceholder
+            ? { decision: "noop" }
+            : decided,
         // A requested replace creates the resource again, so a read of it
         // would change nothing.
         driftDetection: replaceOverride ? false : detectDrift,
         resource,
-        resourceParams: params,
+        resourceParams: unchangedParams ?? params,
         persistedOutput: stateNode?.output,
         emit: emitStep,
         maxOperationAttempts,
       }),
     );
+    const replacesPlaceholder =
+      updatesPlaceholder && !keepsResource(detected.decision);
+    let action: ResourceAction = detected;
+    if (decided.decision === "update") {
+      if (replacesPlaceholder) action = withDrift(decided, detected);
+      else if (unchangedParams) action = withPossibleDrift(decided, detected);
+      else action = decided;
+    }
 
     // As deploy does before it reaches the resources that take a credential
-    // of this one. See `mintNeededCredentials`.
+    // of this one. See `mintNeededCredentials`. A resource that deploy
+    // deletes first for a replace of another is created again, with new
+    // credentials.
     const rotates =
       stateNode &&
       !isCreatingRecord(stateNode) &&
-      keepsResource(action.decision)
+      keepsResource(action.decision) &&
+      !cascaded.has(resource.id)
         ? await mintedCredentials({
             producer: resource,
             record: stateNode,
@@ -291,12 +367,27 @@ export async function createPlan({
           })
         : [];
 
-    const dependsOn = getDependencyIds(resource);
     const replaceFields =
       "replaceFields" in action ? action.replaceFields : undefined;
     const replacedDependency = cascaded.get(resource.id);
     const replaced = Boolean(replaceFields || replacedDependency);
-    if (replaced || !keepsResource(action.decision)) {
+    // As deploy does for a resource that it does not keep. Deploy may keep a
+    // resource whose replace is only possible.
+    const certain = replaceFields?.some((field) => field.known) ?? false;
+    // Deploy updates the resource in place of this replace if one of the
+    // unknown params changes.
+    const updateInstead =
+      unchangedParams !== undefined &&
+      !replacesPlaceholder &&
+      action.decision === "drift-replace";
+    if (
+      replaced && !recovers
+        ? certain ||
+          (afterRenewed && !updateInstead) ||
+          (replacedDependency !== undefined && renewed.has(replacedDependency))
+        : !keepsResource(action.decision)
+    ) {
+      renewed.add(resource.id);
       assertNoPassedCredential(overrides, resource);
     }
     // A resource deleted in a cascade is deleted before it is created again,
@@ -309,19 +400,35 @@ export async function createPlan({
     // known.
     if (!replaced) assertOutputsRecoverable(resource, stateNode);
 
-    // A create-first replace deletes no dependent in advance.
-    if (replaceFields && order === "delete-first") {
-      const cascadeEdges = new Map(
-        [...edgesById].map(([id, edges]) => [
-          id,
-          [...edges, ...(retiredEdgesById.get(id) ?? [])],
-        ]),
+    // A create-first replace deletes no dependent in advance. A record that
+    // deploy applies before it decides the replace loses only its retired
+    // instances, which the plan shows with the other retired instances. After
+    // a takeover, deploy does not delete other records for the replace, and
+    // fails it if one of them blocks the delete.
+    if (replaceFields && order === "delete-first" && !recovers) {
+      const unorderable = graph.unorderable.get(resource.id);
+      if (unorderable && renewed.has(resource.id)) throw unorderable;
+      // A placeholder is planned before the members that need its outputs. A
+      // replace that is only possible is not refused, as deploy may keep the
+      // resource.
+      const uses = (graph.placeholderUses.get(resource.id) ?? []).filter(
+        ({ placeholder }) => keepsResource(nodeById.get(placeholder)!.decision),
       );
-      for (const id of collectDependents(
-        resource.id,
-        cascadeEdges,
-        blocksDelete,
-      )) {
+      if (certain && uses.length > 0)
+        throw placeholderUseError(resource.id, uses);
+      for (const node of graph.nodes) {
+        if (node.kind !== "del-for" || node.replaced !== resource.id) continue;
+        const id = node.resourceId;
+        // The first replace that reaches a record deletes it. A replace that
+        // deploy may not make gives way to one that it makes.
+        const first = cascaded.get(id);
+        if (
+          node.retiredOnly ||
+          (first !== undefined &&
+            (renewed.has(first) || !renewed.has(resource.id)))
+        ) {
+          continue;
+        }
         cascaded.set(id, resource.id);
         edgesById.delete(id);
         retiredEdgesById.delete(id);
@@ -354,6 +461,22 @@ export async function createPlan({
       resource.setOutput(null as any);
       // Deploy generates a new name for the resource that it creates again.
       params = fillPhysicalNames(known.unnamed, unknownNames(resource));
+    } else if (action.decision === "drift-recreate") {
+      resource.setOutput(outputsAfterRecreate(resource, params));
+    } else if (
+      action.decision === "update" ||
+      action.decision === "drift-update"
+    ) {
+      resource.setOutput(
+        outputsAfterUpdate(
+          resource,
+          {
+            ...resource.output,
+            ...(action.decision === "drift-update" ? action.observed : {}),
+          },
+          params,
+        ),
+      );
     }
     if (rotates.length > 0) {
       // The new version is unknown until deploy rotates the credential, so
@@ -381,7 +504,7 @@ export async function createPlan({
     // A resource deleted in a cascade is created again, so a diff of an
     // update does not apply to it.
     const cascadeOnly = replacedDependency && !replaceFields;
-    if (cascadeOnly && stateNode) {
+    if (cascadeOnly && stateNode && renewed.has(replacedDependency)) {
       assertChangeAllowed(
         resource.id,
         resource.rejectChange,
@@ -392,7 +515,9 @@ export async function createPlan({
     }
     const placeholder =
       cycle?.placeholders.includes(resource) &&
-      (action.decision === "create" || action.decision === "drift-recreate");
+      (action.decision === "create" ||
+        action.decision === "drift-recreate" ||
+        recovers);
     const decision = cascadeOnly ? "replace" : action.decision;
     return {
       id: resource.id,
@@ -412,9 +537,7 @@ export async function createPlan({
           }
         : {}),
       ...(placeholder ? { placeholder: true as const } : {}),
-      ...(decision === "create" && isCreatingRecord(stateNode)
-        ? { mayTakeOver: true as const }
-        : {}),
+      ...(recovers && !cascadeOnly ? { mayTakeOver: true as const } : {}),
       ...(deploymentId && stateNode && !isCreatingRecord(stateNode)
         ? { instanceHash: instanceHash(deploymentId, resource, stateNode) }
         : {}),
@@ -429,104 +552,256 @@ export async function createPlan({
     { resource: BaseResource; cycle: DeployUnit | undefined }
   >();
 
+  // The resources that deploy changes after it has applied them, so that a
+  // resource planned before can have read an output from before the change.
+  // A `replace` can change every output, and an `update` only those that
+  // `onlyReplaceChanges` does not accept.
+  const changedLater = new Map<string, "update" | "replace">();
+  // Plans a kept resource again, with the outputs as they are now. The first
+  // plan read it for drift and for the credentials that it rotates. The node
+  // has the decision of the second plan if that is a replace. Otherwise a
+  // resource with drift keeps its decision. In both cases, the diff has the
+  // drift and the new changes.
+  const planAgain = async (id: string) => {
+    const { resource, cycle } = planned.get(id)!;
+    const first = nodeById.get(id)!;
+    const { output } = resource;
+    const again = await planResource(resource, cycle, false);
+    if (again.decision === "noop") {
+      resource.setOutput(output);
+      return;
+    }
+    const keeps = keepsResource(again.decision);
+    changedLater.set(id, keeps ? "update" : "replace");
+    const rotates = [
+      ...new Set([...(first.rotates ?? []), ...(again.rotates ?? [])]),
+    ];
+    if (first.rotates) {
+      resource.setOutput({
+        ...resource.output,
+        ...Object.fromEntries(
+          first.rotates.map((name) => [name, UNKNOWN_AFTER_APPLY]),
+        ),
+      });
+    }
+    nodeById.set(id, {
+      ...(first.decision === "drift-update" && first.diff && again.diff
+        ? {
+            ...(keeps ? first : again),
+            params: again.params,
+            diff: mergeDiffs(first.diff, again.diff),
+          }
+        : again),
+      ...(rotates.length > 0 ? { rotates } : {}),
+    });
+  };
+
+  // Plans what a `repair` node does with a resource that deploy creates or
+  // replaces, with the outputs as they are now. The resource read outputs that
+  // deploy then changes, so deploy updates or replaces the new instance. A
+  // replace deletes that instance, so the node shows it, with `known: false`,
+  // also where the first decision was to create the resource.
+  const planRepairOfNew = async (id: string) => {
+    const { resource, cycle } = planned.get(id)!;
+    const first = nodeById.get(id)!;
+    const { output } = resource;
+    const { unnamed } = await planKnownParams(
+      resource,
+      state,
+      "plan",
+      recordedOutputs,
+    );
+    // `planKnownParams` sets the outputs in the record.
+    resource.setOutput(output);
+    // A repair keeps the names that the resource got when it was created.
+    const names = nameFields(resource).map(({ field }) => field);
+    const params = fillPhysicalNames(
+      unnamed,
+      Object.fromEntries(names.map((name) => [name, first.params[name]])),
+    );
+    const { changed, replaceFields } = diffParams(
+      resource.schema,
+      first.params,
+      params,
+      { canUpdate: Boolean(resource.update) },
+    );
+    // `changed` also has each param that is unknown in both plans, such as one
+    // that takes the ID of another new resource. Only a param that takes an
+    // output that deploy changes later can make the repair act.
+    const later = resource
+      .getDependencies()
+      .filter((dependency) => changedLater.has(dependency.id));
+    const contributed = new Set(
+      resource.getContributedParams({ from: new Set(later) }),
+    );
+    const mayChange = (name: string) => {
+      if (names.includes(name)) return false;
+      if (contributed.has(name)) return true;
+      const refs = resource.getOutputRefs({ param: name });
+      // `deriveParams` gave the value, and plan cannot tell what it read.
+      if (refs.length === 0) return true;
+      return refs.some((ref) => {
+        const change = changedLater.get(ref.resource.id);
+        const item = ref.resource.schema[String(ref.path[0])];
+        return (
+          change === "replace" ||
+          (change === "update" && !(item && onlyReplaceChanges(item)))
+        );
+      });
+    };
+    if (!changed.some(mayChange)) return;
+    const fields = replaceFields.filter(({ name }) => mayChange(name));
+    // Deploy never replaces a source, and refuses a late replace of a
+    // placeholder.
+    if (
+      fields.length === 0 ||
+      isCredentialSource(resource) ||
+      cycle?.placeholders.includes(resource)
+    ) {
+      changedLater.set(id, "update");
+      return;
+    }
+    changedLater.set(id, "replace");
+    const shown = first.replaceFields ?? [];
+    nodeById.set(id, {
+      ...first,
+      decision: first.decision === "drift-replace" ? first.decision : "replace",
+      replaceOrder: first.replaceOrder ?? replaceOrder(resource),
+      replaceFields: [
+        ...shown,
+        ...fields
+          .filter(({ name }) => !shown.some((field) => field.name === name))
+          .map((field) => ({ ...field, known: false })),
+      ],
+    });
+  };
+
+  // The rotations in the plan that deploy makes only if a replace, which is
+  // only possible, happens. If it does not, the next resource that deploy
+  // creates again and that takes the credential causes the rotation.
+  const uncertainRotations = new Map<
+    string,
+    { producer: BaseResource; name: string }
+  >();
+
   // As deploy does when it reaches a resource that it creates again, and
   // that takes a credential whose value it does not hold. See
-  // `obtainCredentials`. `lists` hold the nodes planned so far.
+  // `obtainCredentials`. `nodeById` holds the nodes planned so far.
   //
   // The params of `node` hold a marker only for a credential that gets no
   // new value earlier in the deploy. Plan holds no value, as deploy holds
   // none for a credential made in an earlier deploy.
-  const planLateRotations = async (node: PlanNode, lists: PlanNode[][]) => {
+  const planLateRotations = async (
+    node: PlanNode,
+    nodeById: Map<string, PlanNode>,
+  ) => {
     if (keepsResource(node.decision)) return;
-    const find = (id: string) => {
-      for (const list of lists) {
-        const index = list.findIndex(
-          (other) => other.id === id && other.decision !== "delete-retired",
-        );
-        if (index >= 0) return { list, index };
-      }
-      return undefined;
-    };
+    const consumer = resourceById.get(node.id)!;
+    const late = [...uncertainRotations.values()].filter(({ producer, name }) =>
+      takesCredential(consumer, producer, name),
+    );
     for (const { $credential } of findCredentialMarkers(node.params)) {
       const { resource: id, name } = $credential;
       const producer = resourceById.get(id);
-      const at = find(id);
-      if (!producer || !at) continue;
-      const producerNode = at.list[at.index]!;
+      const producerNode = nodeById.get(id);
+      if (!producer || !producerNode) continue;
       if (isCredentialSource(producer)) continue;
       if (producerNode.rotates?.includes(name)) continue;
       const rotates = rotatesForCreate({
-        consumer: resourceById.get(node.id)!,
+        consumer,
         consumerRecord: stateById.get(node.id),
         producer,
         name,
         record: stateById.get(id),
         overrides: identified,
         deploymentId,
-        unobtainable,
+        // Deploy needs the value only if it creates the resource again.
+        unobtainable: renewed.has(node.id) ? unobtainable : [],
       });
       if (!rotates) continue;
       producerNode.rotates = [...(producerNode.rotates ?? []), name];
       producer.setOutput({ ...producer.output, [name]: UNKNOWN_AFTER_APPLY });
+      late.push({ producer, name });
+    }
+    for (const { producer, name } of late) {
+      const key = credentialKey({ resource: producer.id, name });
+      if (renewed.has(node.id)) uncertainRotations.delete(key);
+      else uncertainRotations.set(key, { producer, name });
       // Deploy updates the resources before this one that take the
       // credential. The first plan of each read it for drift.
       for (const [siblingId, sibling] of planned) {
         if (!takesCredential(sibling.resource, producer, name)) continue;
-        const siblingAt = find(siblingId);
-        const first = siblingAt?.list[siblingAt.index];
-        if (!first || !keepsResource(first.decision)) continue;
-        const again = await planResource(
-          sibling.resource,
-          sibling.cycle,
-          false,
-        );
-        // A resource with drift keeps its node, and its diff gains the
-        // credential.
-        siblingAt!.list[siblingAt!.index] =
-          first.decision === "drift-update" && first.diff && again.diff
-            ? {
-                ...first,
-                params: again.params,
-                diff: {
-                  added: { ...first.diff.added, ...again.diff.added },
-                  deleted: { ...first.diff.deleted, ...again.diff.deleted },
-                  updated: { ...first.diff.updated, ...again.diff.updated },
-                },
-              }
-            : again;
+        const first = nodeById.get(siblingId)!;
+        if (keepsResource(first.decision)) await planAgain(siblingId);
+        // Deploy keeps it if its replace turns out not to be needed.
+        else if (!renewed.has(siblingId)) changedLater.set(siblingId, "update");
       }
     }
   };
 
+  const nodeInGraph = new Map(graph.nodes.map((node) => [node.id, node]));
+  // Planned in the order of deploy's decide nodes, so that a resource that
+  // a replace deletes first is planned after the replace.
+  const unitOf = new Map<BaseResource, DeployUnit>();
+  for (const unit of units) {
+    for (const member of unit.members) unitOf.set(member, unit);
+  }
+  const nodeById = new Map<string, PlanNode>();
+  // A placeholder is first planned with the outputs of the other members in
+  // state. When deploy changes a member, it updates the placeholder with the
+  // new outputs, so the placeholder is planned again, before the resources
+  // outside the cycle that need it. The first plan read it for drift, so the
+  // second plan doesn't, and a placeholder with drift keeps its first node.
+  const planFullPlaceholder = async (
+    placeholder: BaseResource,
+    unit: DeployUnit,
+  ) => {
+    const node = nodeById.get(placeholder.id)!;
+    if (node.decision !== "noop" && node.decision !== "update") return;
+    const changed = unit.members.some(
+      (member) =>
+        member !== placeholder && nodeById.get(member.id)!.decision !== "noop",
+    );
+    if (!changed) return;
+    nodeById.set(placeholder.id, await planResource(placeholder, unit, false));
+  };
+  for (const graphNode of graph.nodes) {
+    if (graphNode.kind === "repair") {
+      // Deploy decides the resource again if a refresh changed a resource
+      // that it depends on.
+      const { resourceId, reads } = graphNode;
+      const changed = reads!.some((id) =>
+        changedLater.has(nodeInGraph.get(id)!.resourceId),
+      );
+      if (!changed) continue;
+      if (keepsResource(nodeById.get(resourceId)!.decision)) {
+        await planAgain(resourceId);
+      } else {
+        await planRepairOfNew(resourceId);
+      }
+      continue;
+    }
+    if (graphNode.kind !== "decide" && graphNode.kind !== "full-decide") {
+      continue;
+    }
+    const resource = resourceById.get(graphNode.resourceId)!;
+    const unit = unitOf.get(resource)!;
+    const cycle = isCycle(unit) ? unit : undefined;
+    if (graphNode.kind === "full-decide") {
+      await planFullPlaceholder(resource, unit);
+      continue;
+    }
+    const node = await planResource(resource, cycle);
+    nodeById.set(resource.id, node);
+    await planLateRotations(node, nodeById);
+    planned.set(resource.id, { resource, cycle });
+  }
   // The records whose retired instances deploy deletes with the record, in a
   // delete-first replace or a cascade, and not at the end of the deploy.
   const deletedWithRecord = new Set<string>();
-  for (const unit of orderDeployUnits(resources)) {
-    const cycle = isCycle(unit) ? unit : undefined;
-    const members = await loadUnit(unit, state);
-    const unitNodes: PlanNode[] = [];
-    for (const resource of members) {
-      const node = await planResource(resource, cycle);
-      unitNodes.push(node);
-      await planLateRotations(node, [unitNodes, nodes]);
-      planned.set(resource.id, { resource, cycle });
-    }
-    if (cycle) {
-      // A member planned before a replaced member took the output of the old
-      // resource from state. Deploy updates it with the unknown output of the
-      // replacement once it is created, so it is planned again. The first
-      // plan read it for drift, so the second plan doesn't, and a member with
-      // drift keeps its first node.
-      const isReplaced = (node: PlanNode) =>
-        node.decision === "replace" || node.decision === "drift-replace";
-      const last = unitNodes.findLastIndex(isReplaced);
-      for (let index = 0; index < last; index += 1) {
-        const node = unitNodes[index]!;
-        if (node.decision !== "noop" && node.decision !== "update") continue;
-        unitNodes[index] = await planResource(members[index]!, cycle, false);
-      }
-    }
-    for (const node of unitNodes) {
+  for (const unit of units) {
+    for (const member of unit.members) {
+      const node = nodeById.get(member.id)!;
       if (node.replaceOrder === "delete-first") {
         deletedWithRecord.add(node.id);
         nodes.push(...retiredNodes(stateById.get(node.id)));
@@ -542,28 +817,42 @@ export async function createPlan({
   for (const { node, orphan, Resource } of steps) {
     if (orphan && Resource) assertOrphanDeleteAllowed(classes, node);
   }
-  // The retired instances and the orphans, in the order of the sweep. An
-  // orphan that the sweep keeps is still planned as a delete, after them.
+  // The retired instances and the orphans, in the order of the sweep. The
+  // orphans that the sweep keeps only because another one depends on them
+  // come after them.
   const plannedOrphans = new Set<string>();
-  const pushOrphan = (stateNode: StateNode) => {
+  const pushOrphan = (stateNode: StateNode, swept: boolean) => {
     plannedOrphans.add(stateNode.id);
+    // A delete-first replace deletes the orphans in its cascade before the
+    // sweep runs, also one that the sweep would keep.
+    const deleted = swept || cascaded.has(stateNode.id);
     nodes.push({
       id: stateNode.id,
       type: stateNode.type,
-      decision: "delete-orphan",
+      decision: deleted ? "delete-orphan" : "keep-orphan",
       params: stateNode.params,
       dependsOn: stateNode.dependsOn ?? [],
     });
   };
   for (const { node, orphan, Resource } of steps) {
     if (Resource && !deletedWithRecord.has(node.id)) {
-      nodes.push(...retiredNodes(node));
+      // The record of a resource that takes back the key of a retired
+      // instance stops listing that instance.
+      const resource = resourceById.get(node.id);
+      const listed = resource
+        ? otherInstances(resource, nodeById.get(node.id)!.params, node.retired)
+        : node.retired;
+      nodes.push(
+        ...retiredNodes(node).filter(({ retiredIndex }) =>
+          listed?.includes(node.retired![retiredIndex!]!),
+        ),
+      );
     }
-    if (orphan) pushOrphan(node);
+    if (orphan) pushOrphan(node, Boolean(Resource));
   }
   for (const stateNode of stateNodes) {
     if (!inCode.has(stateNode.id) && !plannedOrphans.has(stateNode.id)) {
-      pushOrphan(stateNode);
+      pushOrphan(stateNode, false);
     }
   }
 
@@ -611,9 +900,89 @@ async function loadOutput(
   // A "creating" record holds no outputs, so dependents plan against unknown
   // outputs, as for a resource with no record.
   if (stateNode && !isCreatingRecord(stateNode)) {
-    setRecordedOutput(resource, stateNode.output);
+    setRecordedOutput(
+      resource,
+      stateNode.needsRead
+        ? unreadOutputs(resource, stateNode)
+        : stateNode.output,
+    );
   }
   return stateNode;
+}
+
+/**
+ * The outputs of a resource after an update with `params`, as far as plan
+ * knows them. `current` holds its outputs before the update. An output that
+ * only a replace changes keeps its value. Any other output is unknown, as the
+ * provider can change it in any update. This includes a param: the output is
+ * what the provider returns for it, which can differ from what deploy sent,
+ * for example in the case of its letters.
+ */
+function outputsAfterUpdate(
+  resource: BaseResource,
+  current: Record<string, unknown>,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(resource.schema).map(([name, item]) => {
+      if (item.propertyType === "credential" || onlyReplaceChanges(item)) {
+        return [name, current[name] ?? params[name]];
+      }
+      // Without a read, the output of a param is the value that was sent.
+      if (
+        item.propertyType === "param" &&
+        !resource.read &&
+        params[name] !== undefined
+      ) {
+        return [name, params[name]];
+      }
+      return [name, UNKNOWN_AFTER_APPLY];
+    }),
+  );
+}
+
+/**
+ * The outputs of a resource that deploy creates again because it is gone, as
+ * far as plan knows them. It keeps its physical names. A param that only a
+ * replace changes keeps the value that deploy sends, and so does every param
+ * of a type with no read. Any other output is unknown, as is the version of
+ * each credential.
+ */
+function outputsAfterRecreate(
+  resource: BaseResource,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(resource.schema).map(([name, item]) => [
+      name,
+      item.propertyType === "param" &&
+      (!resource.read || onlyReplaceChanges(item))
+        ? params[name]
+        : UNKNOWN_AFTER_APPLY,
+    ]),
+  );
+}
+
+/**
+ * The outputs in the record of `node`, whose last create or update was not
+ * read back. The params that were sent, the key and the credentials are
+ * known. Every other output is unknown.
+ */
+function unreadOutputs(
+  resource: BaseResource,
+  node: StateNode,
+): Record<string, unknown> {
+  const unknown = Object.entries(resource.schema).filter(
+    ([name, item]) =>
+      node.output[name] === undefined ||
+      (item.propertyType === "computed" &&
+        !item.primaryKey &&
+        !isCredentialMarker(node.output[name])),
+  );
+  return {
+    ...node.output,
+    ...Object.fromEntries(unknown.map(([name]) => [name, UNKNOWN_AFTER_APPLY])),
+  };
 }
 
 /**
@@ -647,5 +1016,6 @@ export async function planKnownParams(
     ...recordedNames(names, stateNode),
   });
   await validateParams(resource, params, point);
+  assertNoReplaceOnlyCredential(resource, params);
   return { stateNode, params, unnamed };
 }

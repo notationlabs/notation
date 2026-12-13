@@ -25,8 +25,8 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --project e2e packages/cloudflare/",
-    "test:e2e-slow": "vitest run --root ../.. --config vitest.e2e.config.ts --project slow packages/cloudflare/"
+    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts packages/cloudflare/",
+    "test:e2e:slow": "vitest run --root ../.. --config vitest.e2e.config.ts --tags-filter slow packages/cloudflare/"
   },
   "dependencies": {
     "@cloudflare/workers-types": "5.20261012.1",
@@ -42,6 +42,7 @@
   "devDependencies": {
     "@aws-sdk/client-ecr": "^3.1168.0",
     "@notation/cli": "workspace:*",
+    "@notation/durable": "0.11.0",
     "@notation/reconciler": "workspace:*",
     "@notation/test-utils": "workspace:*"
   }

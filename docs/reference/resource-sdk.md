@@ -156,6 +156,7 @@ export type SchemaItem<T = any> = {
       propertyType: "computed";
       presence: "required" | "optional";
       primaryKey?: true;
+      immutable?: true;
     }
   | {
       propertyType: "credential";
@@ -172,7 +173,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | Modifier | Description |
 | :--- | :--- |
 | `presence` | Marks `"param"` or `"computed"` items `"required"` or `"optional"` |
-| `immutable` | Forces replacement on `"param"` changes instead of `update` |
+| `immutable` | Forces replacement on `"param"` changes instead of `update`. On a `"computed"` output, declares that only a replace changes it, so `~state` can read it |
 | `primaryKey` | Includes a `"param"` or `"computed"` property in `CompoundKey` |
 | `secondaryKey` | Includes an additional `"param"` in `CompoundKey` |
 | `physicalName` | Generates a scoped name and omits the param from `ConfigParams` |
@@ -183,7 +184,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | `sensitive` | Masks validator error messages with `"Invalid sensitive value"` while keeping the field path |
 | `volatile` | Persists a field in state records while excluding it from param diffing |
 
-Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. Properties with `propertyType: "credential"` are always treated as `sensitive`.
+Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. A `"computed"` output that is `immutable` or `primaryKey` must not change in an update. Deploy compares it with the recorded value after each update, records the new value when it differs, and then fails with a `SchemaStructureError` that names the output. Properties with `propertyType: "credential"` are always treated as `sensitive`. A credential can only be placed, in config or a contribution, in a param that an update can change. `plan` and `deploy` fail for one in an `immutable`, `primaryKey` or `secondaryKey` param, or in any param of a resource without `update`.
 
 ### `default` and `null`
 
@@ -406,6 +407,8 @@ Use `ResolvedDependency<MyResourceInstance>` when typing standalone helper funct
 
 `.defineOperations(opts)` implements required and optional lifecycle handlers along with change guards. Several handlers accept an optional `ResourceOperationContext` (`Readonly<DurableObject>`), which receives `callbackContext` from a previous `ResourceOperationPendingError`.
 
+Handlers of different resources run at the same time, unless one resource depends on the other. A handler that reads an object which other resources also write, and then writes it back, must wait for their handlers itself (see [Operations that run at once](../authoring/resources.md#operations-that-run-at-once)).
+
 ### `create`
 
 Required. Provisions the remote resource and returns `CreateResult<S>` (any computed `primaryKey` fields and all `"credential"` properties, or `void` when neither exists):
@@ -447,7 +450,7 @@ update?: (
 ) => Promise<void>;
 ```
 
-`patch` holds changed comparable params, `params` holds all desired params, and `state` holds the prior state record. Referenced credentials appear in `patch` and `params` only when their version changed relative to `state` (and are `undefined` otherwise), so omit `undefined` credential fields before sending full payloads. Omitting `update` turns any comparable param change into a replacement.
+`patch` holds changed comparable params, `params` holds all desired params, and `state` holds the prior state record. Referenced credentials appear in `patch` and `params` only when their version changed relative to `state` (and are `undefined` otherwise), so omit `undefined` credential fields before sending full payloads. `patch` can also have a param with the value `undefined` that the resource never had, because deploy sends every param that an update can change when it does not know what an earlier update did. So `update` must accept `undefined` for any optional param, also one that the provider refuses for this resource. Omitting `update` turns any comparable param change into a replacement.
 
 ### `delete`
 

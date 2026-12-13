@@ -1,6 +1,13 @@
-import { orderDeployUnits } from "../cycles";
-import { keep, sweepSteps, sweptRecords } from "../orphan-sweep";
-import { getDependencyIds } from "../plan";
+import { orderDestroyUnits } from "../cycles";
+import { createBlocksDelete } from "../delete-cascade";
+import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
+import { buildDeleteGraph, unblockLoops } from "../delete-graph";
+import {
+  getDependencyIds,
+  possibleEdges,
+  recordedEdges,
+  retiredEdges,
+} from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import { withDeploymentHold } from "./deployment-hold";
 import {
@@ -8,6 +15,8 @@ import {
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
+import { runDeleteGraph } from "./cleanup";
+import { throwIfFailed } from "./graph";
 import { scopeStep } from "./step";
 import type { DurableWorkflowOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -21,20 +30,35 @@ import type { DurableStep } from "./sdk";
  * 2. Keep each record whose type has no class, with a warning, and every
  *    record that it depends on. A source's record needs no class.
  * 3. Make the base order: the orphans in the order of deploy's sweep, then
- *    the resources in code in the reverse of their deploy order.
- * 4. Visit each record in the base order. Visit each record that has an edge
- *    to it first, then delete its retired instances, then delete the record.
+ *    the resources in code in the reverse of their deploy order. A cycle
+ *    that deploy refuses does not stop destroy. See `orderDestroyUnits`.
+ * 4. Order the deletes with `orderDeletes`, each before the records it
+ *    depends on, with the base order to break ties.
+ * 5. Run the deletes as a graph, each after the deletes of the records that
+ *    depend on it, and the members of a cycle one at a time in the delete
+ *    order. Each delete deletes the retired instances of its record, then
+ *    the record.
  *
  * The edges of retired instances mean that a dependent that a stopped deploy
  * did not reach, and that still uses a retired instance, is deleted before
  * that instance.
  *
- * An edge between members of one cycle is skipped, so a cycle is deleted in
- * the reverse of its order in deploy. A placeholder still refers to the
- * members deleted before it, so its provider must delete a resource that a
- * dependent in state refers to. See `ResourceDeletion`. Where edges form a
- * loop across deploy units, the record reached first in the base order is
- * deleted last.
+ * Where edges form a loop, as they do for every cycle, a record is deleted
+ * after the records that block its delete by `blocksDeleteOf`, and an edge in
+ * state counts for more than an edge in code. A record that a dependent
+ * still refers to is deleted by its provider regardless. See
+ * `ResourceDeletion`.
+ *
+ * State cannot tell which instance of a record a dependent uses, so a loop
+ * of records can hide an order of instances. Within a loop of the edges
+ * that state records, a refused delete does not stop the others, and a
+ * refused retired instance does not stop the delete of its record's current
+ * instance. Each destroy then deletes what no other resource uses, and a
+ * later destroy finishes.
+ *
+ * A delete that fails blocks the deletes of the records it depends on. Every
+ * other delete runs, and destroy then throws for every failure and every
+ * blocked record.
  */
 export async function* destroy(
   step: DurableStep,
@@ -54,9 +78,10 @@ export async function* destroy(
       new Set(resourceById.keys()),
     );
     for (const resource of opts.resources) {
+      const record = recordById.get(resource.id);
       edgesById.set(resource.id, [
         ...getDependencyIds(resource),
-        ...(recordById.get(resource.id)?.dependsOn ?? []),
+        ...(record ? possibleEdges(record) : []),
         ...(edgesById.get(resource.id) ?? []),
       ]);
     }
@@ -86,10 +111,11 @@ export async function* destroy(
       );
     }
 
-    const units = orderDeployUnits(opts.resources).reverse();
-    const unitOf = new Map<string, unknown>();
+    const units = orderDestroyUnits(opts.resources);
+    const unitOf = new Map<string, string>();
     for (const unit of units) {
-      for (const member of unit.members) unitOf.set(member.id, unit);
+      const [first] = unit.members;
+      for (const member of unit.members) unitOf.set(member.id, first!.id);
     }
     const order = [
       ...orphanSteps.flatMap((sweep) =>
@@ -99,41 +125,60 @@ export async function* destroy(
         [...unit.members].reverse().map((member) => member.id),
       ),
     ];
-    // An orphan is a unit of its own.
-    const unitOfId = (id: string) => unitOf.get(id) ?? id;
-    const dependentsById = new Map<string, string[]>();
-    for (const dependent of order) {
-      for (const id of new Set(edgesById.get(dependent))) {
-        if (unitOfId(dependent) === unitOfId(id)) continue;
-        dependentsById.set(id, [...(dependentsById.get(id) ?? []), dependent]);
-      }
-    }
+    // The edges that state records. A record written before edges were
+    // recorded takes the edges in code.
+    const recordedById = new Map(
+      persisted.map((node) => [
+        node.id,
+        [...recordedEdges(node, resourceById), ...retiredEdges(node)],
+      ]),
+    );
+    const { ordered: deleted } = orderDeletes(
+      order.filter((id) => !kept.has(id)),
+      edgesById,
+      createBlocksDelete(persisted, registry),
+      new Map(
+        persisted.map((node) => [
+          node.id,
+          [
+            ...possibleEdges(node),
+            ...(node.retired ?? []).flatMap((instance) => instance.dependsOn),
+          ],
+        ]),
+      ),
+    );
 
-    const done = new Set<string>();
-    async function* visit(id: string): AsyncGenerator<any, void, any> {
-      if (done.has(id) || kept.has(id)) return;
-      done.add(id);
-      for (const dependent of dependentsById.get(id) ?? []) {
-        yield* visit(dependent);
-      }
-      const resource = resourceById.get(id);
-      if (resource) {
+    const outcomes = yield* runDeleteGraph(
+      step,
+      opts,
+      unblockLoops(
+        buildDeleteGraph(deleted, edgesById, (id) => unitOf.get(id)),
+        recordedById,
+      ),
+      async function* (id) {
+        const resource = resourceById.get(id);
+        if (resource) {
+          yield* deleteResource(
+            scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
+            resource,
+            opts,
+            "destroy",
+          );
+          return;
+        }
+        const node = recordById.get(id)!;
         yield* deleteResource(
-          scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
-          resource,
+          scope.scope(encodeURIComponent(id)),
+          instantiateRecord(resolveRecordClass(registry, node)!, node),
           opts,
           "destroy",
         );
-        return;
-      }
-      const node = recordById.get(id)!;
-      yield* deleteResource(
-        scope.scope(encodeURIComponent(id)),
-        await instantiateRecord(resolveRecordClass(registry, node)!, node),
-        opts,
-        "destroy",
-      );
-    }
-    for (const id of order) yield* visit(id);
+      },
+    );
+    throwIfFailed(
+      outcomes,
+      "destroy",
+      "a resource that depends on them was not deleted",
+    );
   });
 }
