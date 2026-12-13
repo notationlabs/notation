@@ -31,7 +31,7 @@
     "@aws-sdk/client-sts": "^3.1164.0",
     "@notation/blueprints-aws-apigatewayv2": "^0.3.0",
     "@notation/blueprints-aws-cloudwatch-logs": "^0.3.0",
-    "@notation/blueprints-aws-eventbridge": "^0.3.0",
+    "@notation/blueprints-aws-eventbridge": "^0.4.0",
     "@notation/blueprints-aws-iam": "^0.2.0",
     "@notation/blueprints-aws-lambda": "^0.4.0",
     "@notation/blueprints-aws-sqs": "^0.3.0",

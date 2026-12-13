@@ -1,0 +1,612 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateStageInput,
+  UpdateStageInput,
+  GetStageOutput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/stage";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+
+export type APIGatewayV2StageKey = {
+  ApiId: string;
+  StageName: string;
+};
+
+export type APIGatewayV2StageCreateParams = {
+  ApiId: string;
+  StageName: string;
+  AccessLogSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["AccessLogSettings"]["value"]
+  >;
+  AutoDeploy?: boolean;
+  ClientCertificateId?: string;
+  DefaultRouteSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["DefaultRouteSettings"]["value"]
+  >;
+  DeploymentId?: string;
+  Description?: string;
+  RouteSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["RouteSettings"]["value"]
+  >;
+  StageVariables?: Record<string, string>;
+  Tags?: Record<string, string>;
+};
+
+export type APIGatewayV2StageUpdateParams = {
+  AccessLogSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["AccessLogSettings"]["value"]
+  >;
+  AutoDeploy?: boolean;
+  ClientCertificateId?: string;
+  DefaultRouteSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["DefaultRouteSettings"]["value"]
+  >;
+  DeploymentId?: string;
+  Description?: string;
+  RouteSettings?: v.InferOutput<
+    (typeof apiGatewayV2StageItems)["RouteSettings"]["value"]
+  >;
+  StageVariables?: Record<string, string>;
+};
+
+export type APIGatewayV2StageReadResult = {
+  ApiGatewayManaged?: boolean;
+  CreatedDate?: Date;
+  LastDeploymentStatusMessage?: string;
+  LastUpdatedDate?: Date;
+};
+
+export type APIGatewayV2StageSchema = {
+  Key: APIGatewayV2StageKey;
+  CreateParams: APIGatewayV2StageCreateParams;
+  UpdateParams: APIGatewayV2StageUpdateParams;
+  ReadResult: APIGatewayV2StageReadResult;
+};
+
+// TODO: A stage name is unique within its API, and letter case tells two names
+//   apart: `prod` and `PROD` are two stages.
+// TODO: The stage named `$default` is served at the base of the API's URL, and
+//   every other stage at the path of its name.
+// TODO: depend on aws/apigatewayv2/api, which has no resource in the package
+//   yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+const apiGatewayV2Stage = resource<APIGatewayV2StageSchema>({
+  type: "aws/apigatewayv2/APIGatewayV2Stage",
+  provider: "@notation/aws/resources",
+});
+
+const apiGatewayV2StageItems = {
+  // TODO: when the aws/apigatewayv2/api doesn't exist, AWS refuses the call
+  //   with NotFoundException invalid input.
+  // TODO: derive ApiId, or leave it a param that the user sets.
+  /** The identifier of the API that the stage belongs to. */
+  ApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters of letters, digits, `_` and `-`, or
+  //   `$default`.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   name with `$` other than `$default`, or with a character other than a
+  //   letter, a digit, `_` and `-`, such as `.` or a space.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   name of more than 128 characters.
+  // TODO: The refusal's message gives the characters as `a-zA-Z0-9_`, but `-`
+  //   is accepted too. The message for a name that is too long says 1024
+  //   characters, but the most is 128.
+  /**
+   * The stage's name, which is the first segment of the path of the stage's URL.
+   *
+   * Constraint: 1 to 128 characters of letters, digits, `_` and `-`, or `$default`.
+   */
+  StageName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: UpdateStage with only `Format` changes the format and keeps
+  //   `DestinationArn`.
+  // TODO: AccessLogSettings.DestinationArn: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: a value that doesn't start with `arn:`.
+  // TODO: AccessLogSettings.DestinationArn: when the
+  //   aws/cloudwatch-logs/log-group doesn't exist, AWS refuses the call with
+  //   NotFoundException invalid input.
+  // TODO: AccessLogSettings.DestinationArn: An ARN that ends with `:*`, as the
+  //   log group's `arn` does, is stored without it.
+  // TODO: AccessLogSettings.Format: check: At most 3000 characters. Includes
+  //   `$context.requestId` or `$context.extendedRequestId`.
+  // TODO: AccessLogSettings.Format: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: a format without `$context.requestId` or
+  //   `$context.extendedRequestId`.
+  // TODO: AccessLogSettings.Format: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: a format of more than 3000 characters.
+  /**
+   * Where and in what format API Gateway writes the stage's access logs.
+   *
+   * Default: the read leaves it out.
+   */
+  AccessLogSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The ARN of the CloudWatch Logs log group that receives the access logs. */
+      DestinationArn: v.string(),
+      /**
+       * The format of each access log entry, with `$context` variables.
+       *
+       * Constraint: At most 3000 characters. Includes `$context.requestId` or `$context.extendedRequestId`.
+       */
+      Format: v.string(),
+    }),
+  },
+  // TODO: The `$default` stage that CreateApi's quick create makes has `true`,
+  //   and `AutoDeploy` `true`. UpdateStage changes it, which the API reference,
+  //   saying that it can't be modified, contradicts.
+  /**
+   * Whether API Gateway manages the stage, which is the case for the `$default` stage that quick create makes.
+   *
+   * Default: the read leaves it out.
+   */
+  ApiGatewayManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: While it is `true`, API Gateway deploys the API to the stage within
+  //   seconds of the stage's create and of each change of the API's routes and
+  //   integrations, and sets `DeploymentId` and `LastDeploymentStatusMessage`. A
+  //   change of the stage itself doesn't deploy. An API without routes can't be
+  //   deployed: `DeploymentId` stays unset and `LastDeploymentStatusMessage` says
+  //   that the deployment failed.
+  // TODO: The read leaves out `false` only while no call has set it: after
+  //   CreateStage or UpdateStage sets `false`, it returns `false`.
+  /**
+   * Whether API Gateway deploys the API to the stage after each change of the API's routes and integrations.
+   *
+   * Default: the read leaves it out.
+   */
+  AutoDeploy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input:
+  //   any value, on a stage of an HTTP API.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: an
+  //   identifier that no client certificate of the account has, on a stage of a
+  //   WebSocket API.
+  /**
+   * The identifier of the API Gateway client certificate that API Gateway presents to the integrations of a WebSocket API.
+   *
+   * Default: the read leaves it out.
+   */
+  ClientCertificateId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: CreatedDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  // TODO: It has a resolution of one second.
+  // TODO: UpdateStage keeps it.
+  /** When the stage was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: UpdateStage with some of the settings changes those and keeps the
+  //   others, and with `{}` or `null` keeps them all.
+  // TODO: DefaultRouteSettings.DataTraceEnabled: AWS refuses in CreateStage
+  //   with BadRequestException invalid input: any value, on a stage of an HTTP
+  //   API.
+  // TODO: DefaultRouteSettings.LoggingLevel: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: any value, `OFF` too, on a stage of an
+  //   HTTP API.
+  // TODO: DefaultRouteSettings.LoggingLevel: On a WebSocket API, `INFO` and
+  //   `ERROR` need a CloudWatch Logs role in the account's API Gateway settings.
+  //   Without one, they are refused with `BadRequestException` `CloudWatch Logs
+  //   role ARN must be set in account settings to enable logging`. `OFF` is
+  //   accepted.
+  // TODO: DefaultRouteSettings.ThrottlingBurstLimit: check: 0 or more. 100000
+  //   is accepted.
+  // TODO: DefaultRouteSettings.ThrottlingBurstLimit: AWS refuses in CreateStage
+  //   with BadRequestException invalid input: a negative number.
+  // TODO: DefaultRouteSettings.ThrottlingBurstLimit: `0` doesn't remove it: it
+  //   throttles every request with 429.
+  // TODO: DefaultRouteSettings.ThrottlingBurstLimit: When a request sets
+  //   ThrottlingRateLimit and the stage has no ThrottlingBurstLimit, the stage
+  //   gets the account's limit, 5000 in the test account, which the reads return.
+  // TODO: DefaultRouteSettings.ThrottlingRateLimit: check: 0 or more. 100000 is
+  //   accepted.
+  // TODO: DefaultRouteSettings.ThrottlingRateLimit: AWS refuses in CreateStage
+  //   with BadRequestException invalid input: a negative number.
+  // TODO: DefaultRouteSettings.ThrottlingRateLimit: A fraction, such as 1.5, is
+  //   accepted and read back as sent.
+  // TODO: DefaultRouteSettings.ThrottlingRateLimit: `0` doesn't remove it: it
+  //   throttles every request with 429.
+  // TODO: DefaultRouteSettings.ThrottlingRateLimit: When a request sets
+  //   ThrottlingBurstLimit and the stage has no ThrottlingRateLimit, the stage
+  //   gets the account's limit, 10000 in the test account, which the reads
+  //   return.
+  /** The settings of every route of the stage that `RouteSettings` doesn't give settings for. */
+  DefaultRouteSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether execution logs include the full requests and responses. WebSocket APIs only.
+       *
+       * Default: the read leaves it out.
+       */
+      DataTraceEnabled: v.optional(v.boolean()),
+      /**
+       * Whether API Gateway publishes metrics for each route to CloudWatch.
+       *
+       * Default: `false`.
+       */
+      DetailedMetricsEnabled: v.optional(v.boolean()),
+      /**
+       * The level of the execution logs that API Gateway writes to CloudWatch Logs. WebSocket APIs only.
+       *
+       * Default: the read leaves it out.
+       */
+      LoggingLevel: v.optional(
+        v.picklist(values["DefaultRouteSettings.LoggingLevel"]),
+      ),
+      /**
+       * The number of requests that API Gateway serves at once before it throttles.
+       *
+       * Constraint: 0 or more. 100000 is accepted.
+       *
+       * Default: the read leaves it out.
+       */
+      ThrottlingBurstLimit: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The number of requests a second that API Gateway serves before it throttles.
+       *
+       * Constraint: 0 or more. 100000 is accepted.
+       *
+       * Default: the read leaves it out.
+       */
+      ThrottlingRateLimit: v.optional(v.number()),
+    }),
+  },
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: an
+  //   identifier that no deployment of the API has.
+  // TODO: AWS refuses when AutoDeploy is true in UpdateStage with
+  //   BadRequestException refused: any value.
+  // TODO: CreateStage takes a DeploymentId together with `AutoDeploy` `true`.
+  // TODO: CreateDeployment with the stage's name sets it. CreateDeployment
+  //   isn't in this blueprint.
+  // TODO: Turning `AutoDeploy` off keeps the DeploymentId of the last automatic
+  //   deployment.
+  /**
+   * The identifier of the deployment of the API that the stage serves.
+   *
+   * Default: the read leaves it out.
+   */
+  DeploymentId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: The API model gives at most 1024 characters, but 1025 are
+  //   accepted.
+  // TODO: A description of 1025 characters is accepted and kept whole, which
+  //   the API model's limit of 1024 doesn't allow.
+  /**
+   * The stage's description.
+   *
+   * Constraint: The API model gives at most 1024 characters, but 1025 are accepted.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: After a successful automatic deployment, it is `Successfully deployed
+  //   stage with deployment ID '{DeploymentId}'`. When the API has no routes, it
+  //   is `Deployment attempt failed: Unable to deploy API because no valid routes
+  //   exist in this API`. A stage without `AutoDeploy` doesn't have it.
+  /**
+   * The result of the last automatic deployment of the stage.
+   *
+   * Default: the read leaves it out.
+   */
+  LastDeploymentStatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: It has a resolution of one second. CreateStage sets it to
+  //   `CreatedDate` or to the second after, since API Gateway sets the two
+  //   separately.
+  /** When the stage was last changed. */
+  LastUpdatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: AWS refuses in CreateStage, UpdateStage with NotFoundException
+  //   invalid input: a key that isn't `$default` or the key of a route of the
+  //   API.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateStage with an entry for a key that the stage has settings for
+  //   changes the settings it gives and keeps the others. DeleteRouteSettings
+  //   removes the entry of one route key.
+  // TODO: RouteSettings[].DataTraceEnabled: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: any value, on a stage of an HTTP API.
+  // TODO: RouteSettings[].DataTraceEnabled: A WebSocket API takes `true`.
+  // TODO: RouteSettings[].LoggingLevel: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: any value, `OFF` too, on a stage of an
+  //   HTTP API.
+  // TODO: RouteSettings[].LoggingLevel: On a WebSocket API, `INFO` and `ERROR`
+  //   need a CloudWatch Logs role in the account's API Gateway settings. Without
+  //   one, they are refused with `BadRequestException` `CloudWatch Logs role ARN
+  //   must be set in account settings to enable logging`. `OFF` is accepted.
+  // TODO: RouteSettings[].ThrottlingBurstLimit: check: 0 or more. 100000 is
+  //   accepted.
+  // TODO: RouteSettings[].ThrottlingBurstLimit: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: a negative number.
+  // TODO: RouteSettings[].ThrottlingRateLimit: check: 0 or more. 100000 is
+  //   accepted.
+  // TODO: RouteSettings[].ThrottlingRateLimit: AWS refuses in CreateStage with
+  //   BadRequestException invalid input: a negative number.
+  // TODO: RouteSettings[].ThrottlingRateLimit: A fraction, such as 1.5, is
+  //   accepted and read back as sent.
+  /**
+   * The settings of single routes of the stage, by route key, which replace `DefaultRouteSettings` for those routes.
+   *
+   * Default: `{}`.
+   */
+  RouteSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * Whether execution logs include the full requests and responses. WebSocket APIs only.
+         *
+         * Default: the read leaves it out.
+         */
+        DataTraceEnabled: v.optional(v.boolean()),
+        /**
+         * Whether API Gateway publishes metrics for each route to CloudWatch.
+         *
+         * Default: the read leaves it out.
+         */
+        DetailedMetricsEnabled: v.optional(v.boolean()),
+        /**
+         * The level of the execution logs that API Gateway writes to CloudWatch Logs. WebSocket APIs only.
+         *
+         * Default: the read leaves it out.
+         */
+        LoggingLevel: v.optional(
+          v.picklist(values["RouteSettings[].LoggingLevel"]),
+        ),
+        /**
+         * The number of requests that API Gateway serves at once before it throttles.
+         *
+         * Constraint: 0 or more. 100000 is accepted.
+         *
+         * Default: `5000`.
+         */
+        ThrottlingBurstLimit: v.optional(v.pipe(v.number(), v.integer())),
+        /**
+         * The number of requests a second that API Gateway serves before it throttles.
+         *
+         * Constraint: 0 or more. 100000 is accepted.
+         *
+         * Default: `10000`.
+         */
+        ThrottlingRateLimit: v.optional(v.number()),
+      }),
+    ),
+  },
+  // TODO: check: At most 100 variables. Names of 1 to 64 word characters.
+  //   Values of 1 to 512 characters of letters, digits, spaces and `- . _ ~ : / ?
+  //   # & = ,`.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   name with a character other than a letter, a digit and `_`.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   name of more than 64 characters.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   value of more than 512 characters.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: an
+  //   empty value.
+  // TODO: AWS refuses in CreateStage with BadRequestException invalid input: a
+  //   value with a character other than a letter, a digit, a space and `- . _ ~ :
+  //   / ? # & = ,`, such as `<`, `$` or `'`.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: more than 100 variables, in the request or with the stage's
+  //   variables that an UpdateStage keeps.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateStage with a variable whose value is `""` removes the variable.
+  //   UpdateStage with `{}` changes nothing.
+  // TODO: A value with a space is accepted, which the pattern in the API
+  //   reference, `[A-Za-z0-9-._~:/?#&=,]+`, doesn't allow.
+  /**
+   * Variables that the integrations of the stage can use, by name.
+   *
+   * Constraint: At most 100 variables. Names of 1 to 64 word characters. Values of 1 to 512 characters of letters, digits, spaces and `- . _ ~ : / ? # & = ,`.
+   *
+   * Default: `{}`.
+   */
+  StageVariables: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/apigatewayv2/api, UntagResource of aws/apigatewayv2/api, which the
+  //   update doesn't make.
+  // TODO: check: At most 50 tags. A key can't start with `aws:` in any letter
+  //   case.
+  // TODO: AWS refuses in CreateStage, TagResource of aws/apigatewayv2/api with
+  //   BadRequestException invalid input: more than 50 tags.
+  // TODO: AWS refuses in CreateStage, TagResource of aws/apigatewayv2/api with
+  //   BadRequestException invalid input: a key that starts with `aws:` in any
+  //   letter case.
+  // TODO: AWS refuses in TagResource of aws/apigatewayv2/api with
+  //   BadRequestException invalid input: a key of more than 128 characters.
+  // TODO: AWS refuses in TagResource of aws/apigatewayv2/api with
+  //   BadRequestException invalid input: a value of more than 256 characters.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateStage doesn't take tags. TagResource, UntagResource and GetTags
+  //   take the stage's ARN, which the template `stageArn` of their `ResourceArn`
+  //   builds. They change and read the stage's tags only, not the API's.
+  /**
+   * The stage's tags.
+   *
+   * Constraint: At most 50 tags. A key can't start with `aws:` in any letter case.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayV2StageCreateParams,
+): CreateStageInput => ({
+  AccessLogSettings: params.AccessLogSettings,
+  ApiId: params.ApiId,
+  AutoDeploy: params.AutoDeploy,
+  ClientCertificateId: params.ClientCertificateId,
+  DefaultRouteSettings: params.DefaultRouteSettings,
+  DeploymentId: params.DeploymentId,
+  Description: params.Description,
+  RouteSettings: params.RouteSettings,
+  StageName: params.StageName,
+  StageVariables: params.StageVariables,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: APIGatewayV2StageKey,
+  params: APIGatewayV2StageUpdateParams,
+): UpdateStageInput => ({
+  AccessLogSettings: params.AccessLogSettings,
+  ApiId: key.ApiId,
+  AutoDeploy: params.AutoDeploy,
+  ClientCertificateId: params.ClientCertificateId ?? "",
+  DefaultRouteSettings: params.DefaultRouteSettings,
+  DeploymentId: params.DeploymentId,
+  Description: params.Description,
+  RouteSettings: params.RouteSettings,
+  StageName: key.StageName,
+  StageVariables: params.StageVariables,
+});
+
+const keyRequest = (key: APIGatewayV2StageKey) => ({
+  ApiId: key.ApiId,
+  StageName: key.StageName,
+});
+
+const readParams = (output: GetStageOutput) => ({
+  AccessLogSettings: output.AccessLogSettings,
+  ApiGatewayManaged: output.ApiGatewayManaged,
+  AutoDeploy: output.AutoDeploy,
+  ClientCertificateId: output.ClientCertificateId,
+  CreatedDate: output.CreatedDate,
+  DefaultRouteSettings: output.DefaultRouteSettings,
+  DeploymentId: output.DeploymentId,
+  Description: output.Description,
+  LastDeploymentStatusMessage: output.LastDeploymentStatusMessage,
+  LastUpdatedDate: output.LastUpdatedDate,
+  RouteSettings: output.RouteSettings,
+  StageVariables: output.StageVariables,
+  Tags: output.Tags,
+});
+
+/**
+ * A named stage of an HTTP or WebSocket API, which serves one deployment of the
+ * API's routes at the stage's path of the API's endpoint, with its own
+ * throttling, logging and variables.
+ *
+ * Follows the blueprint `aws/apigatewayv2/stage` at version 4.4.0.
+ */
+export const APIGatewayV2Stage = apiGatewayV2Stage
+  .defineSchema(apiGatewayV2StageItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.createStage(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetStageOutput | undefined;
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        output = await apiGatewayV2.getStage(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getStage);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayV2Stage was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdateStage, make DeleteAccessLogSettings when the access log
+    //   settings are removed.
+    // TODO: after UpdateStage, make DeleteRouteSettings when a route's settings
+    //   are removed.
+    update: async (key, _patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.updateStage(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteStage of a stage whose `ApiGatewayManaged` is `true` succeeds
+    //   and leaves the stage in place.
+    delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.deleteStage(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.deleteStage);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayV2StageInstance = InstanceType<typeof APIGatewayV2Stage>;

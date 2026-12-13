@@ -259,8 +259,8 @@ importers:
         specifier: ^0.3.0
         version: 0.3.0
       '@notation/blueprints-aws-eventbridge':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.4.0
+        version: 0.4.0
       '@notation/blueprints-aws-iam':
         specifier: ^0.2.0
         version: 0.2.0
@@ -412,8 +412,8 @@ importers:
   packages/codegen:
     dependencies:
       '@notation/blueprints-schema':
-        specifier: ^2.0.0
-        version: 2.0.0
+        specifier: ^2.1.0
+        version: 2.1.0
     devDependencies:
       '@types/node':
         specifier: ^22.20.5
@@ -1831,8 +1831,8 @@ packages:
   '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
     resolution: {integrity: sha512-ntcZNf2RFJRJGCoFv4eCibVVekRpC9dA7Sv+qSUmA2siYevvnGlwhGum9/q42rv99FOPnzxkcVYivKM5CLUt+Q==}
 
-  '@notation/blueprints-aws-eventbridge@0.3.0':
-    resolution: {integrity: sha512-u3OTlaY5f4QVPBr2khF17mgGbHfscRdKD85DpMAJIbzdcM1W2M72LVoL8ssywAjfI1TDSjddHFsJwbpQCtVniw==}
+  '@notation/blueprints-aws-eventbridge@0.4.0':
+    resolution: {integrity: sha512-tq7ZRyGF0/B/C/aKTpAGMwNQ0cXcnK4n9wKJ9w2LeFzlkpatEdJ6EmF8Df8bt0aEKU6lCn8VE3XYQGgQ+GfA4Q==}
 
   '@notation/blueprints-aws-iam@0.2.0':
     resolution: {integrity: sha512-HwrHtoht3ND47QKKdYfBOT0gQ8t0yWZi5qUS6Ya+7QYd1UbQlFQ0t7FBJidiknzwU/2WLvqdRiETTKTcP7s1LQ==}
@@ -1852,8 +1852,8 @@ packages:
   '@notation/blueprints-schema@1.7.0':
     resolution: {integrity: sha512-WWTVBRDXN/fAk2jmBJ6hG2fdfMAXrkFMuGZ41WiEMGGMJjFRLAyTfEe6xB2LDeE2NWAKc45+pqhLmXbtqFBhJQ==}
 
-  '@notation/blueprints-schema@2.0.0':
-    resolution: {integrity: sha512-zEDuLrEOveqKhUyp8bT+VBgtVlPifLxIRPD+vEYcc+S4WCN3l22UOY/M3clacl9f73BwmAowMjwp4kDU715XEA==}
+  '@notation/blueprints-schema@2.1.0':
+    resolution: {integrity: sha512-nUVOfT0Oa+v7lyltdYkseJvHi/9V8/OHusAe7hJfA4p6cMAMFBSc33yVAf/7NVHn9nwyK5JpdFbtbLRbKSt4Kg==}
 
   '@notation/docs@git+ssh://git@github.com/djgrant/docs.git#946af3ccfd527c6b83e2299c187169feabca07ef&path:/packages/docs':
     resolution: {commit: 946af3ccfd527c6b83e2299c187169feabca07ef, path: /packages/docs, repo: git@github.com:djgrant/docs.git, type: git}
@@ -6383,7 +6383,7 @@ snapshots:
       '@aws-sdk/client-cloudwatch-logs': 3.1164.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-eventbridge@0.3.0':
+  '@notation/blueprints-aws-eventbridge@0.4.0':
     dependencies:
       '@aws-sdk/client-eventbridge': 3.1187.0
       '@notation/blueprints-core': 0.2.0
@@ -6416,7 +6416,7 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
-  '@notation/blueprints-schema@2.0.0':
+  '@notation/blueprints-schema@2.1.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7

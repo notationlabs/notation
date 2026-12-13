@@ -1,0 +1,447 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRouteInput,
+  UpdateRouteInput,
+  GetRouteOutput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/route";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+
+export type APIGatewayV2RouteKey = {
+  ApiId: string;
+  RouteId: string;
+};
+
+export type APIGatewayV2RouteCreateParams = {
+  ApiId: string;
+  ApiKeyRequired?: boolean;
+  AuthorizationScopes?: Array<string>;
+  AuthorizationType?: (typeof values)["AuthorizationType"][number];
+  AuthorizerId?: string;
+  ModelSelectionExpression?: string;
+  OperationName?: string;
+  RequestModels?: Record<string, string>;
+  RequestParameters?: v.InferOutput<
+    (typeof apiGatewayV2RouteItems)["RequestParameters"]["value"]
+  >;
+  RouteKey: string;
+  RouteResponseSelectionExpression?: string;
+  Target?: string;
+};
+
+export type APIGatewayV2RouteUpdateParams = {
+  ApiKeyRequired?: boolean;
+  AuthorizationScopes?: Array<string>;
+  AuthorizationType?: (typeof values)["AuthorizationType"][number];
+  AuthorizerId?: string;
+  ModelSelectionExpression?: string;
+  OperationName?: string;
+  RequestModels?: Record<string, string>;
+  RequestParameters?: v.InferOutput<
+    (typeof apiGatewayV2RouteItems)["RequestParameters"]["value"]
+  >;
+  RouteKey: string;
+  RouteResponseSelectionExpression?: string;
+  Target?: string;
+};
+
+export type APIGatewayV2RouteReadResult = {
+  ApiGatewayManaged?: boolean;
+};
+
+export type APIGatewayV2RouteSchema = {
+  Key: APIGatewayV2RouteKey;
+  CreateParams: APIGatewayV2RouteCreateParams;
+  UpdateParams: APIGatewayV2RouteUpdateParams;
+  ReadResult: APIGatewayV2RouteReadResult;
+};
+
+// TODO: API Gateway assigns the RouteId. A program can't choose it, but a route
+//   key is unique within an API, so to find a route that it created before, a
+//   program lists the API's routes and matches the RouteKey.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns RouteId.
+// TODO: depend on aws/apigatewayv2/api, which has no resource in the package
+//   yet.
+// TODO: depend on aws/apigatewayv2/authorizer, which has no resource in the
+//   package yet.
+const apiGatewayV2Route = resource<APIGatewayV2RouteSchema>({
+  type: "aws/apigatewayv2/APIGatewayV2Route",
+  provider: "@notation/aws/resources",
+});
+
+const apiGatewayV2RouteItems = {
+  // TODO: when the aws/apigatewayv2/api doesn't exist, AWS refuses the call
+  //   with NotFoundException invalid input.
+  // TODO: derive ApiId, or leave it a param that the user sets.
+  /** The ID of the API that the route is in. */
+  ApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: UpdateRoute keeps it.
+  /** The route's ID, which API Gateway assigns. */
+  RouteId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The `$default` route that CreateApi's quick create makes has `true`.
+  //   UpdateRoute changes such a route, its route key too, although the API
+  //   reference says that its route key can't be changed.
+  /**
+   * Whether API Gateway manages the route: `true` for the `$default` route that quick create makes.
+   *
+   * Default: the read leaves it out.
+   */
+  ApiGatewayManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: `true` on an HTTP API.
+  /**
+   * Whether a request must send an API key. Only WebSocket APIs take `true`.
+   *
+   * Default: `false`.
+   */
+  ApiKeyRequired: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses when AuthorizationType is unset in at least one of the
+  //   calls that set it with BadRequestException invalid input: scopes when
+  //   AuthorizationType is not `JWT`, also on an UpdateRoute that changes
+  //   AuthorizationType from `JWT` and leaves out an empty list of scopes.
+  /**
+   * The scopes that a request's JWT must have one of. Only a route with AuthorizationType `JWT` takes them.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizationScopes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: `JWT` on a WebSocket API.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value other than `NONE` on a WebSocket
+  //   route other than `$connect`.
+  // TODO: UpdateRoute to `NONE` or `AWS_IAM` removes the AuthorizerId.
+  /**
+   * How the route authorizes a request: `NONE`, `AWS_IAM`, `CUSTOM` with a Lambda authorizer, or `JWT` with a JWT authorizer.
+   *
+   * Default: `NONE`.
+   */
+  AuthorizationType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AuthorizationType),
+  },
+  // TODO: AWS refuses when AuthorizationType is JWT in at least one of the
+  //   calls that set it with BadRequestException invalid input: the ID of an
+  //   authorizer that isn't of type `JWT`.
+  // TODO: AWS refuses when AuthorizationType is CUSTOM in at least one of the
+  //   calls that set it with BadRequestException invalid input: the ID of an
+  //   authorizer that isn't of type `REQUEST`.
+  // TODO: AWS refuses in UpdateRoute with BadRequestException invalid input: an
+  //   AuthorizerId without an AuthorizationType, on a route whose
+  //   AuthorizationType is `NONE`.
+  // TODO: required when AuthorizationType is JWT or CUSTOM, which the schema
+  //   may not check.
+  // TODO: when the aws/apigatewayv2/authorizer doesn't exist, AWS refuses the
+  //   call with BadRequestException invalid input.
+  // TODO: With AuthorizationType `NONE`, or none, CreateRoute takes an
+  //   AuthorizerId and doesn't store it.
+  /**
+   * The ID of the authorizer of the API that authorizes the route's requests, for AuthorizationType `JWT` or `CUSTOM`.
+   *
+   * Default: the read leaves it out.
+   */
+  AuthorizerId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: any value on an HTTP API.
+  // TODO: AWS refuses when RequestModels is set in UpdateRoute with
+  //   BadRequestException invalid input: an empty string, while the route has
+  //   RequestModels.
+  /**
+   * The expression that selects the model of RequestModels that validates a request. Only WebSocket APIs take it.
+   *
+   * Default: the read leaves it out.
+   */
+  ModelSelectionExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * A name for the route's operation.
+   *
+   * Default: the read leaves it out.
+   */
+  OperationName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses when ModelSelectionExpression is unset in at least one of
+  //   the calls that set it with BadRequestException invalid input: entries.
+  // TODO: AWS refuses in CreateRoute with BadRequestException invalid input:
+  //   the name of a model that the API doesn't have.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateRoute replaces the value of each key it is given. An entry
+  //   whose value is an empty string removes that key, and `{}` changes nothing.
+  //   Once no entry is left, the route has no RequestModels.
+  // TODO: A WebSocket route stores the entries, which name models of the API by
+  //   their names.
+  /**
+   * The models of the API that validate a request, by the value of ModelSelectionExpression. Only WebSocket APIs take them.
+   *
+   * Default: the read leaves it out.
+   */
+  RequestModels: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any entry on a WebSocket route other
+  //   than `$connect`.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a key that isn't a mapping expression.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: An HTTP route takes it, although the API reference says that only
+  //   WebSocket APIs support it.
+  // TODO: UpdateRoute adds or replaces the entries it is given. To remove an
+  //   entry, DeleteRouteRequestParameter is called with its key.
+  /**
+   * The request parameters that the route declares, by their mapping expression, such as `route.request.header.Authorization`.
+   *
+   * Default: the read leaves it out.
+   */
+  RequestParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /** Whether the request must have the parameter. */
+        Required: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: For an HTTP API, `$default` or `{METHOD} /{path}`, where the
+  //   method is an HTTP method or `ANY`, and each part of the path matches
+  //   `^(\{[\w.:-]+\+?\}|[a-zA-Z0-9.:_-]+)$`, a variable is used once, and a
+  //   greedy variable (`{name+}`) is the last part. For a WebSocket API, any text
+  //   that doesn't start with `$`, or `$connect`, `$disconnect` or `$default`.
+  //   Unique within the API.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on an HTTP API, a key without a method or without a leading
+  //   slash, an unknown method, or a WebSocket key such as `$connect`.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on an HTTP API, a path part with a space or a query string.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on an HTTP API, a path with an empty part, such as a
+  //   trailing slash.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on an HTTP API, a path that uses a variable twice.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on an HTTP API, a greedy variable before the last part of
+  //   the path.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on a WebSocket API, a key that starts with `$` other than
+  //   `$connect`, `$disconnect` and `$default`.
+  // TODO: AWS refuses in every call that sets it with ConflictException already
+  //   exists: the route key of another route of the API, with the method in any
+  //   case.
+  // TODO: On an HTTP API, a method in lowercase is stored in capitals. The path
+  //   is case-sensitive: `GET /Case` and `GET /case` are two routes.
+  // TODO: On a WebSocket API, a custom key can have spaces or look like an HTTP
+  //   key, such as `GET /x`.
+  // TODO: UpdateRoute changes the key of a WebSocket route, `$connect` too.
+  /**
+   * The requests that the route serves: for an HTTP API a method and a path, such as `GET /pets/{id}`, or `$default`; for a WebSocket API `$connect`, `$disconnect`, `$default` or the value that the API's RouteSelectionExpression selects.
+   *
+   * Constraint: For an HTTP API, `$default` or `{METHOD} /{path}`, where the method is an HTTP method or `ANY`, and each part of the path matches `^(\{[\w.:-]+\+?\}|[a-zA-Z0-9.:_-]+)$`, a variable is used once, and a greedy variable (`{name+}`) is the last part. For a WebSocket API, any text that doesn't start with `$`, or `$connect`, `$disconnect` or `$default`. Unique within the API.
+   */
+  RouteKey: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: any value on an HTTP API.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: on a WebSocket API, a value other than `$default`.
+  // TODO: A WebSocket route stores `$default`.
+  /**
+   * The expression that selects the route response of a two-way WebSocket route. Only WebSocket APIs take it.
+   *
+   * Default: the read leaves it out.
+   */
+  RouteResponseSelectionExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value that isn't `integrations/` and
+  //   an ID, such as the bare ID.
+  // TODO: AWS refuses in CreateRoute with BadRequestException invalid input:
+  //   the ID of an integration that the API doesn't have.
+  // TODO: AWS refuses in UpdateRoute with BadRequestException invalid input:
+  //   the ID of an integration that the API doesn't have.
+  // TODO: DeleteIntegration of an integration that a route targets is refused
+  //   with `ConflictException` (409) `Cannot delete Integration because it is
+  //   referenced by the following Routes with Ids: [{RouteIds}]`. Once no route
+  //   targets it, it can be deleted.
+  /**
+   * The integration that the route sends its requests to, as `integrations/{IntegrationId}`.
+   *
+   * Default: the read leaves it out.
+   */
+  Target: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayV2RouteCreateParams,
+): CreateRouteInput => ({
+  ApiId: params.ApiId,
+  ApiKeyRequired: params.ApiKeyRequired,
+  AuthorizationScopes: params.AuthorizationScopes,
+  AuthorizationType: params.AuthorizationType,
+  AuthorizerId: params.AuthorizerId,
+  ModelSelectionExpression: params.ModelSelectionExpression,
+  OperationName: params.OperationName,
+  RequestModels: params.RequestModels,
+  RequestParameters: params.RequestParameters,
+  RouteKey: params.RouteKey,
+  RouteResponseSelectionExpression: params.RouteResponseSelectionExpression,
+  Target: params.Target,
+});
+
+const updateRequest = (
+  key: APIGatewayV2RouteKey,
+  params: APIGatewayV2RouteUpdateParams,
+): UpdateRouteInput => ({
+  ApiId: key.ApiId,
+  RouteId: key.RouteId,
+  ApiKeyRequired: params.ApiKeyRequired,
+  AuthorizationScopes: params.AuthorizationScopes ?? [],
+  AuthorizationType: params.AuthorizationType,
+  AuthorizerId: params.AuthorizerId,
+  ModelSelectionExpression: params.ModelSelectionExpression ?? "",
+  OperationName: params.OperationName ?? "",
+  RequestModels: params.RequestModels,
+  RequestParameters: params.RequestParameters,
+  RouteKey: params.RouteKey,
+  RouteResponseSelectionExpression:
+    params.RouteResponseSelectionExpression ?? "",
+  Target: params.Target ?? "",
+});
+
+const keyRequest = (key: APIGatewayV2RouteKey) => ({
+  ApiId: key.ApiId,
+  RouteId: key.RouteId,
+});
+
+const readParams = (output: GetRouteOutput) => ({
+  ApiGatewayManaged: output.ApiGatewayManaged,
+  ApiKeyRequired: output.ApiKeyRequired,
+  AuthorizationScopes: output.AuthorizationScopes,
+  AuthorizationType: output.AuthorizationType,
+  AuthorizerId: output.AuthorizerId,
+  ModelSelectionExpression: output.ModelSelectionExpression,
+  OperationName: output.OperationName,
+  RequestModels: output.RequestModels,
+  RequestParameters: output.RequestParameters,
+  RouteKey: output.RouteKey,
+  RouteResponseSelectionExpression: output.RouteResponseSelectionExpression,
+  Target: output.Target,
+});
+
+/**
+ * A route of an HTTP or WebSocket API, which sends the requests that match its
+ * route key to a target integration, after the route's authorization.
+ *
+ * Follows the blueprint `aws/apigatewayv2/route` at version 2.2.0.
+ */
+export const APIGatewayV2Route = apiGatewayV2Route
+  .defineSchema(apiGatewayV2RouteItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        const output = await apiGatewayV2.createRoute(createRequest(params));
+        return { RouteId: output.RouteId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRouteOutput | undefined;
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        output = await apiGatewayV2.getRoute(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getRoute);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayV2Route was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdateRoute, make DeleteRouteRequestParameter when an entry
+    //   of RequestParameters is removed.
+    update: async (key, _patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.updateRoute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.deleteRoute(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.deleteRoute);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayV2RouteInstance = InstanceType<typeof APIGatewayV2Route>;

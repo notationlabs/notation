@@ -1,0 +1,1510 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFunctionInput,
+  PutFunctionCodeSigningConfigInput,
+  GetFunctionOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/function";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaFunctionKey = {
+  FunctionName: string;
+};
+
+export type LambdaFunctionCreateParams = {
+  FunctionName: string;
+  Runtime?: (typeof values)["Runtime"][number];
+  Role: string;
+  Handler?: string;
+  Code: v.InferOutput<(typeof lambdaFunctionItems)["Code"]["value"]>;
+  Description?: string;
+  Timeout?: number;
+  MemorySize?: number;
+  PackageType?: (typeof values)["PackageType"][number];
+  VpcConfig?: v.InferOutput<(typeof lambdaFunctionItems)["VpcConfig"]["value"]>;
+  DeadLetterConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["DeadLetterConfig"]["value"]
+  >;
+  Environment?: v.InferOutput<
+    (typeof lambdaFunctionItems)["Environment"]["value"]
+  >;
+  KMSKeyArn?: string;
+  TracingConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["TracingConfig"]["value"]
+  >;
+  Layers?: v.InferOutput<(typeof lambdaFunctionItems)["Layers"]["value"]>;
+  FileSystemConfigs?: v.InferOutput<
+    (typeof lambdaFunctionItems)["FileSystemConfigs"]["value"]
+  >;
+  CodeSigningConfigArn: string;
+  ImageConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["ImageConfig"]["value"]
+  >;
+  Architectures?: Array<(typeof values)["Architectures"][number]>;
+  EphemeralStorage?: v.InferOutput<
+    (typeof lambdaFunctionItems)["EphemeralStorage"]["value"]
+  >;
+  SnapStart?: v.InferOutput<(typeof lambdaFunctionItems)["SnapStart"]["value"]>;
+  LoggingConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["LoggingConfig"]["value"]
+  >;
+  TenancyConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["TenancyConfig"]["value"]
+  >;
+  DurableConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["DurableConfig"]["value"]
+  >;
+  CapacityProviderConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["CapacityProviderConfig"]["value"]
+  >;
+  RuntimeConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["RuntimeConfig"]["value"]
+  >;
+  AcceleratorConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["AcceleratorConfig"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type LambdaFunctionUpdateParams = {
+  CodeSigningConfigArn: string;
+};
+
+export type LambdaFunctionReadResult = {
+  FunctionArn?: string;
+  RuntimeVersionConfig?: v.InferOutput<
+    (typeof lambdaFunctionItems)["RuntimeVersionConfig"]["value"]
+  >;
+  CodeSize?: number;
+  CodeSha256?: string;
+  LastModified?: string;
+  Version?: string;
+  MasterArn?: string;
+  ConfigSha256?: string;
+  SigningProfileVersionArn?: string;
+  SigningJobArn?: string;
+  State?: (typeof values)["State"][number];
+  StateReason?: string;
+  StateReasonCode?: (typeof values)["StateReasonCode"][number];
+  LastUpdateStatus?: (typeof values)["LastUpdateStatus"][number];
+  LastUpdateStatusReason?: string;
+  LastUpdateStatusReasonCode?: (typeof values)["LastUpdateStatusReasonCode"][number];
+  RevisionId?: string;
+};
+
+export type LambdaFunctionSchema = {
+  Key: LambdaFunctionKey;
+  CreateParams: LambdaFunctionCreateParams;
+  UpdateParams: LambdaFunctionUpdateParams;
+  ReadResult: LambdaFunctionReadResult;
+};
+
+// TODO: Names are case-sensitive: names that differ only in letter case are two
+//   functions, with their own ARNs.
+// TODO: The calls that take `FunctionName` take the name, the ARN, or the
+//   partial ARN `{account}:function:{name}`.
+// TODO: A function's name is unique within one account and Region.
+// TODO: UpdateRuntimeOn is not a param, since CreateFunction doesn't send it.
+//   It is set by PutRuntimeManagementConfig.
+// TODO: RuntimeVersionArn is not a param, since CreateFunction doesn't send it.
+//   It is set by PutRuntimeManagementConfig.
+// TODO: RecursiveLoop is not a param, since CreateFunction doesn't send it. It
+//   is set by PutFunctionRecursionConfig.
+// TODO: Concurrency is not a param, since CreateFunction doesn't send it. It is
+//   set by PutFunctionConcurrency, PutFunctionConcurrency.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/lambda/code-signing-config, which has no resource in the
+//   package yet.
+// TODO: depend on aws/lambda/layer-version, which has no resource in the
+//   package yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/lambda/capacity-provider, which has no resource in the
+//   package yet.
+const lambdaFunction = resource<LambdaFunctionSchema>({
+  type: "aws/lambda/LambdaFunction",
+  provider: "@notation/aws/resources",
+});
+
+const lambdaFunctionItems = {
+  // TODO: check: 1 to 64 characters of a-z, A-Z, 0-9, - and _.
+  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
+  //   invalid input: more than 64 characters.
+  // TODO: AWS refuses in CreateFunction with ValidationException invalid input:
+  //   a character other than a-z, A-Z, 0-9, - and _, such as a space or a dot.
+  /**
+   * The function's name.
+   *
+   * Constraint: 1 to 64 characters of a-z, A-Z, 0-9, - and _.
+   */
+  FunctionName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_\.]+(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+  // TODO: AWS refuses in ListTags with ValidationException invalid input: the
+  //   function's name, rather than its ARN.
+  // TODO: UpdateFunctionConfiguration, UpdateFunctionCode, and the calls that
+  //   set concurrency, recursion, runtime management and tags keep it.
+  /**
+   * The function's ARN.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_\.]+(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+   */
+  FunctionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   InvalidParameterValueException invalid input: a deprecated runtime, such as
+  //   `nodejs12.x` or `python2.7`.
+  // TODO: required when PackageType is Zip, which the schema may not check.
+  // TODO: A zip function created without Runtime is refused with
+  //   `InvalidParameterValueException` and the message `Value 'runtime' is
+  //   required, none supplied`.
+  // TODO: A change of runtime keeps the code and gives the function a new
+  //   RuntimeVersionArn.
+  /** The identifier of the function's runtime. */
+  Runtime: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.Runtime),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`.
+  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
+  //   invalid input: a role whose trust policy doesn't let `lambda.amazonaws.com`
+  //   assume it.
+  // TODO: AWS refuses in CreateFunction with ValidationException invalid input:
+  //   a string that isn't the ARN of a role, such as `not-an-arn` or
+  //   `arn:aws:iam::123:role/x`.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   InvalidParameterValueException invalid input.
+  // TODO: For some seconds after a role is created, Lambda can't assume it, and
+  //   CreateFunction is refused with `InvalidParameterValueException` and the
+  //   same message as for a role that doesn't exist or doesn't trust Lambda. A
+  //   program that has just created the role retries; the message alone doesn't
+  //   tell the cases apart.
+  /**
+   * The function's execution role.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`.
+   */
+  Role: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 128 characters. Matches `^[^\s]+$`.
+  // TODO: required when PackageType is Zip, which the schema may not check.
+  // TODO: A zip function created with a Runtime and without Handler is refused
+  //   with `InvalidParameterValueException` and the message `Runtime and Handler
+  //   are mandatory parameters for functions created with deployment packages.`.
+  /**
+   * The function that Lambda calls to begin running your function.
+   *
+   * Constraint: 0 to 128 characters. Matches `^[^\s]+$`.
+   */
+  Handler: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionCode, which the
+  //   update doesn't make.
+  // TODO: Code.ZipFile: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: bytes that aren't a zip
+  //   archive.
+  // TODO: Code.ZipFile: No call returns the package: GetFunction's
+  //   `Code.Location` is a URL to download it, and `CodeSha256` and `CodeSize`
+  //   describe it.
+  // TODO: Code.S3Bucket: check: 3 to 63 characters. Matches
+  //   `^[0-9A-Za-z\.\-_]*(?<!\.)$`.
+  // TODO: Code.S3Bucket: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: a bucket that doesn't exist.
+  // TODO: Code.S3Key: check: 1 to 1024 characters. Matches `^.*$`.
+  // TODO: Code.S3ObjectVersion: check: 1 to 1024 characters. Matches `^.*$`.
+  // TODO: Code.S3ObjectStorageMode: With `REFERENCE`, an object that can't be
+  //   found is refused with `InvalidParameterValueException` and the message `The
+  //   specified S3 object does not exist: s3://{S3Bucket}/{S3Key}. Verify the
+  //   object exists in the bucket.`, where `COPY` gives S3's own error.
+  // TODO: Code.ImageUri: AWS refuses when PackageType is Zip in
+  //   UpdateFunctionCode with InvalidParameterValueException invalid input: any
+  //   image.
+  // TODO: Code.SourceKMSKeyArn: check: 0 to 10000 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+  // TODO: Code.RepositoryType: an output inside an input value, left out.
+  // TODO: Code.Location: check: 0 to 10000 characters.
+  // TODO: Code.Location: an output inside an input value, left out.
+  // TODO: Code.Location: A presigned URL of the deployment package, valid for
+  //   about 10 minutes.
+  // TODO: Code.ResolvedImageUri: an output inside an input value, left out.
+  // TODO: Code.ResolvedS3Object: an output inside an input value, left out.
+  // TODO: Code.ResolvedS3Object.S3Bucket: check: 3 to 63 characters. Matches
+  //   `^[0-9A-Za-z\.\-_]*(?<!\.)$`.
+  // TODO: Code.ResolvedS3Object.S3Key: check: 1 to 1024 characters. Matches
+  //   `^.*$`.
+  // TODO: Code.ResolvedS3Object.S3ObjectVersion: check: 1 to 1024 characters.
+  //   Matches `^.*$`.
+  // TODO: Code.Error: an output inside an input value, left out.
+  // TODO: GetFunction doesn't return it.
+  /** The function's deployment package, and where Lambda stores it. */
+  Code: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /** The base64-encoded contents of the deployment package. */
+      ZipFile: v.optional(v.string()),
+      /**
+       * An Amazon S3 bucket in the same Amazon Web Services Region as your function.
+       *
+       * Constraint: 3 to 63 characters. Matches `^[0-9A-Za-z\.\-_]*(?<!\.)$`.
+       */
+      S3Bucket: v.optional(v.string()),
+      /**
+       * The Amazon S3 key of the deployment package.
+       *
+       * Constraint: 1 to 1024 characters. Matches `^.*$`.
+       */
+      S3Key: v.optional(v.string()),
+      /**
+       * For versioned objects, the version of the deployment package object to use.
+       *
+       * Constraint: 1 to 1024 characters. Matches `^.*$`.
+       */
+      S3ObjectVersion: v.optional(v.string()),
+      /** Specifies how the deployment package is stored. */
+      S3ObjectStorageMode: v.optional(
+        v.picklist(values["Code.S3ObjectStorageMode"]),
+      ),
+      /**
+       * URI of a container image in the Amazon ECR registry.
+       *
+       * Default: the read leaves it out.
+       */
+      ImageUri: v.optional(v.string()),
+      /**
+       * The ARN of the Key Management Service (KMS) customer managed key that's used to encrypt your function's .zip deployment package.
+       *
+       * Constraint: 0 to 10000 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+       *
+       * Default: the read leaves it out.
+       */
+      SourceKMSKeyArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 256 characters.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   ValidationException invalid input: more than 256 characters.
+  /**
+   * The function's description.
+   *
+   * Constraint: 0 to 256 characters.
+   *
+   * Default: `""`.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 1 to 1,800 seconds. The API model gives 1 to 5,400, which the
+  //   docs give for Lambda Managed Instances functions invoked asynchronously or
+  //   by an event source mapping.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   ValidationException invalid input: 0.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   ValidationException invalid input: more than 1800.
+  // TODO: The docs' function configuration page gave 900 seconds as the most;
+  //   901 and 1800 are accepted.
+  // TODO: A function created with a DurableConfig and no Timeout gets the
+  //   DurableConfig's ExecutionTimeout as its Timeout, up to 900. A Timeout in
+  //   the request is kept.
+  /**
+   * The amount of time in seconds that Lambda allows a function to run before stopping it.
+   *
+   * Constraint: 1 to 1,800 seconds. The API model gives 1 to 5,400, which the docs give for Lambda Managed Instances functions invoked asynchronously or by an event source mapping.
+   *
+   * Default: `3`.
+   */
+  Timeout: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 128 to 10,240 MB, in 1-MB steps, up to the account's quota,
+  //   which is lower for a new account.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   ValidationException invalid input: less than 128.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   ValidationException invalid input: more than the account's memory quota.
+  // TODO: The test account's memory quota is 3,008 MB.
+  /**
+   * The amount of memory available to the function at runtime.
+   *
+   * Constraint: 128 to 10,240 MB, in 1-MB steps, up to the account's quota, which is lower for a new account.
+   *
+   * Default: `128`.
+   */
+  MemorySize: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * The type of deployment package.
+   *
+   * Default: `Zip`.
+   */
+  PackageType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.PackageType),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterValueException invalid input: security groups without
+  //   subnets, or subnets without security groups.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   InvalidParameterValueException invalid input: a subnet and security group,
+  //   when the execution role may not create network interfaces.
+  // TODO: Lambda looks up the security groups, then the subnets, then checks
+  //   that both are given: a missing ID is refused with EC2's error before the
+  //   pair is checked.
+  // TODO: For some seconds after the execution role is given
+  //   `ec2:CreateNetworkInterface`, CreateFunction and
+  //   UpdateFunctionConfiguration with `VpcConfig` are still refused with `The
+  //   provided execution role does not have permissions to call
+  //   CreateNetworkInterface on EC2` (in the tests, for about 8 to 17 seconds for
+  //   CreateFunction, and about 15 for UpdateFunctionConfiguration), so a program
+  //   that has just changed the role retries with backoff, as for
+  //   `sqs:SendMessage` on a dead-letter queue.
+  // TODO: Once UpdateFunctionConfiguration removes the VPC, each read answers
+  //   `VpcConfig` with empty `SubnetIds` and `SecurityGroupIds`, `VpcId` `""` and
+  //   `Ipv6AllowedForDualStack` `false`, where a function that never had a VPC
+  //   has no `VpcConfig`.
+  // TODO: VpcConfig.SubnetIds: check: 0 to 16 entries. Each entry: 0 to 1024
+  //   characters. Matches `^subnet-[0-9a-z]*$`.
+  // TODO: VpcConfig.SubnetIds: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: a subnet that doesn't exist.
+  // TODO: VpcConfig.SecurityGroupIds: check: 0 to 5 entries. Each entry: 0 to
+  //   1024 characters. Matches `^sg-[0-9a-zA-Z]*$`.
+  // TODO: VpcConfig.SecurityGroupIds: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: a security group that doesn't
+  //   exist.
+  // TODO: VpcConfig.SecurityGroupIds: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: an ID of `sg-` and 17 hex
+  //   digits that isn't well formed.
+  // TODO: VpcConfig.VpcId: an output inside an input value, left out.
+  /**
+   * The function's networking configuration.
+   *
+   * Default: the read leaves it out.
+   */
+  VpcConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * A list of VPC subnet IDs.
+       *
+       * Constraint: 0 to 16 entries. Each entry: 0 to 1024 characters. Matches `^subnet-[0-9a-z]*$`.
+       */
+      SubnetIds: v.optional(v.array(v.string())),
+      /**
+       * A list of VPC security group IDs.
+       *
+       * Constraint: 0 to 5 entries. Each entry: 0 to 1024 characters. Matches `^sg-[0-9a-zA-Z]*$`.
+       */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+      /**
+       * Allows outbound IPv6 traffic on VPC functions that are connected to dual-stack subnets.
+       *
+       * Default: `false`.
+       */
+      Ipv6AllowedForDualStack: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: After `TargetArn` `""` the read leaves `DeadLetterConfig` out.
+  // TODO: DeadLetterConfig.TargetArn: check: 0 to 10000 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+  // TODO: DeadLetterConfig.TargetArn: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: an SQS queue that the
+  //   execution role may not send to.
+  // TODO: DeadLetterConfig.TargetArn: AWS refuses in CreateFunction with
+  //   InvalidParameterValueException invalid input: an SQS queue that doesn't
+  //   exist.
+  // TODO: DeadLetterConfig.TargetArn: The ARN of an SQS queue or an SNS topic.
+  // TODO: DeadLetterConfig.TargetArn: For some seconds after the execution role
+  //   is given `sqs:SendMessage` on the queue, CreateFunction is still refused
+  //   with `The provided execution role does not have permissions to call
+  //   SendMessage on SQS`. A program that has just changed the role retries with
+  //   backoff: in the test the refusal cleared after about 15 seconds, and the
+  //   retry created the function.
+  /**
+   * The function's dead letter queue.
+   *
+   * Default: the read leaves it out.
+   */
+  DeadLetterConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of an Amazon SQS queue or Amazon SNS topic.
+       *
+       * Constraint: 0 to 10000 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+       */
+      TargetArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: `Environment: {}` changes nothing. After `{"Variables": {}}` the read
+  //   leaves `Environment` out.
+  // TODO: Environment.Variables: check: Keys match `[a-zA-Z]([a-zA-Z0-9_])+`,
+  //   so a key has at least 2 characters. All keys and values together are at
+  //   most 4 KB.
+  // TODO: Environment.Variables: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
+  //   input: keys and values of more than 4 KB in total.
+  // TODO: Environment.Variables: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
+  //   input: a key that Lambda reserves, such as `AWS_REGION`.
+  // TODO: Environment.Variables: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: a key
+  //   that isn't a letter followed by one or more letters, digits or underscores,
+  //   such as `A`, `a-b`, `1AB` or `_AB`.
+  // TODO: Environment.Variables: a change removes the entries that it leaves
+  //   out.
+  // TODO: Environment.Variables: The docs say only that a key starts with a
+  //   letter. A key of one letter is refused.
+  // TODO: Environment.Error: an output inside an input value, left out.
+  /**
+   * The function's environment variables.
+   *
+   * Default: the read leaves it out.
+   */
+  Environment: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Environment variable key-value pairs.
+       *
+       * Constraint: Keys match `[a-zA-Z]([a-zA-Z0-9_])+`, so a key has at least 2 characters. All keys and values together are at most 4 KB.
+       */
+      Variables: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+  // TODO: AWS refuses when Environment.Variables is set in CreateFunction with
+  //   InvalidParameterValueException invalid input: a key that doesn't exist.
+  // TODO: AWS refuses when Environment.Variables is set in CreateFunction with
+  //   AccessDeniedException permission: a key that the caller may not encrypt
+  //   with.
+  // TODO: when the aws/kms/key doesn't exist, AWS accepts the call.
+  // TODO: A key that doesn't exist is accepted when the function has no
+  //   environment variables, and the function becomes Active. Lambda uses the key
+  //   only to encrypt the environment variables.
+  // TODO: After `KMSKeyArn` `""` the read leaves `KMSKeyArn` out and the
+  //   environment variables are kept.
+  /**
+   * The ARN of the Key Management Service (KMS) customer managed key that's used to encrypt the following resources: The function's environment variables.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+   *
+   * Default: the read leaves it out.
+   */
+  KMSKeyArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: TracingConfig.Mode: `Active` is accepted for a role without X-Ray
+  //   permissions.
+  /** The function's X-Ray tracing configuration. */
+  TracingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The tracing mode.
+       *
+       * Default: `PassThrough`.
+       */
+      Mode: v.optional(v.picklist(values["TracingConfig.Mode"])),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 5 layer version ARNs, at most one version of each layer.
+  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
+  //   invalid input: more than 5 layer versions.
+  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
+  //   invalid input: two versions of one layer, or one version twice.
+  // TODO: CreateFunction and UpdateFunctionConfiguration send `Layers` as a
+  //   list of layer version ARNs, and every read (GetFunction,
+  //   GetFunctionConfiguration, ListFunctions and the answers of CreateFunction,
+  //   UpdateFunctionConfiguration and UpdateFunctionCode) answers each layer as
+  //   an object whose `Arn` is the ARN that the request sent. After `Layers: []`
+  //   the read leaves `Layers` out.
+  // TODO: Layers[].Arn: when the aws/lambda/layer-version doesn't exist, AWS
+  //   refuses the call with InvalidParameterValueException invalid input.
+  // TODO: Layers[].CodeSize: an output inside an input value, left out.
+  // TODO: Layers[].SigningProfileVersionArn: an output inside an input value,
+  //   left out.
+  // TODO: Layers[].SigningJobArn: an output inside an input value, left out.
+  /**
+   * The function's layers. A request sends each layer as its version's ARN, and a read answers each as an object with the ARN.
+   *
+   * Constraint: 0 to 5 layer version ARNs, at most one version of each layer.
+   *
+   * Default: the read leaves it out.
+   */
+  Layers: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The Amazon Resource Name (ARN) of the layer version. */
+        Arn: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: A function with a file system needs a `VpcConfig` in the access
+  //   point's VPC.
+  // TODO: FileSystemConfigs[].Arn: check: 0 to 256 characters. Matches
+  //   `^arn:aws[a-zA-Z-]*:elasticfilesystem:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:access-point/fsap-[a-f0-9]{17}$|^arn:aws[-a-z]*:s3files:[0-9a-z-:]+:file-system/fs-[0-9a-f]{17,40}/access-point/fsap-[0-9a-f]{17,40}$`.
+  // TODO: FileSystemConfigs[].Arn: AWS refuses in CreateFunction with
+  //   AccessDeniedException permission: an access point, when the caller may not
+  //   call `elasticfilesystem:DescribeMountTargets`.
+  // TODO: FileSystemConfigs[].LocalMountPath: check: 0 to 160 characters.
+  //   Matches `^/mnt/[a-zA-Z0-9-_.]+$`.
+  /**
+   * Connection settings for an Amazon EFS file system or an Amazon S3 file system.
+   *
+   * Default: the read leaves it out.
+   */
+  FileSystemConfigs: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon EFS or Amazon S3 Files access point that provides access to the file system.
+         *
+         * Constraint: 0 to 256 characters. Matches `^arn:aws[a-zA-Z-]*:elasticfilesystem:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:access-point/fsap-[a-f0-9]{17}$|^arn:aws[-a-z]*:s3files:[0-9a-z-:]+:file-system/fs-[0-9a-f]{17,40}/access-point/fsap-[0-9a-f]{17,40}$`.
+         */
+        Arn: v.string(),
+        /**
+         * The path where the function can access the file system, starting with /mnt/.
+         *
+         * Constraint: 0 to 160 characters. Matches `^/mnt/[a-zA-Z0-9-_.]+$`.
+         */
+        LocalMountPath: v.string(),
+        /** The configuration for how your function accesses data on an Amazon S3 file system. */
+        S3FilesConfig: v.optional(
+          v.object({
+            /** Specifies if a function reads from the file system for the lowest latency, or through Amazon S3 Files feature "direct Amazon S3 bucket reads" for the highest throughput. */
+            DirectS3Read: v.optional(
+              v.picklist(
+                values["FileSystemConfigs[].S3FilesConfig.DirectS3Read"],
+              ),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: required, since PutFunctionCodeSigningConfig refuses a request
+  //   without it, though CreateFunction accepts one.
+  // TODO: check: 0 to 200 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:code-signing-config:csc-[a-z0-9]{17}$`.
+  // TODO: when the aws/lambda/code-signing-config doesn't exist, AWS refuses
+  //   the call with CodeSigningConfigNotFoundException invalid input.
+  // TODO: GetFunctionCodeSigningConfig of a function without a configuration
+  //   succeeds with neither `CodeSigningConfigArn` nor `FunctionName`, which the
+  //   API model marks as required.
+  // TODO: DeleteFunctionCodeSigningConfig of a function without a configuration
+  //   succeeds.
+  // TODO: GetFunction doesn't return it.
+  /**
+   * To enable code signing for this function, specify the ARN of a code-signing configuration.
+   *
+   * Constraint: 0 to 200 characters. Matches `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:code-signing-config:csc-[a-z0-9]{17}$`.
+   *
+   * Default: the read leaves it out.
+   */
+  CodeSigningConfigArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: AWS refuses when PackageType is Zip in CreateFunction with
+  //   InvalidParameterValueException invalid input: any value.
+  // TODO: AWS refuses when PackageType is Zip in UpdateFunctionConfiguration
+  //   with InvalidParameterValueException invalid input: any value.
+  // TODO: accepted only when PackageType is Image.
+  // TODO: The reads answer `ImageConfig` inside `ImageConfigResponse`, which
+  //   the answers of CreateFunction, GetFunction, GetFunctionConfiguration,
+  //   UpdateFunctionConfiguration, UpdateFunctionCode and ListFunctions leave out
+  //   for a Zip function.
+  // TODO: ImageConfig.EntryPoint: check: 0 to 1500 entries.
+  // TODO: ImageConfig.Command: check: 0 to 1500 entries.
+  // TODO: ImageConfig.WorkingDirectory: check: 0 to 1000 characters.
+  /**
+   * Container image configuration values that override the values in the container image Dockerfile.
+   *
+   * Default: the read leaves it out.
+   */
+  ImageConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Specifies the entry point to their application, which is typically the location of the runtime executable.
+       *
+       * Constraint: 0 to 1500 entries.
+       */
+      EntryPoint: v.optional(v.array(v.string())),
+      /**
+       * Specifies parameters that you want to pass in with ENTRYPOINT.
+       *
+       * Constraint: 0 to 1500 entries.
+       */
+      Command: v.optional(v.array(v.string())),
+      /**
+       * Specifies the working directory.
+       *
+       * Constraint: 0 to 1000 characters.
+       */
+      WorkingDirectory: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionCode, which the
+  //   update doesn't make.
+  // TODO: check: 1 to 1 entries.
+  // TODO: AWS refuses in CreateFunction with ValidationException invalid input:
+  //   more than one architecture.
+  // TODO: UpdateFunctionCode changes it only with the code: with Architectures
+  //   and no code, it is refused with `InvalidParameterValueException` and the
+  //   message `Please provide a source for function code.`.
+  /**
+   * The instruction set architecture that the function supports.
+   *
+   * Constraint: 1 to 1 entries.
+   *
+   * Default: `["x86_64"]`.
+   */
+  Architectures: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.Architectures)),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: EphemeralStorage.Size: check: 512 to 10,240 MB.
+  // TODO: EphemeralStorage.Size: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: less
+  //   than 512.
+  // TODO: EphemeralStorage.Size: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: more
+  //   than 10240.
+  /** The size of the function's /tmp directory in MB. */
+  EphemeralStorage: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The size of the function's /tmp directory.
+       *
+       * Constraint: 512 to 10,240 MB.
+       *
+       * Default: `512`.
+       */
+      Size: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: Each read of a Zip or an Image function answers `SnapStart`, from
+  //   CreateFunction's answer while the function is Pending to GetFunction and
+  //   ListFunctions once it is Active. An Image function that no caller has given
+  //   SnapStart reads `ApplyOn` `None` and `OptimizationStatus` `Off`, as a Zip
+  //   function does.
+  // TODO: SnapStart.ApplyOn: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
+  //   input: `PublishedVersions` for a runtime without SnapStart, such as
+  //   `nodejs22.x`.
+  // TODO: SnapStart.ApplyOn: A `java21` function accepts `PublishedVersions`,
+  //   and OptimizationStatus stays `Off` for `$LATEST`, since SnapStart applies
+  //   to published versions.
+  // TODO: SnapStart.ApplyOn: An Image function accepts `PublishedVersions` from
+  //   CreateFunction and UpdateFunctionConfiguration, which neither refuses as
+  //   they do for a Zip function whose runtime has no SnapStart, and reads it
+  //   back with `OptimizationStatus` `Off` for `$LATEST`.
+  // TODO: SnapStart.OptimizationStatus: an output inside an input value, left
+  //   out.
+  /** Set ApplyOn to PublishedVersions to create a snapshot of the initialized execution environment when you publish a function version. */
+  SnapStart: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * When set to PublishedVersions, Lambda creates a snapshot of the execution environment when you publish a function version.
+       *
+       * Default: `None`.
+       */
+      ApplyOn: v.optional(v.picklist(values["SnapStart.ApplyOn"])),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: UpdateFunctionConfiguration replaces the whole LoggingConfig: a
+  //   member that the request leaves out goes back to its default. Without
+  //   LogFormat the function is `Text`, without levels, and LogGroup goes back to
+  //   `/aws/lambda/{FunctionName}`. With LogFormat `JSON`, a level that the
+  //   request leaves out is `INFO`.
+  // TODO: A function created with a DurableConfig gets LogFormat `JSON` with
+  //   both levels `INFO`.
+  // TODO: Each read of a Zip function answers `LoggingConfig`, from
+  //   CreateFunction's answer while the function is Pending to GetFunction and
+  //   ListFunctions once it is Active.
+  // TODO: LoggingConfig.ApplicationLogLevel: AWS refuses when
+  //   LoggingConfig.LogFormat is unset in CreateFunction,
+  //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
+  //   input: any level.
+  // TODO: LoggingConfig.ApplicationLogLevel: accepted only when
+  //   LoggingConfig.LogFormat is JSON.
+  // TODO: LoggingConfig.SystemLogLevel: AWS refuses when
+  //   LoggingConfig.LogFormat is unset in CreateFunction,
+  //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
+  //   input: any level.
+  // TODO: LoggingConfig.SystemLogLevel: accepted only when
+  //   LoggingConfig.LogFormat is JSON.
+  // TODO: LoggingConfig.LogGroup: check: 1 to 512 characters. Matches
+  //   `^[\.\-_/#A-Za-z0-9]+$`.
+  // TODO: LoggingConfig.LogGroup: A custom log group is read back as sent.
+  /** The function's Amazon CloudWatch Logs configuration settings. */
+  LoggingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The format in which Lambda sends your function's application and system logs to CloudWatch.
+       *
+       * Default: `Text`.
+       */
+      LogFormat: v.optional(v.picklist(values["LoggingConfig.LogFormat"])),
+      /**
+       * Set this property to filter the application logs for your function that Lambda sends to CloudWatch.
+       *
+       * Default: the read leaves it out.
+       */
+      ApplicationLogLevel: v.optional(
+        v.picklist(values["LoggingConfig.ApplicationLogLevel"]),
+      ),
+      /**
+       * Set this property to filter the system logs for your function that Lambda sends to CloudWatch.
+       *
+       * Default: the read leaves it out.
+       */
+      SystemLogLevel: v.optional(
+        v.picklist(values["LoggingConfig.SystemLogLevel"]),
+      ),
+      /**
+       * The name of the Amazon CloudWatch log group the function sends logs to.
+       *
+       * Constraint: 1 to 512 characters. Matches `^[\.\-_/#A-Za-z0-9]+$`.
+       *
+       * Default: `/aws/lambda/{FunctionName}`.
+       */
+      LogGroup: v.optional(v.string()),
+    }),
+  },
+  /**
+   * The function's tenant isolation configuration settings.
+   *
+   * Default: the read leaves it out.
+   */
+  TenancyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Tenant isolation mode allows for invocation to be sent to a corresponding execution environment dedicated to a specific tenant ID. */
+      TenantIsolationMode: v.picklist(
+        values["TenancyConfig.TenantIsolationMode"],
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: UpdateFunctionConfiguration changes only the members of DurableConfig
+  //   that it sends, and `DurableConfig: {}` changes nothing, so the
+  //   configuration can't be removed. It can't add a DurableConfig to a function
+  //   created without one: `You cannot add a durable configuration to a function
+  //   that was originally created with no durable configuration`
+  //   (`InvalidParameterValueException`).
+  // TODO: The function's Timeout doesn't follow a later change of
+  //   ExecutionTimeout.
+  // TODO: DurableConfig.KMSKeyArn: check: 0 to 10000 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+  // TODO: DurableConfig.RetentionPeriodInDays: check: 1 to 90.
+  // TODO: DurableConfig.RetentionPeriodInDays: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: less
+  //   than 1.
+  // TODO: DurableConfig.RetentionPeriodInDays: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: more
+  //   than 90.
+  // TODO: DurableConfig.ExecutionTimeout: check: 1 to 31622400.
+  // TODO: DurableConfig.ExecutionTimeout: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: less
+  //   than 1.
+  // TODO: DurableConfig.ExecutionTimeout: AWS refuses in CreateFunction,
+  //   UpdateFunctionConfiguration with ValidationException invalid input: more
+  //   than 31622400.
+  /**
+   * The function's durable execution configuration settings, if the function is configured for durability.
+   *
+   * Default: the read leaves it out.
+   */
+  DurableConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ARN of the Key Management Service (KMS) customer managed key that is used to encrypt your durable execution's payload data, including input, output, and error payloads.
+       *
+       * Constraint: 0 to 10000 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+       */
+      KMSKeyArn: v.optional(v.string()),
+      /**
+       * The number of days to retain execution history after a durable execution completes.
+       *
+       * Constraint: 1 to 90.
+       *
+       * Default: `14`.
+       */
+      RetentionPeriodInDays: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The maximum time (in seconds) that a durable execution can run before timing out.
+       *
+       * Constraint: 1 to 31622400.
+       */
+      ExecutionTimeout: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO:
+  //   CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig.CapacityProviderArn:
+  //   when the aws/lambda/capacity-provider doesn't exist, AWS refuses the call
+  //   with ResourceNotFoundException not found.
+  // TODO:
+  //   CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig.ExecutionEnvironmentMemoryGiBPerVCpu:
+  //   check: 2, 4 or 8.
+  // TODO:
+  //   CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig.ExecutionEnvironmentMemoryGiBPerVCpu:
+  //   AWS refuses in CreateFunction with InvalidParameterValueException invalid
+  //   input: any other value, such as 2.5.
+  /**
+   * The function's Lambda Managed Instances capacity provider settings.
+   *
+   * Default: the read leaves it out.
+   */
+  CapacityProviderConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The Lambda Managed Instances capacity provider that the function runs on. */
+      LambdaManagedInstancesCapacityProviderConfig: v.object({
+        /** The ARN of the capacity provider. */
+        CapacityProviderArn: v.string(),
+        /** The largest number of invocations that run at once in each execution environment. */
+        PerExecutionEnvironmentMaxConcurrency: v.optional(
+          v.pipe(v.number(), v.integer()),
+        ),
+        /**
+         * The memory, in GiB, of each vCPU of an execution environment.
+         *
+         * Constraint: 2, 4 or 8.
+         */
+        ExecutionEnvironmentMemoryGiBPerVCpu: v.optional(v.number()),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  // TODO: RuntimeConfig.RuntimeArn: check: 48 to 2048 characters. Matches
+  //   `^arn:[a-z-]+:lambda:[a-z0-9-]+:\d{12}:runtime/.+$`.
+  // TODO: RuntimeConfig.RuntimeAlias: check: 1 to 128 characters.
+  /**
+   * The customer-managed runtime configuration for your function.
+   *
+   * Default: the read leaves it out.
+   */
+  RuntimeConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the customer-managed runtime that your function uses.
+       *
+       * Constraint: 48 to 2048 characters. Matches `^arn:[a-z-]+:lambda:[a-z0-9-]+:\d{12}:runtime/.+$`.
+       */
+      RuntimeArn: v.string(),
+      /**
+       * The name of the customer-managed runtime alias that your function uses.
+       *
+       * Constraint: 1 to 128 characters.
+       */
+      RuntimeAlias: v.string(),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
+  //   the update doesn't make.
+  /**
+   * The accelerator resource settings for a Lambda execution environment.
+   *
+   * Default: the read leaves it out.
+   */
+  AcceleratorConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The minimum amount of memory (in GB) of each accelerator device exposed to the execution environment. */
+      AcceleratorMemorySize: v.picklist(
+        values["AcceleratorConfig.AcceleratorMemorySize"],
+      ),
+    }),
+  },
+  // TODO: The runtime version that Lambda chose, such as
+  //   `arn:aws:lambda:{region}::runtime:{hash}`.
+  // TODO: RuntimeVersionConfig.RuntimeVersionArn: check: 26 to 2048 characters.
+  //   Matches
+  //   `^((arn:(aws[a-zA-Z-]*):lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}::runtime:.+)|(arn:(aws[a-zA-Z-]*):lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:runtime/[A-Za-z0-9_.-]{1,128}/version/[A-Za-z0-9_.-]{1,128}))$`.
+  /** The ARN of the runtime and any errors that occured. */
+  RuntimeVersionConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of the runtime version you want the function to use.
+       *
+       * Constraint: 26 to 2048 characters. Matches `^((arn:(aws[a-zA-Z-]*):lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}::runtime:.+)|(arn:(aws[a-zA-Z-]*):lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:runtime/[A-Za-z0-9_.-]{1,128}/version/[A-Za-z0-9_.-]{1,128}))$`.
+       */
+      RuntimeVersionArn: v.optional(v.string()),
+      /**
+       * Error response when Lambda is unable to retrieve the runtime version for a function.
+       *
+       * Default: the read leaves it out.
+       */
+      Error: v.optional(
+        v.object({
+          /** The error code. */
+          ErrorCode: v.optional(v.string()),
+          /** The error message. */
+          Message: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 50 tags. Keys are 1 to 128 characters and values 0 to
+  //   256, of letters, spaces, digits and _ . : / = + - @. A key can't begin with
+  //   `aws:` in any letter case.
+  // TODO: AWS refuses in CreateFunction, TagResource with
+  //   InvalidParameterValueException invalid input: a key that begins with `aws:`
+  //   in any letter case.
+  // TODO: AWS refuses in CreateFunction, TagResource with ValidationException
+  //   invalid input: a key of more than 128 characters or a value of more than
+  //   256.
+  // TODO: AWS refuses in CreateFunction, TagResource with
+  //   InvalidParameterValueException invalid input: more than 50 tags, or tags
+  //   that would leave the function with more than 50.
+  // TODO: AWS refuses in TagResource with InvalidParameterValueException
+  //   invalid input: no tags.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Keys are case-sensitive: keys that differ only in letter case are two
+  //   tags. An empty value is accepted. UntagResource ignores a key that the
+  //   function doesn't have, and refuses an empty list of keys with
+  //   `ValidationException`, since the SDK sends no `tagKeys`.
+  /**
+   * The function's tags.
+   *
+   * Constraint: 0 to 50 tags. Keys are 1 to 128 characters and values 0 to 256, of letters, spaces, digits and _ . : / = + - @. A key can't begin with `aws:` in any letter case.
+   *
+   * Default: the read leaves it out.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The size of the function's deployment package, in bytes. */
+  CodeSize: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The SHA256 hash of the function's deployment package. */
+  CodeSha256: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 100 characters. Matches `^.*$`.
+  /**
+   * The date and time that the function was last updated, in ISO-8601 format (YYYY-MM-DDThh:mm:ss.sTZD).
+   *
+   * Constraint: 0 to 100 characters. Matches `^.*$`.
+   */
+  LastModified: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters. Matches `^(\$LATEST|[0-9]+)$`.
+  /**
+   * The version of the Lambda function.
+   *
+   * Constraint: 1 to 1024 characters. Matches `^(\$LATEST|[0-9]+)$`.
+   *
+   * Default: `$LATEST`.
+   */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_]+(:(\$LATEST|[a-zA-Z0-9-_]+))?$`.
+  /**
+   * For Lambda@Edge functions, the ARN of the main function.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_]+(:(\$LATEST|[a-zA-Z0-9-_]+))?$`.
+   *
+   * Default: the read leaves it out.
+   */
+  MasterArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The SHA256 hash of the function configuration.
+   *
+   * Default: the read leaves it out.
+   */
+  ConfigSha256: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  /**
+   * The ARN of the signing profile version.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+   *
+   * Default: the read leaves it out.
+   */
+  SigningProfileVersionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  /**
+   * The ARN of the signing job.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+   *
+   * Default: the read leaves it out.
+   */
+  SigningJobArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while Pending, blocks UpdateFunctionConfiguration,
+  //   UpdateFunctionCode.
+  // TODO: A new function is `Pending`, with StateReason `The function is being
+  //   created.` and StateReasonCode `Creating`, and becomes `Active` within
+  //   seconds, when StateReason and StateReasonCode are left out.
+  // TODO: A function becomes `Inactive` when it has been idle long enough for
+  //   Lambda to reclaim the external resources configured for it. An invocation
+  //   of an `Inactive` function fails, and the function becomes `Pending` until
+  //   Lambda has made the resources again, or `Inactive` again if Lambda can't. A
+  //   function also becomes `Inactive` when Lambda loses access to its code, such
+  //   as an image deleted from Amazon ECR; restoring access and updating the
+  //   function restores it.
+  /** The current state of the function. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /**
+   * The reason for the function's current state.
+   *
+   * Default: the read leaves it out.
+   */
+  StateReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The reason code for the function's current state.
+   *
+   * Default: the read leaves it out.
+   */
+  StateReasonCode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.StateReasonCode),
+  },
+  // TODO: while InProgress, blocks UpdateFunctionConfiguration,
+  //   UpdateFunctionCode, PutRuntimeManagementConfig.
+  // TODO: An update answers `InProgress`, with LastUpdateStatusReason `The
+  //   function is being created.` and LastUpdateStatusReasonCode `Creating`, even
+  //   for an update, and becomes `Successful`, when the reason fields are left
+  //   out.
+  // TODO: CreateFunction's answer leaves `LastUpdateStatus` out.
+  // TODO: A read while the function is Pending leaves `LastUpdateStatus` out,
+  //   as CreateFunction's answer does.
+  /**
+   * The status of the last update that was performed on the function.
+   *
+   * Default: `Successful`.
+   */
+  LastUpdateStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.LastUpdateStatus),
+  },
+  /**
+   * The reason for the last update that was performed on the function.
+   *
+   * Default: the read leaves it out.
+   */
+  LastUpdateStatusReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: An update answers `Creating`, which the API model doesn't list for
+  //   this field.
+  /**
+   * The reason code for the last update that was performed on the function.
+   *
+   * Default: the read leaves it out.
+   */
+  LastUpdateStatusReasonCode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.LastUpdateStatusReasonCode),
+  },
+  // TODO: a precondition of UpdateFunctionConfiguration, UpdateFunctionCode.
+  // TODO: The RevisionId changes when the function goes from Pending to Active,
+  //   when an update is accepted, and again when the update completes, so the one
+  //   that CreateFunction or an update answers is stale once the change is done.
+  // TODO: PutFunctionConcurrency and DeleteFunctionConcurrency change the
+  //   RevisionId of an Active function, and nothing else of its configuration.
+  /** The latest updated revision of the function or alias. */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+
+const createRequest = (
+  params: LambdaFunctionCreateParams,
+): CreateFunctionInput => ({
+  FunctionName: params.FunctionName,
+  Runtime: params.Runtime,
+  Role: params.Role,
+  Handler: params.Handler,
+  Code: params.Code && {
+    ZipFile: utf8Bytes(params.Code.ZipFile),
+    S3Bucket: params.Code.S3Bucket,
+    S3Key: params.Code.S3Key,
+    S3ObjectVersion: params.Code.S3ObjectVersion,
+    S3ObjectStorageMode: params.Code.S3ObjectStorageMode,
+    ImageUri: params.Code.ImageUri,
+    SourceKMSKeyArn: params.Code.SourceKMSKeyArn,
+  },
+  Description: params.Description,
+  Timeout: params.Timeout,
+  MemorySize: params.MemorySize,
+  VpcConfig: params.VpcConfig,
+  PackageType: params.PackageType,
+  DeadLetterConfig: params.DeadLetterConfig,
+  Environment: params.Environment,
+  KMSKeyArn: params.KMSKeyArn,
+  TracingConfig: params.TracingConfig,
+  Tags: params.Tags,
+  Layers: params.Layers?.map((entry) => entry.Arn),
+  FileSystemConfigs: params.FileSystemConfigs,
+  CodeSigningConfigArn: params.CodeSigningConfigArn,
+  ImageConfig: params.ImageConfig,
+  Architectures: params.Architectures,
+  EphemeralStorage: params.EphemeralStorage,
+  SnapStart: params.SnapStart,
+  LoggingConfig: params.LoggingConfig,
+  TenancyConfig: params.TenancyConfig,
+  DurableConfig: params.DurableConfig,
+  RuntimeConfig: params.RuntimeConfig,
+  AcceleratorConfig: params.AcceleratorConfig,
+  CapacityProviderConfig: params.CapacityProviderConfig,
+});
+
+const updateRequest = (
+  key: LambdaFunctionKey,
+  params: LambdaFunctionUpdateParams,
+): PutFunctionCodeSigningConfigInput => ({
+  FunctionName: key.FunctionName,
+  CodeSigningConfigArn: params.CodeSigningConfigArn,
+});
+
+const keyRequest = (key: LambdaFunctionKey) => ({
+  FunctionName: key.FunctionName,
+});
+
+const readParams = (output: GetFunctionOutput) => ({
+  FunctionArn: output.Configuration?.FunctionArn,
+  Runtime: output.Configuration?.Runtime,
+  Role: output.Configuration?.Role,
+  Handler: output.Configuration?.Handler,
+  Description: output.Configuration?.Description,
+  Timeout: output.Configuration?.Timeout,
+  MemorySize: output.Configuration?.MemorySize,
+  PackageType: output.Configuration?.PackageType,
+  VpcConfig: output.Configuration?.VpcConfig,
+  DeadLetterConfig: output.Configuration?.DeadLetterConfig,
+  Environment: output.Configuration?.Environment,
+  KMSKeyArn: output.Configuration?.KMSKeyArn,
+  TracingConfig: output.Configuration?.TracingConfig,
+  Layers: output.Configuration?.Layers,
+  FileSystemConfigs: output.Configuration?.FileSystemConfigs,
+  ImageConfig: output.Configuration?.ImageConfigResponse?.ImageConfig,
+  Architectures: output.Configuration?.Architectures,
+  EphemeralStorage: output.Configuration?.EphemeralStorage,
+  SnapStart: output.Configuration?.SnapStart,
+  LoggingConfig: output.Configuration?.LoggingConfig,
+  TenancyConfig: output.Configuration?.TenancyConfig,
+  DurableConfig: output.Configuration?.DurableConfig,
+  CapacityProviderConfig: output.Configuration?.CapacityProviderConfig,
+  RuntimeConfig: output.Configuration?.RuntimeConfig,
+  AcceleratorConfig: output.Configuration?.AcceleratorConfig,
+  RuntimeVersionConfig: output.Configuration?.RuntimeVersionConfig,
+  Tags: output.Tags,
+  CodeSize: output.Configuration?.CodeSize,
+  CodeSha256: output.Configuration?.CodeSha256,
+  LastModified: output.Configuration?.LastModified,
+  Version: output.Configuration?.Version,
+  MasterArn: output.Configuration?.MasterArn,
+  ConfigSha256: output.Configuration?.ConfigSha256,
+  SigningProfileVersionArn: output.Configuration?.SigningProfileVersionArn,
+  SigningJobArn: output.Configuration?.SigningJobArn,
+  State: output.Configuration?.State,
+  StateReason: output.Configuration?.StateReason,
+  StateReasonCode: output.Configuration?.StateReasonCode,
+  LastUpdateStatus: output.Configuration?.LastUpdateStatus,
+  LastUpdateStatusReason: output.Configuration?.LastUpdateStatusReason,
+  LastUpdateStatusReasonCode: output.Configuration?.LastUpdateStatusReasonCode,
+  RevisionId: output.Configuration?.RevisionId,
+});
+
+/**
+ * A function that Lambda runs in response to events, with its code, its runtime
+ * settings and its execution role.
+ *
+ * Follows the blueprint `aws/lambda/function` at version 2.3.0.
+ */
+export const LambdaFunction = lambdaFunction
+  .defineSchema(lambdaFunctionItems)
+  .defineOperations({
+    // TODO: after CreateFunction, make PutFunctionRecursionConfig when
+    //   RecursiveLoop isn't `Terminate`.
+    // TODO: after CreateFunction, make PutRuntimeManagementConfig when
+    //   UpdateRuntimeOn isn't `Auto`.
+    // TODO: after CreateFunction, make PutFunctionConcurrency when Concurrency
+    //   is set.
+    // TODO: make the calls after CreateFunction in a try whose catch ends with
+    //   throw mapToCreatedError(error). The resource exists by then, so deploy
+    //   reads it and updates it to match the config.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceConflictException already exists.
+    // TODO: A new function is Pending for a few seconds. Lambda refuses
+    //   UpdateFunctionConfiguration and UpdateFunctionCode until it is Active.
+    // TODO: the request of CreateFunction leaves out Publish, which no field
+    //   maps. `true` publishes version 1 of the function from its initial
+    //   configuration as part of the call. It isn't stored on the function: the
+    //   version is a resource of its own.
+    // TODO: the request of CreateFunction leaves out PublishTo, which no field
+    //   maps. Publishes to `$LATEST.PUBLISHED`.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.createFunction(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetFunction, make GetFunctionRecursionConfig.
+    // TODO: after GetFunction, make GetRuntimeManagementConfig.
+    // TODO: after GetFunction, make GetFunctionCodeSigningConfig.
+    // TODO: the request of GetFunction leaves out Qualifier, which no field
+    //   maps. A version or alias of the function. The unpublished version,
+    //   `$LATEST`, by default.
+    read: async (key) => {
+      let output: GetFunctionOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getFunction(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getFunction);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LambdaFunction was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PutFunctionCodeSigningConfig only when the code signing
+    //   configuration is set or changed.
+    // TODO: before PutFunctionCodeSigningConfig, make
+    //   UpdateFunctionConfiguration when a configuration field changes.
+    // TODO: before PutFunctionCodeSigningConfig, make UpdateFunctionCode when
+    //   the code or the architecture changes.
+    // TODO: before PutFunctionCodeSigningConfig, make TagResource when tags are
+    //   added or changed.
+    // TODO: before PutFunctionCodeSigningConfig, make UntagResource when tags
+    //   are removed.
+    // TODO: after PutFunctionCodeSigningConfig, make
+    //   DeleteFunctionCodeSigningConfig when the code signing configuration is
+    //   removed.
+    // TODO: after PutFunctionCodeSigningConfig, make PutFunctionRecursionConfig
+    //   when RecursiveLoop changes.
+    // TODO: after PutFunctionCodeSigningConfig, make PutRuntimeManagementConfig
+    //   when the runtime management settings change.
+    // TODO: after PutFunctionCodeSigningConfig, make PutFunctionConcurrency
+    //   when Concurrency is set or changed.
+    // TODO: after PutFunctionCodeSigningConfig, make DeleteFunctionConcurrency
+    //   when Concurrency is removed.
+    // TODO: While LastUpdateStatus is InProgress, UpdateFunctionConfiguration
+    //   and UpdateFunctionCode are refused with `ResourceConflictException`, so
+    //   each waits for the one before it.
+    update: async (key, _patch, params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.putFunctionCodeSigningConfig(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteFunction deletes the function and its versions and aliases at
+    //   once, also while it is Pending. Its event source mappings remain and must
+    //   be deleted on their own.
+    // TODO: the request of DeleteFunction leaves out Qualifier, which no field
+    //   maps. A version to delete. Without it, the function and all of its
+    //   versions and aliases are deleted.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteFunction(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.deleteFunction);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;

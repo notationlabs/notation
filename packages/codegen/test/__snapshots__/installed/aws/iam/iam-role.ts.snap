@@ -1,0 +1,504 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRoleInput,
+  UpdateRoleInput,
+  GetRoleOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMRoleKey = {
+  RoleName: string;
+};
+
+export type IAMRoleCreateParams = {
+  RoleName: string;
+  Path?: string;
+  AssumeRolePolicyDocument: string;
+  Description?: string;
+  MaxSessionDuration?: number;
+  MaxSigninSessionDuration?: number;
+  PermissionsBoundary?: v.InferOutput<
+    (typeof iamRoleItems)["PermissionsBoundary"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof iamRoleItems)["Tags"]["value"]>;
+};
+
+export type IAMRoleUpdateParams = {
+  Description?: string;
+  MaxSessionDuration?: number;
+  MaxSigninSessionDuration?: number;
+};
+
+export type IAMRoleReadResult = {
+  Arn?: string;
+  RoleId?: string;
+  CreateDate?: Date;
+  SourceRoleTemplate?: v.InferOutput<
+    (typeof iamRoleItems)["SourceRoleTemplate"]["value"]
+  >;
+  RoleLastUsed?: v.InferOutput<(typeof iamRoleItems)["RoleLastUsed"]["value"]>;
+};
+
+export type IAMRoleSchema = {
+  Key: IAMRoleKey;
+  CreateParams: IAMRoleCreateParams;
+  UpdateParams: IAMRoleUpdateParams;
+  ReadResult: IAMRoleReadResult;
+};
+
+// TODO: A name is unique within one account, in every Region. Names are not
+//   distinguished by case: CreateRole with the name of a role in another letter
+//   case is refused with `EntityAlreadyExistsException`, and each call that takes
+//   a role's name finds the role by its name in any letter case.
+// TODO: The calls address the role by its name only. The path is part of the
+//   ARN, but no call takes it to find the role.
+// TODO: depend on aws/iam/policy, which has no resource in the package yet.
+const iamRole = resource<IAMRoleSchema>({
+  type: "aws/iam/IAMRole",
+  provider: "@notation/aws/resources",
+});
+
+const iamRoleItems = {
+  // TODO: check: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: more
+  //   than 64 characters.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: a
+  //   character other than a-z, A-Z, 0-9 and _ + = , . @ -, such as a space, `/`,
+  //   `*` or `:`, or an empty name.
+  /**
+   * The role's name.
+   *
+   * Constraint: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+   */
+  RoleName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 512 characters. `/`, or a string that begins and ends
+  //   with `/` and has only a-z, A-Z, 0-9, `/` and + , - . = @ _.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: a
+  //   string that doesn't begin and end with `/`, an empty string, or a character
+  //   outside `!` to `~`, such as a space.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: a
+  //   character of `!` to `~` other than letters, digits, `/` and + , - . = @ _,
+  //   such as `!`, `~`, `*`, `:` or `#`.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: more
+  //   than 512 characters.
+  // TODO: The API model's pattern allows any character from `!` to `~` between
+  //   the slashes, but the service accepts only letters, digits, `/` and + , - .
+  //   = @ _.
+  /**
+   * The path that the role is under, which is part of its ARN.
+   *
+   * Constraint: 1 to 512 characters. `/`, or a string that begins and ends with `/` and has only a-z, A-Z, 0-9, `/` and + , - . = @ _.
+   *
+   * Default: `/`.
+   */
+  Path: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateAssumeRolePolicy, which the
+  //   update doesn't make.
+  // TODO: check: A JSON IAM trust policy of 1 to 131,072 characters of tab,
+  //   line feed, carriage return and U+0020 to U+00FF. Each statement has a
+  //   `Principal` and an `Action`, and no `Resource`. Each principal exists.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a string that isn't JSON.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a principal that doesn't
+  //   exist, such as the ARN of a missing user or an unknown service.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a statement without
+  //   `Principal`.
+  // TODO: AWS refuses in UpdateAssumeRolePolicy with
+  //   MalformedPolicyDocumentException invalid input: a statement without
+  //   `Action`.
+  // TODO: AWS refuses in UpdateAssumeRolePolicy with
+  //   MalformedPolicyDocumentException invalid input: a statement with
+  //   `Resource`.
+  // TODO: AWS refuses in UpdateAssumeRolePolicy with
+  //   MalformedPolicyDocumentException invalid input: an empty `Statement` list.
+  // TODO: AWS refuses in CreateRole with MalformedPolicyDocumentException
+  //   invalid input: a document without `Statement`.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: an
+  //   empty string.
+  // TODO: AWS refuses in CreateRole with ValidationError invalid input: more
+  //   than 131,072 characters, white space included.
+  // TODO: AWS refuses in UpdateAssumeRolePolicy with ValidationError invalid
+  //   input: more than 131,072 characters, white space included.
+  // TODO: The responses return the document URL-encoded (RFC 3986). CreateRole
+  //   returns it as it was sent, white space included. GetRole and ListRoles
+  //   return it with the white space between its tokens removed. A program
+  //   decodes and parses the documents before it compares them.
+  /**
+   * The trust policy, which says which principals can assume the role, as a JSON string.
+   *
+   * Constraint: A JSON IAM trust policy of 1 to 131,072 characters of tab, line feed, carriage return and U+0020 to U+00FF. Each statement has a `Principal` and an `Action`, and no `Resource`. Each principal exists.
+   */
+  AssumeRolePolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1,000 characters of tab, line feed, carriage return,
+  //   U+0020 to U+007E and U+00A1 to U+00FF.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: more than 1,000 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: a character outside the pattern, such as U+0080 or an emoji.
+  // TODO: An empty string, sent to CreateRole, UpdateRole or
+  //   UpdateRoleDescription, is returned by GetRole as `""`, not left out.
+  /**
+   * The role's description.
+   *
+   * Constraint: 0 to 1,000 characters of tab, line feed, carriage return, U+0020 to U+007E and U+00A1 to U+00FF.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 3600 to 43200.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: less than 3600.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: more than 43200.
+  /**
+   * The longest session, in seconds, that a caller can ask for when it assumes the role.
+   *
+   * Constraint: 3600 to 43200.
+   *
+   * Default: `3600`.
+   */
+  MaxSessionDuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 3600 to 7776000.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: less than 3600.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: more than 7776000.
+  // TODO: AWS refuses in UpdateRole with InvalidInputException invalid input:
+  //   any value, together with `ResetMaxSigninSessionDuration` true.
+  // TODO: UpdateRole with `ResetMaxSigninSessionDuration` true removes the
+  //   value, so that the read returns the default again. With
+  //   `ResetMaxSigninSessionDuration` false, UpdateRole sets the value that it is
+  //   sent.
+  // TODO: A value that a caller has set doesn't follow `MaxSessionDuration`.
+  /**
+   * The longest AWS Sign-In session, in seconds, of a user who authenticates with the role through an OAuth-based flow, such as `aws login`.
+   *
+   * Constraint: 3600 to 7776000.
+   *
+   * Default: chosen by the provider.
+   */
+  MaxSigninSessionDuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by PutRolePermissionsBoundary, which
+  //   the update doesn't make.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: check: 20 to 2,048
+  //   characters. The ARN of a customer managed or AWS managed policy.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: AWS refuses in every call
+  //   that sets it with ValidationError invalid input: a string that can't be
+  //   parsed as an ARN.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: AWS refuses in
+  //   PutRolePermissionsBoundary with ValidationError invalid input: fewer than
+  //   20 characters.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: AWS refuses in
+  //   PutRolePermissionsBoundary with InvalidInputException invalid input: the
+  //   ARN of something other than a policy, such as a role.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: AWS refuses in
+  //   PutRolePermissionsBoundary with PolicyNotAttachableException invalid input:
+  //   an AWS managed policy for service-linked roles, under
+  //   `arn:aws:iam::aws:policy/aws-service-role/`.
+  // TODO: PermissionsBoundary.PermissionsBoundaryArn: when the aws/iam/policy
+  //   doesn't exist, AWS refuses the call with NoSuchEntityException invalid
+  //   input.
+  // TODO: PermissionsBoundary.PermissionsBoundaryType: an output inside an
+  //   input value, left out.
+  // TODO: PermissionsBoundary.PermissionsBoundaryType: The service returns
+  //   `Policy`. The API model's only value is `PermissionsBoundaryPolicy`.
+  /**
+   * The managed policy that sets the most permissions that the role's identity-based policies can grant.
+   *
+   * Default: the read leaves it out.
+   */
+  PermissionsBoundary: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ARN of the managed policy.
+       *
+       * Constraint: 20 to 2,048 characters. The ARN of a customer managed or AWS managed policy.
+       */
+      PermissionsBoundaryArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagRole, UntagRole, which the
+  //   update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: AWS refuses in CreateRole, TagRole with ValidationError invalid
+  //   input: more than 50 entries in one request.
+  // TODO: AWS refuses in TagRole with InvalidInputException invalid input: an
+  //   empty list.
+  // TODO: AWS refuses two entries with the same Key, with InvalidInputException
+  //   invalid input.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Keys are compared without letter case: two keys that differ only in
+  //   case are duplicates.
+  // TODO: TagRole with a key that differs only in case from a key of the role
+  //   replaces that tag, key and value. UntagRole removes a key in any letter
+  //   case, and ignores a key that isn't on the role.
+  // TODO: GetRole and ListRoleTags return the tags in the order that CreateRole
+  //   was given them.
+  // TODO: Tags[].Key: check: 1 to 128 characters of letters, spaces, digits and
+  //   _ . : / = + - @. It can't begin with `aws:` in any letter case.
+  // TODO: Tags[].Key: AWS refuses in at least one of the calls that set it with
+  //   ValidationError invalid input: more than 128 characters.
+  // TODO: Tags[].Key: AWS refuses in at least one of the calls that set it with
+  //   InvalidInputException invalid input: a key that begins with `aws:` in any
+  //   letter case.
+  // TODO: Tags[].Value: check: 0 to 256 characters of letters, spaces, digits
+  //   and _ . : / = + - @.
+  // TODO: Tags[].Value: AWS refuses in at least one of the calls that set it
+  //   with ValidationError invalid input: more than 256 characters.
+  /**
+   * The role's tags.
+   *
+   * Constraint: 0 to 50 entries.
+   *
+   * Default: the read leaves it out.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 characters of letters, spaces, digits and _ . : / = + - @. It can't begin with `aws:` in any letter case. */
+        Key: v.string(),
+        /** Constraint: 0 to 256 characters of letters, spaces, digits and _ . : / = + - @. */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: A role created again with the name of a deleted role has the same
+  //   ARN.
+  // TODO: UpdateRole, UpdateAssumeRolePolicy, PutRolePermissionsBoundary,
+  //   DeleteRolePermissionsBoundary, TagRole and UntagRole keep it.
+  /** The role's ARN, `arn:{partition}:iam::{account}:role{Path}{RoleName}`. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A role created again with the name of a deleted role has a new ID. A
+  //   policy that names the role by its ID doesn't apply to the new role.
+  // TODO: UpdateRole, UpdateAssumeRolePolicy, PutRolePermissionsBoundary,
+  //   DeleteRolePermissionsBoundary, TagRole and UntagRole keep it.
+  /** The role's unique ID, which begins with `AROA`. */
+  RoleId: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: CreateDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  // TODO: It has whole seconds.
+  // TODO: UpdateRole, UpdateAssumeRolePolicy, PutRolePermissionsBoundary,
+  //   DeleteRolePermissionsBoundary, TagRole and UntagRole keep it.
+  /** When the role was created. */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /**
+   * The role template that the role was created from with AcquireRole.
+   *
+   * Default: the read leaves it out.
+   */
+  SourceRoleTemplate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      TemplateArn: v.optional(v.string()),
+      TemplateMinorVersion: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: IAM sets it some time after a session's call, within four hours, not
+  //   at once.
+  // TODO: What LastUsedDate and Region read once IAM has set them is untested.
+  /**
+   * When a session of the role last made a call, and in which Region. IAM reports usage in the trailing 400 days.
+   *
+   * Default: `{}`.
+   */
+  RoleLastUsed: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /**
+       * When a session of the role last made a call.
+       *
+       * Default: the read leaves it out.
+       */
+      LastUsedDate: v.optional(v.date()),
+      /**
+       * The Region in which a session of the role last made a call.
+       *
+       * Default: the read leaves it out.
+       */
+      Region: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (params: IAMRoleCreateParams): CreateRoleInput => ({
+  RoleName: params.RoleName,
+  Path: params.Path,
+  AssumeRolePolicyDocument: params.AssumeRolePolicyDocument,
+  Description: params.Description,
+  MaxSessionDuration: params.MaxSessionDuration,
+  MaxSigninSessionDuration: params.MaxSigninSessionDuration,
+  PermissionsBoundary: params.PermissionsBoundary?.PermissionsBoundaryArn,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: IAMRoleKey,
+  params: IAMRoleUpdateParams,
+): UpdateRoleInput => ({
+  RoleName: key.RoleName,
+  Description: params.Description,
+  MaxSessionDuration: params.MaxSessionDuration,
+  MaxSigninSessionDuration: params.MaxSigninSessionDuration,
+});
+
+const keyRequest = (key: IAMRoleKey) => ({ RoleName: key.RoleName });
+
+const readParams = (output: GetRoleOutput) => ({
+  Path: output.Role?.Path,
+  AssumeRolePolicyDocument: output.Role?.AssumeRolePolicyDocument,
+  Description: output.Role?.Description,
+  MaxSessionDuration: output.Role?.MaxSessionDuration,
+  MaxSigninSessionDuration: output.Role?.MaxSigninSessionDuration,
+  PermissionsBoundary: output.Role?.PermissionsBoundary,
+  Tags: output.Role?.Tags,
+  Arn: output.Role?.Arn,
+  RoleId: output.Role?.RoleId,
+  CreateDate: output.Role?.CreateDate,
+  SourceRoleTemplate: output.Role?.SourceRoleTemplate,
+  RoleLastUsed: output.Role?.RoleLastUsed,
+});
+
+/**
+ * An identity in one account that a trusted principal assumes to get temporary
+ * credentials, with a trust policy, a permissions boundary, session limits and
+ * tags.
+ *
+ * Follows the blueprint `aws/iam/role` at version 1.4.0.
+ */
+export const IAMRole = iamRole.defineSchema(iamRoleItems).defineOperations({
+  // TODO: when the resource exists, AWS answers a create with the same input
+  //   with "refused" and one with other input with "refused", with
+  //   EntityAlreadyExistsException already exists.
+  // TODO: IAM is eventually consistent. A role that GetRole already returns
+  //   can take a few seconds before AWS services and AssumeRole can use it, and
+  //   a trust policy or permissions change can take as long to apply.
+  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+  //   an "already exists" error, and deploy takes the existing resource over.
+  //   Throw another error in the catch to fail instead.
+  create: async (params) => {
+    const iam = iamClient();
+    try {
+      await iam.createRole(createRequest(params));
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+
+  read: async (key) => {
+    let output: GetRoleOutput | undefined;
+    const iam = iamClient();
+    try {
+      output = await iam.getRole(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, iam.getRole);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
+    }
+    if (!output) {
+      throw new ResourceNotFoundError("IAMRole was not found");
+    }
+    return { ...key, ...readParams(output) };
+  },
+
+  // TODO: make UpdateRole only when Description, MaxSessionDuration or
+  //   MaxSigninSessionDuration changes; with ResetMaxSigninSessionDuration true
+  //   when MaxSigninSessionDuration is removed.
+  // TODO: after UpdateRole, make UpdateAssumeRolePolicy when
+  //   AssumeRolePolicyDocument changes.
+  // TODO: after UpdateRole, make PutRolePermissionsBoundary when the
+  //   permissions boundary is set or changed.
+  // TODO: after UpdateRole, make DeleteRolePermissionsBoundary when the
+  //   permissions boundary is removed.
+  // TODO: after UpdateRole, make TagRole when tags are added or their values
+  //   change.
+  // TODO: after UpdateRole, make UntagRole when tags are removed.
+  // TODO: the request of UpdateRole leaves out ResetMaxSigninSessionDuration,
+  //   which no field maps. `true` removes the role's
+  //   `MaxSigninSessionDuration`.
+  update: async (key, _patch, params) => {
+    const iam = iamClient();
+    try {
+      await iam.updateRole(updateRequest(key, params));
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+  },
+
+  // TODO: A program first deletes the role's inline policies
+  //   (aws/iam/role-policy), detaches its managed policies
+  //   (aws/iam/role-policy-attachment) and removes it from its instance
+  //   profiles (RemoveRoleFromInstanceProfile), which `DeleteConflictException`
+  //   names. Its tags and permissions boundary don't need to be removed first.
+  delete: async (key) => {
+    const iam = iamClient();
+    try {
+      await iam.deleteRole(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, iam.deleteRole);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
+});
+
+export type IAMRoleInstance = InstanceType<typeof IAMRole>;

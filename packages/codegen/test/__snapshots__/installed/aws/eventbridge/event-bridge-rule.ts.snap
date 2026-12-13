@@ -1,0 +1,361 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutRuleInput,
+  DescribeRuleOutput,
+} from "@notation/blueprints-aws-eventbridge";
+import { values } from "@notation/blueprints-aws-eventbridge/rule";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgeClient } from "src/resources/utils/aws-clients";
+
+export type EventBridgeRuleKey = {
+  EventBusName: string;
+  Name: string;
+};
+
+export type EventBridgeRuleCreateParams = {
+  EventBusName: string;
+  Name: string;
+  EventPattern?: string;
+  ScheduleExpression?: string;
+  State?: (typeof values)["State"][number];
+  Description?: string;
+  RoleArn?: string;
+  Tags?: v.InferOutput<(typeof eventBridgeRuleItems)["Tags"]["value"]>;
+};
+
+export type EventBridgeRuleUpdateParams = {
+  EventPattern?: string;
+  ScheduleExpression?: string;
+  State?: (typeof values)["State"][number];
+  Description?: string;
+  RoleArn?: string;
+};
+
+export type EventBridgeRuleReadResult = {
+  Arn?: string;
+  ManagedBy?: string;
+  CreatedBy?: string;
+};
+
+export type EventBridgeRuleSchema = {
+  Key: EventBridgeRuleKey;
+  CreateParams: EventBridgeRuleCreateParams;
+  UpdateParams: EventBridgeRuleUpdateParams;
+  ReadResult: EventBridgeRuleReadResult;
+};
+
+// TODO: A rule's name is unique on its bus only. A rule of the same name on
+//   another bus is another rule, with its own ARN, and deleting one leaves the
+//   other.
+// TODO: depend on aws/eventbridge/event-bus, which has no resource in the
+//   package yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const eventBridgeRule = resource<EventBridgeRuleSchema>({
+  type: "aws/eventbridge/EventBridgeRule",
+  provider: "@notation/aws/resources",
+});
+
+const eventBridgeRuleItems = {
+  // TODO: check: 1 to 1,600 characters. A bus's name, or its ARN,
+  //   `arn:aws:events:{region}:{account}:event-bus/{name}`.
+  // TODO: when the aws/eventbridge/event-bus doesn't exist, AWS refuses the
+  //   call with ResourceNotFoundException invalid input.
+  // TODO: Every call of the rule accepts the bus's ARN as well as its name, and
+  //   both address the same rule. DescribeRule and ListRules return the bus's
+  //   name, also when the rule was created with the ARN.
+  // TODO: derive EventBusName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the rule's event bus.
+   *
+   * Constraint: 1 to 1,600 characters. A bus's name, or its ARN, `arn:aws:events:{region}:{account}:event-bus/{name}`.
+   *
+   * Default: `default`.
+   */
+  EventBusName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters of A-Z, a-z, 0-9 and . - _.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: more than 64 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a character other than A-Z, a-z, 0-9 and . - _, such as a
+  //   space or `/`.
+  /**
+   * The name of the rule, unique on its event bus.
+   *
+   * Constraint: 1 to 64 characters of A-Z, a-z, 0-9 and . - _.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A JSON event pattern of at most 4,096 characters.
+  // TODO: AWS refuses when ScheduleExpression is unset in every call that sets
+  //   it with ValidationException invalid input: an empty string, which counts as
+  //   no EventPattern.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidEventPatternException invalid input: a string that isn't JSON, or a
+  //   JSON document that isn't an event pattern, such as `{"source":"x"}`.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: more than 4,096 characters.
+  // TODO: required when ScheduleExpression is unset, which the schema may not
+  //   check.
+  // TODO: DescribeRule and ListRules return the pattern exactly as it was sent,
+  //   with its whitespace and the order of its keys and values. A program that
+  //   compares patterns compares them as JSON, or sends them in the form that it
+  //   compares.
+  /**
+   * The event pattern, a JSON document, that the events that the rule matches fit.
+   *
+   * Constraint: A JSON event pattern of at most 4,096 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  EventPattern: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters. A `rate(...)` or `cron(...)` expression.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a string that isn't a valid rate or cron expression, such as
+  //   `rate(1 minutes)` or `every day`.
+  // TODO: AWS refuses when EventBusName is unset in every call that sets it
+  //   with ValidationException invalid input: any expression, when the rule's bus
+  //   is a custom bus, by its name or its ARN, also with an EventPattern. The
+  //   condition covers the default bus's name only: the default bus's ARN,
+  //   `arn:aws:events:{region}:{account}:event-bus/default`, is accepted too.
+  // TODO: required when EventPattern is unset, which the schema may not check.
+  /**
+   * The schedule on which the rule sends an event to its targets, such as `rate(5 minutes)` or `cron(0 20 * * ? *)`.
+   *
+   * Constraint: 0 to 256 characters. A `rate(...)` or `cron(...)` expression.
+   *
+   * Default: the read leaves it out.
+   */
+  ScheduleExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a value that isn't one of the values.
+  // TODO: EnableRule sets `ENABLED`, also on a rule whose State is
+  //   `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`, so only PutRule sets that
+  //   value. EnableRule and DisableRule succeed when the rule already has the
+  //   State that they set.
+  /**
+   * Whether the rule matches events, and whether it matches the AWS management events that CloudTrail delivers.
+   *
+   * Default: `ENABLED`.
+   */
+  State: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  // TODO: check: 0 to 512 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: more than 512 characters.
+  /**
+   * The rule's description.
+   *
+   * Constraint: 0 to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1,600 characters. The ARN of a role whose trust policy
+  //   lets events.amazonaws.com assume it.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: the ARN of a role whose trust policy doesn't let
+  //   events.amazonaws.com assume it.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a string that isn't an ARN, such as `not-an-arn`.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   ValidationException invalid input.
+  /**
+   * The ARN of the IAM role that the rule uses, which events.amazonaws.com must be able to assume.
+   *
+   * Constraint: 1 to 1,600 characters. The ARN of a role whose trust policy lets events.amazonaws.com assume it.
+   *
+   * Default: the read leaves it out.
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't
+  //   change it.
+  // TODO: No answer of the rule's calls returns the tags. ListTagsForResource,
+  //   with the rule's Arn, reads them, and TagResource and UntagResource change
+  //   them. Those calls are in the aws/eventbridge/event-bus blueprint, since a
+  //   call can be in one blueprint of a service only.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: DescribeRule doesn't return it.
+  /** The rule's tags. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 characters. */
+        Key: v.string(),
+        /** Constraint: 0 to 256 characters. */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: A PutRule that changes the rule keeps it.
+  /** The ARN of the rule: `arn:aws:events:{region}:{account}:rule/{name}` on the default bus, and `arn:aws:events:{region}:{account}:rule/{bus}/{name}` on a custom bus. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /**
+   * The AWS service that manages the rule, for a rule that a service created.
+   *
+   * Default: the read leaves it out.
+   */
+  ManagedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the account that created the rule. */
+  CreatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: EventBridgeRuleCreateParams): PutRuleInput => ({
+  Name: params.Name,
+  EventBusName: params.EventBusName,
+  EventPattern: params.EventPattern,
+  ScheduleExpression: params.ScheduleExpression,
+  State: params.State,
+  Description: params.Description,
+  RoleArn: params.RoleArn,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: EventBridgeRuleKey,
+  params: EventBridgeRuleUpdateParams,
+): PutRuleInput => ({
+  Name: key.Name,
+  EventBusName: key.EventBusName,
+  EventPattern: params.EventPattern,
+  ScheduleExpression: params.ScheduleExpression,
+  State: params.State,
+  Description: params.Description,
+  RoleArn: params.RoleArn,
+});
+
+const keyRequest = (key: EventBridgeRuleKey) => ({
+  Name: key.Name,
+  EventBusName: key.EventBusName,
+});
+
+const readParams = (output: DescribeRuleOutput) => ({
+  EventPattern: output.EventPattern,
+  ScheduleExpression: output.ScheduleExpression,
+  State: output.State,
+  Description: output.Description,
+  RoleArn: output.RoleArn,
+  Arn: output.Arn,
+  ManagedBy: output.ManagedBy,
+  CreatedBy: output.CreatedBy,
+});
+
+/**
+ * A rule of an event bus that matches the bus's events to an event pattern, or,
+ * on the default bus, fires on a schedule, and sends them to the rule's
+ * targets.
+ *
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.3.0.
+ */
+export const EventBridgeRule = eventBridgeRule
+  .defineSchema(eventBridgeRuleItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    create: async (params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.putRule(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeRuleOutput | undefined;
+      const eventBridge = eventBridgeClient();
+      try {
+        output = await eventBridge.describeRule(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.describeRule);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EventBridgeRule was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutRule leaves out Tags, since the param is
+    //   immutable, and PutRule doesn't change it.
+    update: async (key, _patch, params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.putRule(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The rule's targets are a separate resource, in the
+    //   aws/eventbridge/target blueprint, and their delete operations complete
+    //   before this one, since DeleteRule refuses a rule that has targets.
+    // TODO: the request of DeleteRule leaves out Force, which no field maps.
+    //   Lets the call delete a rule that an AWS service manages. A rule that no
+    //   service manages is deleted with or without it.
+    delete: async (key) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.deleteRule(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.deleteRule);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EventBridgeRuleInstance = InstanceType<typeof EventBridgeRule>;

@@ -1,0 +1,207 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateImageRegistryInput,
+  ListImageRegistriesOutput,
+} from "@notation/blueprints-cloudflare/containers";
+import { values } from "@notation/blueprints-cloudflare/containers/registry";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { containers } from "src/api/containers";
+import type { SecretsStoreSecretInstance } from "src/resources/secrets-store/secrets-store-secret";
+
+export type ContainersImageRegistryKey = {
+  AccountId: string;
+  Domain: string;
+};
+
+export type ContainersImageRegistryCreateParams = {
+  AccountId: string;
+  Domain: string;
+  Kind: Exclude<(typeof values)["kind"][number], "default">;
+  Auth: v.InferOutput<(typeof containersImageRegistryItems)["Auth"]["value"]>;
+};
+
+export type ContainersImageRegistryUpdateParams = {};
+
+export type ContainersImageRegistryReadResult = {
+  CreatedAt?: string;
+};
+
+export type ContainersImageRegistrySchema = {
+  Key: ContainersImageRegistryKey;
+  CreateParams: ContainersImageRegistryCreateParams;
+  UpdateParams: ContainersImageRegistryUpdateParams;
+  ReadResult: ContainersImageRegistryReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ContainersImageRegistryDependencies = {
+  secret: SecretsStoreSecretInstance;
+};
+
+// TODO: depend on cloudflare/secrets-store/store, which has no resource in the
+//   package yet.
+const containersImageRegistry = resource<ContainersImageRegistrySchema>({
+  type: "cloudflare/containers/ContainersImageRegistry",
+  provider: "@notation/cloudflare/resources",
+});
+
+const containersImageRegistryItems = {
+  /** The account whose containers pull from the registry. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: `docker.io`, an AWS ECR hostname such as `<aws
+  //   account>.dkr.ecr.<region>.amazonaws.com`, or a Google Artifact Registry
+  //   hostname such as `<region>-docker.pkg.dev`.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/registries with 1602 invalid input: a
+  //   hostname that isn't a supported registry.
+  /**
+   * The registry's hostname, without a scheme or path. Calls that address the registry send it as the path parameter `domain`.
+   *
+   * Constraint: `docker.io`, an AWS ECR hostname such as `<aws account>.dkr.ecr.<region>.amazonaws.com`, or a Google Artifact Registry hostname such as `<region>-docker.pkg.dev`.
+   */
+  Domain: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/registries with 1602 invalid input:
+  //   `default`.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/containers/registries with 1602 invalid input: a
+  //   kind that doesn't match `domain`.
+  // TODO: The POST's answer leaves out `kind`.
+  /** The registry's provider. It must match `domain`. The list gives `default` for the account's Cloudflare registry, `registry.cloudflare.com`, which no call configures. */
+  Kind: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(["ECR", "DockerHub", "GAR"]),
+  },
+  // TODO: auth.public_credential: The list returns it as `public_key`.
+  // TODO: auth.private_credential: Deleting the registry leaves the secret.
+  // TODO: auth.private_credential.secret_name: when the
+  //   cloudflare/secrets-store/secret doesn't exist, Cloudflare accepts the call.
+  // TODO: GET /accounts/{account_id}/containers/registries doesn't return it.
+  /** The credential that Cloudflare uses to pull from the registry. A Secrets Store secret holds its private part. */
+  Auth: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /** The part of the credential that isn't secret: an AWS access key ID for ECR, a username for Docker Hub, or a service account's email for Google Artifact Registry. */
+      public_credential: v.string(),
+      /** The Secrets Store secret that holds the private part of the credential. The secret must have the `containers` scope. */
+      private_credential: v.object({
+        /** The ID of the Secrets Store that holds the secret. */
+        store_id: v.string(),
+        /** The secret's name in the store. */
+        secret_name: v.string(),
+      }),
+    }),
+  },
+  /** When the registry was configured. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: ContainersImageRegistryCreateParams,
+): CreateImageRegistryInput => ({
+  account_id: params.AccountId,
+  domain: params.Domain,
+  kind: params.Kind,
+  auth: params.Auth,
+});
+
+const readRequest = (key: ContainersImageRegistryKey) => ({
+  account_id: key.AccountId,
+});
+
+const deleteRequest = (key: ContainersImageRegistryKey) => ({
+  account_id: key.AccountId,
+  domain: key.Domain,
+});
+
+const readParams = (output: ListImageRegistriesOutput[number]) => ({
+  Kind: output.kind,
+  CreatedAt: output.created_at,
+});
+
+/**
+ * The credentials with which Containers pulls images from a private external
+ * registry: Docker Hub, AWS ECR or Google Artifact Registry. Its
+ * `nonLifecycleCalls` make short-lived credentials for the account's own
+ * registry, `registry.cloudflare.com`, and read the account's namespace in it.
+ *
+ * Follows the blueprint `cloudflare/containers/registry` at version 1.5.0.
+ */
+export const ContainersImageRegistry = containersImageRegistry
+  .defineSchema(containersImageRegistryItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "unknown", with 1000
+    //   already exists.
+    // TODO: the request of POST /accounts/{account_id}/containers/registries
+    //   leaves out is_public, which no field maps. Only `false`, the default: a
+    //   public registry needs no configuration.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await containers.createImageRegistry(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: No call reads one registry. A program lists the registries and
+    //   finds the one with the domain.
+    read: async (key) => {
+      let output: ListImageRegistriesOutput | undefined;
+      try {
+        output = await containers.listImageRegistries(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.find((entry) => entry.domain === key.Domain);
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "ContainersImageRegistry was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    delete: async (key) => {
+      try {
+        await containers.deleteImageRegistry(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, containers.deleteImageRegistry);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ContainersImageRegistryDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.secret.output.AccountId,
+  }));
+
+export type ContainersImageRegistryInstance = InstanceType<
+  typeof ContainersImageRegistry
+>;

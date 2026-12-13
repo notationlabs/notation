@@ -1,0 +1,981 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutTargetsInput,
+  ListTargetsByRuleOutput,
+} from "@notation/blueprints-aws-eventbridge";
+import { values } from "@notation/blueprints-aws-eventbridge/target";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgeClient } from "src/resources/utils/aws-clients";
+
+export type EventBridgeTargetKey = {
+  EventBusName: string;
+  Rule: string;
+  Id: string;
+};
+
+export type EventBridgeTargetCreateParams = {
+  EventBusName: string;
+  Rule: string;
+  Id: string;
+  Arn: string;
+  RoleArn?: string;
+  Input?: string;
+  InputPath?: string;
+  InputTransformer?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["InputTransformer"]["value"]
+  >;
+  KinesisParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["KinesisParameters"]["value"]
+  >;
+  RunCommandParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RunCommandParameters"]["value"]
+  >;
+  EcsParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["EcsParameters"]["value"]
+  >;
+  BatchParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["BatchParameters"]["value"]
+  >;
+  SqsParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["SqsParameters"]["value"]
+  >;
+  HttpParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["HttpParameters"]["value"]
+  >;
+  RedshiftDataParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RedshiftDataParameters"]["value"]
+  >;
+  SageMakerPipelineParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["SageMakerPipelineParameters"]["value"]
+  >;
+  DeadLetterConfig?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["DeadLetterConfig"]["value"]
+  >;
+  RetryPolicy?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RetryPolicy"]["value"]
+  >;
+  AppSyncParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["AppSyncParameters"]["value"]
+  >;
+};
+
+export type EventBridgeTargetUpdateParams = {
+  Arn: string;
+  RoleArn?: string;
+  Input?: string;
+  InputPath?: string;
+  InputTransformer?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["InputTransformer"]["value"]
+  >;
+  KinesisParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["KinesisParameters"]["value"]
+  >;
+  RunCommandParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RunCommandParameters"]["value"]
+  >;
+  EcsParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["EcsParameters"]["value"]
+  >;
+  BatchParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["BatchParameters"]["value"]
+  >;
+  SqsParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["SqsParameters"]["value"]
+  >;
+  HttpParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["HttpParameters"]["value"]
+  >;
+  RedshiftDataParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RedshiftDataParameters"]["value"]
+  >;
+  SageMakerPipelineParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["SageMakerPipelineParameters"]["value"]
+  >;
+  DeadLetterConfig?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["DeadLetterConfig"]["value"]
+  >;
+  RetryPolicy?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["RetryPolicy"]["value"]
+  >;
+  AppSyncParameters?: v.InferOutput<
+    (typeof eventBridgeTargetItems)["AppSyncParameters"]["value"]
+  >;
+};
+
+export type EventBridgeTargetReadResult = {};
+
+export type EventBridgeTargetSchema = {
+  Key: EventBridgeTargetKey;
+  CreateParams: EventBridgeTargetCreateParams;
+  UpdateParams: EventBridgeTargetUpdateParams;
+  ReadResult: EventBridgeTargetReadResult;
+};
+
+// TODO: depend on aws/eventbridge/rule, which has no resource in the package
+//   yet.
+// TODO: depend on aws/eventbridge/event-bus, which has no resource in the
+//   package yet.
+const eventBridgeTarget = resource<EventBridgeTargetSchema>({
+  type: "aws/eventbridge/EventBridgeTarget",
+  provider: "@notation/aws/resources",
+});
+
+const eventBridgeTargetItems = {
+  // TODO: check: 1 to 1,600 characters. Matches
+  //   `^(arn:aws[\w-]*:events:[a-z]+-[a-z]+-[\w-]+:[0-9]{12}:event-bus\/)?[/\.\-_A-Za-z0-9]+$`.
+  // TODO: when the aws/eventbridge/event-bus doesn't exist, AWS refuses the
+  //   call with ResourceNotFoundException invalid input.
+  // TODO: The calls take the bus's ARN as well as its name, and both address
+  //   the same rule and targets.
+  // TODO: derive EventBusName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the event bus of the rule. The default event bus when it is left out.
+   *
+   * Constraint: 1 to 1,600 characters. Matches `^(arn:aws[\w-]*:events:[a-z]+-[a-z]+-[\w-]+:[0-9]{12}:event-bus\/)?[/\.\-_A-Za-z0-9]+$`.
+   */
+  EventBusName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters. Matches `^[\.\-_A-Za-z0-9]+$`.
+  // TODO: when the aws/eventbridge/rule doesn't exist, AWS refuses the call
+  //   with ResourceNotFoundException invalid input.
+  // TODO: A rule of a custom bus is `ResourceNotFoundException` when the
+  //   request leaves out `EventBusName`, whose message names the bus as
+  //   `default`.
+  // TODO: derive Rule, or leave it a param that the user sets.
+  /**
+   * The name of the rule that the target belongs to.
+   *
+   * Constraint: 1 to 64 characters. Matches `^[\.\-_A-Za-z0-9]+$`.
+   */
+  Rule: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters of A-Z, a-z, 0-9, `.`, `-` and `_`.
+  // TODO: AWS refuses in PutTargets with ValidationException invalid input:
+  //   more than 64 characters.
+  // TODO: AWS refuses in PutTargets with ValidationException invalid input: a
+  //   character other than A-Z, a-z, 0-9, `.`, `-` and `_`, such as a space.
+  // TODO: AWS refuses in RemoveTargets with ValidationException invalid input:
+  //   a character other than A-Z, a-z, 0-9, `.`, `-` and `_`, such as a space.
+  // TODO: AWS refuses in PutTargets with ValidationException invalid input: an
+  //   Id that another entry of the same request has.
+  // TODO: AWS refuses in RemoveTargets with ValidationException invalid input:
+  //   an Id that another entry of the same request has.
+  /**
+   * The ID of the target within the specified rule.
+   *
+   * Constraint: 1 to 64 characters of A-Z, a-z, 0-9, `.`, `-` and `_`.
+   */
+  Id: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1,600 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a string that isn't an ARN, such as
+  //   `garbage`.
+  // TODO: AWS refuses when RoleArn is unset in at least one of the calls that
+  //   set it with ValidationException invalid input: the ARN of a Step Functions
+  //   state machine, of an event bus of the same account other than the rule's
+  //   own (in the same or another region), or of an SQS queue or a Lambda
+  //   function of another account.
+  // TODO: AWS refuses when RoleArn is unset in at least one of the calls that
+  //   set it with ValidationException invalid input: the ARN of a Kinesis stream.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: the ARN of the rule's own event bus.
+  // TODO: AWS refuses when RoleArn is unset in at least one of the calls that
+  //   set it with AccessDeniedException permission: the ARN of an event bus of
+  //   another account whose policy doesn't allow the account.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: the ARN of a service that can't be a
+  //   target, such as S3, DynamoDB, IAM or EC2, or of a service that doesn't
+  //   exist.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   AccessDeniedException permission: an ARN of another partition, such as
+  //   `arn:aws-cn:...` or `arn:aws-us-gov:...`.
+  // TODO: AWS refuses when SqsParameters is unset in at least one of the calls
+  //   that set it with ValidationException invalid input: the ARN of an SQS FIFO
+  //   queue.
+  // TODO: AWS refuses when EcsParameters is unset in at least one of the calls
+  //   that set it with ValidationException invalid input: the ARN of an ECS
+  //   cluster.
+  // TODO: AWS refuses when BatchParameters is unset in at least one of the
+  //   calls that set it with ValidationException invalid input: the ARN of a
+  //   Batch job queue.
+  // TODO: PutTargets doesn't check that the target exists. It accepts the ARNs
+  //   of an SQS queue, a Lambda function, a log group, an API destination and an
+  //   ECS cluster that don't exist, and of an SQS queue or a Lambda function in
+  //   another region.
+  /**
+   * The ARN of the resource that the target sends events to, such as a Lambda function, an SQS queue or another event bus.
+   *
+   * Constraint: 1 to 1,600 characters.
+   */
+  Arn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1,600 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a string that isn't the ARN of an IAM
+  //   role, such as `garbage` or the ARN of an SQS queue.
+  // TODO: PutTargets doesn't check the role: it accepts the ARN of a role that
+  //   doesn't exist. It also accepts and keeps a RoleArn on a target that doesn't
+  //   use one, such as an SQS queue or a Lambda function of the account.
+  // TODO: The docs say that on an event bus target of another account,
+  //   PutTargets of the same Id and Arn without a RoleArn keeps the role the
+  //   target had, unlike the other fields that a request leaves out.
+  /**
+   * The ARN of the IAM role that EventBridge assumes to send events to the target. Targets such as Kinesis streams, Step Functions state machines, other event buses and the resources of other accounts need it.
+   *
+   * Constraint: 1 to 1,600 characters.
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 8,192 characters.
+  // TODO: AWS refuses when InputPath is set in at least one of the calls that
+  //   set it with ValidationException invalid input: any value.
+  // TODO: AWS refuses when InputTransformer is set in at least one of the calls
+  //   that set it with ValidationException invalid input: any value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: text that isn't JSON.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 8,192 characters.
+  // TODO: Any JSON value is accepted, such as `5`, and so is an empty string,
+  //   which ListTargetsByRule reads back as `""`.
+  /**
+   * The JSON text that EventBridge sends to the target in place of the event.
+   *
+   * Constraint: 0 to 8,192 characters.
+   */
+  Input: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters.
+  // TODO: AWS refuses when InputTransformer is set in at least one of the calls
+  //   that set it with ValidationException invalid input: any value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a string that isn't a JSONPath, such as
+  //   `detail`.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 256 characters.
+  /**
+   * The JSONPath, such as `$.detail`, of the part of the event that EventBridge sends to the target.
+   *
+   * Constraint: 0 to 256 characters.
+   */
+  InputPath: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses when Input is set in at least one of the calls that set
+  //   it with ValidationException invalid input: any value.
+  // TODO: InputTransformer.InputPathsMap: check: 0 to 100 entries. Keys are 1
+  //   to 256 characters of A-Z, a-z, 0-9, `_` and `-`.
+  // TODO: InputTransformer.InputPathsMap: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: a key with a
+  //   character other than A-Z, a-z, 0-9, `_` and `-`, such as a space or a dot.
+  // TODO: InputTransformer.InputPathsMap: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: more than 100
+  //   entries.
+  // TODO: InputTransformer.InputPathsMap: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: a value that
+  //   isn't a JSONPath, such as `detail`.
+  // TODO: InputTransformer.InputTemplate: check: 1 to 8,192 characters.
+  // TODO: InputTransformer.InputTemplate: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: a template that
+  //   isn't JSON once its placeholders are filled, such as `plain <a>`.
+  // TODO: InputTransformer.InputTemplate: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: a placeholder
+  //   that InputPathsMap doesn't have.
+  // TODO: InputTransformer.InputTemplate: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: an empty string.
+  /** The JSONPaths to take from the event and the template to put their values in, to make what EventBridge sends to the target. */
+  InputTransformer: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The names of the template's placeholders, each with the JSONPath of the value from the event that fills it.
+       *
+       * Constraint: 0 to 100 entries. Keys are 1 to 256 characters of A-Z, a-z, 0-9, `_` and `-`.
+       *
+       * Default: the read leaves it out.
+       */
+      InputPathsMap: v.optional(v.record(v.string(), v.string())),
+      /**
+       * Input template where you specify placeholders that will be filled with the values of the keys from InputPathsMap to customize the data sent to the target.
+       *
+       * Constraint: 1 to 8,192 characters.
+       */
+      InputTemplate: v.string(),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: KinesisParameters.PartitionKeyPath: check: 0 to 256 characters.
+  /** The custom parameter you can use to control the shard assignment, when the target is a Kinesis data stream. */
+  KinesisParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The JSON path to be extracted from the event and used as the partition key.
+       *
+       * Constraint: 0 to 256 characters.
+       */
+      PartitionKeyPath: v.string(),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: RunCommandParameters.RunCommandTargets: check: 1 to 5 entries.
+  // TODO: RunCommandParameters.RunCommandTargets[].Key: check: 1 to 128
+  //   characters. Matches `^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`.
+  // TODO: RunCommandParameters.RunCommandTargets[].Values: check: 1 to 50
+  //   entries.
+  /** Parameters used when you are using the rule to invoke Amazon EC2 Run Command. */
+  RunCommandParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Currently, we support including only one RunCommandTarget block, which specifies either an array of InstanceIds or a tag.
+       *
+       * Constraint: 1 to 5 entries.
+       */
+      RunCommandTargets: v.array(
+        v.object({
+          /**
+           * Can be either tag: tag-key or InstanceIds.
+           *
+           * Constraint: 1 to 128 characters. Matches `^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`.
+           */
+          Key: v.string(),
+          /**
+           * If Key is tag: tag-key, Values is a list of tag values.
+           *
+           * Constraint: 1 to 50 entries.
+           */
+          Values: v.array(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: EcsParameters.TaskDefinitionArn: check: 1 to 1,600 characters.
+  // TODO: EcsParameters.TaskCount: check: At least 1.
+  // TODO: EcsParameters.CapacityProviderStrategy: check: 0 to 6 entries.
+  // TODO: EcsParameters.CapacityProviderStrategy[].capacityProvider: check: 1
+  //   to 255 characters.
+  // TODO: EcsParameters.CapacityProviderStrategy[].weight: check: 0 to 1,000.
+  // TODO: EcsParameters.CapacityProviderStrategy[].base: check: 0 to 100,000.
+  // TODO: EcsParameters.PlacementConstraints: check: 0 to 10 entries.
+  // TODO: EcsParameters.PlacementConstraints[].expression: check: 0 to 2,000
+  //   characters.
+  // TODO: EcsParameters.PlacementStrategy: check: 0 to 5 entries.
+  // TODO: EcsParameters.PlacementStrategy[].field: check: 0 to 255 characters.
+  // TODO: EcsParameters.ReferenceId: check: 0 to 1,024 characters.
+  // TODO: EcsParameters.Tags[].Key: check: 1 to 128 characters.
+  // TODO: EcsParameters.Tags[].Value: check: 0 to 256 characters.
+  /** Contains the Amazon ECS task definition and task count to be used, if the event target is an Amazon ECS task. */
+  EcsParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of the task definition to use if the event target is an Amazon ECS task.
+       *
+       * Constraint: 1 to 1,600 characters.
+       */
+      TaskDefinitionArn: v.string(),
+      /**
+       * The number of tasks to create based on TaskDefinition.
+       *
+       * Constraint: At least 1.
+       *
+       * Default: `1`.
+       */
+      TaskCount: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the launch type on which your task is running. */
+      LaunchType: v.optional(v.picklist(values["EcsParameters.LaunchType"])),
+      /** Use this structure if the Amazon ECS task uses the awsvpc network mode. */
+      NetworkConfiguration: v.optional(
+        v.object({
+          /** Use this structure to specify the VPC subnets and security groups for the task, and whether a public IP address is to be used. */
+          awsvpcConfiguration: v.optional(
+            v.object({
+              /** Specifies the subnets associated with the task. */
+              Subnets: v.array(v.string()),
+              /** Specifies the security groups associated with the task. */
+              SecurityGroups: v.optional(v.array(v.string())),
+              /** Specifies whether the task's elastic network interface receives a public IP address. */
+              AssignPublicIp: v.optional(
+                v.picklist(
+                  values[
+                    "EcsParameters.NetworkConfiguration.awsvpcConfiguration.AssignPublicIp"
+                  ],
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** Specifies the platform version for the task. */
+      PlatformVersion: v.optional(v.string()),
+      /** Specifies an ECS task group for the task. */
+      Group: v.optional(v.string()),
+      /**
+       * The capacity provider strategy to use for the task.
+       *
+       * Constraint: 0 to 6 entries.
+       */
+      CapacityProviderStrategy: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The short name of the capacity provider.
+             *
+             * Constraint: 1 to 255 characters.
+             */
+            capacityProvider: v.string(),
+            /**
+             * The weight value designates the relative percentage of the total number of tasks launched that should use the specified capacity provider.
+             *
+             * Constraint: 0 to 1,000.
+             */
+            weight: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The base value designates how many tasks, at a minimum, to run on the specified capacity provider.
+             *
+             * Constraint: 0 to 100,000.
+             */
+            base: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+      /**
+       * Specifies whether to enable Amazon ECS managed tags for the task.
+       *
+       * Default: `false`.
+       */
+      EnableECSManagedTags: v.optional(v.boolean()),
+      /**
+       * Whether or not to enable the execute command functionality for the containers in this task.
+       *
+       * Default: `false`.
+       */
+      EnableExecuteCommand: v.optional(v.boolean()),
+      /**
+       * An array of placement constraint objects to use for the task.
+       *
+       * Constraint: 0 to 10 entries.
+       */
+      PlacementConstraints: v.optional(
+        v.array(
+          v.object({
+            /** The type of constraint. */
+            type: v.optional(
+              v.picklist(values["EcsParameters.PlacementConstraints[].type"]),
+            ),
+            /**
+             * A cluster query language expression to apply to the constraint.
+             *
+             * Constraint: 0 to 2,000 characters.
+             */
+            expression: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /**
+       * The placement strategy objects to use for the task.
+       *
+       * Constraint: 0 to 5 entries.
+       */
+      PlacementStrategy: v.optional(
+        v.array(
+          v.object({
+            /** The type of placement strategy. */
+            type: v.optional(
+              v.picklist(values["EcsParameters.PlacementStrategy[].type"]),
+            ),
+            /**
+             * The field to apply the placement strategy against.
+             *
+             * Constraint: 0 to 255 characters.
+             */
+            field: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Specifies whether to propagate the tags from the task definition to the task. */
+      PropagateTags: v.optional(
+        v.picklist(values["EcsParameters.PropagateTags"]),
+      ),
+      /**
+       * The reference ID to use for the task.
+       *
+       * Constraint: 0 to 1,024 characters.
+       */
+      ReferenceId: v.optional(v.string()),
+      /** The metadata that you apply to the task to help you categorize and organize them. */
+      Tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * A string you can use to assign a value.
+             *
+             * Constraint: 1 to 128 characters.
+             */
+            Key: v.string(),
+            /**
+             * The value for the specified tag key.
+             *
+             * Constraint: 0 to 256 characters.
+             */
+            Value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  /** If the event target is an Batch job, this contains the job definition, job name, and other parameters. */
+  BatchParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The ARN or name of the job definition to use if the event target is an Batch job. */
+      JobDefinition: v.string(),
+      /** The name to use for this execution of the job, if the target is an Batch job. */
+      JobName: v.string(),
+      /** The array properties for the submitted job, such as the size of the array. */
+      ArrayProperties: v.optional(
+        v.object({
+          /** The size of the array, if this is an array batch job. */
+          Size: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The retry strategy to use for failed jobs, if the target is an Batch job. */
+      RetryStrategy: v.optional(
+        v.object({
+          /** The number of times to attempt to retry, if the job fails. */
+          Attempts: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: an object without MessageGroupId, on a
+  //   FIFO queue.
+  // TODO: PutTargets accepts SqsParameters on a standard queue and on a Lambda
+  //   function, and ListTargetsByRule reads them back.
+  // TODO: SqsParameters.MessageGroupId: check: 0 to 100 characters.
+  // TODO: SqsParameters.MessageGroupId: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: more than 100
+  //   characters.
+  /** The message group ID to send events to an SQS FIFO or fair queue with. */
+  SqsParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ID of the message group to use as the target.
+       *
+       * Constraint: 0 to 100 characters.
+       */
+      MessageGroupId: v.optional(v.string()),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: PutTargets accepts HttpParameters on the ARN of an API Gateway API
+  //   that doesn't exist, and ListTargetsByRule reads them back as sent.
+  // TODO: HttpParameters.PathParameterValues: AWS refuses in at least one of
+  //   the calls that set it with ValidationException invalid input: a number of
+  //   values other than the number of `*` in the path of the target's ARN.
+  /** Contains the HTTP parameters to use when the target is a API Gateway endpoint or EventBridge ApiDestination. */
+  HttpParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The values of the `*` wildcards of the path of the API Gateway API's or the API destination's ARN, in order. */
+      PathParameterValues: v.optional(v.array(v.string())),
+      /** The headers that need to be sent as part of request invoking the API Gateway API or EventBridge ApiDestination. */
+      HeaderParameters: v.optional(v.record(v.string(), v.string())),
+      /** The query string keys/values that need to be sent as part of request invoking the API Gateway API or EventBridge ApiDestination. */
+      QueryStringParameters: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: RedshiftDataParameters.SecretManagerArn: check: 1 to 1,600
+  //   characters. Matches
+  //   `^(^arn:aws([a-z]|\-)*:secretsmanager:[a-z0-9-.]+:.*)|(\$(\.[\w_-]+(\[(\d+|\*)\])*)*)$`.
+  // TODO: RedshiftDataParameters.Database: check: 1 to 64 characters.
+  // TODO: RedshiftDataParameters.DbUser: check: 1 to 128 characters.
+  // TODO: RedshiftDataParameters.Sql: check: 1 to 100,000 characters.
+  // TODO: RedshiftDataParameters.StatementName: check: 1 to 500 characters.
+  // TODO: RedshiftDataParameters.Sqls: check: 0 to 40 entries.
+  /** Contains the Amazon Redshift Data API parameters to use when the target is a Amazon Redshift cluster. */
+  RedshiftDataParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The name or ARN of the secret that enables access to the database.
+       *
+       * Constraint: 1 to 1,600 characters. Matches `^(^arn:aws([a-z]|\-)*:secretsmanager:[a-z0-9-.]+:.*)|(\$(\.[\w_-]+(\[(\d+|\*)\])*)*)$`.
+       */
+      SecretManagerArn: v.optional(v.string()),
+      /**
+       * The name of the database.
+       *
+       * Constraint: 1 to 64 characters.
+       */
+      Database: v.string(),
+      /**
+       * The database user name.
+       *
+       * Constraint: 1 to 128 characters.
+       */
+      DbUser: v.optional(v.string()),
+      /**
+       * The SQL statement text to run.
+       *
+       * Constraint: 1 to 100,000 characters.
+       */
+      Sql: v.optional(v.string()),
+      /**
+       * The name of the SQL statement.
+       *
+       * Constraint: 1 to 500 characters.
+       */
+      StatementName: v.optional(v.string()),
+      /** Indicates whether to send an event back to EventBridge after the SQL statement runs. */
+      WithEvent: v.optional(v.boolean()),
+      /**
+       * One or more SQL statements to run.
+       *
+       * Constraint: 0 to 40 entries.
+       */
+      Sqls: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: SageMakerPipelineParameters.PipelineParameterList: check: 0 to 200
+  //   entries.
+  // TODO: SageMakerPipelineParameters.PipelineParameterList[].Name: check: 1 to
+  //   256 characters. Matches `^[a-zA-Z0-9](-*[a-zA-Z0-9])*$`.
+  // TODO: SageMakerPipelineParameters.PipelineParameterList[].Value: check: 0
+  //   to 1,024 characters.
+  /** Contains the SageMaker AI Model Building Pipeline parameters to start execution of a SageMaker AI Model Building Pipeline. */
+  SageMakerPipelineParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * List of Parameter names and values for SageMaker AI Model Building Pipeline execution.
+       *
+       * Constraint: 0 to 200 entries.
+       */
+      PipelineParameterList: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Name of parameter to start execution of a SageMaker AI Model Building Pipeline.
+             *
+             * Constraint: 1 to 256 characters. Matches `^[a-zA-Z0-9](-*[a-zA-Z0-9])*$`.
+             */
+            Name: v.string(),
+            /**
+             * Value of parameter to start execution of a SageMaker AI Model Building Pipeline.
+             *
+             * Constraint: 0 to 1,024 characters.
+             */
+            Value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: DeadLetterConfig.Arn: check: 1 to 1,600 characters.
+  // TODO: DeadLetterConfig.Arn: AWS refuses in at least one of the calls that
+  //   set it with ValidationException invalid input: the ARN of a Lambda
+  //   function.
+  // TODO: DeadLetterConfig.Arn: AWS refuses in at least one of the calls that
+  //   set it with ValidationException invalid input: the ARN of a FIFO queue.
+  // TODO: DeadLetterConfig.Arn: AWS refuses in at least one of the calls that
+  //   set it with ValidationException invalid input: a string that isn't an ARN,
+  //   such as `garbage`.
+  // TODO: DeadLetterConfig.Arn: PutTargets doesn't check that the queue exists.
+  /**
+   * The SQS queue that EventBridge sends the events to that it couldn't deliver to the target.
+   *
+   * Default: the read leaves it out.
+   */
+  DeadLetterConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of the standard SQS queue.
+       *
+       * Constraint: 1 to 1,600 characters.
+       */
+      Arn: v.string(),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: an object with neither member.
+  // TODO: RetryPolicy.MaximumRetryAttempts: check: 0 to 185.
+  // TODO: RetryPolicy.MaximumRetryAttempts: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: less than 0.
+  // TODO: RetryPolicy.MaximumRetryAttempts: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: more than 185.
+  // TODO: RetryPolicy.MaximumEventAgeInSeconds: check: 60 to 86,400.
+  // TODO: RetryPolicy.MaximumEventAgeInSeconds: AWS refuses in at least one of
+  //   the calls that set it with ValidationException invalid input: less than 60.
+  // TODO: RetryPolicy.MaximumEventAgeInSeconds: AWS refuses in at least one of
+  //   the calls that set it with ValidationException invalid input: more than
+  //   86,400.
+  /**
+   * How many times and for how long EventBridge retries sending an event to the target.
+   *
+   * Default: the read leaves it out.
+   */
+  RetryPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The maximum number of retry attempts to make before the request fails.
+       *
+       * Constraint: 0 to 185.
+       */
+      MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The maximum amount of time, in seconds, to continue to make retry attempts.
+       *
+       * Constraint: 60 to 86,400.
+       *
+       * Default: the read leaves it out.
+       */
+      MaximumEventAgeInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: any value, on a target of another type,
+  //   such as an SQS queue.
+  // TODO: AppSyncParameters.GraphQLOperation: check: 1 to 1,048,576 characters.
+  /** Contains the GraphQL operation to be parsed and executed, if the event target is an AppSync API. */
+  AppSyncParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The GraphQL operation; that is, the query, mutation, or subscription to be parsed and executed by the GraphQL service.
+       *
+       * Constraint: 1 to 1,048,576 characters.
+       */
+      GraphQLOperation: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: EventBridgeTargetCreateParams,
+): PutTargetsInput => ({
+  Rule: params.Rule,
+  EventBusName: params.EventBusName,
+  Targets: [
+    {
+      Id: params.Id,
+      Arn: params.Arn,
+      RoleArn: params.RoleArn,
+      Input: params.Input,
+      InputPath: params.InputPath,
+      InputTransformer: params.InputTransformer,
+      KinesisParameters: params.KinesisParameters,
+      RunCommandParameters: params.RunCommandParameters,
+      EcsParameters: params.EcsParameters,
+      BatchParameters: params.BatchParameters,
+      SqsParameters: params.SqsParameters,
+      HttpParameters: params.HttpParameters,
+      RedshiftDataParameters: params.RedshiftDataParameters,
+      SageMakerPipelineParameters: params.SageMakerPipelineParameters,
+      DeadLetterConfig: params.DeadLetterConfig,
+      RetryPolicy: params.RetryPolicy,
+      AppSyncParameters: params.AppSyncParameters,
+    },
+  ],
+});
+
+const updateRequest = (
+  key: EventBridgeTargetKey,
+  params: EventBridgeTargetUpdateParams,
+): PutTargetsInput => ({
+  Rule: key.Rule,
+  EventBusName: key.EventBusName,
+  Targets: [
+    {
+      Id: key.Id,
+      Arn: params.Arn,
+      RoleArn: params.RoleArn,
+      Input: params.Input,
+      InputPath: params.InputPath,
+      InputTransformer: params.InputTransformer,
+      KinesisParameters: params.KinesisParameters,
+      RunCommandParameters: params.RunCommandParameters,
+      EcsParameters: params.EcsParameters,
+      BatchParameters: params.BatchParameters,
+      SqsParameters: params.SqsParameters,
+      HttpParameters: params.HttpParameters,
+      RedshiftDataParameters: params.RedshiftDataParameters,
+      SageMakerPipelineParameters: params.SageMakerPipelineParameters,
+      DeadLetterConfig: params.DeadLetterConfig,
+      RetryPolicy: params.RetryPolicy,
+      AppSyncParameters: params.AppSyncParameters,
+    },
+  ],
+});
+
+const readRequest = (key: EventBridgeTargetKey) => ({
+  Rule: key.Rule,
+  EventBusName: key.EventBusName,
+});
+
+const deleteRequest = (key: EventBridgeTargetKey) => ({
+  Rule: key.Rule,
+  EventBusName: key.EventBusName,
+  Ids: [key.Id],
+});
+
+const readParams = (
+  output: NonNullable<ListTargetsByRuleOutput["Targets"]>[number],
+) => ({
+  Arn: output.Arn,
+  RoleArn: output.RoleArn,
+  Input: output.Input,
+  InputPath: output.InputPath,
+  InputTransformer: output.InputTransformer,
+  KinesisParameters: output.KinesisParameters,
+  RunCommandParameters: output.RunCommandParameters,
+  EcsParameters: output.EcsParameters,
+  BatchParameters: output.BatchParameters,
+  SqsParameters: output.SqsParameters,
+  HttpParameters: output.HttpParameters,
+  RedshiftDataParameters: output.RedshiftDataParameters,
+  SageMakerPipelineParameters: output.SageMakerPipelineParameters,
+  DeadLetterConfig: output.DeadLetterConfig,
+  RetryPolicy: output.RetryPolicy,
+  AppSyncParameters: output.AppSyncParameters,
+});
+
+/**
+ * A resource that a rule sends the events that it matches to, such as a Lambda
+ * function, an SQS queue or another event bus, with the input and retries to
+ * send them with.
+ *
+ * Follows the blueprint `aws/eventbridge/target` at version 2.2.0.
+ */
+export const EventBridgeTarget = eventBridgeTarget
+  .defineSchema(eventBridgeTargetItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    create: async (params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.putTargets(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: No call reads one target. ListTargetsByRule lists every target of
+    //   the rule, so the program pages through the list and keeps the entry whose
+    //   `Id` is the target's. The target doesn't exist when no entry has it.
+    // TODO: the request of ListTargetsByRule leaves out NextToken, which no
+    //   field maps.
+    // TODO: the request of ListTargetsByRule leaves out Limit, which no field
+    //   maps. 1 to 100.
+    // TODO: ListTargetsByRule returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: ListTargetsByRuleOutput | undefined;
+      const eventBridge = eventBridgeClient();
+      try {
+        output = await eventBridge.listTargetsByRule(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.listTargetsByRule);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Targets?.find((entry) => entry.Id === key.Id);
+      if (!entry) {
+        throw new ResourceNotFoundError("EventBridgeTarget was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    update: async (key, _patch, params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.putTargets(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of RemoveTargets leaves out Force, which no field maps.
+    //   Lets the call remove a target of a rule that an AWS service manages,
+    //   which is refused with ManagedRuleException without it.
+    delete: async (key) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.removeTargets(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.removeTargets);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EventBridgeTargetInstance = InstanceType<typeof EventBridgeTarget>;

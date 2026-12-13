@@ -1,0 +1,388 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEventBusInput,
+  UpdateEventBusInput,
+  DescribeEventBusOutput,
+} from "@notation/blueprints-aws-eventbridge";
+import { values } from "@notation/blueprints-aws-eventbridge/event-bus";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgeClient } from "src/resources/utils/aws-clients";
+
+export type EventBridgeEventBusKey = {
+  Name: string;
+};
+
+export type EventBridgeEventBusCreateParams = {
+  Name: string;
+  EventSourceName?: string;
+  Description?: string;
+  KmsKeyIdentifier?: string;
+  DeadLetterConfig?: v.InferOutput<
+    (typeof eventBridgeEventBusItems)["DeadLetterConfig"]["value"]
+  >;
+  LogConfig?: v.InferOutput<
+    (typeof eventBridgeEventBusItems)["LogConfig"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof eventBridgeEventBusItems)["Tags"]["value"]>;
+};
+
+export type EventBridgeEventBusUpdateParams = {
+  Description?: string;
+  KmsKeyIdentifier?: string;
+  DeadLetterConfig?: v.InferOutput<
+    (typeof eventBridgeEventBusItems)["DeadLetterConfig"]["value"]
+  >;
+  LogConfig?: v.InferOutput<
+    (typeof eventBridgeEventBusItems)["LogConfig"]["value"]
+  >;
+};
+
+export type EventBridgeEventBusReadResult = {
+  Arn?: string;
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  ManagedBy?: string;
+};
+
+export type EventBridgeEventBusSchema = {
+  Key: EventBridgeEventBusKey;
+  CreateParams: EventBridgeEventBusCreateParams;
+  UpdateParams: EventBridgeEventBusUpdateParams;
+  ReadResult: EventBridgeEventBusReadResult;
+};
+
+// TODO: A name is unique within one account and Region. Names are distinguished
+//   by case: a bus whose name differs only in case is another bus, with its own
+//   ARN.
+// TODO: Policy is not a param, since CreateEventBus doesn't send it.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+const eventBridgeEventBus = resource<EventBridgeEventBusSchema>({
+  type: "aws/eventbridge/EventBridgeEventBus",
+  provider: "@notation/aws/resources",
+});
+
+const eventBridgeEventBusItems = {
+  // TODO: check: 1 to 256 characters of A-Z, a-z, 0-9 and . - _. A partner
+  //   event bus's name is the name of its partner event source, which has `/`; a
+  //   custom event bus's name has no `/`, doesn't begin with `aws.` and isn't
+  //   `default`.
+  // TODO: AWS refuses in CreateEventBus with ValidationException invalid input:
+  //   more than 256 characters.
+  // TODO: AWS refuses in CreateEventBus with ValidationException invalid input:
+  //   a character other than A-Z, a-z, 0-9 and . - _ /, such as `*` or `:`, or an
+  //   empty name.
+  // TODO: AWS refuses in UpdateEventBus, DeleteEventBus with
+  //   ValidationException invalid input: the bus's ARN.
+  // TODO: AWS refuses when EventSourceName is unset in CreateEventBus with
+  //   ValidationException invalid input: `/`.
+  // TODO: AWS refuses when EventSourceName is unset in CreateEventBus with
+  //   ValidationException invalid input: a name that begins with `aws.`.
+  // TODO: AWS refuses in CreateEventBus with ResourceAlreadyExistsException
+  //   already exists: `default`.
+  /**
+   * The name of the event bus.
+   *
+   * Constraint: 1 to 256 characters of A-Z, a-z, 0-9 and . - _. A partner event bus's name is the name of its partner event source, which has `/`; a custom event bus's name has no `/`, doesn't begin with `aws.` and isn't `default`.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: UpdateEventBus keeps it.
+  /** The ARN of the event bus, `arn:aws:events:{region}:{account}:event-bus/{Name}`. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters. Matches
+  //   `^aws\.partner(/[\.\-_A-Za-z0-9]+){2,}$`. The same as the bus's Name.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a value that doesn't match the pattern.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a value other than the bus's Name.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ResourceNotFoundException invalid input: the name of a partner event source
+  //   that doesn't exist.
+  // TODO: DescribeEventBus reads a partner event bus as it reads a custom bus:
+  //   its name, ARN, policy and creation time.
+  // TODO: DescribeEventBus doesn't return it.
+  /**
+   * The partner event source that a partner event bus is matched with.
+   *
+   * Constraint: 1 to 256 characters. Matches `^aws\.partner(/[\.\-_A-Za-z0-9]+){2,}$`. The same as the bus's Name.
+   */
+  EventSourceName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 512 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 512 characters.
+  /**
+   * The event bus's description.
+   *
+   * Constraint: 0 to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2,048 characters. Matches `^[a-zA-Z0-9_\-/:]*$`. A key
+  //   ARN, key ID, alias name or alias ARN of a symmetric customer managed key,
+  //   whose policy lets EventBridge (events.amazonaws.com) use kms:DescribeKey,
+  //   kms:GenerateDataKey and kms:Decrypt.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   AccessDeniedException invalid input: a key whose policy doesn't let
+  //   EventBridge use it.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: the alias of an AWS managed key, such as
+  //   `alias/aws/events`.
+  // TODO: when the aws/kms/key doesn't exist, AWS refuses the call with
+  //   ValidationException invalid input.
+  // TODO: CreateEventBus and DescribeEventBus return the key's ARN when
+  //   CreateEventBus was sent the key's ID.
+  // TODO: Schema discovery isn't supported on a bus with a customer managed
+  //   key: UpdateEventBus refuses a key for a bus with schema discovery on.
+  /**
+   * The KMS customer managed key that EventBridge encrypts the bus's events with. EventBridge uses an AWS owned key when there is none.
+   *
+   * Constraint: 0 to 2,048 characters. Matches `^[a-zA-Z0-9_\-/:]*$`. A key ARN, key ID, alias name or alias ARN of a symmetric customer managed key, whose policy lets EventBridge (events.amazonaws.com) use kms:DescribeKey, kms:GenerateDataKey and kms:Decrypt.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsKeyIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DeadLetterConfig.Arn: check: 1 to 1,600 characters. An ARN.
+  // TODO: DeadLetterConfig.Arn: AWS refuses in at least one of the calls that
+  //   set it with ValidationException invalid input: a string that isn't an ARN.
+  // TODO: DeadLetterConfig.Arn: when the aws/sqs/queue doesn't exist, AWS
+  //   accepts the call.
+  /**
+   * The SQS queue that EventBridge sends the bus's events to when it can't encrypt or decrypt them with the bus's KMS key.
+   *
+   * Default: the read leaves it out.
+   */
+  DeadLetterConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of the SQS queue.
+       *
+       * Constraint: 1 to 1,600 characters. An ARN.
+       */
+      Arn: v.string(),
+    }),
+  },
+  // TODO: No call removes LogConfig once it is set. Level OFF and IncludeDetail
+  //   NONE stop the logs, and DescribeEventBus then returns them.
+  // TODO: LogConfig doesn't name where the logs go. The destinations are
+  //   CloudWatch Logs vended log deliveries of the bus, which need
+  //   events:AllowVendedLogDeliveryForResource on the bus.
+  /**
+   * What the bus logs about the events that it receives and delivers.
+   *
+   * Default: the read leaves it out.
+   */
+  LogConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether the logs include the event and the target's details. */
+      IncludeDetail: v.picklist(values["LogConfig.IncludeDetail"]),
+      /** The steps of event processing that the bus logs. Each level includes the steps of the levels before it: OFF logs nothing, then ERROR, INFO and TRACE. */
+      Level: v.picklist(values["LogConfig.Level"]),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: CreateEventBus accepts two tags with the same key, and keeps the
+  //   last.
+  // TODO: Tags[].Key: check: 1 to 128 characters. Doesn't begin with `aws:`.
+  // TODO: Tags[].Key: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 128 characters.
+  // TODO: Tags[].Key: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: a key that begins with `aws:`.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: DescribeEventBus doesn't return it.
+  /**
+   * The event bus's tags.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 characters. Doesn't begin with `aws:`. */
+        Key: v.string(),
+        /** Constraint: 0 to 256 characters. */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: CreationTime is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  // TODO: UpdateEventBus keeps it.
+  /** The time that the bus was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: CreateEventBus sets it to CreationTime. UpdateEventBus and
+  //   PutPermission change it; TagResource and UntagResource don't.
+  /** The time that the bus was last changed. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: check: 1 to 128 characters.
+  /**
+   * The AWS service that manages the bus, for a bus that a service created for the account.
+   *
+   * Constraint: 1 to 128 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  ManagedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EventBridgeEventBusCreateParams,
+): CreateEventBusInput => ({
+  Name: params.Name,
+  EventSourceName: params.EventSourceName,
+  Description: params.Description,
+  KmsKeyIdentifier: params.KmsKeyIdentifier,
+  DeadLetterConfig: params.DeadLetterConfig,
+  LogConfig: params.LogConfig,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: EventBridgeEventBusKey,
+  params: EventBridgeEventBusUpdateParams,
+): UpdateEventBusInput => ({
+  Name: key.Name,
+  Description: params.Description ?? "",
+  KmsKeyIdentifier: params.KmsKeyIdentifier ?? "",
+  DeadLetterConfig: params.DeadLetterConfig ?? { Arn: "" },
+  LogConfig: params.LogConfig,
+});
+
+const keyRequest = (key: EventBridgeEventBusKey) => ({ Name: key.Name });
+
+const readParams = (output: DescribeEventBusOutput) => ({
+  Arn: output.Arn,
+  Description: output.Description,
+  KmsKeyIdentifier: output.KmsKeyIdentifier,
+  DeadLetterConfig: output.DeadLetterConfig,
+  LogConfig: output.LogConfig,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+  ManagedBy: output.ManagedBy,
+});
+
+/**
+ * A bus that receives events and sends each one to the targets of the bus's
+ * rules that match it.
+ *
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.2.0.
+ */
+export const EventBridgeEventBus = eventBridgeEventBus
+  .defineSchema(eventBridgeEventBusItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceAlreadyExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.createEventBus(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeEventBus, make ListTagsForResource.
+    read: async (key) => {
+      let output: DescribeEventBusOutput | undefined;
+      const eventBridge = eventBridgeClient();
+      try {
+        output = await eventBridge.describeEventBus(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.describeEventBus);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EventBridgeEventBus was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateEventBus only when Description, KmsKeyIdentifier,
+    //   DeadLetterConfig or LogConfig changes.
+    // TODO: after UpdateEventBus, make TagResource when tags are added or their
+    //   values change.
+    // TODO: after UpdateEventBus, make UntagResource when tags are removed.
+    update: async (key, _patch, params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.updateEventBus(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A program first deletes the bus's rules (aws/eventbridge/rule). Its
+    //   tags, description, key, dead-letter queue and log config don't need to be
+    //   removed first.
+    // TODO: DeleteEventBus can't delete the account's default bus. The docs
+    //   give no error code or message for this refusal.
+    delete: async (key) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.deleteEventBus(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type EventBridgeEventBusInstance = InstanceType<
+  typeof EventBridgeEventBus
+>;

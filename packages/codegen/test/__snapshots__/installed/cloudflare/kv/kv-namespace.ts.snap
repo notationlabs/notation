@@ -1,0 +1,245 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNamespaceInput,
+  UpdateNamespaceInput,
+  GetNamespaceOutput,
+} from "@notation/blueprints-cloudflare/kv";
+import { values } from "@notation/blueprints-cloudflare/kv/namespace";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { kv } from "src/api/kv";
+
+export type KVNamespaceKey = {
+  AccountId: string;
+  NamespaceId: string;
+};
+
+export type KVNamespaceCreateParams = {
+  AccountId: string;
+  Title: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  Mode?: (typeof values)["mode"][number];
+};
+
+export type KVNamespaceUpdateParams = {
+  Title: string;
+};
+
+export type KVNamespaceReadResult = {
+  SupportsUrlEncoding?: boolean;
+};
+
+export type KVNamespaceSchema = {
+  Key: KVNamespaceKey;
+  CreateParams: KVNamespaceCreateParams;
+  UpdateParams: KVNamespaceUpdateParams;
+  ReadResult: KVNamespaceReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns NamespaceId.
+const kvNamespace = resource<KVNamespaceSchema>({
+  type: "cloudflare/kv/KVNamespace",
+  provider: "@notation/cloudflare/resources",
+});
+
+const kvNamespaceItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the namespace. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 hexadecimal characters.
+  // TODO: Cloudflare refuses in GET
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}, PUT
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}, DELETE
+  //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id} with 10011
+  //   invalid input: a value with characters that aren't hexadecimal.
+  // TODO: A PUT that renames the namespace keeps it.
+  /**
+   * The identifier that Cloudflare gives the namespace. Calls that address the namespace send it as the path parameter `namespace_id`.
+   *
+   * Constraint: 32 hexadecimal characters.
+   */
+  NamespaceId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 512 Unicode code points. The limit counts code points,
+  //   not bytes, UTF-16 code units or graphemes: `€` and `😀` are 1 each, and a
+  //   family emoji such as `👨‍👩‍👧`, 3 emoji joined by 2 zero-width joiners, is
+  //   5.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10019 invalid input: an empty string.
+  // TODO: Cloudflare refuses in every call that sets it with 10010 invalid
+  //   input: more than 512 Unicode code points.
+  // TODO: Cloudflare refuses in every call that sets it with 10014 already
+  //   exists: a title that another namespace of the account has, in any
+  //   jurisdiction.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/storage/kv/namespaces with 10019 invalid input: a
+  //   number.
+  // TODO: Titles that differ only by case are different titles, so both can
+  //   exist in the account.
+  // TODO: Leading and trailing whitespace and line breaks are kept as sent.
+  // TODO: A rename to a title that isn't a string, such as a number or an
+  //   object, succeeds. The PUT's answer echoes the value as sent, and the
+  //   namespace stores its JSON text, such as `"5"`, which GET and the list
+  //   return.
+  /**
+   * The namespace's name, unique in the account.
+   *
+   * Constraint: 1 to 512 Unicode code points. The limit counts code points, not bytes, UTF-16 code units or graphemes: `€` and `😀` are 1 each, and a family emoji such as `👨‍👩‍👧`, 3 emoji joined by 2 zero-width joiners, is 5.
+   */
+  Title: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10010 invalid
+  //   input: a value that isn't one of `values`.
+  // TODO: Cloudflare refuses in every call that sets it with 10010 invalid
+  //   input: `null`.
+  /**
+   * The jurisdiction that the namespace stores its data in durably. Workers can still read it from anywhere, and its data can be cached outside the jurisdiction.
+   *
+   * Default: the read leaves it out.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10010 invalid
+  //   input: any value other than `instant`, including `null` and an empty
+  //   string.
+  // TODO: KV Instant is in private beta. An account without it is refused
+  //   `instant` with 403, code 10062, and nothing is created.
+  // TODO: GET /accounts/{account_id}/storage/kv/namespaces/{namespace_id}
+  //   doesn't return it.
+  /** `instant` makes a KV Instant namespace. Without it, the namespace is a classic namespace. */
+  Mode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.mode),
+  },
+  /**
+   * Whether the calls on the namespace's keys URL-decode a key name in the URL before they use it.
+   *
+   * Default: `true`.
+   */
+  SupportsUrlEncoding: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: KVNamespaceCreateParams,
+): CreateNamespaceInput => ({
+  account_id: params.AccountId,
+  title: params.Title,
+  jurisdiction: params.Jurisdiction,
+  mode: params.Mode,
+});
+
+const updateRequest = (
+  key: KVNamespaceKey,
+  params: KVNamespaceUpdateParams,
+): UpdateNamespaceInput => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+  title: params.Title,
+});
+
+const keyRequest = (key: KVNamespaceKey) => ({
+  account_id: key.AccountId,
+  namespace_id: key.NamespaceId,
+});
+
+const readParams = (output: GetNamespaceOutput) => ({
+  Title: output.title,
+  Jurisdiction: output.jurisdiction,
+  SupportsUrlEncoding: output.supports_url_encoding,
+});
+
+/**
+ * A key-value store of an account, which Workers read and write through a
+ * binding.
+ *
+ * Follows the blueprint `cloudflare/kv/namespace` at version 2.3.0.
+ */
+export const KVNamespace = kvNamespace
+  .defineSchema(kvNamespaceItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await kv.createNamespace(createRequest(params));
+        return { NamespaceId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetNamespaceOutput | undefined;
+      try {
+        output = await kv.getNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kv.getNamespace);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KVNamespace was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PUT
+    //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id} only when
+    //   title changes.
+    update: async (key, _patch, params) => {
+      try {
+        await kv.updateNamespace(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A namespace that has keys can be deleted without emptying it first,
+    //   and its keys go with it. The calls on its keys answer 404, code 10013,
+    //   `get namespace: 'namespace not found'` only some time after the delete:
+    //   just after it, they still return the keys. In the tests' runs that lasted
+    //   15 to 45 seconds.
+    // TODO: A namespace created with the title of a deleted one gets a new id
+    //   and has none of the deleted namespace's keys.
+    // TODO: A namespace that a deployed Worker binds can be deleted. The
+    //   Worker's binding still names the deleted id, and the Workers API then
+    //   refuses an upload of the Worker with that binding with 400, code 10041.
+    delete: async (key) => {
+      try {
+        await kv.deleteNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kv.deleteNamespace);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type KVNamespaceInstance = InstanceType<typeof KVNamespace>;

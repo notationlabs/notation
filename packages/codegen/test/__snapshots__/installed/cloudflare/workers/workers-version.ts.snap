@@ -1,0 +1,1290 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVersionInput,
+  GetVersionOutput,
+} from "@notation/blueprints-cloudflare/workers";
+import { values } from "@notation/blueprints-cloudflare/workers/version";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workers } from "src/api/workers";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type WorkersVersionKey = {
+  AccountId: string;
+  WorkerId: string;
+  VersionId: string;
+};
+
+export type WorkersVersionCreateParams = {
+  AccountId: string;
+  WorkerId: string;
+  Annotations?: v.InferOutput<
+    (typeof workersVersionItems)["Annotations"]["value"]
+  >;
+  CompatibilityDate?: string;
+  CompatibilityFlags?: Array<string>;
+  MainModule: string;
+  Modules?: v.InferOutput<(typeof workersVersionItems)["Modules"]["value"]>;
+  Bindings?: v.InferOutput<(typeof workersVersionItems)["Bindings"]["value"]>;
+  Exports?: v.InferOutput<(typeof workersVersionItems)["Exports"]["value"]>;
+  Containers?: v.InferOutput<
+    (typeof workersVersionItems)["Containers"]["value"]
+  >;
+  Migrations?: v.InferOutput<
+    (typeof workersVersionItems)["Migrations"]["value"]
+  >;
+  Assets?: v.InferOutput<(typeof workersVersionItems)["Assets"]["value"]>;
+  Placement?: v.InferOutput<(typeof workersVersionItems)["Placement"]["value"]>;
+  Limits?: v.InferOutput<(typeof workersVersionItems)["Limits"]["value"]>;
+  CacheOptions?: v.InferOutput<
+    (typeof workersVersionItems)["CacheOptions"]["value"]
+  >;
+  PackageDependencies?: v.InferOutput<
+    (typeof workersVersionItems)["PackageDependencies"]["value"]
+  >;
+};
+
+export type WorkersVersionUpdateParams = {};
+
+export type WorkersVersionReadResult = {
+  Number?: number;
+  MigrationTag?: string;
+  CreatedOn?: string;
+  AuthorEmail?: string;
+  AuthorId?: string;
+  Source?: string;
+  StartupTimeMs?: number;
+  Urls?: Array<string>;
+};
+
+export type WorkersVersionSchema = {
+  Key: WorkersVersionKey;
+  CreateParams: WorkersVersionCreateParams;
+  UpdateParams: WorkersVersionUpdateParams;
+  ReadResult: WorkersVersionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type WorkersVersionDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns VersionId.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: bindings[].key_base64: optional, since the validator can't check that
+//   it is required when bindings[].format is raw or pkcs8 or spki.
+// TODO: bindings[].key_jwk: optional, since the validator can't check that it
+//   is required when bindings[].format is jwk.
+const workersVersion = resource<WorkersVersionSchema>({
+  type: "cloudflare/workers/WorkersVersion",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersVersionItems = {
+  /** The account that owns the Worker. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
+  //   the call with 10007 not found.
+  // TODO: derive WorkerId, or leave it a param that the user sets.
+  /** The Worker that the version belongs to. The path takes its `id` or its `name`. */
+  WorkerId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Version identifier. */
+  VersionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Numbers count from 1 for each Worker.
+  /** The integer version number, starting from one. */
+  Number: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: `workers/message` and `workers/tag` are returned by every read. A
+  //   `workers/message` over 1,000 bytes is cut to 997 bytes and `...`, not
+  //   refused. Cloudflare sets `workers/triggered_by` to `create_version_api` and
+  //   ignores a value that the request sends.
+  // TODO: annotations.workers/tag: check: At most 100 bytes.
+  // TODO: annotations.workers/tag: Cloudflare refuses in at least one of the
+  //   calls that set it with 10021 invalid input: more than 100 bytes.
+  // TODO: annotations.workers/triggered_by: an output inside an input value,
+  //   left out.
+  /** Metadata about the version. */
+  Annotations: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Human-readable message about the version. */
+      "workers/message": v.optional(v.string()),
+      /**
+       * User-provided identifier for the version.
+       *
+       * Constraint: At most 100 bytes.
+       */
+      "workers/tag": v.optional(v.string()),
+    }),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10021 invalid input: a date in the future.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10021 invalid input: a value that isn't a date.
+  // TODO: Read back as sent.
+  /**
+   * Date indicating targeted support in the Workers runtime.
+   *
+   * Default: the read leaves it out.
+   */
+  CompatibilityDate: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10021 invalid input: a flag that the runtime doesn't have.
+  // TODO: The flags are read back in the order sent, not sorted.
+  /**
+   * Enables or disables specific Workers runtime features, such as upcoming features or changes outside the `compatibility_date`.
+   *
+   * Default: the read leaves it out.
+   */
+  CompatibilityFlags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10021 invalid input: a name that isn't one of the version's modules.
+  /** The name of the main module in the `modules` array (e.g. */
+  MainModule: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions, PATCH
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/latest with
+  //   10068 invalid input: a main module whose default export has no event
+  //   handler (such as `fetch` or `scheduled`), such as a `WorkerEntrypoint`
+  //   class with only RPC methods, and that has no named export that is a
+  //   function or a class.
+  // TODO: `getVersion` and `getLatestVersion` return `modules` only with
+  //   `include=modules`, with the content as sent.
+  // TODO: To upload a `WorkerEntrypoint` class with only RPC methods as the
+  //   default export, also export it by name (`export { Github as default, Github
+  //   }`), or give it a handler such as `fetch`. A named export that is a
+  //   function or a class, or no default export at all, is enough to avoid 10068.
+  //   Declaring the class or `default` in `exports`, the `compatibility_date`
+  //   (from 2023-01-01 to 2026-12-01) and `nodejs_compat` make no difference. The
+  //   scripts API's `PUT /accounts/{account_id}/workers/scripts/{script_name}`
+  //   refuses and accepts the same modules.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /**
+   * Code, sourcemaps, and other content used at runtime.
+   *
+   * Default: the read leaves it out.
+   */
+  Modules: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The base64-encoded module content. */
+        content_base64: v.optional(v.string()),
+        /** The content type of the module. */
+        content_type: v.optional(v.string()),
+        /** The name of the module. */
+        name: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: Cloudflare refuses two entries with the same name, with 10053 invalid
+  //   input.
+  // TODO: Each version has all of the Worker's bindings: a binding that a
+  //   version leaves out is gone from it, a secret too. A secret is a
+  //   `secret_text` binding, which a read returns without `text`. To keep a
+  //   binding of the last version without its value, such as a secret, a version
+  //   sends `{"type": "inherit", "name": ...}`, in place of the legacy
+  //   `keep_bindings`.
+  // TODO: The legacy `PUT
+  //   /accounts/{account_id}/workers/scripts/{script_name}/secrets`, which no
+  //   blueprint lists, makes a new version with the last version's bindings and
+  //   the secret.
+  // TODO: A version accepts each binding kind that notation uses (`plain_text`,
+  //   `json`, `secret_text`, `kv_namespace`, `r2_bucket`, `service` with and
+  //   without `entrypoint`, `durable_object_namespace` of another Worker's class
+  //   with `script_name`, `worker_loader`), and each gives the Worker its value
+  //   or resource at runtime. The answer and a read return the bindings sorted by
+  //   `name`, not in the order sent. A read adds `environment: "production"` to a
+  //   `service` binding and the namespace's `namespace_id` to a
+  //   `durable_object_namespace` binding, and leaves `text` out of a
+  //   `secret_text` binding.
+  // TODO: Without `version_id`, an `inherit` binding takes the binding of the
+  //   newest version, also when that version isn't deployed. `version_id` takes
+  //   it from that version, and `old_name` takes the binding of that name under
+  //   the inherit binding's `name`. The new version reads back with the inherited
+  //   binding itself, not with `inherit`. An `inherit` binding whose `version_id`
+  //   isn't a version of the Worker, or isn't an id, or whose `old_name` the
+  //   version doesn't have, is refused with error 10057.
+  // TODO: A request can send the bindings as `env`, keyed by name, in place of
+  //   `bindings`, with the same result; a request with both is refused with error
+  //   10021.
+  // TODO: A version that binds a KV namespace that doesn't exist is refused
+  //   with error 10041 (10042 for a value that isn't an id), and a Secrets Store
+  //   store or secret that doesn't exist with error 10182. A `service` binding's
+  //   `entrypoint` isn't checked: one that the Worker doesn't export is accepted.
+  // TODO: A version that isn't deployed can bind only a class whose namespace
+  //   exists. With `deploy=true`, the first version of a Worker can declare a
+  //   class in `exports`, or in a tagged migration, and bind it.
+  // TODO: bindings[].name: Cloudflare refuses in at least one of the calls that
+  //   set it with 10052 invalid input: an empty name.
+  // TODO: bindings[].name: The model describes the name as a JavaScript
+  //   variable name, but names that aren't identifiers, such as `1a`, `a b` and
+  //   `a-b`, are accepted and read back as sent.
+  // TODO: bindings[].instance_name: required when bindings[].type is ai_search,
+  //   which the schema may not check.
+  // TODO: bindings[].instance_name: accepted only when bindings[].type is
+  //   ai_search.
+  // TODO: bindings[].namespace: required when bindings[].type is
+  //   ai_search_namespace or messaging or artifacts or dispatch_namespace, which
+  //   the schema may not check.
+  // TODO: bindings[].namespace: accepted only when bindings[].type is ai_search
+  //   or ai_search_namespace or messaging or artifacts or dispatch_namespace.
+  // TODO: bindings[].dataset: required when bindings[].type is
+  //   analytics_engine, which the schema may not check.
+  // TODO: bindings[].dataset: accepted only when bindings[].type is
+  //   analytics_engine.
+  // TODO: bindings[].database_id: required when bindings[].type is d1, which
+  //   the schema may not check.
+  // TODO: bindings[].database_id: accepted only when bindings[].type is d1.
+  // TODO: bindings[].id: required when bindings[].type is hyperdrive, which the
+  //   schema may not check.
+  // TODO: bindings[].id: accepted only when bindings[].type is d1 or
+  //   hyperdrive.
+  // TODO: bindings[].part: required when bindings[].type is data_blob or
+  //   text_blob or wasm_module, which the schema may not check.
+  // TODO: bindings[].part: accepted only when bindings[].type is data_blob or
+  //   text_blob or wasm_module.
+  // TODO: bindings[].outbound: accepted only when bindings[].type is
+  //   dispatch_namespace.
+  // TODO: bindings[].class_name: accepted only when bindings[].type is
+  //   durable_object_namespace or workflow.
+  // TODO: bindings[].class_name: A `durable_object_namespace` binding needs
+  //   `class_name` or `namespace_id`.
+  // TODO: bindings[].dispatch_namespace: accepted only when bindings[].type is
+  //   durable_object_namespace.
+  // TODO: bindings[].environment: accepted only when bindings[].type is
+  //   durable_object_namespace or service.
+  // TODO: bindings[].namespace_id: required when bindings[].type is
+  //   kv_namespace or ratelimit, which the schema may not check.
+  // TODO: bindings[].namespace_id: accepted only when bindings[].type is
+  //   durable_object_namespace or kv_namespace or ratelimit.
+  // TODO: bindings[].script_name: accepted only when bindings[].type is
+  //   durable_object_namespace or workflow.
+  // TODO: bindings[].script_name: when the cloudflare/workers/worker doesn't
+  //   exist, Cloudflare refuses the call with 10061 invalid input.
+  // TODO: bindings[].old_name: accepted only when bindings[].type is inherit.
+  // TODO: bindings[].version_id: accepted only when bindings[].type is inherit.
+  // TODO: bindings[].certificate_id: required when bindings[].type is
+  //   mtls_certificate, which the schema may not check.
+  // TODO: bindings[].certificate_id: accepted only when bindings[].type is
+  //   mtls_certificate.
+  // TODO: bindings[].text: required when bindings[].type is plain_text or
+  //   secret_text, which the schema may not check.
+  // TODO: bindings[].text: accepted only when bindings[].type is plain_text or
+  //   secret_text.
+  // TODO: bindings[].json: accepted only when bindings[].type is json.
+  // TODO: bindings[].json: The value can be any JSON value: an object, a list,
+  //   a string, a number, a boolean or `null`. The read gives it back as sent.
+  // TODO: bindings[].json: The model says that a `json` binding requires
+  //   `json`, but a `json` binding without it is accepted, and the read gives
+  //   `json` as `null`.
+  // TODO: bindings[].pipeline: required when bindings[].type is pipelines,
+  //   which the schema may not check.
+  // TODO: bindings[].pipeline: accepted only when bindings[].type is pipelines.
+  // TODO: bindings[].stream: required when bindings[].type is k2, which the
+  //   schema may not check.
+  // TODO: bindings[].stream: accepted only when bindings[].type is k2.
+  // TODO: bindings[].queue_name: required when bindings[].type is queue, which
+  //   the schema may not check.
+  // TODO: bindings[].queue_name: accepted only when bindings[].type is queue.
+  // TODO: bindings[].simple: required when bindings[].type is ratelimit, which
+  //   the schema may not check.
+  // TODO: bindings[].simple: accepted only when bindings[].type is ratelimit.
+  // TODO: bindings[].simple.limit: It is read back as sent, also with a
+  //   fraction, such as 1.5.
+  // TODO: bindings[].bucket_name: required when bindings[].type is r2_bucket,
+  //   which the schema may not check.
+  // TODO: bindings[].bucket_name: accepted only when bindings[].type is
+  //   r2_bucket.
+  // TODO: bindings[].bucket_name: when the cloudflare/r2/bucket doesn't exist,
+  //   Cloudflare refuses the call with 10085 invalid input.
+  // TODO: bindings[].jurisdiction: accepted only when bindings[].type is
+  //   r2_bucket.
+  // TODO: bindings[].allowed_destination_addresses: accepted only when
+  //   bindings[].type is send_email.
+  // TODO: bindings[].allowed_sender_addresses: accepted only when
+  //   bindings[].type is send_email.
+  // TODO: bindings[].destination_address: accepted only when bindings[].type is
+  //   send_email.
+  // TODO: bindings[].entrypoint: accepted only when bindings[].type is service.
+  // TODO: bindings[].service: required when bindings[].type is service, which
+  //   the schema may not check.
+  // TODO: bindings[].service: accepted only when bindings[].type is service.
+  // TODO: bindings[].service: when the cloudflare/workers/worker doesn't exist,
+  //   Cloudflare refuses the call with 10143 invalid input.
+  // TODO: bindings[].service: A `service` binding without `service` is refused
+  //   as a binding of a Worker named `''`.
+  // TODO: bindings[].index_name: required when bindings[].type is vectorize,
+  //   which the schema may not check.
+  // TODO: bindings[].index_name: accepted only when bindings[].type is
+  //   vectorize.
+  // TODO: bindings[].secret_name: required when bindings[].type is
+  //   secrets_store_secret, which the schema may not check.
+  // TODO: bindings[].secret_name: accepted only when bindings[].type is
+  //   secrets_store_secret.
+  // TODO: bindings[].store_id: required when bindings[].type is
+  //   secrets_store_secret, which the schema may not check.
+  // TODO: bindings[].store_id: accepted only when bindings[].type is
+  //   secrets_store_secret.
+  // TODO: bindings[].app_id: required when bindings[].type is flagship, which
+  //   the schema may not check.
+  // TODO: bindings[].app_id: accepted only when bindings[].type is flagship.
+  // TODO: bindings[].algorithm: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: a value that isn't an object.
+  // TODO: bindings[].algorithm: required when bindings[].type is secret_key,
+  //   which the schema may not check.
+  // TODO: bindings[].algorithm: accepted only when bindings[].type is
+  //   secret_key.
+  // TODO: bindings[].algorithm: The value is an object of any shape, and the
+  //   read gives it back as sent.
+  // TODO: bindings[].format: required when bindings[].type is secret_key, which
+  //   the schema may not check.
+  // TODO: bindings[].format: accepted only when bindings[].type is secret_key.
+  // TODO: bindings[].key_base64: required when bindings[].format is raw or
+  //   pkcs8 or spki, which the schema may not check.
+  // TODO: bindings[].key_base64: accepted only when bindings[].type is
+  //   secret_key.
+  // TODO: bindings[].key_base64: The read leaves it out.
+  // TODO: bindings[].key_jwk: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: a value that isn't an object.
+  // TODO: bindings[].key_jwk: required when bindings[].format is jwk, which the
+  //   schema may not check.
+  // TODO: bindings[].key_jwk: accepted only when bindings[].type is secret_key.
+  // TODO: bindings[].key_jwk: The value is an object of any shape. The read
+  //   leaves it out.
+  // TODO: bindings[].usages: required when bindings[].type is secret_key, which
+  //   the schema may not check.
+  // TODO: bindings[].usages: accepted only when bindings[].type is secret_key.
+  // TODO: bindings[].workflow_name: required when bindings[].type is workflow,
+  //   which the schema may not check.
+  // TODO: bindings[].workflow_name: accepted only when bindings[].type is
+  //   workflow.
+  // TODO: bindings[].service_id: required when bindings[].type is vpc_service,
+  //   which the schema may not check.
+  // TODO: bindings[].service_id: accepted only when bindings[].type is
+  //   vpc_service.
+  // TODO: bindings[].identity: accepted only when bindings[].type is
+  //   vpc_network.
+  // TODO: bindings[].network_id: accepted only when bindings[].type is
+  //   vpc_network.
+  // TODO: bindings[].tunnel_id: accepted only when bindings[].type is
+  //   vpc_network.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** Bindings attached to the version, as an array of objects that each name themselves. */
+  Bindings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.variant("type", [
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai_search"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The user-chosen instance name. */
+          instance_name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai_search_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("messaging"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("analytics_engine"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the dataset to bind to. */
+          dataset: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("artifacts"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("assets"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("browser"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("d1"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          database_id: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("data_blob"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("dispatch_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+          /** Outbound worker. */
+          outbound: v.optional(
+            v.object({
+              /** Pass information from the Dispatch Worker to the Outbound Worker through the parameters. */
+              params: v.optional(
+                v.array(
+                  v.object({
+                    /** Name of the parameter. */
+                    name: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** Outbound worker. */
+              worker: v.optional(
+                v.object({
+                  /** Entrypoint to invoke on the outbound worker. */
+                  entrypoint: v.optional(v.string()),
+                  /** Environment of the outbound worker. */
+                  environment: v.optional(v.string()),
+                  /** Name of the outbound worker. */
+                  service: v.optional(v.string()),
+                }),
+              ),
+            }),
+          ),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("durable_object_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The exported class name of the Durable Object. */
+          class_name: v.optional(v.string()),
+          /** The dispatch namespace the Durable Object script belongs to. */
+          dispatch_namespace: v.optional(v.string()),
+          /** The environment of the script_name to bind to. */
+          environment: v.optional(v.string()),
+          /** Namespace identifier tag. */
+          namespace_id: v.optional(v.string()),
+          /** The script where the Durable Object is defined, if it is external to this Worker. */
+          script_name: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("hyperdrive"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("inherit"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The old name of the inherited binding. */
+          old_name: v.optional(v.string()),
+          /** Identifier for the version to inherit the binding from. */
+          version_id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("images"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("json"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /**
+           * JSON data to use.
+           *
+           * Default: `null`.
+           */
+          json: v.optional(v.unknown()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("kv_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Namespace identifier tag. */
+          namespace_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("media"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("mtls_certificate"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the certificate to bind to. */
+          certificate_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("plain_text"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The text value to use. */
+          text: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("pipelines"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Pipeline to bind to. */
+          pipeline: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("k2"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** ID of a K2 stream owned by the account deploying the Worker. */
+          stream: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("queue"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Queue to bind to. */
+          queue_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ratelimit"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Namespace identifier tag. */
+          namespace_id: v.string(),
+          /** The rate limit configuration. */
+          simple: v.object({
+            /** The number of requests that the limit allows in each period. */
+            limit: v.optional(v.number()),
+            /** Duration in seconds to apply the mitigation action after the rate limit is exceeded. */
+            mitigation_timeout: v.optional(v.pipe(v.number(), v.integer())),
+            /** The period in seconds. */
+            period: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("r2_bucket"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** R2 bucket to bind to. */
+          bucket_name: v.string(),
+          /** The [jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions) of the R2 bucket. */
+          jurisdiction: v.optional(
+            v.picklist(values["bindings[].jurisdiction"]),
+          ),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secret_text"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The text value to use. */
+          text: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("send_email"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** List of allowed destination addresses. */
+          allowed_destination_addresses: v.optional(v.array(v.string())),
+          /** List of allowed sender addresses. */
+          allowed_sender_addresses: v.optional(v.array(v.string())),
+          /** Destination address for the email. */
+          destination_address: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("service"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The environment of the script_name to bind to. */
+          environment: v.optional(v.string()),
+          /** Entrypoint to invoke on the target Worker. */
+          entrypoint: v.optional(v.string()),
+          /** Name of Worker to bind to. */
+          service: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("text_blob"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vectorize"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Vectorize index to bind to. */
+          index_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("version_metadata"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secrets_store_secret"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the secret in the store. */
+          secret_name: v.string(),
+          /** ID of the store containing the secret. */
+          store_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("flagship"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** ID of the Flagship app to bind to for feature flag evaluation. */
+          app_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secret_key"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Algorithm-specific key parameters, as SubtleCrypto's `importKey` takes them, such as `{ "name": "HMAC", "hash": "SHA-256" }`. */
+          algorithm: v.unknown(),
+          /** Data format of the key. */
+          format: v.picklist(values["bindings[].format"]),
+          /** Base64-encoded key data. */
+          key_base64: v.optional(v.string()),
+          /** Key data in JSON Web Key format. */
+          key_jwk: v.optional(v.unknown()),
+          /** Allowed operations with the key. */
+          usages: v.array(v.picklist(values["bindings[].usages"])),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("workflow"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The exported class name of the Durable Object. */
+          class_name: v.optional(v.string()),
+          /** The script where the Durable Object is defined, if it is external to this Worker. */
+          script_name: v.optional(v.string()),
+          /** Name of the Workflow to bind to. */
+          workflow_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("wasm_module"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vpc_service"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the VPC service to bind to. */
+          service_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vpc_network"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Enables Gateway identity for the binding. */
+          identity: v.optional(v.picklist(values["bindings[].identity"])),
+          /** Identifier of the network to bind to. */
+          network_id: v.optional(v.string()),
+          /** UUID of the Cloudflare Tunnel to bind to. */
+          tunnel_id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("worker_loader"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+      ]),
+    ),
+  },
+  // TODO: Only a deployed version applies its exports: `deploy=true`, or a
+  //   later deployment of the version. A live entry of a class that has no
+  //   namespace creates one, and the answer lists the class in
+  //   `exports_reconciliation.created`. A version that isn't deployed creates no
+  //   namespace.
+  // TODO: A deployed version must list every class that has a namespace on the
+  //   Worker, live or as a tombstone. A version that leaves one out is refused
+  //   with error 100402 and scenario `provisioned_class_missing_from_config`. An
+  //   empty `exports` map counts as no map: it is accepted, read back as absent,
+  //   and keeps the namespaces.
+  // TODO: A `renamed` tombstone with `renamed_to`, together with a live entry
+  //   of the new class, moves the namespace and its objects to the new class: the
+  //   namespace keeps its id and the objects keep their storage. A later version
+  //   can leave the tombstone out.
+  // TODO: A `deleted` tombstone deletes the namespace and its objects. A read
+  //   of the version still returns the tombstone.
+  // TODO: A namespace moves to another Worker, with its objects, in three
+  //   deployed versions. 1. The target declares the class `expecting-transfer`
+  //   with `transfer_from` naming the source, and without a binding of the class
+  //   (a binding is refused with error 10061); this can be the target's first
+  //   version. 2. The source declares the class `transferred` with
+  //   `transferred_to` naming the target; the answer lists it in
+  //   `exports_reconciliation.transferred` with phase `committed`, and the class
+  //   can stay in the source's code. 3. The target declares the class live and
+  //   binds it.
+  // TODO: Step 2 of a transfer needs a whole version of the source, which the
+  //   version create makes. When the source's code isn't at hand, there are two
+  //   fallbacks. (a) Rebuild the version from the last one: read it with `GET
+  //   .../versions/{version_id}?include=modules`, and create a version with its
+  //   `compatibility_date`, `main_module` and `modules`, the `transferred`
+  //   tombstone, and an `inherit` binding for each of its bindings except the
+  //   binding of the class that moves. (b) The legacy `PATCH
+  //   /accounts/{account_id}/workers/scripts/{script_name}/settings` with a
+  //   `settings` part of `{"exports": {...}}` commits the transfer without an
+  //   upload: it makes a version from the latest one and deploys it, and repoints
+  //   the source's binding of the class to the target (`script_name` and the same
+  //   `namespace_id`). Both are calls on the source Worker, which a program makes
+  //   in place of the source's own code, not steps of creating a version.
+  // TODO: Once a Worker has been deployed with `exports`, later deploys can't
+  //   return to `migrations`.
+  /** Declarative exports for the version, including Durable Object classes (with their `storage` backend) and named Worker entrypoints. */
+  Exports: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(
+      v.string(),
+      v.object({
+        /** Cache override for this entrypoint. */
+        cache: v.optional(
+          v.object({
+            /** Whether caching is enabled for this entrypoint. */
+            enabled: v.optional(v.boolean()),
+          }),
+        ),
+        /** The export's lifecycle: `created` (or no `state`) for a live class, `expecting-transfer` for a class that waits for a namespace from another Worker, or a tombstone, `deleted`, `renamed` or `transferred`, which records what happened to a class's namespace. */
+        state: v.optional(v.picklist(values["exports[].state"])),
+        /** The kind of export: `worker` for a named Worker entrypoint, which can carry `cache`, or `durable-object` for a Durable Object class. */
+        type: v.optional(v.picklist(values["exports[].type"])),
+        /** Name of the container (declared in the upload's `metadata.containers`) that backs this Durable Object. */
+        container: v.optional(v.string()),
+        /** Durable Object storage backend. */
+        storage: v.optional(v.picklist(values["exports[].storage"])),
+        /** The destination class name. */
+        renamed_to: v.optional(v.string()),
+        /** The destination script name. */
+        transferred_to: v.optional(v.string()),
+        /** The source script name to receive the namespace from. */
+        transfer_from: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: A deployed version sets `use_containers` on the Durable Object
+  //   namespace of each class that its containers name, also on a namespace that
+  //   an earlier version created. A version that leaves a class out of
+  //   `containers` doesn't turn the flag off. A container application can run
+  //   containers only for a namespace with the flag.
+  // TODO: When a container class moves to another Worker, the target's
+  //   `expecting-transfer` version must list the class in its containers
+  //   (otherwise error 100402 with scenario
+  //   `transfer_container_parity_mismatch`), and the source's `transferred`
+  //   version must leave it out (otherwise error 100402 with scenario
+  //   `container_class_not_durable_object`). The namespace keeps its id and its
+  //   `use_containers` flag.
+  // TODO: The legacy `PATCH
+  //   /accounts/{account_id}/workers/scripts/{script_name}/settings` whose
+  //   `settings` part has only the `transferred` exports commits a container
+  //   class's move without error 100402: the version that it makes from the
+  //   source's latest one leaves out that version's `containers`. A container
+  //   application bound to the namespace stays bound to it, and the namespace
+  //   keeps its id and its `use_containers` flag.
+  // TODO: containers[].name: The OpenAPI model lists only `class_name`. A
+  //   container with only `name`, which an export names in `container`, is
+  //   accepted, read back as sent, and enables the export's namespace.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** List of containers attached to a Worker. */
+  Containers: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Select which Durable Object class should get this container attached. */
+        class_name: v.optional(v.string()),
+        /** The name of the container, which a Durable Object export names in its `container`. A version can name its containers this way in place of `class_name`. */
+        name: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: A deployed version applies its migrations. With `new_tag`, the
+  //   version can bind a class that the migration creates, and `migration_tag` is
+  //   read back. A migration without `new_tag` is refused (error 10065).
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** Migrations for Durable Objects associated with the version. */
+  Migrations: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Tag to set as the latest migration tag. */
+      new_tag: v.optional(v.string()),
+      /** Tag used to verify against the latest migration tag for this Worker. */
+      old_tag: v.optional(v.string()),
+      /** A list of classes to delete Durable Object namespaces from. */
+      deleted_classes: v.optional(v.array(v.string())),
+      /** A list of classes to create Durable Object namespaces from. */
+      new_classes: v.optional(v.array(v.string())),
+      /** A list of classes to create Durable Object namespaces with SQLite from. */
+      new_sqlite_classes: v.optional(v.array(v.string())),
+      /** A list of classes with Durable Object namespaces that were renamed. */
+      renamed_classes: v.optional(
+        v.array(
+          v.object({
+            from: v.optional(v.string()),
+            to: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** A list of transfers for Durable Object namespaces from a different Worker and class to a class defined in this Worker. */
+      transferred_classes: v.optional(
+        v.array(
+          v.object({
+            from: v.optional(v.string()),
+            from_script: v.optional(v.string()),
+            to: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Migrations to apply in order. */
+      steps: v.optional(
+        v.array(
+          v.object({
+            /** A list of classes to delete Durable Object namespaces from. */
+            deleted_classes: v.optional(v.array(v.string())),
+            /** A list of classes to create Durable Object namespaces from. */
+            new_classes: v.optional(v.array(v.string())),
+            /** A list of classes to create Durable Object namespaces with SQLite from. */
+            new_sqlite_classes: v.optional(v.array(v.string())),
+            /** A list of classes with Durable Object namespaces that were renamed. */
+            renamed_classes: v.optional(
+              v.array(
+                v.object({
+                  from: v.optional(v.string()),
+                  to: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** A list of transfers for Durable Object namespaces from a different Worker and class to a class defined in this Worker. */
+            transferred_classes: v.optional(
+              v.array(
+                v.object({
+                  from: v.optional(v.string()),
+                  from_script: v.optional(v.string()),
+                  to: v.optional(v.string()),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: assets.config.run_worker_first: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: a value that is neither a boolean nor a list of strings.
+  // TODO: assets.config.run_worker_first: The value is a boolean or a list of
+  //   strings, and the read gives it back as sent.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** Configuration for assets within a Worker. */
+  Assets: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Configuration for assets within a Worker. */
+      config: v.optional(
+        v.object({
+          /** The public URL path prefix under which assets are served. */
+          base_path: v.optional(v.string()),
+          /** Determines the redirects and rewrites of requests for HTML content. */
+          html_handling: v.optional(
+            v.picklist(values["assets.config.html_handling"]),
+          ),
+          /** Determines the response when a request does not match a static asset, and there is no Worker script. */
+          not_found_handling: v.optional(
+            v.picklist(values["assets.config.not_found_handling"]),
+          ),
+          /** Whether a request goes to the Worker before the assets: `true` for every request, as `["/*"]` does, or a list of path rules, each starting with `/` or `!/`, with `*` as a glob. A negative rule takes precedence. */
+          run_worker_first: v.optional(v.unknown()),
+        }),
+      ),
+      /** Token provided upon successful upload of all files from a registered manifest. */
+      jwt: v.optional(v.string()),
+    }),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** Configuration for [Smart Placement](https://developers.cloudflare.com/workers/configuration/smart-placement). */
+  Placement: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** How the Worker is placed: `smart` enables [Smart Placement](https://developers.cloudflare.com/workers/configuration/smart-placement), and `targeted` places it near the `region`, `hostname`, `host` or `target` that the placement names. */
+      mode: v.optional(v.picklist(values["placement.mode"])),
+      /** Cloud region for targeted placement in format 'provider:region'. */
+      region: v.optional(v.string()),
+      /** HTTP hostname for targeted placement. */
+      hostname: v.optional(v.string()),
+      /** TCP host and port for targeted placement. */
+      host: v.optional(v.string()),
+      /** Array of placement targets (currently limited to single target). */
+      target: v.optional(
+        v.array(
+          v.object({
+            /** Cloud region in format 'provider:region'. */
+            region: v.optional(v.string()),
+            /** HTTP hostname for targeted placement. */
+            hostname: v.optional(v.string()),
+            /** TCP host:port for targeted placement. */
+            host: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: `limits.cpu_ms`, `placement: {mode: "smart"}` and `cache_options` are
+  //   accepted and read back.
+  /** Resource limits enforced at runtime. */
+  Limits: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** CPU time limit in milliseconds. */
+      cpu_ms: v.optional(v.pipe(v.number(), v.integer())),
+      /** Subrequest limit per request. */
+      subrequests: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** Global CacheW configuration for the Worker. */
+  CacheOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Whether cached responses are shared across Worker version uploads.
+       *
+       * Default: `false`.
+       */
+      cross_version_cache: v.optional(v.boolean()),
+      /** Whether caching is enabled for this Worker. */
+      enabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+  //   doesn't return it.
+  /** The list of npm packages that were installed and used when this Worker version was built. */
+  PackageDependencies: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The exact version that was resolved and installed by the package manager. */
+        installedVersion: v.optional(v.string()),
+        /** The npm package name. */
+        name: v.optional(v.string()),
+        /** The version constraint as written in package.json. */
+        packageJsonVersion: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Durable Object migration tag. */
+  MigrationTag: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the version was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Email of the user who created the version. */
+  AuthorEmail: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Identifier of the user who created the version. */
+  AuthorId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The client used to create the version. */
+  Source: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Time in milliseconds spent on [Worker startup](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time). */
+  StartupTimeMs: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** All routable URLs that always point to this version. */
+  Urls: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersVersionCreateParams,
+): CreateVersionInput => ({
+  account_id: params.AccountId,
+  worker_id: params.WorkerId,
+  annotations: params.Annotations,
+  compatibility_date: params.CompatibilityDate,
+  compatibility_flags: params.CompatibilityFlags,
+  main_module: params.MainModule,
+  modules: params.Modules,
+  bindings: params.Bindings,
+  exports: params.Exports,
+  containers: params.Containers,
+  migrations: params.Migrations,
+  assets: params.Assets,
+  placement: params.Placement,
+  limits: params.Limits,
+  cache_options: params.CacheOptions,
+  package_dependencies: params.PackageDependencies,
+});
+
+const keyRequest = (key: WorkersVersionKey) => ({
+  account_id: key.AccountId,
+  worker_id: key.WorkerId,
+  version_id: key.VersionId,
+});
+
+const readParams = (output: GetVersionOutput) => ({
+  Number: output.number,
+  Annotations: output.annotations,
+  CompatibilityDate: output.compatibility_date,
+  CompatibilityFlags: output.compatibility_flags,
+  MainModule: output.main_module,
+  Exports: output.exports,
+  Limits: output.limits,
+  CacheOptions: output.cache_options,
+  MigrationTag: output.migration_tag,
+  CreatedOn: output.created_on,
+  AuthorEmail: output.author_email,
+  AuthorId: output.author_id,
+  Source: output.source,
+  StartupTimeMs: output.startup_time_ms,
+  Urls: output.urls,
+});
+
+/**
+ * An immutable snapshot of a Worker's code and configuration: its modules,
+ * bindings, compatibility settings and Durable Object exports. A deployment
+ * sends traffic to it.
+ *
+ * Follows the blueprint `cloudflare/workers/version` at version 2.2.0.
+ */
+export const WorkersVersion = workersVersion
+  .defineSchema(workersVersionItems)
+  .defineOperations({
+    // TODO: the read can show the old state for 3 seconds after the create.
+    // TODO: A refused create makes no version: the next version's `number`
+    //   follows the last one made.
+    // TODO: `PATCH .../versions/latest` makes a new version from the newest one
+    //   (deployed or not) as a JSON Merge Patch. It keeps what the patch leaves
+    //   out (modules, compatibility settings, limits and bindings, secrets too),
+    //   except the `workers/message` and `workers/tag` annotations, which it
+    //   drops; it sets `workers/triggered_by` to `create_version_api`. `bindings`
+    //   and `modules` in a patch replace the whole list; `env` is merged by name,
+    //   and a name set to null removes that binding; a member set to null, such
+    //   as `compatibility_flags` or `limits`, is removed.
+    // TODO: Right after the create, `GET .../versions/{version_id}` can be
+    //   refused with 404 10071 for a few seconds, with `deploy=true` and without,
+    //   while `GET` of the Worker finds the Worker. It happens in episodes,
+    //   outside which the version is read at once. The cited test passed on
+    //   2026-12-10 in soaks at 17:03–17:09 and 17:22–17:28 UTC, each of 40 new
+    //   Workers and 120 versions of 10 Workers older than 30 seconds, made 10 at
+    //   a time. Tests of other Workers on the account ran during the soak at
+    //   17:03–17:09 UTC. In each soak, the lag came in a single round of versions
+    //   of the older Workers, at 17:06:49 (8 of 10 refused) and 17:26:42 UTC (6
+    //   of 10), and lasted up to 2.2 seconds. The new Workers' versions weren't
+    //   refused. The versions of Workers older than 30 seconds (up to 2.5
+    //   minutes) were refused only with 10071, never with 10007. Reads of Workers
+    //   that no call changed weren't refused.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out
+    //   deploy, which no field maps. Deploys the version to all of the Worker's
+    //   traffic, with a new deployment.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out
+    //   env, which no field maps. The bindings keyed by name, each without its
+    //   `name`. It carries the same bindings as `bindings`. A request sends one
+    //   of them.
+    create: async (params) => {
+      try {
+        const output = await workers.createVersion(createRequest(params));
+        return { VersionId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+    //   leaves out include, which no field maps. Adds `modules` to the answer.
+    read: async (key) => {
+      let output: GetVersionOutput | undefined;
+      try {
+        output = await workers.getVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.getVersion);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkersVersion was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A version that only an older deployment served can be deleted, and
+    //   that deployment still names it. A deleted version is then not found.
+    delete: async (key) => {
+      try {
+        await workers.deleteVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.deleteVersion);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<WorkersVersionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+  }));
+
+export type WorkersVersionInstance = InstanceType<typeof WorkersVersion>;

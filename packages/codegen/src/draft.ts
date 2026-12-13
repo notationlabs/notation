@@ -10,6 +10,7 @@ import {
   namesCall,
   parseType,
   propertyAccess,
+  propertyKey,
   requestType,
   type Blueprint,
   type Call,
@@ -46,6 +47,24 @@ export type Draft = {
 
   /** The resource module's code. */
   code: string;
+
+  /**
+   * What the requests of the calls that the module makes leave out, which
+   * the module's TODOs list too.
+   */
+  omitted: Omission[];
+};
+
+/** A path that a call can send, which the draft's request leaves out. */
+export type Omission = {
+  operation: Lifecycle;
+  call: string;
+
+  /** The path in the request, as the blueprint gives it. */
+  path: string;
+
+  /** Why the request leaves it out, such as `which no field maps`. */
+  reason: string;
 };
 
 type DraftPaths = ReturnType<typeof draftPaths>;
@@ -178,8 +197,12 @@ type Context = {
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
 
-  /** The fields of the blueprint's identity, in order. */
-  identity: string[];
+  /**
+   * The fields of the resource's key, in order, the primary key last. They
+   * are the fields of the blueprint's identity, unless the read addresses the
+   * resource by another field, as `keyFields` says.
+   */
+  keys: string[];
   operations: Map<Lifecycle, BlueprintOperation>;
 };
 
@@ -285,6 +308,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const resourceTodos = [
     ...update.todos,
     ...blueprint.identity.notes.map((note) => note.behaviour),
+    ...keyTodos(context),
     ...fieldParams.todos,
     ...dependencies.todos,
   ];
@@ -294,7 +318,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     context,
     inOrder(operations).map((operation) => operation.call),
   );
-  const code = resourceModule(
+  const { code, omitted } = resourceModule(
     { ...context, client },
     {
       params: paramsToWrite,
@@ -306,7 +330,12 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     },
   );
 
-  return { packageName: paths.packageName, path: paths.resource, code };
+  return {
+    packageName: paths.packageName,
+    path: paths.resource,
+    code,
+    omitted,
+  };
 }
 
 function draftContext(blueprint: Blueprint): Context {
@@ -322,20 +351,92 @@ function draftContext(blueprint: Blueprint): Context {
     );
   }
 
+  const index = new FieldIndex(blueprint);
+  const operations = new Map(
+    blueprint.operations.map((operation) => [
+      operation.name as Lifecycle,
+      operation as BlueprintOperation,
+    ]),
+  );
   return {
     layout,
     blueprint,
-    index: new FieldIndex(blueprint),
+    index,
     paths,
     name: resourceName(blueprint),
-    identity: blueprint.identity.fields,
-    operations: new Map(
-      blueprint.operations.map((operation) => [
-        operation.name as Lifecycle,
-        operation as BlueprintOperation,
-      ]),
-    ),
+    keys: keyFields(blueprint, index, operations),
+    operations,
   };
+}
+
+/** The call that the draft makes for an operation, if the blueprint has it. */
+function mainCall(
+  index: FieldIndex,
+  operations: Map<Lifecycle, BlueprintOperation>,
+  lifecycle: Lifecycle,
+): Call | undefined {
+  const operation = operations.get(lifecycle);
+  if (!operation) return undefined;
+  return index.call(stepCall(operation.steps[stepToMake(operation)]!));
+}
+
+// A read can address the resource by an output that the create returns, in
+// place of a field of its identity, as SQS reads a queue by its URL, not its
+// name. That output is then the key, so that the read and the delete can
+// send it, and the fields of the identity that the read doesn't send are
+// params.
+function keyFields(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  operations: Map<Lifecycle, BlueprintOperation>,
+): string[] {
+  const identity = blueprint.identity.fields;
+  const read = mainCall(index, operations, "read");
+  const create = mainCall(index, operations, "create");
+  if (!read || !create) return identity;
+
+  const sent = read.sends.filter(isMapped).map((entry) => entry.field);
+  const unsent = identity.filter((path) => !sent.includes(path));
+  const returned = new Set(
+    create.returns.filter(isMapped).map((entry) => entry.field),
+  );
+  const addresses = sent.filter(
+    (path) =>
+      !identity.includes(path) &&
+      index.has(path) &&
+      index.ancestors(path).length === 0 &&
+      index.get(path).role === "output" &&
+      returned.has(path),
+  );
+  if (unsent.length === 0 || addresses.length === 0) return identity;
+  return [...identity.filter((path) => sent.includes(path)), ...addresses];
+}
+
+function keyTodos(context: Context): string[] {
+  const { blueprint, index, keys } = context;
+  const todos: string[] = [];
+  const replaced = blueprint.identity.fields.filter(
+    (path) => !keys.includes(path),
+  );
+  if (replaced.length > 0) {
+    const added = keys.filter(
+      (path) => !blueprint.identity.fields.includes(path),
+    );
+    const names = (paths: string[]) =>
+      paths
+        .map((path) => paramName(blueprint, index.get(path).name))
+        .join(" and ");
+    todos.push(
+      `the key is ${names(added)}, in place of ${names(replaced)} of the blueprint's identity, since the read addresses the resource by it`,
+    );
+  }
+  const assigned = keys.filter((path) => index.get(path).role === "output");
+  if (assigned.length > 0) {
+    todos.push(
+      `write find, which returns the key of the resource that a create with the params makes, since ${blueprint.provider} assigns ${assigned.map((path) => paramName(blueprint, index.get(path).name)).join(" and ")}`,
+    );
+  }
+  return todos;
 }
 
 /** How the resource module makes the blueprint's calls. */
@@ -397,6 +498,32 @@ function clientWriter(
     inputType: (call) => type(call, "Input"),
     outputType: (call) => type(call, "Output"),
   };
+}
+
+/**
+ * Returns a function that turns a call's request path into a path in the
+ * input of the call's method. A Cloudflare method takes the request's body,
+ * at the path `$`, as `body`.
+ *
+ * A create whose body is a list of resources, at `$[]`, as Cloudflare's
+ * create of secrets is, sends the resource as the list's one entry.
+ */
+function inputPath(blueprint: Blueprint, operation: DraftOperation) {
+  if (blueprint.provider === "AWS") return (path: string) => path;
+  return (path: string) => {
+    if (operation.lifecycle === "create" && /^\$\[\](\.|$)/.test(path)) {
+      return path.replace(/^\$\[\]/, "body[0]");
+    }
+    return path.replace(/^\$(?=\.|\[|$)/, "body");
+  };
+}
+
+/** Whether a create sends the resource as the one entry of a list body. */
+function sendsOneEntry(blueprint: Blueprint, create: Call): boolean {
+  return (
+    blueprint.provider !== "AWS" &&
+    create.sends.some((entry) => isMapped(entry) && /^\$\[\]/.test(entry.path))
+  );
 }
 
 /**
@@ -503,9 +630,9 @@ function configurableFields(
   context: Context,
   createSends: Set<string>,
 ): Set<string> {
-  const { index, identity } = context;
+  const { index, keys } = context;
   return new Set([
-    ...identity,
+    ...keys,
     ...index
       .children("")
       .filter(
@@ -522,15 +649,23 @@ function updateStepToMake(
   const unconditional = operation.steps.findIndex((step) => !step.when);
   if (unconditional !== -1) return unconditional;
 
+  // A step that only looks the resource up, such as SQS's GetQueueUrl,
+  // sends a param but changes none, so the step must send a field that the
+  // blueprint says its call changes.
+  const { index } = context;
   const buildable = operation.steps.findIndex((step) => {
-    const fields = sentFields(
-      context.index,
-      context.index.call(stepCall(step)),
-    );
-    return (
-      fields.every((field) => configurable.has(field)) &&
-      fields.some((field) => !context.identity.includes(field))
-    );
+    const call = index.call(stepCall(step));
+    const fields = sentFields(index, call);
+    const changes = call.sends
+      .filter(isMapped)
+      .some((entry) =>
+        [entry.field, ...index.ancestors(entry.field)].some(
+          (path) =>
+            !context.keys.includes(path) &&
+            namesCall(index.get(path).updatedBy, call.name),
+        ),
+      );
+    return fields.every((field) => configurable.has(field)) && changes;
   });
   return buildable === -1 ? undefined : buildable;
 }
@@ -554,18 +689,30 @@ function draftUpdate(
   return { value: draftOperation(context, operation, step), todos: [] };
 }
 
+// A key that the provider assigns is computed, and the create returns it.
+// Only the primary key can be, as the create returns only that part of the
+// key.
 function keyParams(context: Context): Param[] {
-  const { blueprint, index, identity } = context;
-  return identity.map((path, i) => ({
-    name: paramName(blueprint, index.get(path).name),
-    path,
-    field: index.get(path),
-    propertyType: "param",
-    role: i === identity.length - 1 ? "primaryKey" : "secondaryKey",
-    required: true,
-    immutable: true,
-    todos: [],
-  }));
+  const { blueprint, index, keys } = context;
+  return keys.map((path, i) => {
+    const field = index.get(path);
+    const primary = i === keys.length - 1;
+    if (field.role === "output" && !primary) {
+      throw new Error(
+        `${path} is a key that ${blueprint.provider} assigns, and only the last field of the key can be`,
+      );
+    }
+    return {
+      name: paramName(blueprint, field.name),
+      path,
+      field,
+      propertyType: field.role === "output" ? "computed" : "param",
+      role: primary ? "primaryKey" : "secondaryKey",
+      required: true,
+      immutable: true,
+      todos: [],
+    };
+  });
 }
 
 // Deploy compares an immutable output with its record after each update, and
@@ -597,12 +744,12 @@ function configAndComputedParams(
   createSends: Set<string>,
   update: DraftOperation | undefined,
 ): WithTodos<Param[]> {
-  const { blueprint, index, identity } = context;
+  const { blueprint, index, keys } = context;
   const params: Param[] = [];
   const todos: string[] = [];
 
   for (const path of index.children("")) {
-    if (identity.includes(path)) continue;
+    if (keys.includes(path)) continue;
     const field = index.get(path);
 
     if (field.role === "output") {
@@ -678,6 +825,18 @@ function configParam(
   if (!sent.has(path) && unsent.length > 0) {
     todos.push(
       `${create.call.name} doesn't send ${unsent.join(", ")}, which the value accepts`,
+    );
+  }
+  if (
+    update &&
+    immutable &&
+    update.call.sends.some(
+      (entry) => isMapped(entry) && entry.field === path,
+    ) &&
+    unchangedBy(field, update.call)
+  ) {
+    todos.push(
+      `${update.call.name} sends it, and the update leaves it out, since ${update.call.name} doesn't change it`,
     );
   }
   if (update && immutable) {
@@ -1023,15 +1182,19 @@ function todoLines(todos: string[], indent: string): string {
     .join("");
 }
 
-function resourceModule(context: CallContext, input: ResourceInput): string {
+function resourceModule(
+  context: CallContext,
+  input: ResourceInput,
+): { code: string; omitted: Omission[] } {
   const { blueprint, name } = context;
-  const { params, operations, shape, dependencies } = input;
+  const { params, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
   const itemsName = `${camel(name)}Items`;
 
   const uses = { values: false };
-  const schema = schemaItems(context, params, operations.create);
-  const requests = requestBuilders(context, params, operations);
+  const schema = schemaItems(context, params, input.operations.create);
+  const requests = requestBuilders(context, params, input.operations);
+  const operations = withOmissions(input.operations, requests.omitted);
   const read = readParams(
     context,
     operations.read,
@@ -1057,6 +1220,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
     requests.sameKey,
     readTodos,
     lookup.code,
+    createdKey(context, operations.create, params),
   );
 
   const code = [
@@ -1072,13 +1236,41 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
       : "",
     `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
+    binaryHelpers([...requests.code, read.code].join("\n")),
     ...requests.code,
     read.code,
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
 
-  return `${code.join("\n\n")}\n`;
+  return { code: `${code.join("\n\n")}\n`, omitted: requests.omitted };
+}
+
+// An operation says, in a TODO, each path that its call can send and its
+// request leaves out, so that a draft whose call needs one doesn't look
+// finished.
+function withOmissions(
+  operations: Operations,
+  omitted: Omission[],
+): Operations {
+  const add = (operation: DraftOperation): DraftOperation => ({
+    ...operation,
+    todos: [
+      ...operation.todos,
+      ...omitted
+        .filter((entry) => entry.operation === operation.lifecycle)
+        .map(
+          (entry) =>
+            `the request of ${entry.call} leaves out ${entry.path}, ${entry.reason}`,
+        ),
+    ],
+  });
+  return {
+    create: add(operations.create),
+    read: add(operations.read),
+    update: operations.update && add(operations.update),
+    delete: add(operations.delete),
+  };
 }
 
 /** What the resource module names from the modules that it imports. */
@@ -1194,7 +1386,9 @@ function paramTypes(
   const keys = params.filter((param) => param.role);
   const config = params.filter((param) => param.propertyType === "param");
   const mutable = config.filter((param) => !param.immutable);
-  const computed = params.filter((param) => param.propertyType === "computed");
+  const computed = params.filter(
+    (param) => param.propertyType === "computed" && !param.role,
+  );
 
   return [
     `export type ${name}Key = {\n${members(keys, true)}\n};`,
@@ -1213,11 +1407,30 @@ function requestEntries(
   operation: DraftOperation,
   params: Param[],
   source: (param: Param) => string | undefined,
+  /** Gets each path that the request leaves out. */
+  omitted: Omission[],
   fromKey = false,
 ): [string, string][] {
   const { call } = operation;
-  const sent = new Map<string, Mapping[]>();
-  for (const entry of call.sends.filter(isMapped)) {
+  const omit = (mappings: SentMapping[], reason: string) => {
+    for (const entry of mappings) {
+      omitted.push({
+        operation: operation.lifecycle,
+        call: call.name,
+        path: entry.blueprintPath,
+        reason,
+      });
+    }
+  };
+  omitted.push(...unmappedSends(operation));
+  const toInput = inputPath(index.blueprint, operation);
+  const sent = new Map<string, SentMapping[]>();
+  for (const mapping of call.sends.filter(isMapped)) {
+    const entry = {
+      ...mapping,
+      path: toInput(mapping.path),
+      blueprintPath: mapping.path,
+    };
     const top = topField(index, entry.field);
     sent.set(top, [...(sent.get(top) ?? []), entry]);
   }
@@ -1228,9 +1441,35 @@ function requestEntries(
     const expression = param && source(param);
     const inside = mappings.filter((entry) => entry.field !== top);
     if (!expression && param) {
-      if (fromKey && !isRequiredBy(param.field, call.name)) continue;
-      if (!fromKey && param.immutable && inside.length === mappings.length) {
+      if (fromKey && !isRequiredBy(param.field, call.name)) {
+        omit(mappings, "since the request is built from the key");
         continue;
+      }
+      if (
+        param.propertyType === "computed" &&
+        !isRequiredBy(param.field, call.name)
+      ) {
+        omit(
+          mappings,
+          `since ${top} is an output, which the params don't have`,
+        );
+        continue;
+      }
+      if (!fromKey && param.immutable && inside.length === mappings.length) {
+        omit(mappings, "since the param is immutable");
+        continue;
+      }
+      if (!fromKey && param.immutable && unchangedBy(param.field, call)) {
+        omit(
+          mappings,
+          `since the param is immutable, and ${call.name} doesn't change it`,
+        );
+        continue;
+      }
+      if (!fromKey && param.immutable) {
+        throw new Error(
+          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ${call.name} would`,
+        );
       }
     }
     if (!expression) {
@@ -1239,13 +1478,63 @@ function requestEntries(
       );
     }
     for (const entry of mappings) {
-      if (entry.field === top) entries.push([expression, entry.path]);
+      if (entry.field === top) {
+        entries.push([binaryAs(index, top, expression, "bytes"), entry.path]);
+      }
     }
     if (inside.length > 0) {
-      entries.push(...insideEntries(call, top, expression, inside));
+      entries.push(...insideEntries(index, call, top, expression, inside));
     }
   }
   return entries;
+}
+
+/** A mapping whose path is in the method's input, with the blueprint's path. */
+type SentMapping = Mapping & { blueprintPath: string };
+
+// A send that no field maps has no value in the params. A send whose members
+// are mapped, such as SetQueueAttributes' `Attributes`, is sent with them.
+function unmappedSends(operation: DraftOperation): Omission[] {
+  const { call } = operation;
+  const mapped = call.sends.filter(isMapped).map((entry) => entry.path);
+  return call.sends
+    .filter((entry) => !isMapped(entry))
+    .filter(
+      (entry) =>
+        !mapped.some(
+          (path) =>
+            path.startsWith(`${entry.path}.`) ||
+            path.startsWith(`${entry.path}[`),
+        ),
+    )
+    .map((entry) => {
+      const required = "required" in entry && entry.required;
+      const text = "text" in entry && entry.text ? `. ${entry.text}` : "";
+      return {
+        operation: operation.lifecycle,
+        call: call.name,
+        path: entry.path,
+        reason: `which no field maps${required ? `, though ${call.name} requires it` : ""}${text}`,
+      };
+    });
+}
+
+/**
+ * Whether a request of the call can leave out the field without changing it:
+ * the call accepts a request without it, and the blueprint records that the
+ * call keeps the field. The field is createOnly, so no call changes it, or
+ * its ignoredOnUpdateBy names the call, which ignores the field on an
+ * existing resource. Without that record, a call that sends the whole
+ * resource may clear a field that the request leaves out. An `updatedBy`
+ * that doesn't name the call isn't that record, as the blueprint format
+ * doesn't say that the list names every call that changes the field.
+ */
+function unchangedBy(field: Field, call: Call): boolean {
+  if (isRequiredBy(field, call.name)) return false;
+  return (
+    field.createOnly === true ||
+    (field.ignoredOnUpdateBy?.calls.includes(call.name) ?? false)
+  );
 }
 
 // The fields that a call sends inside a param's object go in one object, such
@@ -1253,27 +1542,23 @@ function requestEntries(
 // that the request leaves the object out when the param is unset. When they
 // aren't in one object of the request, each is sent on its own.
 function insideEntries(
+  index: FieldIndex,
   call: Call,
   top: string,
   expression: string,
-  inside: Mapping[],
+  mappings: Mapping[],
 ): [string, string][] {
-  for (const entry of inside) {
-    if (entry.field.includes("[]")) {
-      throw new Error(
-        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
-      );
-    }
-  }
   const value = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+  const inEntries = mappings.filter((entry) => entry.field.includes("[]"));
+  const inside = mappings.filter((entry) => !inEntries.includes(entry));
+  const projected =
+    inEntries.length > 0
+      ? entryProjections(index, call, top, value, inEntries)
+      : [];
+  if (inside.length === 0) return projected;
+
   const access = (entry: Mapping, optional: boolean) =>
-    `${value}${entry.field
-      .slice(top.length + 1)
-      .split(".")
-      .map(
-        (name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`,
-      )
-      .join("")}`;
+    `${value}${memberAccess(entry.field.slice(top.length + 1), optional)}`;
 
   const segments = inside.map((entry) => entry.path.split("."));
   const shared: string[] = [];
@@ -1284,17 +1569,178 @@ function insideEntries(
     shared.push(name);
   }
   if (shared.length === 0) {
-    return inside.map((entry) => [access(entry, true), entry.path]);
+    return [
+      ...projected,
+      ...inside.map((entry): [string, string] => [
+        binaryAs(index, entry.field, access(entry, true), "bytes"),
+        entry.path,
+      ]),
+    ];
   }
 
   const object = literal(
     inside.map((entry, i) => [
-      access(entry, false),
+      binaryAs(index, entry.field, access(entry, false), "bytes"),
       segments[i]!.slice(shared.length).join("."),
     ]),
     call.name,
   );
-  return [[`${value} && ${object}`, shared.join(".")]];
+  return [...projected, [`${value} && ${object}`, shared.join(".")]];
+}
+
+// A param can't hold bytes, as the reconciler records params and a class
+// instance such as Uint8Array isn't durable. So a binary field is a string
+// param, which a request sends as its UTF-8 bytes, and a read decodes. The
+// helpers that convert them are named so that no property access matches.
+const BINARY_HELPERS = { bytes: "utf8Bytes", text: "utf8Text" } as const;
+
+function hasBinary(index: FieldIndex, path: string): boolean {
+  const field = index.get(path);
+  if (parseType(field.type).item === "binary") return true;
+  if (!field.fields) return false;
+  return index
+    .children(index.container(path))
+    .some((member) => hasBinary(index, member));
+}
+
+/**
+ * Returns the expression of the field's value with each binary value in it
+ * converted to bytes for a request, or to text from a response. An object
+ * with a binary member is copied with the member converted, and a list or a
+ * map with binary entries is mapped.
+ */
+function binaryAs(
+  index: FieldIndex,
+  path: string,
+  expression: string,
+  to: keyof typeof BINARY_HELPERS,
+): string {
+  if (!hasBinary(index, path)) return expression;
+  const field = index.get(path);
+  const { collections, item } = parseType(field.type);
+
+  const entry = (value: string): string => {
+    if (item === "binary") return `${BINARY_HELPERS[to]}(${value})`;
+    const members = index
+      .children(index.container(path))
+      .filter((member) => index.get(member).role !== "output" || to === "text")
+      .filter((member) => hasBinary(index, member))
+      .map((member) => {
+        const name = index.get(member).name;
+        const converted = binaryAs(
+          index,
+          member,
+          `${value}${propertyAccess(name)}`,
+          to,
+        );
+        return `${propertyKey(name)}: ${converted}`;
+      });
+    return `${value} && { ...${value}, ${members.join(", ")} }`;
+  };
+
+  const wrap = (value: string, depth: number): string => {
+    if (depth === collections.length) return entry(value);
+    const name = `entry${depth}`;
+    const inner = wrap(name, depth + 1);
+    if (collections[depth] === "list") {
+      return `${value}?.map((${name}) => ${inner})`;
+    }
+    return `${value} && Object.fromEntries(Object.entries(${value}).map(([key${depth}, ${name}]) => [key${depth}, ${inner}]))`;
+  };
+
+  const value = /^[\w$.?]+$/.test(expression) ? expression : `(${expression})`;
+  return wrap(value, 0);
+}
+
+/** The helpers that `binaryAs` calls in the code, with a TODO. */
+function binaryHelpers(code: string): string {
+  const uses = (name: string) =>
+    new RegExp(`(?<![\\w$.])${name}\\(`).test(code);
+  const helpers: string[] = [];
+  if (uses(BINARY_HELPERS.bytes)) {
+    helpers.push(
+      `function ${BINARY_HELPERS.bytes}(text: string): Uint8Array;`,
+      `function ${BINARY_HELPERS.bytes}(text: string | undefined): Uint8Array | undefined;`,
+      `function ${BINARY_HELPERS.bytes}(text: string | undefined): Uint8Array | undefined {\n  return text === undefined ? undefined : new TextEncoder().encode(text);\n}`,
+    );
+  }
+  if (uses(BINARY_HELPERS.text)) {
+    helpers.push(
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array): string;`,
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array | null | undefined): string | undefined;`,
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array | null | undefined): string | undefined {\n  return bytes == null ? undefined : new TextDecoder().decode(bytes);\n}`,
+    );
+  }
+  if (helpers.length === 0) return "";
+  return `${todoLines(
+    [
+      "a binary field is a string param, which a request sends as its UTF-8 bytes and a read decodes as UTF-8. Change the encoding when the param holds other data, such as base64",
+    ],
+    "",
+  )}${helpers.join("\n")}`;
+}
+
+/** `.a?.b` for `a.b`, with `?.` before the first name too when `optional`. */
+function memberAccess(path: string, optional: boolean): string {
+  return path
+    .split(".")
+    .map((name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`)
+    .join("");
+}
+
+// A request can send a list whose entries are built from the entries of a
+// list param, such as Lambda's `Layers`, a list of ARNs, from the `Arn` of
+// each entry of the param `Layers`. Each list of the request becomes a `map`
+// over the param. A field in a list inside an entry, and a list param sent to
+// a request path without a list, are refused, as no request entry matches
+// one entry of the param.
+function entryProjections(
+  index: FieldIndex,
+  call: Call,
+  top: string,
+  value: string,
+  mappings: Mapping[],
+): [string, string][] {
+  const lists = new Map<string, [string, string][]>();
+  for (const entry of mappings) {
+    const member = entry.field.startsWith(`${top}[].`)
+      ? entry.field.slice(top.length + 3)
+      : undefined;
+    const [list, rest, ...more] = entry.path.split("[]");
+    if (
+      parseType(index.get(top).type).collections[0] !== "list" ||
+      member === undefined ||
+      member.includes("[]") ||
+      rest === undefined ||
+      more.length > 0
+    ) {
+      throw new Error(
+        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
+      );
+    }
+    const entries = lists.get(list!) ?? [];
+    entries.push([
+      binaryAs(
+        index,
+        entry.field,
+        `entry${memberAccess(member, false)}`,
+        "bytes",
+      ),
+      rest.replace(/^\./, ""),
+    ]);
+    lists.set(list!, entries);
+  }
+
+  return [...lists].map(([list, entries]) => {
+    const whole = entries.find(([, path]) => path === "");
+    if (whole && entries.length > 1) {
+      throw new Error(
+        `${call.name} sends ${list}[] as a value, and also values inside its entries`,
+      );
+    }
+    const built = whole ? whole[0] : `(${literal(entries, call.name)})`;
+    return [`${value}?.map((entry) => ${built})`, list];
+  });
 }
 
 // A param left out of the config is unset with the value that the blueprint
@@ -1319,8 +1765,15 @@ function requestBuilders(
   context: CallContext,
   params: Param[],
   operations: Operations,
-): { code: string[]; types: string[]; sameKey: boolean; keySent: boolean } {
+): {
+  code: string[];
+  types: string[];
+  sameKey: boolean;
+  keySent: boolean;
+  omitted: Omission[];
+} {
   const { name, client } = context;
+  const omitted: Omission[] = [];
   const { create, read, update } = operations;
   const fromKey = (param: Param) =>
     param.role ? `key.${param.name}` : undefined;
@@ -1329,13 +1782,16 @@ function requestBuilders(
     context.index,
     create,
     params,
-    (param) => `params.${param.name}`,
+    (param) =>
+      param.propertyType === "computed" ? undefined : `params.${param.name}`,
+    omitted,
   );
   const readEntries = requestEntries(
     context.index,
     read,
     params,
     fromKey,
+    omitted,
     true,
   );
   const deleteEntries = requestEntries(
@@ -1343,6 +1799,7 @@ function requestBuilders(
     operations.delete,
     params,
     fromKey,
+    omitted,
     true,
   );
   const sameKey = JSON.stringify(readEntries) === JSON.stringify(deleteEntries);
@@ -1359,6 +1816,7 @@ function requestBuilders(
       update,
       params,
       updateSource(update),
+      omitted,
     );
     types.push(client.inputType(update.call));
     code.push(
@@ -1371,7 +1829,7 @@ function requestBuilders(
       : `const readRequest = (key: ${name}Key) => (${request(read, readEntries)});\n\nconst deleteRequest = (key: ${name}Key) => (${request(operations.delete, deleteEntries)});`,
   );
 
-  return { code, types, sameKey, keySent: readEntries.length > 0 };
+  return { code, types, sameKey, keySent: readEntries.length > 0, omitted };
 }
 
 function readParams(
@@ -1386,7 +1844,7 @@ function readParams(
     .filter((param) => readValues.has(param.name))
     .map(
       (param) =>
-        `  ${param.name}: output.${readValues.get(param.name)!.replace(/\./g, "?.")},`,
+        `  ${param.name}: ${binaryAs(context.index, param.path, `output.${readValues.get(param.name)!.replace(/\./g, "?.")}`, "text")},`,
     );
 
   return {
@@ -1485,6 +1943,8 @@ function operationBodies(
   sameKey: boolean,
   readTodos: string[],
   lookup: string,
+  /** The statements that return the create's result from its call's `output`. */
+  created: string[] | undefined,
 ): { code: string[]; matchError: boolean; mappers: Set<Mapper> } {
   const { create, read, update } = operations;
   const remove = operations.delete;
@@ -1521,7 +1981,12 @@ function operationBodies(
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key)`;
   const code = [
     `${todoLines([...create.todos, ...createTodos(context, create)], "    ")}    create: async (params) => {\n${tryCall(
-      `await ${call(create, "createRequest(params)")};`,
+      created
+        ? [
+            `const output = await ${call(create, "createRequest(params)")};`,
+            ...created,
+          ].join("\n        ")
+        : `await ${call(create, "createRequest(params)")};`,
       ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
     )}\n    },`,
@@ -1553,6 +2018,60 @@ function operationBodies(
     )}\n    },`,
   ];
   return { code, matchError, mappers };
+}
+
+/**
+ * Returns the statements that return the key that the provider assigns, read
+ * from the create call's `output`, or undefined when the provider assigns no
+ * key.
+ */
+function createdKey(
+  context: Context,
+  create: DraftOperation,
+  params: Param[],
+): string[] | undefined {
+  const { blueprint } = context;
+  const assigned = params.filter(
+    (param) => param.role && param.propertyType === "computed",
+  );
+  if (assigned.length === 0) return undefined;
+
+  // A create that sends one entry of a list body answers with a list too. The
+  // blueprint doesn't record that the answer has an entry for each entry of
+  // the request, so the create checks that it has one.
+  const oneEntry = sendsOneEntry(blueprint, create.call);
+  let inList = false;
+  const toOutput = outputPath(blueprint, create.call);
+  const members = assigned.map((param) => {
+    const returned = create.call.returns
+      .filter(isMapped)
+      .find((entry) => entry.field === param.path);
+    if (!returned) {
+      throw new Error(
+        `${create.call.name} doesn't return ${param.path}, a key that ${blueprint.provider} assigns`,
+      );
+    }
+    let path = toOutput(returned.path);
+    if (oneEntry && path.startsWith("[].")) {
+      inList = true;
+      path = path.slice(3);
+    } else if (path.includes("[]")) {
+      throw new Error(
+        `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
+      );
+    }
+    const access = path.split(".").map(propertyAccess).join("");
+    return `${param.name}: ${inList ? "output[0]!" : "output"}${access}`;
+  });
+
+  const value = `return { ${members.join(", ")} };`;
+  if (!inList) return [value];
+  return [
+    "if (output.length !== 1) {",
+    `  throw new Error(\`${create.call.clientFunction ?? create.call.name} answered with \${output.length} entries for a request of one\`);`,
+    "}",
+    value,
+  ];
 }
 
 // A resource with dependencies derives its params from them.

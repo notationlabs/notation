@@ -1,0 +1,371 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateBucketInput,
+  UpdateBucketInput,
+  GetBucketOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/bucket";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+
+export type R2BucketKey = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+};
+
+export type R2BucketCreateParams = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Location?: (typeof values)["location"][number];
+  StorageClass: (typeof values)["storage_class"][number];
+};
+
+export type R2BucketUpdateParams = {
+  StorageClass: (typeof values)["storage_class"][number];
+};
+
+export type R2BucketReadResult = {
+  CreationDate?: string;
+};
+
+export type R2BucketSchema = {
+  Key: R2BucketKey;
+  CreateParams: R2BucketCreateParams;
+  UpdateParams: R2BucketUpdateParams;
+  ReadResult: R2BucketReadResult;
+};
+
+// TODO: Buckets with the same name can exist in the default and the `eu`
+//   jurisdiction at the same time.
+// TODO: cors is not a param, since POST /accounts/{account_id}/r2/buckets
+//   doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/cors, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/cors.
+// TODO: lifecycle is not a param, since POST /accounts/{account_id}/r2/buckets
+//   doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle.
+// TODO: lock is not a param, since POST /accounts/{account_id}/r2/buckets
+//   doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/lock, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/lock.
+// TODO: managedDomain is not a param, since POST
+//   /accounts/{account_id}/r2/buckets doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed.
+// TODO: localUploads is not a param, since POST
+//   /accounts/{account_id}/r2/buckets doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads.
+// TODO: sippy is not a param, since POST /accounts/{account_id}/r2/buckets
+//   doesn't send it. It is set by PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/sippy, PUT
+//   /accounts/{account_id}/r2/buckets/{bucket_name}/sippy.
+const r2Bucket = resource<R2BucketSchema>({
+  type: "cloudflare/r2/R2Bucket",
+  provider: "@notation/cloudflare/resources",
+});
+
+const r2BucketItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the bucket. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10003 permission: `fedramp`, on an account without access to FedRAMP.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   status 400 invalid input: a value outside the list, or a listed value in
+  //   another case, such as `EU`.
+  // TODO: A call without the `cf-r2-jurisdiction` header, or with `default`,
+  //   addresses only buckets in the default jurisdiction. A call on a bucket in
+  //   another jurisdiction without the right header fails with status 404 and
+  //   code 10006, and changes nothing. List without the header leaves out buckets
+  //   in other jurisdictions.
+  // TODO: An empty header value creates a bucket in the default jurisdiction.
+  // TODO: derive Jurisdiction, or leave it a param that the user sets.
+  /**
+   * The jurisdiction in which R2 stores the bucket's objects.
+   *
+   * Default: `default`.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: check: 3 to 63 characters of a-z, 0-9 and -. The first and last
+  //   characters are a letter or a digit.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10005 invalid input: fewer than 3 or more than 63 characters.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   10005 invalid input: uppercase letters.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10005 invalid input: a leading or trailing hyphen.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10005 invalid input: an underscore or a dot.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10005 invalid input: an empty string.
+  /**
+   * The bucket's name. It is the {bucket_name} path parameter of every call on one bucket.
+   *
+   * Constraint: 3 to 63 characters of a-z, 0-9 and -. The first and last characters are a letter or a digit.
+   */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10044 invalid
+  //   input: a value that isn't in the list in any case, an empty string, or
+  //   `AUTO`.
+  // TODO: Create, get and PATCH return the location in uppercase, such as
+  //   `WNAM`, though the API model lists lowercase values. The values list the
+  //   regions in uppercase for this reason.
+  // TODO: Create accepts a region hint in uppercase or in lowercase. For a new
+  //   name in the default jurisdiction, the stored location is the hint, in
+  //   uppercase.
+  // TODO: The hint is best effort, not a guarantee.
+  // TODO: When a bucket is created again with the name of a deleted bucket, it
+  //   gets the location of the deleted bucket. Create accepts a different hint
+  //   and ignores it.
+  // TODO: In the `eu` jurisdiction create accepts a hint outside the EU, such
+  //   as `WNAM`, and ignores it. The bucket gets an EU location.
+  // TODO: PATCH ignores a `locationHint` in the body, and the location doesn't
+  //   change.
+  // TODO: `auto` is not in the API model. Create accepts it, and R2 chooses one
+  //   of the regions. The create response and the read call return that region,
+  //   not `auto`.
+  /**
+   * The region where the bucket is placed. Create takes it as `locationHint`; the responses return it as `location`.
+   *
+   * Default: chosen by the provider.
+   */
+  Location: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.location),
+  },
+  // TODO: required, since PATCH /accounts/{account_id}/r2/buckets/{bucket_name}
+  //   refuses a request without it, though POST /accounts/{account_id}/r2/buckets
+  //   accepts one.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/r2/buckets with
+  //   10040 invalid input: a value outside the list, including a listed value in
+  //   another case, such as `standard`.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/r2/buckets/{bucket_name} with 10062 invalid input: a
+  //   value outside the list, including a listed value in another case.
+  // TODO: A change applies only to objects uploaded after it. Objects keep the
+  //   class they were uploaded with.
+  /**
+   * The storage class that R2 gives an uploaded object when the upload doesn't name one.
+   *
+   * Default: `Standard`.
+   */
+  StorageClass: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.storage_class),
+  },
+  // TODO: check: An ISO 8601 time in UTC with milliseconds, such as
+  //   `2026-11-28T23:01:27.589Z`.
+  // TODO: Create, get and list return the same value.
+  // TODO: The calls that set the storage class, CORS, lifecycle, r2.dev domain
+  //   and local uploads keep it.
+  /**
+   * The time the bucket was created.
+   *
+   * Constraint: An ISO 8601 time in UTC with milliseconds, such as `2026-11-28T23:01:27.589Z`.
+   */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: R2BucketCreateParams): CreateBucketInput => ({
+  account_id: params.AccountId,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  name: params.BucketName,
+  locationHint: params.Location,
+  storageClass: params.StorageClass,
+});
+
+const updateRequest = (
+  key: R2BucketKey,
+  params: R2BucketUpdateParams,
+): UpdateBucketInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  "cf-r2-storage-class": params.StorageClass,
+});
+
+const keyRequest = (key: R2BucketKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+const readParams = (output: GetBucketOutput) => ({
+  Location: output.location,
+  StorageClass: output.storage_class,
+  CreationDate: output.creation_date,
+});
+
+/**
+ * An object storage bucket in one account and one jurisdiction.
+ *
+ * Follows the blueprint `cloudflare/r2/bucket` at version 2.10.0.
+ */
+export const R2Bucket = r2Bucket.defineSchema(r2BucketItems).defineOperations({
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors when CORS rules are
+  //   set.
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle when lifecycle
+  //   rules are set.
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock when lock rules are
+  //   set.
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed when
+  //   managedDomain.enabled is true.
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads when
+  //   localUploads.enabled is true.
+  // TODO: after POST /accounts/{account_id}/r2/buckets, make PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/sippy when sippy is set.
+  // TODO: make the calls after POST /accounts/{account_id}/r2/buckets in a
+  //   try whose catch ends with throw mapToCreatedError(error). The resource
+  //   exists by then, so deploy reads it and updates it to match the config.
+  // TODO: when the resource exists, Cloudflare answers a create with the same
+  //   input with "refused" and one with other input with "refused", with 10004
+  //   already exists.
+  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+  //   an "already exists" error, and deploy takes the existing resource over.
+  //   Throw another error in the catch to fail instead.
+  create: async (params) => {
+    try {
+      await r2.createBucket(createRequest(params));
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors.
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle.
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock.
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed.
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads.
+  // TODO: after GET /accounts/{account_id}/r2/buckets/{bucket_name}, make GET
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/sippy.
+  read: async (key) => {
+    let output: GetBucketOutput | undefined;
+    try {
+      output = await r2.getBucket(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, r2.getBucket);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
+    }
+    if (!output) {
+      throw new ResourceNotFoundError("R2Bucket was not found");
+    }
+    return { ...key, ...readParams(output) };
+  },
+
+  // TODO: make PATCH /accounts/{account_id}/r2/buckets/{bucket_name} only
+  //   when storage_class changes.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors when CORS rules
+  //   change and are not empty.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/cors when CORS
+  //   rules are removed.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle when
+  //   lifecycle rules change.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lock when lock rules
+  //   change.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed when
+  //   managedDomain.enabled changes.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads when
+  //   localUploads.enabled changes.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   PUT /accounts/{account_id}/r2/buckets/{bucket_name}/sippy when sippy
+  //   changes and is set.
+  // TODO: after PATCH /accounts/{account_id}/r2/buckets/{bucket_name}, make
+  //   DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/sippy when sippy
+  //   is removed.
+  // TODO: the read can show the old state for 14.25 seconds after the update.
+  // TODO: The other calls of the update read their change at once: the PATCH
+  //   of the storage class, and the PUTs of CORS, lifecycle, lock, local
+  //   uploads and Sippy. The read lag is that of the r2.dev domain's `enabled`.
+  // TODO: After a PUT on the r2.dev domain that changes `enabled`, the GET
+  //   can give the previous `enabled`, also after a read that gave the new one.
+  //   The test sent a GET every 250 ms for 15 s after each PUT. In the run at
+  //   23:27:35 to 23:28:10 UTC on 2026-12-10, both PUTs showed it. After the
+  //   PUT that set `enabled` to true, 2 of 60 reads gave false, the latest sent
+  //   9.75 s after the PUT. After the PUT that set it to false, 11 of 60 reads
+  //   gave true, the latest sent 14.25 s after the PUT, 0.75 s before the
+  //   window ended. The test fails in runs that don't show the lag, so it is a
+  //   slow test, which runs only with `pok test --slow`.
+  update: async (key, _patch, params) => {
+    try {
+      await r2.updateBucket(updateRequest(key, params));
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+  },
+
+  // TODO: Delete succeeds for an empty bucket that has CORS rules, lifecycle
+  //   rules, lock rules, public access through r2.dev, or Sippy on. A bucket
+  //   created later with the same name has the default CORS, lifecycle, lock,
+  //   r2.dev and Sippy settings: the delete removes the lock rules too.
+  // TODO: The bucket must have no objects, no in-progress multipart uploads
+  //   and no event notification rules. `POST
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/jobs` with `jobType:
+  //   "prefixDelete"` and `prefix: ""` deletes every object. It doesn't abort
+  //   multipart uploads, and it fails with status 409 and code 10083 while
+  //   event notifications are configured.
+  // TODO: While a lock rule matches an object, a delete of the object fails
+  //   with code 10069. The bucket can't be emptied, so its delete fails with
+  //   code 10008. Once the lock rules are removed, the object can be deleted at
+  //   once.
+  delete: async (key) => {
+    try {
+      await r2.deleteBucket(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, r2.deleteBucket);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
+});
+
+export type R2BucketInstance = InstanceType<typeof R2Bucket>;
