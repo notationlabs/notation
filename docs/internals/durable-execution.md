@@ -320,6 +320,12 @@ Each history is a minimized sequence of code, failures and deploys whose outcome
 
 Types: `create` has a key that deploy chooses, `assigned-find` a key that the provider assigns and a `find`, `assigned-nofind` such a key and no `find`. `replace` replaces a resource create-first, leaving a retired instance. `rotate` rotates a producer's credential for a new consumer.
 
+The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 (`d9eb85f2`), in which each consumer of a credential takes a turn of its own, to the checkout, in which the consumers share a batch. A first deploy creates `p` and its consumer `c`, and the next adds the consumers `d` and `e`, so deploy rotates the key of `p`. The batch's `obtain` node has other step keys than the turns of v0.34.0, so the checkout rotates `p` again after a kill that follows the rotation. It then updates the consumers that v0.34.0 already updated or created, and creates the others once.
+
+| Case | chain->new resume | chain->new fresh / stale | new->new resume | new->new fresh / stale |
+| :--- | :--- | :--- | :--- | :--- |
+| batch, after the rotate, rotate recorded, new consumer created | completed | completed / failed | completed | completed / failed |
+
 | Case | old->new resume | old->new fresh / stale | new->new resume | new->new fresh / stale |
 | :--- | :--- | :--- | :--- | :--- |
 | create, all six kill points but the last two | completed | completed / failed | completed | completed / failed |
