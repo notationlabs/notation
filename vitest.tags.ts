@@ -14,7 +14,12 @@ export const tagOptions = {
       name: "bench",
       description: "A benchmark. Only `pok bench` runs it.",
     },
+    {
+      name: "cost",
+      description:
+        "Uses a resource that the provider bills for outside its free tier, such as an R2 InfrequentAccess bucket. Runs only when a `--tags-filter` admits it.",
+    },
   ],
-  // `--tags-filter slow` replaces this.
-  tagsFilter: ["!slow", "!bench"],
+  // `--tags-filter` replaces this.
+  tagsFilter: ["!slow", "!bench", "!cost"],
 };
