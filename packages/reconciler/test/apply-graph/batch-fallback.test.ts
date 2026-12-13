@@ -31,6 +31,7 @@ import {
   type Scenario,
 } from "../helpers/fake-cloud";
 import {
+  TIMEOUT,
   randomScenario,
   recordsOf,
   report,
@@ -73,7 +74,9 @@ function withTokens(base: Scenario, r: () => number): Scenario {
 }
 
 describe.each([false, true])("graphs with batches, cycle: %s", (cycle) => {
-  it("have no loop, so that deploy uses them", () => {
+  // Each half takes a few seconds, more than Vitest's default limit on a
+  // slow machine.
+  it("have no loop, so that deploy uses them", { timeout: TIMEOUT }, () => {
     const r = rng(SEED + (cycle ? 1 : 0));
     const counts = { built: 0, batched: 0, chain: 0 };
     for (let index = 0; index < STATES; index++) {
