@@ -2379,6 +2379,193 @@ describe("buildApplyGraph", () => {
     expect(waitsFor(graph, "decide:f", "apply:c")).toBe(false);
   });
 
+  describe("batches", () => {
+    const types = { P: { blocks: [] }, C: { blocks: [] } };
+    const producer = (id: string): CodeResource => ({
+      id,
+      type: "P",
+      deps: [],
+    });
+    const consumer = (id: string, ...deps: string[]): CodeResource => ({
+      id,
+      type: "C",
+      deps: deps.map(n),
+    });
+
+    it("obtains once for consumers that can take their turns at once, after each has decided and applied what needs no new value", () => {
+      const code = [
+        producer("p"),
+        consumer("a", "p"),
+        consumer("b", "p"),
+        consumer("c", "p", "b"),
+      ];
+      const graph = graphOf(types, code, {}, [
+        {
+          producer: "p",
+          consumers: ["a", "b", "c"],
+          rotates: true,
+          single: true,
+        },
+      ]);
+
+      // `c` depends on `b`, so it decides after `b` is applied.
+      expect(ids(graph, "obtain")).toEqual(["obtain:p:a", "obtain:p:c"]);
+      expect(ids(graph, "early").sort()).toEqual(["early:a", "early:b"]);
+      expect(afterOf(graph, "obtain:p:a")).toEqual([
+        { id: "decide:a", kind: "ordering" },
+        { id: "decide:b", kind: "ordering" },
+        { id: "early:a", kind: "ordering" },
+        { id: "early:b", kind: "ordering" },
+      ]);
+      expect(afterOf(graph, "apply:b")).toEqual([
+        { id: "decide:b", kind: "sequence" },
+        { id: "replace-delete:b", kind: "sequence" },
+        { id: "early:b", kind: "sequence" },
+        { id: "obtain:p:a", kind: "sequence" },
+      ]);
+      expect(afterOf(graph, "decide:c")).toEqual([
+        { id: "apply:p", kind: "dependency" },
+        { id: "apply:b", kind: "dependency" },
+        { id: "apply:a", kind: "ordering" },
+      ]);
+      expect(ids(graph, "refresh").sort()).toEqual([
+        "refresh:a:a",
+        "refresh:a:c",
+        "refresh:b:a",
+        "refresh:b:c",
+        "refresh:c:c",
+      ]);
+      // The next rotation waits for the refreshes after the batch.
+      for (const id of ["refresh:a:a", "refresh:b:a"]) {
+        expect(waitsFor(graph, "obtain:p:c", id)).toBe(true);
+      }
+    });
+
+    it.each([
+      {
+        name: "of a producer with several credentials",
+        credentials: [
+          { producer: "p", consumers: ["a", "b"], rotates: true },
+          { producer: "q", consumers: [], rotates: true, single: true },
+        ],
+      },
+      {
+        name: "that take the credentials of two producers",
+        credentials: ["p", "q"].map((producer) => ({
+          producer,
+          consumers: ["a", "b"],
+          rotates: true,
+          single: true,
+        })),
+      },
+    ])("chains consumers $name", ({ credentials }) => {
+      const code = [
+        producer("p"),
+        producer("q"),
+        consumer("a", "p", "q"),
+        consumer("b", "p", "q"),
+      ];
+      const graph = graphOf(types, code, {}, credentials);
+
+      expect(ids(graph, "early")).toEqual([]);
+      expect(waitsFor(graph, "decide:b", "apply:a")).toBe(true);
+    });
+
+    it("rotates each producer of a batch only after the turns that take its credential", () => {
+      // `c` takes both credentials, which puts the producers in one chain.
+      const code = [
+        producer("p"),
+        producer("q"),
+        consumer("a", "p"),
+        consumer("b", "q"),
+        consumer("c", "p", "q", "a", "b"),
+      ];
+      const graph = graphOf(types, code, {}, [
+        { producer: "p", consumers: ["a", "c"], rotates: true, single: true },
+        { producer: "q", consumers: ["b", "c"], rotates: true, single: true },
+      ]);
+
+      expect(ids(graph, "early").sort()).toEqual(["early:a", "early:b"]);
+      expect(waitsFor(graph, "obtain:p:a", "early:b")).toBe(false);
+      expect(waitsFor(graph, "obtain:q:a", "early:a")).toBe(false);
+      expect(waitsFor(graph, "apply:a", "obtain:q:a")).toBe(false);
+      expect(waitsFor(graph, "decide:c", "apply:a")).toBe(true);
+    });
+
+    // `a` and `b` share a batch, and `a` also takes the key of a source.
+    const withSource = {
+      types: {
+        P: { blocks: [], producer: true },
+        S: { blocks: [], producer: true, source: true },
+        C: { blocks: [] },
+      },
+      code: (source: boolean): CodeResource[] => {
+        const takes = (id: string) => ({ ...n(id), credential: true });
+        return [
+          { id: "p", type: "P", deps: [] },
+          { id: "s", type: "S", deps: [] },
+          {
+            id: "a",
+            type: "C",
+            deps: [takes("p"), ...(source ? [takes("s")] : [])],
+          },
+          { id: "b", type: "C", deps: [takes("p")] },
+        ];
+      },
+    };
+
+    it("loads a source's key before the update of a batch that receives it", async () => {
+      const { types, code } = withSource;
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      try {
+        await runtime.deploy("old", world.declare(code(false), {}));
+        world.calls.length = 0;
+        const paths = { b: "/new/" };
+        await runtime.nextProcess("next", world.declare(code(true), paths));
+
+        expect(world.mismatches(code(true), paths)).toEqual([]);
+        // `b` needs a new value, so `a` is updated before the rotation and
+        // refreshed after it.
+        expect(world.calls.slice(0, 3)).toEqual([
+          "load s",
+          "update a",
+          "rotate p",
+        ]);
+        expect(world.calls.filter((call) => call === "update a")).toHaveLength(
+          2,
+        );
+      } finally {
+        runtime.close();
+      }
+    });
+
+    it("rotates nothing when an update of the batch fails, so that no consumer is left with a revoked value", async () => {
+      const { types, code } = withSource;
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      try {
+        await runtime.deploy("old", world.declare(code(false), {}));
+        world.calls.length = 0;
+        world.failing.add("update a");
+        const paths = { b: "/new/" };
+        const next = () => world.declare(code(true), paths);
+        await expect(runtime.nextProcess("next", next())).rejects.toThrow(
+          "update a failed",
+        );
+
+        expect(world.calls).toEqual(["load s"]);
+        expect(world.revokedHeld(code(true), new Set())).toEqual([]);
+
+        await runtime.abandon("next");
+        await runtime.nextProcess("again", next());
+        expect(world.mismatches(code(true), paths)).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
+  });
+
   it("deletes the records that block a consumer's delete only after its obtain node", () => {
     const graph = graphOf(real, apiCode, stateOf(apiCode), [
       { producer: "fn", consumers: ["int1", "int2"], rotates: true },

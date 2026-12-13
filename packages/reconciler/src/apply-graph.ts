@@ -40,7 +40,11 @@ import type { ResourceRegistry } from "./resource-registry";
  *   operation of `consumer` receives and that deploy does not hold, after
  *   the `decide` of `consumer`, or its `full-decide` with `full`. It
  *   rotates the credential, which writes the resource's record, or loads
- *   the value of a source.
+ *   the value of a source. In a batch, it acts for each consumer of the
+ *   resource whose turn is in the batch.
+ * - `early`: in a batch, applies what the resource's `decide` decided, or
+ *   its `full-decide` with `full`, before the batch's `obtain` nodes, if the
+ *   decision receives no credential from them and deletes nothing first.
  * - `refresh`: runs after the `obtain` nodes of the turn of `consumer`, in
  *   its `full-decide` phase when `full` is set. It updates the resource
  *   when its record has an older version of a credential than the one that
@@ -58,6 +62,7 @@ export type ApplyNodeKind =
   | "full"
   | "del-for"
   | "obtain"
+  | "early"
   | "refresh"
   | "repair";
 
@@ -86,14 +91,15 @@ export type ApplyGraphNode = {
    */
   retiredOnly?: boolean;
   /**
-   * For `obtain`: the consumer whose operation receives the credentials.
-   * For `refresh`: the consumer whose turn's `obtain` nodes it follows.
+   * For `obtain`: the consumer whose operation receives the credentials, or
+   * the first one of a batch. For `refresh`: the consumer whose turn's
+   * `obtain` nodes it follows, or the first one of a batch.
    */
   consumer?: string;
   /**
    * For `obtain`: the node acts on the `full-decide` of `consumer`, a
-   * placeholder. For `refresh`: it follows the `obtain` nodes of such a
-   * turn.
+   * placeholder. For `early`: on the `full-decide` of its own resource. For
+   * `refresh`: it follows the `obtain` nodes of such a turn.
    */
   full?: boolean;
   /**
@@ -119,12 +125,14 @@ export type ApplyGraphNode = {
 /**
  * The resources in code that take a credential of `producer`. `rotates` is
  * set when an `obtain` node can rotate one of them, so that earlier
- * consumers need a `refresh` node.
+ * consumers need a `refresh` node. `single` is set when the producer has no
+ * other credential, so that its consumers can share a batch.
  */
 export type CredentialConsumers = {
   producer: string;
   consumers: string[];
   rotates: boolean;
+  single?: boolean;
 };
 
 export type ApplyGraph = {
@@ -300,6 +308,23 @@ export function applyNodeId(
  * loop as any other, so a chain can switch a pair that the graph without
  * the chains applies before.
  *
+ * Turns that can run at once share a batch, which takes the place of one
+ * turn in the chain. A batch has one `obtain` node for each producer P:
+ *
+ *     Ci:decide ─▶ Ci:early ─▶ P:obtain ─▶ Ci:replace-delete, Ci:apply
+ *
+ * `P:obtain` waits for the decide and early nodes of every turn of the batch
+ * that takes P's credential, and rotates nothing if one of them did not
+ * finish. Consecutive turns share a batch when none of them acts before
+ * another one decides, and each takes a credential of one producer, which
+ * has a single credential (`single`). Any other turn is a batch of its own.
+ * If its consumer took two credentials and the second rotation failed, the
+ * consumer would be left with a revoked value of the first.
+ *
+ * The chain without batches decides which pairs fall back to "delete before"
+ * and which cascades are unorderable, so batches change neither. If the same
+ * graph with batches has a loop, deploy uses the chain.
+ *
  * When a placeholder takes a credential of another placeholder of its
  * cycle, the full nodes of the two run one after the other, in the order
  * of the cycle's placeholders, as an `obtain` node of one writes the record
@@ -340,7 +365,21 @@ export function applyNodeId(
  */
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
   const search = new PairSearch(opts);
-  const { nodes, placeholderUses } = search.run();
+  const chain = search.run();
+  // The batches change no pair and no unorderable cascade, which the chain
+  // decided. Plan and deploy both build the graph here, so they agree.
+  let batched: Constructed | undefined;
+  if (opts.credentials?.some(canBatch)) {
+    if (opts.stats) opts.stats.graphs += 1;
+    batched = constructApplyGraph(
+      opts,
+      new Set(search.switched()),
+      new Set(search.unorderable.keys()),
+      { batches: true },
+    );
+  }
+  const { nodes, placeholderUses } = batched && !batched.loop ? batched : chain;
+  if (batched && opts.stats) opts.stats.batched = !batched.loop;
   addRepairNodes(nodes, opts.units);
   if (opts.stats) {
     opts.stats.groups = search.groups;
@@ -736,13 +775,16 @@ type ApplyGraphOptions = {
   /**
    * Filled in for tests and benchmarks: the graphs that the build
    * constructs, the groups of loops that it searches, the times it joins
-   * groups, and the pairs that it switches to "delete before".
+   * groups, the pairs that it switches to "delete before", and, when some
+   * turns could share a batch, whether the graph has batches or fell back
+   * to the chain.
    */
   stats?: {
     graphs: number;
     groups?: number;
     merges?: number;
     switched?: string[];
+    batched?: boolean;
   };
 };
 
@@ -791,6 +833,7 @@ export function constructApplyGraph(
   opts: ApplyGraphOptions,
   deleteBefore: ReadonlySet<string>,
   leftOut: ReadonlySet<string>,
+  { batches = false }: { batches?: boolean } = {},
 ): {
   nodes: Map<string, ApplyGraphNode>;
   applyBefore: Map<string, string>;
@@ -1148,6 +1191,7 @@ export function constructApplyGraph(
     decidesAfter,
     isPlaceholder,
     sameUnit: (a, b) => unitOf.get(a) === unitOf.get(b),
+    batches,
   });
 
   // A chain can nest one turn inside another, which makes a loop with an
@@ -1376,11 +1420,13 @@ function addCredentialNodes(
     decidesAfter,
     isPlaceholder,
     sameUnit,
+    batches,
   }: {
     resourceById: Map<string, BaseResource>;
     decidesAfter: Map<string, Set<string>>;
     isPlaceholder: (resource: BaseResource) => boolean;
     sameUnit: (a: BaseResource, b: BaseResource) => boolean;
+    batches: boolean;
   },
 ): void {
   const add = addTo(nodes);
@@ -1403,6 +1449,7 @@ function addCredentialNodes(
     // made by an earlier group leaves without some of its nodes.
     const order = topologicalOrder(nodes);
     if (order.length < nodes.size) return;
+    const entryOf = new Map(group.map((entry) => [entry.producer, entry]));
     // The producers of the group whose credentials each consumer takes.
     const producersOf = new Map<string, string[]>();
     for (const { producer, consumers } of group) {
@@ -1418,13 +1465,7 @@ function addCredentialNodes(
     // The turns of the consumers: the decide node that starts each, the
     // node that ends it, and the producers that obtain in it.
     const consumerTurns = [...producersOf].flatMap(([consumer, producers]) => {
-      const turns: {
-        consumer: string;
-        full: boolean;
-        producers: string[];
-        start: string;
-        end: string;
-      }[] = [];
+      const turns: Turn[] = [];
       // A placeholder that takes a credential only through the
       // contributions that its first node leaves out has no first turn
       // for it.
@@ -1453,55 +1494,105 @@ function addCredentialNodes(
     });
     const turns = chainOrder(nodes, order, consumerTurns);
     const rotates = group.some((entry) => entry.rotates);
+    const steps =
+      batches && rotates
+        ? batchTurns(nodes, turns, actsOn, (id) => canBatch(entryOf.get(id)!))
+        : turns.map((turn) => [turn]);
     // The end node of each consumer whose last turn in the chain has been
-    // added. Such a consumer is refreshed after each later turn that
+    // added. Such a consumer is refreshed after each later batch that
     // obtains a credential it takes.
     const ended = new Map<string, string>();
     // The last refresh node of each consumer so far, after which its next
     // one runs, so that none takes the record back to an older version.
     const latest = new Map<string, string>();
-    // The refresh nodes after the turn before, which the `obtain` nodes of
-    // the next turn wait for, so that no rotation revokes a version that
+    // The refresh nodes after the batch before, which the `obtain` nodes of
+    // the next batch wait for, so that no rotation revokes a version that
     // one of them is about to send.
     let refreshes: string[] = [];
-    turns.forEach((turn, index) => {
-      const { consumer, full, producers, start, end } = turn;
+    steps.forEach((batch, index) => {
+      const { consumer, full } = batch[0]!;
+      const producers = unique(batch.flatMap((turn) => turn.producers));
       // Without a rotation, a turn waits for no earlier turn. See
       // `buildApplyGraph`.
-      const earlier = rotates ? turns.slice(0, index) : [];
-      if (earlier.length > 0) {
-        waitFor(nodes, start, after(earlier.at(-1)!.end, "ordering"));
-      }
-      const obtains = producers.map(
-        (producer) =>
-          add(
-            "obtain",
-            producer,
-            [
-              after(start, "sequence"),
-              // The earlier turns with an `obtain` node of any producer of
-              // this turn, not only of `producer`. A sibling `obtain` node
-              // that may not rotate leaves the consumer blocked, so this
-              // node must not rotate either.
-              ...earlier
-                .filter((other) =>
-                  other.producers.some((id) => producers.includes(id)),
-                )
-                .map((other) => after(other.end, "ordering")),
-              ...refreshes.map((id) => after(id, "ordering")),
-            ],
-            { consumer, ...(full ? { full } : {}) },
-          ).id,
-      );
-      for (const id of actsOn.get(start) ?? []) {
-        for (const obtain of obtains) {
-          waitFor(nodes, id, after(obtain, "sequence"));
+      const before = rotates ? steps.slice(0, index) : [];
+      for (const { start } of batch) {
+        for (const { end } of before.at(-1) ?? []) {
+          waitFor(nodes, start, after(end, "ordering"));
         }
       }
-      const last = !turns
-        .slice(index + 1)
-        .some((other) => other.consumer === consumer);
-      if (last) ended.set(consumer, end);
+      // The early node of each turn of a batch of several waits for all
+      // that the turn's last node waits for, except its replace-delete node:
+      // it applies no decision that deletes the resource first.
+      const early = new Map<string, string>();
+      if (batch.length > 1) {
+        for (const { consumer: id, start, end, full } of batch) {
+          const node = add(
+            "early",
+            id,
+            nodes
+              .get(end)!
+              .after.filter(
+                (edge) => nodes.get(edge.id)!.kind !== "replace-delete",
+              )
+              .map((edge) => after(edge.id, edge.kind)),
+            full ? { full } : {},
+          );
+          early.set(start, node.id);
+          waitFor(nodes, end, after(node.id, "sequence"));
+        }
+      }
+      const obtainOf = new Map<string, string>();
+      for (const producer of producers) {
+        const own = batch.filter((turn) => turn.producers.includes(producer));
+        const shared = own.flatMap((turn) => turn.producers);
+        // A single turn's `obtain` node acts only if its decide node
+        // finished. A batch's acts for the consumers whose decide nodes
+        // finished, and rotates nothing unless all of them did.
+        const kind = batch.length === 1 ? "sequence" : "ordering";
+        const node = add(
+          "obtain",
+          producer,
+          [
+            ...own.map(({ start }) => after(start, kind)),
+            ...own.flatMap(({ start }) =>
+              early.has(start) ? [after(early.get(start)!, "ordering")] : [],
+            ),
+            // The earlier turns with an `obtain` node of any producer of
+            // this turn, not only of `producer`. A sibling `obtain` node
+            // that may not rotate leaves the consumer blocked, so this
+            // node must not rotate either.
+            ...before
+              .flat()
+              .filter((turn) =>
+                turn.producers.some((id) => shared.includes(id)),
+              )
+              .map(({ end }) => after(end, "ordering")),
+            ...refreshes.map((id) => after(id, "ordering")),
+          ],
+          { consumer, ...(full ? { full } : {}) },
+        );
+        obtainOf.set(producer, node.id);
+      }
+      const obtains = [...obtainOf.values()];
+      for (const { start, producers } of batch) {
+        for (const id of actsOn.get(start) ?? []) {
+          for (const producer of producers) {
+            waitFor(nodes, id, after(obtainOf.get(producer)!, "sequence"));
+          }
+        }
+        // The `obtain` nodes of a later group, such as a source's, run
+        // before the early node too.
+        if (early.has(start)) {
+          actsOn.set(start, [...(actsOn.get(start) ?? []), early.get(start)!]);
+        }
+      }
+      for (const { consumer: id, end } of batch) {
+        const last = !steps
+          .slice(index + 1)
+          .flat()
+          .some((turn) => turn.consumer === id);
+        if (last) ended.set(id, end);
+      }
       if (!rotates) return;
       refreshes = [];
       for (const [id, lastEnd] of ended) {
@@ -1518,7 +1609,9 @@ function addCredentialNodes(
           {
             consumer,
             ...(full ? { full } : {}),
-            ...(id === consumer ? { taken: true } : {}),
+            ...(batch.some((turn) => turn.end === lastEnd)
+              ? { taken: true }
+              : {}),
             obtains,
           },
         ).id;
@@ -1689,6 +1782,69 @@ function chainOrder<T extends { start: string; end: string }>(
     left.splice(left.indexOf(next), 1);
   }
   return ordered;
+}
+
+/** Whether turns of the producer's consumers can share a batch. */
+const canBatch = ({ rotates, single, consumers }: CredentialConsumers) =>
+  rotates && Boolean(single) && consumers.length > 1;
+
+/**
+ * A turn of a consumer in a credential chain: the decide node that starts
+ * it, the node that ends it, and the producers that obtain in it.
+ */
+type Turn = {
+  consumer: string;
+  full: boolean;
+  producers: string[];
+  start: string;
+  end: string;
+};
+
+/**
+ * Splits the turns of a chain, in their order, into batches of consecutive
+ * turns that can run at once. `actsOn` gives the nodes that act on the
+ * decision of a turn, by its start. See `buildApplyGraph`.
+ */
+function batchTurns(
+  nodes: Map<string, ApplyGraphNode>,
+  turns: Turn[],
+  actsOn: ReadonlyMap<string, string[]>,
+  canBatch: (producer: string) => boolean,
+): Turn[][] {
+  const earlier = earlierOf(nodes);
+  const waitsFor = new Map(
+    turns.map((turn) => [turn, reached(turn.end, earlier)]),
+  );
+  // Every node that acts on a decision of the batch runs after its `obtain`
+  // nodes, which wait for the decide and early nodes of the batch.
+  const actsBefore = (a: Turn, b: Turn) =>
+    (actsOn.get(a.start) ?? []).some((id) => waitsFor.get(b)!.has(id));
+  // A consumer that takes the credentials of several producers keeps its
+  // turns to itself: if one rotation failed after another, it would be
+  // left with a revoked value of the first.
+  const alone = ({ consumer, producers }: Turn) =>
+    !producers.every(canBatch) ||
+    turns.some(
+      (turn) =>
+        turn.consumer === consumer &&
+        unique([...turn.producers, ...producers]).length > 1,
+    );
+  const batches: Turn[][] = [];
+  for (const turn of turns) {
+    const batch = batches.at(-1);
+    const joins =
+      batch &&
+      ![turn, ...batch].some(alone) &&
+      !batch.some(
+        (other) =>
+          other.consumer === turn.consumer ||
+          actsBefore(other, turn) ||
+          actsBefore(turn, other),
+      );
+    if (joins) batch.push(turn);
+    else batches.push([turn]);
+  }
+  return batches;
 }
 
 /**
