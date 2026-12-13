@@ -1,5 +1,23 @@
 # @notation/reconciler
 
+## 0.35.0
+
+### Minor Changes
+
+- db559b5: Deploy warns when it creates a resource again over an earlier create that did not finish and that it can't look up: a class with no `find` whose key the provider assigns, or which has no `read`. The earlier create may have made a resource that no record owns, and the warning, `reconciler.create.repeated`, says to find it at the provider and delete it by hand. Of the shipped classes, `LambdaIntegration` and `AccountToken` are such classes. Before, deploy created again without a word.
+- db559b5: The error for a replace or update that deploy decides after it applied a resource, and can't make in the same deploy, now says what it saw. It names the param that changed and the output of another resource that the param takes, and whose change the credential rotation was for. It also says why the replace can't happen now: the records that block the delete, the consumers that already took the resource's credentials, or the credential that deploy doesn't hold. When the rotation was for another resource's change, it says to deploy again now. When it was for the resource's own change, as when the resource is renamed, each deploy rotates again and will likely fail in the same way, so it says to change the code instead. It also says that the resource, and those that the failure leaves as they are, can hold a revoked credential value until a deploy succeeds.
+
+### Patch Changes
+
+- 8b3c641: The consumers of a credential that deploy can rotate now take their turns in batches. Consumers that do not depend on each other decide at once, apply what needs no new value, and then share a single rotation. With 50 consumers and the default concurrency, a deploy that updates them takes about a quarter of the time. A failure of any consumer in a batch stops the batch's rotation, so a consumer that needs a new value is left for the next deploy more often than before.
+- 8b3c641: Deploy searches for an order of the deletes of each group of connected loops by itself. A loop that no order removes now fails only the replaces on it, and many independent replaces that each need a switch no longer exhaust the search together: ten of them take 22 graphs instead of more than 1,000. The groups share a budget of 1,000 graphs, where the search used to start again with 1,000 after each time it reached the limit. Building the graph of a large stack also takes about a third of the time it did.
+- db559b5: A `VersionConflict` from deploy now says what happened and what to do: the record changed after the deploy read it, which happens when an earlier delivery of the same deploy ran another version of notation, or when something outside the deployment hold wrote the record; run the command again, and a new deploy starts from the record as it is now. Before, it gave only the two versions, which read like a concurrent deploy.
+- Updated dependencies [db559b5]
+- Updated dependencies [db559b5]
+  - @notation/resource@0.35.0
+  - @notation/state@0.35.0
+  - @notation/utils@0.35.0
+
 ## 0.34.0
 
 ### Patch Changes

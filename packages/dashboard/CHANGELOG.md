@@ -1,5 +1,12 @@
 # @notation/dashboard
 
+## 0.35.0
+
+### Patch Changes
+
+- Updated dependencies [db559b5]
+  - @notation/state@0.35.0
+
 ## 0.34.0
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @notation/core
 
+## 0.35.0
+
+### Patch Changes
+
+- Updated dependencies [db559b5]
+- Updated dependencies [8b3c641]
+- Updated dependencies [db559b5]
+- Updated dependencies [8b3c641]
+- Updated dependencies [db559b5]
+- Updated dependencies [db559b5]
+  - @notation/reconciler@0.35.0
+  - @notation/resource@0.35.0
+  - @notation/state@0.35.0
+  - @notation/utils@0.35.0
+
 ## 0.34.0
 
 ### Patch Changes
