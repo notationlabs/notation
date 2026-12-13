@@ -571,6 +571,102 @@ describe("a create that sends a list built from the entries of a list param", ()
   });
 });
 
+/**
+ * Returns a copy of the log group blueprint whose calls other than the create
+ * address the log group by `logGroupArn`, an output, in place of its name.
+ */
+function addressedByArn({
+  identity,
+  returned,
+}: {
+  /** Whether the ARN is the identity too. */
+  identity: boolean;
+  /** Whether CreateLogGroup returns the ARN. */
+  returned: boolean;
+}) {
+  const copy: Blueprint = structuredClone(logGroup);
+  const call = (name: string) => copy.calls.find((c) => c.name === name)!;
+  if (returned) {
+    call("CreateLogGroup").returns.push({
+      path: "logGroupArn",
+      field: "logGroupArn",
+    });
+  }
+  for (const other of copy.calls) {
+    if (other.name === "CreateLogGroup") continue;
+    for (const entry of other.sends) {
+      if ("field" in entry && entry.field === "logGroupName") {
+        entry.field = "logGroupArn";
+      }
+    }
+  }
+  if (identity) copy.identity.fields = ["logGroupArn"];
+  return copy;
+}
+
+describe("a key that the provider assigns", () => {
+  const { code } = draft(
+    addressedByArn({ identity: true, returned: true }),
+    options(),
+  );
+
+  it("is a computed primary key, in the key's type and not the params'", () => {
+    expect(code).toMatch(
+      /LogGroupArn: \{\s+propertyType: "computed",\s+presence: "required",\s+primaryKey: true,/,
+    );
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupArn: string;\s+\};/);
+    expect(code).not.toMatch(/CreateParams = \{[^}]*LogGroupArn/);
+    expect(code).not.toMatch(/ReadResult = \{[^}]*LogGroupArn/);
+  });
+
+  it("is returned by the create, from the create call's answer", () => {
+    expect(code).toContain(
+      "const output = await cloudWatchLogs.createLogGroup(createRequest(params));",
+    );
+    expect(code).toContain("return { LogGroupArn: output.logGroupArn };");
+  });
+
+  it("is looked up by a find that the draft leaves to write, with a TODO", () => {
+    expect(code).toMatch(
+      /TODO: write find, which returns the key of the resource that a create with\s+\/\/\s+the params makes, since AWS assigns LogGroupArn\./,
+    );
+  });
+
+  it("is refused when the create doesn't return it", () => {
+    expect(() =>
+      draft(addressedByArn({ identity: true, returned: false }), options()),
+    ).toThrow(
+      "CreateLogGroup doesn't return logGroupArn, a key that AWS assigns",
+    );
+  });
+});
+
+describe("a read that addresses the resource by an output that the create returns", () => {
+  const { code } = draft(
+    addressedByArn({ identity: false, returned: true }),
+    options(),
+  );
+
+  it("makes the output the key, in place of the identity's field, with a TODO", () => {
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupArn: string;\s+\};/);
+    expect(code).toMatch(
+      /TODO: the key is LogGroupArn, in place of LogGroupName of the blueprint's\s+\/\/\s+identity, since the read addresses the resource by it\./,
+    );
+    expect(code).toContain("logGroupIdentifiers: [key.LogGroupArn]");
+  });
+
+  it("makes the identity's field a param", () => {
+    expect(code).toMatch(
+      /LogGroupName: \{\s+propertyType: "param",\s+presence: "required",\s+immutable: true,\s+value/,
+    );
+  });
+
+  it("keeps the identity's key when the read sends it", () => {
+    const { code } = draft(logGroup, options());
+    expect(code).toMatch(/LogGroupKey = \{\s+LogGroupName: string;\s+\};/);
+  });
+});
+
 describe("a json field", () => {
   it("takes any value", () => {
     const { code } = draft(

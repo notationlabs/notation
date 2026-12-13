@@ -178,8 +178,12 @@ type Context = {
   /** The resource's class name, such as `R2CustomDomain`. */
   name: string;
 
-  /** The fields of the blueprint's identity, in order. */
-  identity: string[];
+  /**
+   * The fields of the resource's key, in order, the primary key last. They
+   * are the fields of the blueprint's identity, unless the read addresses the
+   * resource by another field, as `keyFields` says.
+   */
+  keys: string[];
   operations: Map<Lifecycle, BlueprintOperation>;
 };
 
@@ -285,6 +289,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const resourceTodos = [
     ...update.todos,
     ...blueprint.identity.notes.map((note) => note.behaviour),
+    ...keyTodos(context),
     ...fieldParams.todos,
     ...dependencies.todos,
   ];
@@ -322,20 +327,92 @@ function draftContext(blueprint: Blueprint): Context {
     );
   }
 
+  const index = new FieldIndex(blueprint);
+  const operations = new Map(
+    blueprint.operations.map((operation) => [
+      operation.name as Lifecycle,
+      operation as BlueprintOperation,
+    ]),
+  );
   return {
     layout,
     blueprint,
-    index: new FieldIndex(blueprint),
+    index,
     paths,
     name: resourceName(blueprint),
-    identity: blueprint.identity.fields,
-    operations: new Map(
-      blueprint.operations.map((operation) => [
-        operation.name as Lifecycle,
-        operation as BlueprintOperation,
-      ]),
-    ),
+    keys: keyFields(blueprint, index, operations),
+    operations,
   };
+}
+
+/** The call that the draft makes for an operation, if the blueprint has it. */
+function mainCall(
+  index: FieldIndex,
+  operations: Map<Lifecycle, BlueprintOperation>,
+  lifecycle: Lifecycle,
+): Call | undefined {
+  const operation = operations.get(lifecycle);
+  if (!operation) return undefined;
+  return index.call(stepCall(operation.steps[stepToMake(operation)]!));
+}
+
+// A read can address the resource by an output that the create returns, in
+// place of a field of its identity, as SQS reads a queue by its URL, not its
+// name. That output is then the key, so that the read and the delete can
+// send it, and the fields of the identity that the read doesn't send are
+// params.
+function keyFields(
+  blueprint: Blueprint,
+  index: FieldIndex,
+  operations: Map<Lifecycle, BlueprintOperation>,
+): string[] {
+  const identity = blueprint.identity.fields;
+  const read = mainCall(index, operations, "read");
+  const create = mainCall(index, operations, "create");
+  if (!read || !create) return identity;
+
+  const sent = read.sends.filter(isMapped).map((entry) => entry.field);
+  const unsent = identity.filter((path) => !sent.includes(path));
+  const returned = new Set(
+    create.returns.filter(isMapped).map((entry) => entry.field),
+  );
+  const addresses = sent.filter(
+    (path) =>
+      !identity.includes(path) &&
+      index.has(path) &&
+      index.ancestors(path).length === 0 &&
+      index.get(path).role === "output" &&
+      returned.has(path),
+  );
+  if (unsent.length === 0 || addresses.length === 0) return identity;
+  return [...identity.filter((path) => sent.includes(path)), ...addresses];
+}
+
+function keyTodos(context: Context): string[] {
+  const { blueprint, index, keys } = context;
+  const todos: string[] = [];
+  const replaced = blueprint.identity.fields.filter(
+    (path) => !keys.includes(path),
+  );
+  if (replaced.length > 0) {
+    const added = keys.filter(
+      (path) => !blueprint.identity.fields.includes(path),
+    );
+    const names = (paths: string[]) =>
+      paths
+        .map((path) => paramName(blueprint, index.get(path).name))
+        .join(" and ");
+    todos.push(
+      `the key is ${names(added)}, in place of ${names(replaced)} of the blueprint's identity, since the read addresses the resource by it`,
+    );
+  }
+  const assigned = keys.filter((path) => index.get(path).role === "output");
+  if (assigned.length > 0) {
+    todos.push(
+      `write find, which returns the key of the resource that a create with the params makes, since ${blueprint.provider} assigns ${assigned.map((path) => paramName(blueprint, index.get(path).name)).join(" and ")}`,
+    );
+  }
+  return todos;
 }
 
 /** How the resource module makes the blueprint's calls. */
@@ -503,9 +580,9 @@ function configurableFields(
   context: Context,
   createSends: Set<string>,
 ): Set<string> {
-  const { index, identity } = context;
+  const { index, keys } = context;
   return new Set([
-    ...identity,
+    ...keys,
     ...index
       .children("")
       .filter(
@@ -522,15 +599,23 @@ function updateStepToMake(
   const unconditional = operation.steps.findIndex((step) => !step.when);
   if (unconditional !== -1) return unconditional;
 
+  // A step that only looks the resource up, such as SQS's GetQueueUrl,
+  // sends a param but changes none, so the step must send a field that the
+  // blueprint says its call changes.
+  const { index } = context;
   const buildable = operation.steps.findIndex((step) => {
-    const fields = sentFields(
-      context.index,
-      context.index.call(stepCall(step)),
-    );
-    return (
-      fields.every((field) => configurable.has(field)) &&
-      fields.some((field) => !context.identity.includes(field))
-    );
+    const call = index.call(stepCall(step));
+    const fields = sentFields(index, call);
+    const changes = call.sends
+      .filter(isMapped)
+      .some((entry) =>
+        [entry.field, ...index.ancestors(entry.field)].some(
+          (path) =>
+            !context.keys.includes(path) &&
+            namesCall(index.get(path).updatedBy, call.name),
+        ),
+      );
+    return fields.every((field) => configurable.has(field)) && changes;
   });
   return buildable === -1 ? undefined : buildable;
 }
@@ -554,18 +639,30 @@ function draftUpdate(
   return { value: draftOperation(context, operation, step), todos: [] };
 }
 
+// A key that the provider assigns is computed, and the create returns it.
+// Only the primary key can be, as the create returns only that part of the
+// key.
 function keyParams(context: Context): Param[] {
-  const { blueprint, index, identity } = context;
-  return identity.map((path, i) => ({
-    name: paramName(blueprint, index.get(path).name),
-    path,
-    field: index.get(path),
-    propertyType: "param",
-    role: i === identity.length - 1 ? "primaryKey" : "secondaryKey",
-    required: true,
-    immutable: true,
-    todos: [],
-  }));
+  const { blueprint, index, keys } = context;
+  return keys.map((path, i) => {
+    const field = index.get(path);
+    const primary = i === keys.length - 1;
+    if (field.role === "output" && !primary) {
+      throw new Error(
+        `${path} is a key that ${blueprint.provider} assigns, and only the last field of the key can be`,
+      );
+    }
+    return {
+      name: paramName(blueprint, field.name),
+      path,
+      field,
+      propertyType: field.role === "output" ? "computed" : "param",
+      role: primary ? "primaryKey" : "secondaryKey",
+      required: true,
+      immutable: true,
+      todos: [],
+    };
+  });
 }
 
 // Deploy compares an immutable output with its record after each update, and
@@ -597,12 +694,12 @@ function configAndComputedParams(
   createSends: Set<string>,
   update: DraftOperation | undefined,
 ): WithTodos<Param[]> {
-  const { blueprint, index, identity } = context;
+  const { blueprint, index, keys } = context;
   const params: Param[] = [];
   const todos: string[] = [];
 
   for (const path of index.children("")) {
-    if (identity.includes(path)) continue;
+    if (keys.includes(path)) continue;
     const field = index.get(path);
 
     if (field.role === "output") {
@@ -1057,6 +1154,7 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
     requests.sameKey,
     readTodos,
     lookup.code,
+    createdKey(context, operations.create, params),
   );
 
   const code = [
@@ -1194,7 +1292,9 @@ function paramTypes(
   const keys = params.filter((param) => param.role);
   const config = params.filter((param) => param.propertyType === "param");
   const mutable = config.filter((param) => !param.immutable);
-  const computed = params.filter((param) => param.propertyType === "computed");
+  const computed = params.filter(
+    (param) => param.propertyType === "computed" && !param.role,
+  );
 
   return [
     `export type ${name}Key = {\n${members(keys, true)}\n};`,
@@ -1545,6 +1645,8 @@ function operationBodies(
   sameKey: boolean,
   readTodos: string[],
   lookup: string,
+  /** What the create returns, from its call's `output`, if anything. */
+  created: string | undefined,
 ): { code: string[]; matchError: boolean; mappers: Set<Mapper> } {
   const { create, read, update } = operations;
   const remove = operations.delete;
@@ -1581,7 +1683,9 @@ function operationBodies(
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key)`;
   const code = [
     `${todoLines([...create.todos, ...createTodos(context, create)], "    ")}    create: async (params) => {\n${tryCall(
-      `await ${call(create, "createRequest(params)")};`,
+      created
+        ? `const output = await ${call(create, "createRequest(params)")};\n        return ${created};`
+        : `await ${call(create, "createRequest(params)")};`,
       ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
     )}\n    },`,
@@ -1613,6 +1717,44 @@ function operationBodies(
     )}\n    },`,
   ];
   return { code, matchError, mappers };
+}
+
+/**
+ * Returns the object of the key that the provider assigns, which the create
+ * returns, read from the create call's `output`, or undefined when the
+ * provider assigns no key.
+ */
+function createdKey(
+  context: Context,
+  create: DraftOperation,
+  params: Param[],
+): string | undefined {
+  const { blueprint } = context;
+  const assigned = params.filter(
+    (param) => param.role && param.propertyType === "computed",
+  );
+  if (assigned.length === 0) return undefined;
+
+  const toOutput = outputPath(blueprint, create.call);
+  const members = assigned.map((param) => {
+    const returned = create.call.returns
+      .filter(isMapped)
+      .find((entry) => entry.field === param.path);
+    if (!returned) {
+      throw new Error(
+        `${create.call.name} doesn't return ${param.path}, a key that ${blueprint.provider} assigns`,
+      );
+    }
+    const path = toOutput(returned.path);
+    if (path.includes("[]")) {
+      throw new Error(
+        `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
+      );
+    }
+    const access = path.split(".").map(propertyAccess).join("");
+    return `${param.name}: output${access}`;
+  });
+  return `{ ${members.join(", ")} }`;
 }
 
 // A resource with dependencies derives its params from them.
