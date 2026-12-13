@@ -457,6 +457,36 @@ describe("a consumer that takes another consumer's output", () => {
   );
 });
 
+describe("the cause of a late replace in a batch", () => {
+  // `w` is renamed, so its replace rotates the key, and the refresh of `a`
+  // after w's batch moves the revision that `w` takes in a param that forces
+  // a replace, while `bind` blocks its delete. `x` shares w's batch. The graph
+  // does not say which consumer of a batch needed the rotation, so the error
+  // names each of them, w's own change among them.
+  it("names every consumer of the batch whose rotation changed what the resource reads", async () => {
+    const code: CodeResource[] = [
+      { id: "t", type: "Token", deps: [] },
+      { id: "a", type: "Moving", deps: [key()] },
+      {
+        id: "w",
+        type: "Pinned",
+        deps: [key(), { id: "a", key: true, output: "revision" }],
+      },
+      { id: "x", type: "Consumer", deps: [key(), n("a")] },
+      { id: "bind", type: "Binding", deps: [n("w")] },
+    ];
+    const h = await start({ types, old: code, next: code, forced: ["w"] });
+
+    const { error } = await deployNext(h, "next");
+
+    expect(error?.message).toContain(
+      "when deploy rotated a credential for w's own change and the change to x",
+    );
+    expect(h.world.revokedHeld(code, named(h, error))).toEqual([]);
+    h.runtime.close();
+  });
+});
+
 describe("failures among the consumers of a key that rotates", () => {
   it("rotates nothing after a consumer that would have kept the old key failed, finishes the unrelated work, and converges on the next deploy", async () => {
     const h = await start(fan(8, { labelled: "all", forced: ["c7"] }));

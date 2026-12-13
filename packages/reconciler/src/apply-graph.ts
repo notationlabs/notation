@@ -110,6 +110,11 @@ export type ApplyGraphNode = {
    */
   taken?: boolean;
   /**
+   * For `refresh` after a batch of several turns: the consumers of the
+   * batch, in whose turns its `obtain` nodes act.
+   */
+  batch?: string[];
+  /**
    * For `refresh`: the `obtain` nodes of the turn it follows. The chain of
    * the resource's record can make it wait for other `obtain` nodes too.
    */
@@ -1626,6 +1631,9 @@ function addCredentialNodes(
             ...(full ? { full } : {}),
             ...(batch.some((turn) => turn.end === lastEnd)
               ? { taken: true }
+              : {}),
+            ...(batch.length > 1
+              ? { batch: unique(batch.map((turn) => turn.consumer)) }
               : {}),
             obtains,
           },

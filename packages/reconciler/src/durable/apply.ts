@@ -708,7 +708,9 @@ async function* refreshNode(
     `refresh:${ids.join(":")}:${tag}`,
   );
   return yield* settle(async function* () {
-    const turns = [node.consumer!];
+    // The graph does not say which consumer of a batch needed the rotation,
+    // so the cause names them all.
+    const turns = node.batch ?? [node.consumer!];
     const changed = yield* refreshResource(scoped, opts, resource, {
       key: `refresh:${ids.join(":")}:${tag}`,
       versions,
