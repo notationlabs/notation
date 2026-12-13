@@ -326,17 +326,38 @@ function copies(scenario: Scenario, count: number): Scenario {
   };
 }
 
-// Ten copies of a state whose graph switches one pair to "delete before"
-// after the first graph has two on its loop. The search for the fewest
-// pairs switches one more pair at each level, so for these it builds 1,024
-// graphs, more than `FALLBACK_SEARCH_LIMIT`. Without the first copy's
-// cascades, it builds 512.
-const overSearchLimit = copies(
-  scenarios[
-    "a chain of four whose edges reverse in code, two of them replaced"
-  ]!,
-  10,
-);
+// A chain of nine records of a type that blocks the delete of its own type,
+// where only the last uses the first in code. Its loops are connected, and
+// the search needs about 2,900 graphs to remove them, more than
+// `FALLBACK_SEARCH_LIMIT`. The chain of four beside it is a group of its
+// own, which needs two graphs.
+const overSearchLimit = (() => {
+  const chain = Array.from({ length: 9 }, (_, index) => `a${index}`);
+  const four =
+    scenarios[
+      "a chain of four whose edges reverse in code, two of them replaced"
+    ]!;
+  return {
+    types: { ...four.types, A: { blocks: ["A"] } },
+    old: [
+      ...chain.map((id, index) => ({
+        id,
+        type: "A",
+        deps: index === 0 ? [] : [n(chain[index - 1]!)],
+      })),
+      ...four.old,
+    ],
+    next: [
+      ...chain.map((id) => ({
+        id,
+        type: "A",
+        deps: id === "a8" ? [n("a0")] : [],
+      })),
+      ...four.next,
+    ],
+    forced: ["a0", ...four.forced],
+  } satisfies Scenario;
+})();
 
 describe("apply graph", () => {
   describe("deploys each scenario of the models in one deploy", () => {
@@ -1035,9 +1056,9 @@ describe("deletes that deploy cannot order", () => {
     runtime.close();
   });
 
-  it("fails the replace on the first loop when the search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
+  it("fails only the replace whose search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
     const message =
-      "Deploy cannot order the changes to c0x3, c0x5 and c0x1 for a delete-first replace of c0x3 and c0x1: " +
+      "Deploy cannot order the changes to a0, a1, a2, a3, a4, a5, a6, a7 and a8 for a delete-first replace of a0 and a7: " +
       "by their records in state, they block each other's deletes in a loop, and deploy gave up after it built 1000 graphs";
     const { types, old, next, forced } = overSearchLimit;
     const world = defineWorld(types);
@@ -1058,27 +1079,19 @@ describe("deletes that deploy cannot order", () => {
       .deploy("next", world.declare(next, paths))
       .catch((error: unknown) => error);
 
-    // c0x1 and c0x5 wait for c0x3, so they are left as they are.
+    // a8 uses a0, so it is left as it is. The chain of four is ordered.
     expect(error).toMatchObject({
       name: "ResourcesFailedError",
-      failed: [
-        { resourceId: "c0x3", message: expect.stringContaining(message) },
-      ],
-      blocked: [
-        expect.objectContaining({ resourceId: "c0x1" }),
-        expect.objectContaining({ resourceId: "c0x5" }),
-      ],
+      failed: [{ resourceId: "a0", message: expect.stringContaining(message) }],
+      blocked: [expect.objectContaining({ resourceId: "a8" })],
     });
-    expect(world.calls.filter((call) => call.includes(" c0"))).toEqual([
-      "update c0x6",
-    ]);
     expect(
       world
         .mismatches(next, paths)
-        .filter((problem) => !problem.startsWith("c0")),
+        .filter((problem) => !/^a[08] /.test(problem)),
     ).toEqual([]);
-    // The other copies have converged, so the search for c0's pairs stays
-    // within its limit.
+    // The other records of the chain have moved away, so the next search
+    // stays within its limit.
     await runtime.abandon("next");
     await runtime.deploy("again", world.declare(next, paths));
     expect(world.mismatches(next, paths)).toEqual([]);
@@ -1926,12 +1939,12 @@ describe("buildApplyGraph", () => {
       "x3",
     ]);
     // Without a limit given, the search gives up after
-    // `FALLBACK_SEARCH_LIMIT` graphs, which eight copies stay within.
+    // `FALLBACK_SEARCH_LIMIT` graphs, on the group that it has not ordered.
     expect(FALLBACK_SEARCH_LIMIT).toBe(1000);
-    expect([...build(copies(scenario, 8)).unorderable.keys()]).toEqual([]);
+    expect([...build(copies(scenario, 10)).unorderable.keys()]).toEqual([]);
     expect([...build(overSearchLimit).unorderable.keys()].sort()).toEqual([
-      "c0x1",
-      "c0x3",
+      "a0",
+      "a7",
     ]);
   });
 
