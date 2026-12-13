@@ -38,17 +38,20 @@ Two more names say what kind of test a file holds. `pok test run` runs both:
 The tests of the reconciler are in folders by subject, under
 `packages/reconciler/test`:
 
-| Folder               | What its tests cover                                                          |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `apply-graph/`       | The order in which deploy and destroy change resources, and what runs at once |
-| `credentials/`       | Credentials that resources issue, load, take and rotate                       |
-| `plan/`              | What plan shows, and the overrides such as `--replace`                        |
-| `recovery/`          | What follows an operation that was interrupted, or whose read failed          |
-| `retired-instances/` | Instances that a replace left behind, and that are still to be deleted        |
-| `helpers/`           | No tests: the fake cloud, the in-memory runtime, and generators and checks    |
+| Folder               | What its tests cover                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-graph/`       | The order in which deploy and destroy change resources, dependency cycles, and what runs at once                                 |
+| `credentials/`       | Credentials that resources issue, load, take and rotate                                                                          |
+| `plan/`              | What plan shows, and the overrides such as `--replace`                                                                           |
+| `recovery/`          | What follows an operation that was interrupted or failed, creates that take over a resource that exists, and the deployment hold |
+| `replace/`           | Replaces: delete-first, create-first, with dependents, and requested with `--replace`                                            |
+| `retired-instances/` | Instances that a replace left behind, and that are still to be deleted                                                           |
+| `state/`             | What deploy records about a resource, and how it writes and reads the records                                                    |
+| `values/`            | Values in params and outputs: validation, refs, contributions and generated names                                                |
+| `helpers/`           | No tests: the fake cloud, the runtimes in memory, and generators and checks                                                      |
 
-The files outside a folder cover one module each, except
-`durable-reconciliation.test.ts`, which covers deploy and destroy as a whole.
+The files outside a folder cover one module or one subject each, such as
+`drift.test.ts`.
 
 ### Slow tests
 
