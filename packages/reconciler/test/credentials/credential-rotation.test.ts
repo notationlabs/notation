@@ -341,6 +341,34 @@ function define(live: Live) {
     } as any)
     .defineOperations(readerOperations as any);
 
+  // A reader that only a replace changes, and whose delete takes the
+  // resources that depend on it, so a late replace would delete them too.
+  const Owner = resource<any>({
+    type: "test/graph/Owner",
+    provider: "test",
+    deleteTakesDependents: true,
+  })
+    .defineSchema({
+      ...readerSchema,
+      seen: { ...readerSchema.seen, immutable: true },
+    } as any)
+    .defineOperations(readerOperations as any);
+  // A reader that only a replace changes, and that issues a key of its own.
+  const Issuer = resource<any>({ type: "test/graph/Issuer", provider: "test" })
+    .defineSchema({
+      ...readerSchema,
+      seen: { ...readerSchema.seen, immutable: true },
+      Key: { propertyType: "credential", value: v.string() },
+    } as any)
+    .defineOperations({
+      ...readerOperations,
+      create: async (params: any) => {
+        await readerOperations.create(params);
+        return { Key: issue("Key") };
+      },
+      rotate: { Key: rotate("Key") },
+    } as any);
+
   // A secret that is also a producer, and issues a key of its own.
   const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
     .defineSchema({
@@ -366,6 +394,8 @@ function define(live: Live) {
     Reader,
     Entry,
     Pinned,
+    Owner,
+    Issuer,
     Relay,
   };
 }
@@ -1144,6 +1174,141 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     expect(live.readers.get("p")).toBe(revisionOf(live, "a"));
     live.calls.length = 0;
     await runtime.nextProcess("fourth", cycle(types, "b2", true));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // The repair of a resource that reads `a` decides a replace that it must
+  // refuse. `b` depends on it, so it is applied before the refresh of `a`.
+  const refused = (
+    types: Types,
+    b: string,
+    make: (
+      seen: unknown,
+      token: InstanceType<Types["Token"]>,
+    ) => [first: any, ...rest: any[]],
+  ) => {
+    const { token, all, secrets } = base(types, b);
+    const [first, ...rest] = make(secrets[0]!.outputRef("revision"), token);
+    secrets[1]!.dependOn(first);
+    return [...all, first, ...rest];
+  };
+  const advice = (id: string) =>
+    `If the next deploy fails with this error again, each deploy changes an output that ${id} uses after it applies ${id}, and deploying again won't replace it.`;
+
+  it("fails when consumers already took the credentials of a resource that needs a replace, and the next deploy replaces it", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const next = (b: string) =>
+      refused(types, b, (seen) => {
+        const issuer = new types.Issuer("issuer", {
+          config: { name: "issuer", seen },
+        });
+        const consumer = new types.Secret("secret:c", {
+          config: { name: "c", Value: (issuer.credentials as any).Key },
+        });
+        return [issuer, consumer];
+      });
+    await runtime.deploy("first", next("b"));
+    live.calls.length = 0;
+
+    const error = await runtime.nextProcess("second", next("b2")).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+    expect(error?.message).toContain(
+      "Cannot replace issuer in this deploy: an output that it uses changed after deploy applied it, and secret:c already took its credentials.",
+    );
+    expect(error?.message).toContain(advice("issuer"));
+    expect(live.calls).not.toContain("delete issuer");
+    expect(live.calls).not.toContain("rotate Key");
+    expect(live.readers.get("issuer")).toBe("1");
+    expect(stale(live, { a: "Value", b2: "Value", c: "Key" })).toEqual([]);
+
+    await runtime.nextProcess("third", next("b2"));
+    expect(live.readers.get("issuer")).toBe(revisionOf(live, "a"));
+    expect(stale(live, { a: "Value", b2: "Value", c: "Key" })).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", next("b2"));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  it("fails when the delete of its late replace would take its dependents with it, and the next deploy replaces it", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const next = (b: string) =>
+      refused(types, b, (seen) => {
+        const owner = new types.Owner("owner", {
+          config: { name: "owner", seen },
+        });
+        const child = new types.Reader("child", {
+          config: { name: "child", seen: owner.outputRef("name") },
+        });
+        return [owner, child];
+      });
+    await runtime.deploy("first", next("b"));
+    live.calls.length = 0;
+
+    const error = await runtime.nextProcess("second", next("b2")).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+    expect(error?.message).toContain(
+      "Cannot replace owner in this deploy: an output that it uses changed after deploy applied it, and its delete would take secret:b and child with it.",
+    );
+    expect(error?.message).toContain(advice("owner"));
+    expect(live.calls).not.toContain("delete owner");
+    expect(live.calls).not.toContain("delete child");
+    expect(live.readers.get("owner")).toBe("1");
+    expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
+
+    await runtime.nextProcess("third", next("b2"));
+    expect(live.readers.get("owner")).toBe(revisionOf(live, "a"));
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", next("b2"));
+    expect(live.calls).toEqual([]);
+    runtime.close();
+  });
+
+  // An update receives only the credentials whose version changed, and a
+  // repair follows no rotation of `Other`, so only a replace can need it.
+  // The entry is named after the revision, as its replace creates first.
+  it("fails when its late replace needs a credential that deploy does not hold, and the next deploy replaces it", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    const next = (b: string) =>
+      refused(types, b, (seen, token) => [
+        new types.Entry("entry", {
+          config: {
+            name: seen,
+            seen,
+            Value: (token.credentials as any).Other,
+          },
+        }),
+      ]);
+    await runtime.deploy("first", next("b"));
+    live.calls.length = 0;
+
+    await expect(runtime.nextProcess("second", next("b2"))).rejects.toThrow(
+      "Cannot replace entry in this deploy: it uses an output that deploy changed after it applied entry, and the replacement needs a credential whose value deploy does not have in memory. Deploy again to replace it.",
+    );
+    expect(live.calls).not.toContain("rotate Other");
+    expect(live.calls).not.toContain("delete entry");
+    expect([...live.readers.keys()]).toEqual(["1"]);
+    expect(stale(live, { a: "Value", b2: "Value", 1: "Other" })).toEqual([]);
+
+    await runtime.nextProcess("third", next("b2"));
+    const revision = revisionOf(live, "a");
+    expect([...live.readers.keys()]).toEqual([revision]);
+    expect(
+      stale(live, { a: "Value", b2: "Value", [revision]: "Other" }),
+    ).toEqual([]);
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", next("b2"));
     expect(live.calls).toEqual([]);
     runtime.close();
   });

@@ -61,12 +61,14 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   /** `https://` and the domain. */
   Url: {
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
 } as const);
 

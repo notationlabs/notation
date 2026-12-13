@@ -30,7 +30,7 @@ export type Instance = {
   links: string[];
 };
 
-export type OracleInput = {
+export type OrderSearchInput = {
   types: Record<string, TypeInfo>;
   /** The live old instances. */
   live: Instance[];
@@ -51,7 +51,7 @@ export type OracleInput = {
   neverDeleted?: string[];
 };
 
-export type OracleResult =
+export type OrderSearchResult =
   | { feasible: true; order: string[]; states: number }
   | { feasible: false; states: number }
   | { feasible: "unknown"; states: number };
@@ -72,7 +72,10 @@ function reaches(code: CodeResource[], from: string, to: string) {
   return false;
 }
 
-export function oracle(input: OracleInput, limit = 2_000_000): OracleResult {
+export function searchOrders(
+  input: OrderSearchInput,
+  limit = 2_000_000,
+): OrderSearchResult {
   const { types, live, current, forced } = input;
   const isSource = (type: string) => Boolean(types[type]!.source);
   const next = input.next.filter((r) => !isSource(r.type));
@@ -316,14 +319,14 @@ export function oracle(input: OracleInput, limit = 2_000_000): OracleResult {
 }
 
 /**
- * The oracle's input for the cloud that a clean deploy of `scenario.old`
+ * The search's input for the cloud that a clean deploy of `scenario.old`
  * leaves, with each name equal to its ID, and with the retired instances of
  * `records` as extra instances of their own.
  */
 export function inputFromScenario(
   scenario: Scenario,
   records?: { id: string; retired?: { dependsOn: string[] }[] }[],
-): OracleInput {
+): OrderSearchInput {
   const { types } = scenario;
   const isSource = (type: string) => Boolean(types[type]!.source);
   const typeOf = new Map(scenario.old.map((r) => [r.id, r.type]));

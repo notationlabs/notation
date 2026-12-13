@@ -12,7 +12,7 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
   const blueprint = loadBlueprint(blueprintFile);
   const related = new Map<string, Blueprint>();
   const fileOf = blueprintFiles(blueprintFile, blueprint);
-  for (const { id } of blueprint.related) {
+  for (const { id } of blueprint.referencedResources) {
     const file = fileOf(id);
     if (fs.existsSync(file)) related.set(id, loadBlueprint(file));
   }

@@ -4,7 +4,11 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadBlueprint, type Blueprint } from "../src/blueprint.ts";
+import {
+  loadBlueprint,
+  type Blueprint,
+  type RejectedInput,
+} from "../src/blueprint.ts";
 import { draft, draftPaths, type DraftOptions } from "../src/draft.ts";
 import { writeDraft } from "../src/write.ts";
 
@@ -272,7 +276,7 @@ describe("an update whose steps don't change a param", () => {
       (operation) => operation.name === "update",
     )!;
     update.steps = [
-      { call: "DisassociateKmsKey", when: "kmsKeyId is removed" },
+      { oneOfCalls: ["DisassociateKmsKey"], when: "kmsKeyId is removed" },
     ];
     const resource = draft(blueprint, options()).code;
 
@@ -290,8 +294,8 @@ describe("a step with alternative calls", () => {
     (operation) => operation.name === "update",
   )!;
   update.steps = [
-    { call: ["AssociateKmsKey", "PutRetentionPolicy"] },
-    { call: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
+    { oneOfCalls: ["AssociateKmsKey", "PutRetentionPolicy"] },
+    { oneOfCalls: ["DisassociateKmsKey", "DeleteRetentionPolicy"], when: "x" },
   ];
   const resource = draft(blueprint, options()).code;
 
@@ -319,10 +323,11 @@ describe("a blueprint without calls", () => {
   });
 });
 
-describe("a blueprint of another provider than AWS with a call without a function", () => {
+describe("a blueprint of another provider than AWS with a call without a clientFunction", () => {
   const withoutFunction = (name: string) => {
     const blueprint: Blueprint = structuredClone(customDomain);
-    delete blueprint.calls.find((call) => call.function === name)!.function;
+    delete blueprint.calls.find((call) => call.clientFunction === name)!
+      .clientFunction;
     return blueprint;
   };
 
@@ -330,7 +335,7 @@ describe("a blueprint of another provider than AWS with a call without a functio
     const blueprint = withoutFunction("createCustomDomain");
 
     expect(() => draft(blueprint, options())).toThrow(
-      `The call ${blueprint.calls[0]!.name} has no function in the blueprint, so the client of R2 has no method for it`,
+      `The call ${blueprint.calls[0]!.name} has no clientFunction in the blueprint, so the client of R2 has no method for it`,
     );
   });
 
@@ -464,8 +469,8 @@ describe("a create that sends fields inside an object", () => {
     const localUploads = blueprint.fields.find(
       (field) => field.name === "localUploads",
     )!;
-    localUploads.fields!.find((field) => field.name === "enabled")!.changeCall =
-      patch;
+    localUploads.fields!.find((field) => field.name === "enabled")!.updatedBy =
+      [patch];
     const { code } = draft(blueprint, options());
 
     expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
@@ -533,7 +538,7 @@ describe("the client of a service", () => {
 function readReturns(returns: (path: string) => string) {
   const blueprint: Blueprint = structuredClone(customDomain);
   const read = blueprint.calls.find(
-    (call) => call.function === "getCustomDomain",
+    (call) => call.clientFunction === "getCustomDomain",
   )!;
   read.returns = read.returns.map((entry) => ({
     ...entry,
@@ -678,19 +683,20 @@ describe("writeDraft", () => {
 
 describe("a field that names a call of another blueprint of its service", () => {
   const patch = "PATCH /accounts/{account_id}/r2/buckets/{bucket_name}";
-  const other = { blueprint: "cloudflare/r2/other", call: patch };
+  const other = { blueprintId: "cloudflare/r2/other", call: patch };
   const blueprint: Blueprint = structuredClone(bucket);
   const field = (name: string) =>
     blueprint.fields.find((entry) => entry.name === name)!;
-  field("location").changeCall = [other];
-  field("jurisdiction").refuses![0]!.calls = [
+  const location = field("location");
+  delete location.createOnly;
+  location.updatedBy = [other];
+  field("jurisdiction").rejectedInputs![0]!.calls = [
     "POST /accounts/{account_id}/r2/buckets",
     other,
   ];
-  field("cors").changeCall = {
-    blueprint: "cloudflare/r2/other",
-    call: "PutCors",
-  };
+  field("cors").updatedBy = [
+    { blueprintId: "cloudflare/r2/other", call: "PutCors" },
+  ];
   // The TODOs as one line, without the comment markers that wrap them.
   const todos = draft(blueprint, options()).code.replace(
     /\s*\n\s*\/\/\s*/g,
@@ -704,7 +710,7 @@ describe("a field that names a call of another blueprint of its service", () => 
     expect(todos).toMatch(/Location: \{[^}]*immutable: true/);
   });
 
-  it("names the other blueprint in a refusal's calls", () => {
+  it("names the other blueprint in a rejected input's calls", () => {
     expect(todos).toContain(
       `refuses in POST /accounts/{account_id}/r2/buckets, ${patch} of cloudflare/r2/other with`,
     );
@@ -713,6 +719,89 @@ describe("a field that names a call of another blueprint of its service", () => 
   it("names the other blueprint's call that sets a field that isn't a param", () => {
     expect(todos).toContain(
       "cors is not a param, since POST /accounts/{account_id}/r2/buckets doesn't send it. It is set by PUT /accounts/{account_id}/r2/buckets/{bucket_name}/cors, PutCors of cloudflare/r2/other",
+    );
+  });
+});
+
+describe("a value that the provider refuses", () => {
+  // The TODO of the first refusal of `zoneId`, the only refusal left, with
+  // `coverage` in place of what the blueprint records of the calls.
+  const todo = (coverage: Partial<RejectedInput>) => {
+    const blueprint: Blueprint = structuredClone(customDomain);
+    for (const other of blueprint.fields) {
+      if (other.name !== "zoneId") delete other.rejectedInputs;
+    }
+    const field = blueprint.fields.find((field) => field.name === "zoneId")!;
+    const {
+      calls: _,
+      everySetter: __,
+      ...rejected
+    } = field.rejectedInputs![0]!;
+    field.rejectedInputs = [{ ...rejected, ...coverage } as RejectedInput];
+    const code = draft(blueprint, options()).code.replace(/\n\s*\/\/\s+/g, " ");
+    return code.match(/TODO: Cloudflare refuses[^:]*/)![0];
+  };
+
+  it("names the calls that refuse it", () => {
+    expect(
+      todo({
+        calls: [
+          "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
+        ],
+      }),
+    ).toContain(
+      "refuses in POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom with",
+    );
+  });
+
+  it("says that every call that sets the field refuses it, when the blueprint proves it", () => {
+    expect(
+      todo({ everySetter: { proof: { source: "https://example.com" } } }),
+    ).toContain("refuses in every call that sets it with");
+  });
+
+  it("says that at least one call refuses it, when the blueprint doesn't record which", () => {
+    expect(todo({})).toContain(
+      "refuses in at least one of the calls that set it with",
+    );
+  });
+});
+
+describe("an output that only a replace changes", () => {
+  const proved = {
+    note: "No update changes it.",
+    proof: { source: "https://example.com" },
+  };
+  // The draft of the log group, with `logGroupArn` and `creationTime`, typed
+  // as a timestamp, marked immutable, and the draft from the item of `name`.
+  const item = (name: string) => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    for (const field of blueprint.fields) {
+      if (field.name === "logGroupArn") field.immutable = proved;
+      if (field.name === "creationTime") {
+        field.type = "timestamp";
+        field.immutable = proved;
+      }
+    }
+    const code = draft(blueprint, options()).code;
+    return { code, schema: code.slice(code.indexOf(`  ${name}: {`)) };
+  };
+
+  it("is immutable in the schema", () => {
+    expect(item("LogGroupArn").schema).toMatch(/^[^}]*immutable: true/);
+  });
+
+  it("is not immutable when it is a timestamp that the AWS client returns as a Date, with a TODO that says why", () => {
+    const { code, schema } = item("CreationTime");
+    expect(schema).not.toMatch(/^[^}]*immutable: true/);
+    expect(code.replace(/\n\s*\/\/\s+/g, " ")).toContain(
+      "TODO: creationTime is not immutable, though the blueprint says that only a replace changes it, as the check after an update counts an equal Date as changed.",
+    );
+  });
+
+  it("is not immutable when the blueprint doesn't say so", () => {
+    expect(draft(logGroup, options()).code).not.toMatch(
+      /LogGroupArn: \{[^}]*immutable: true/,
     );
   });
 });

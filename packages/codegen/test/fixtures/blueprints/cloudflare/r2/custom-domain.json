@@ -8,7 +8,7 @@
   "title": "R2 custom domain",
   "summary": "A host name in one of the account's zones that serves the objects of one R2 bucket.",
   "identity": {
-    "key": ["account_id", "jurisdiction", "bucket_name", "domain"],
+    "fields": ["account_id", "jurisdiction", "bucket_name", "domain"],
     "reuseDelay": {
       "seconds": 0,
       "proof": {
@@ -24,6 +24,7 @@
     "notes": [
       {
         "behaviour": "Within one jurisdiction, a domain can be attached to only one bucket of the account. An attach to another bucket fails with code 10052. A bucket in another jurisdiction accepts the same domain; see `status`.",
+        "status": "verified",
         "proof": {
           "tests": [
             {
@@ -41,7 +42,7 @@
       }
     ]
   },
-  "related": [
+  "referencedResources": [
     { "id": "cloudflare/r2/bucket", "name": "Bucket" },
     { "id": "cloudflare/zones/zone", "name": "Zone" }
   ],
@@ -51,8 +52,10 @@
       "description": "The account that owns the bucket. It is a path parameter of every call.",
       "type": "string",
       "role": "input",
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": null,
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "createOnly": true,
       "notes": []
     },
     {
@@ -61,11 +64,14 @@
       "type": "enum",
       "role": "input",
       "values": ["default", "eu", "us", "fedramp", "fedramp-high"],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": null,
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "createOnly": true,
       "notes": [
         {
           "behaviour": "A call without the `cf-r2-jurisdiction` header addresses the bucket in the default jurisdiction. For a bucket in another jurisdiction, a call without the header fails with code 10006.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -83,6 +89,7 @@
         },
         {
           "behaviour": "Buckets of the same name in the default and the `eu` jurisdiction have separate lists of custom domains.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -122,6 +129,7 @@
         },
         "whenDeleted": {
           "behaviour": "The bucket can be deleted while custom domains are attached. The delete detaches them, and the domain can be attached to another bucket at once.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/public-buckets/",
             "tests": [
@@ -134,8 +142,10 @@
           }
         }
       },
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": null,
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "createOnly": true,
       "notes": []
     },
     {
@@ -143,8 +153,8 @@
       "description": "The host name at which the bucket's objects are served.",
       "type": "string",
       "role": "input",
-      "constraint": "A lower-case host name below the zone given by `zoneId`.",
-      "required": [
+      "constraints": "A lower-case host name below the zone given by `zoneId`.",
+      "requiredBy": [
         {
           "call": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
           "error": {
@@ -163,9 +173,9 @@
           }
         }
       ],
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "a value that is not a string",
+          "valueOrPattern": "a value that is not a string",
           "error": {
             "code": "10040",
             "kind": "invalid input",
@@ -182,7 +192,7 @@
           }
         },
         {
-          "input": "an empty string or a string with a space",
+          "valueOrPattern": "an empty string or a string with a space",
           "error": {
             "code": "10074",
             "kind": "invalid input",
@@ -199,7 +209,7 @@
           }
         },
         {
-          "input": "a name with upper-case letters",
+          "valueOrPattern": "a name with upper-case letters",
           "error": {
             "code": "10051",
             "kind": "invalid input",
@@ -216,7 +226,7 @@
           }
         },
         {
-          "input": "a name with a trailing dot",
+          "valueOrPattern": "a name with a trailing dot",
           "error": {
             "code": "10051",
             "kind": "invalid input",
@@ -233,7 +243,7 @@
           }
         },
         {
-          "input": "a name outside the zone given by `zoneId`, including when `zoneId` is another zone of the account",
+          "valueOrPattern": "a name outside the zone given by `zoneId`, including when `zoneId` is another zone of the account",
           "error": {
             "code": "10051",
             "kind": "invalid input",
@@ -255,7 +265,7 @@
           }
         },
         {
-          "input": "a wildcard name such as `*.example.com`",
+          "valueOrPattern": "a wildcard name such as `*.example.com`",
           "error": {
             "code": "10001",
             "kind": "invalid input",
@@ -272,15 +282,18 @@
           }
         }
       ],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": null,
-      "readCall": [
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "createOnly": true,
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
       "notes": [
         {
           "behaviour": "A domain three labels below the zone, such as `a.b.c.example.com`, is accepted.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -293,6 +306,7 @@
         },
         {
           "behaviour": "The attach adds a DNS record for the domain to the zone. Within 30 seconds the name answers with A and AAAA records. Removing the domain removes the record within 30 seconds, and so does deleting the bucket while the domain is attached.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/public-buckets/",
             "tests": [
@@ -311,6 +325,7 @@
         },
         {
           "behaviour": "The `{domain}` path parameter is matched case-sensitively. A program should lower-case the domain before every call.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -328,7 +343,7 @@
       "description": "The zone that contains the domain.",
       "type": "string",
       "role": "input",
-      "constraint": "The ID of a zone in the same account as the bucket, which contains `domain`.",
+      "constraints": "The ID of a zone in the same account as the bucket, which contains `domain`.",
       "references": {
         "resource": "cloudflare/zones/zone",
         "field": "id",
@@ -350,7 +365,7 @@
           }
         }
       },
-      "required": [
+      "requiredBy": [
         {
           "call": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
           "error": {
@@ -369,9 +384,9 @@
           }
         }
       ],
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "a value that is not a string",
+          "valueOrPattern": "a value that is not a string",
           "error": {
             "code": "10040",
             "kind": "invalid input",
@@ -388,9 +403,11 @@
           }
         }
       ],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": null,
-      "readCall": [
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "createOnly": true,
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
@@ -401,7 +418,7 @@
       "description": "The name of the zone that contains the domain.",
       "type": "string",
       "role": "output",
-      "readCall": [
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
@@ -412,7 +429,7 @@
       "description": "Whether the bucket's objects are served at the domain.",
       "type": "boolean",
       "role": "input",
-      "required": [
+      "requiredBy": [
         {
           "call": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
           "error": {
@@ -432,9 +449,9 @@
           }
         }
       ],
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "a value that is not a boolean, such as `\"true\"`, `1` or `null`",
+          "valueOrPattern": "a value that is not a boolean, such as `\"true\"`, `1` or `null`",
           "error": {
             "code": "10040",
             "kind": "invalid input",
@@ -456,15 +473,20 @@
           }
         }
       ],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "readCall": [
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+      ],
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
       "notes": [
         {
           "behaviour": "A PUT that leaves out `enabled` sets it to `true`. To keep a domain disabled, every PUT must send `enabled: false`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -477,6 +499,7 @@
         },
         {
           "behaviour": "A request for an object at a disabled domain gets status 401. The change took effect within two minutes of the PUT.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -489,12 +512,14 @@
         },
         {
           "behaviour": "A disabled domain stays attached to the bucket until it is removed or the bucket is deleted.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/public-buckets/"
           }
         },
         {
           "behaviour": "The domain serves the bucket's objects whether or not the bucket's r2.dev domain is enabled.",
+          "status": "verified",
           "proof": {
             "source": "https://developers.cloudflare.com/r2/buckets/public-buckets/"
           }
@@ -507,9 +532,9 @@
       "type": "enum",
       "role": "input",
       "values": ["1.0", "1.1", "1.2", "1.3"],
-      "refuses": [
+      "rejectedInputs": [
         {
-          "input": "any other value, such as `\"1.4\"`, `\"TLSv1.2\"`, `1.2`, `\"\"` or `null`",
+          "valueOrPattern": "any other value, such as `\"1.4\"`, `\"TLSv1.2\"`, `1.2`, `\"\"` or `null`",
           "error": {
             "code": "10040",
             "kind": "invalid input",
@@ -531,13 +556,17 @@
           }
         }
       ],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "readCall": [
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+      ],
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
-      "default": {
+      "readWhenNeverSet": {
         "omitted": true,
         "note": "The domain then accepts TLS 1.0, 1.1, 1.2 and 1.3. It does not use the zone setting `min_tls_version`. With the zone setting at 1.2, a domain without `minTLS` accepted TLS 1.0 and 1.1. This was true for a domain attached before the zone change and for a domain attached after it.",
         "proof": {
@@ -564,6 +593,7 @@
       "notes": [
         {
           "behaviour": "Once set, the value can't be removed. A PUT that leaves it out keeps it. To go back to the default, remove the domain and attach it again.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -581,6 +611,7 @@
         },
         {
           "behaviour": "A set value makes the domain refuse a TLS handshake with a lower version, with a protocol_version alert. A change took effect within 60 seconds of the PUT.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -593,6 +624,7 @@
         },
         {
           "behaviour": "The domain's value replaces the zone setting `min_tls_version`, also when it is lower than the zone setting. With the zone setting at 1.2, a domain with `minTLS` 1.0 accepted TLS 1.0 and 1.1. Other names in the zone refused them with a protocol_version alert within 6 seconds of the zone change. Until the edge serves the domain's own certificate, the edge answers the name with the zone's certificate and uses the zone setting. For a domain attached while the zone setting was 1.2, this lasted about 145 seconds, until the API reported the domain active.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -610,10 +642,10 @@
       "description": "The cipher suites that the domain allows for TLS connections, in BoringSSL format.",
       "type": "list<string>",
       "role": "input",
-      "constraint": "Names of TLS 1.2 and earlier cipher suites that Cloudflare supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.",
-      "refuses": [
+      "constraints": "Names of TLS 1.2 and earlier cipher suites that Cloudflare supports, such as `ECDHE-RSA-AES128-GCM-SHA256`.",
+      "rejectedInputs": [
         {
-          "input": "a value that is not a list of strings, including `null`",
+          "valueOrPattern": "a value that is not a list of strings, including `null`",
           "error": {
             "code": "10040",
             "kind": "invalid input",
@@ -635,7 +667,7 @@
           }
         },
         {
-          "input": "an unknown name, or a TLS 1.3 name such as `TLS_AES_128_GCM_SHA256`",
+          "valueOrPattern": "an unknown name, or a TLS 1.3 name such as `TLS_AES_128_GCM_SHA256`",
           "error": {
             "code": "10001",
             "kind": "invalid input",
@@ -657,7 +689,7 @@
           }
         },
         {
-          "input": "any list that isn't empty",
+          "valueOrPattern": "any list that isn't empty",
           "when": { "field": "minTLS", "is": ["1.3"] },
           "calls": [
             "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
@@ -683,7 +715,7 @@
           }
         },
         {
-          "input": "any list that isn't empty",
+          "valueOrPattern": "any list that isn't empty",
           "when": { "field": "minTLS", "is": ["1.3"] },
           "calls": [
             "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
@@ -709,10 +741,16 @@
           }
         }
       ],
-      "createCall": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "changeCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "unsetCall": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "unsetRequest": {
+      "setOnCreateBy": [
+        "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      ],
+      "updatedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+      ],
+      "clearedBy": [
+        "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+      ],
+      "clearRequest": {
         "value": "[]",
         "proof": {
           "tests": [
@@ -724,11 +762,11 @@
           ]
         }
       },
-      "readCall": [
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
-      "default": {
+      "readWhenNeverSet": {
         "omitted": true,
         "proof": {
           "tests": [
@@ -749,6 +787,7 @@
       "notes": [
         {
           "behaviour": "A PUT that sends `minTLS` without `ciphers` removes the stored ciphers, even when `minTLS` is unchanged. A PUT that leaves out both keeps them. To keep the ciphers, every PUT that sends `minTLS` must also send `ciphers`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -761,6 +800,7 @@
         },
         {
           "behaviour": "The list is stored in the order sent. The read drops duplicate names and returns names in upper case. The PUT response shows the list as sent.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -778,13 +818,14 @@
       "description": "The progress of the domain's DNS record and certificate.",
       "type": "object",
       "role": "output",
-      "readCall": [
+      "returnedBy": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
       "notes": [
         {
           "behaviour": "When the same domain is attached to a bucket in another jurisdiction, `ssl` and `ownership` of this attachment become `unknown`. It stays listed until it is removed.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -810,13 +851,14 @@
             "error",
             "unknown"
           ],
-          "readCall": [
+          "returnedBy": [
             "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
             "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
           ],
           "notes": [
             {
               "behaviour": "After an attach the value was only `initializing` or `pending` before it became `active`, within 8 minutes.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -842,13 +884,14 @@
             "error",
             "unknown"
           ],
-          "readCall": [
+          "returnedBy": [
             "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
             "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
           ],
           "notes": [
             {
               "behaviour": "After an attach the value was only `pending` before it became `active`. It became `active` no later than `ssl`.",
+              "status": "verified",
               "proof": {
                 "tests": [
                   {
@@ -867,7 +910,7 @@
   "calls": [
     {
       "name": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "function": "createCustomDomain",
+      "clientFunction": "createCustomDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "bucket_name" },
@@ -965,7 +1008,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "function": "getCustomDomain",
+      "clientFunction": "getCustomDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "bucket_name" },
@@ -1043,7 +1086,7 @@
     },
     {
       "name": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-      "function": "listCustomDomains",
+      "clientFunction": "listCustomDomains",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "bucket_name" },
@@ -1128,6 +1171,7 @@
       "notes": [
         {
           "behaviour": "The call returns every domain of the bucket in one response. It has no paging, and it ignores `per_page`, `page` and `cursor`. The response has no `result_info`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1140,8 +1184,7 @@
         },
         {
           "behaviour": "The domains are returned in the order in which they were attached.",
-          "assumed": true,
-          "reason": "Seen with three domains in one test. The API model doesn't state an order.",
+          "status": "assumed",
           "proof": {
             "tests": [
               {
@@ -1150,11 +1193,13 @@
                 "verifiedAt": "2026-12-07"
               }
             ]
-          }
+          },
+          "testBlockReason": "Seen with three domains in one test. The API model doesn't state an order."
         },
         {
           "behaviour": "R2 returned `messages` as `[]` from every call of this blueprint in every probe. The `code` and `message` of its entries are those of the response envelope that Cloudflare's API shares, seen with an entry in it on `GET /accounts/{account_id}/tokens/verify`. R2's OpenAPI schema types `messages` as a list of strings. The note covers `messages` in every call of the blueprint, not only this one.",
-          "path": "returns",
+          "appliesTo": "returns",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1170,7 +1215,7 @@
     },
     {
       "name": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "function": "updateCustomDomain",
+      "clientFunction": "updateCustomDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "bucket_name" },
@@ -1270,6 +1315,7 @@
       "notes": [
         {
           "behaviour": "The call needs a JSON body. A PUT with no body fails with code 10040 and changes nothing. `{}` is accepted.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1287,6 +1333,7 @@
         },
         {
           "behaviour": "Properties that the call doesn't take are ignored.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1299,6 +1346,7 @@
         },
         {
           "behaviour": "The call is idempotent. The same body sent twice gives the same response and the same stored state.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1311,6 +1359,7 @@
         },
         {
           "behaviour": "For a domain that the bucket doesn't have, the response echoes the domain and the sent values, so it doesn't show that the domain is missing. This also applies to the domain in another case, and to a domain attached to another bucket, which keeps its settings.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1335,7 +1384,7 @@
     },
     {
       "name": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
-      "function": "deleteCustomDomain",
+      "clientFunction": "deleteCustomDomain",
       "sends": [
         { "path": "account_id", "in": "path", "field": "account_id" },
         { "path": "bucket_name", "in": "path", "field": "bucket_name" },
@@ -1406,6 +1455,7 @@
       "notes": [
         {
           "behaviour": "For a domain that the bucket doesn't have, the response has the domain, so it doesn't show that the domain was missing. This also applies to the domain in another case. A domain attached to another bucket is different: the call fails with code 10052 and the domain stays attached to that bucket.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1434,11 +1484,13 @@
       "name": "create",
       "steps": [
         {
-          "call": "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
-          "wait": {
+          "oneOfCalls": [
+            "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+          ],
+          "poll": {
             "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
             "field": "status.ssl",
-            "until": ["active"],
+            "succeedsWhen": ["active"],
             "proof": {
               "tests": [
                 {
@@ -1451,9 +1503,9 @@
           }
         }
       ],
-      "whenExists": {
+      "onCreateIfExists": {
         "sameInput": "refused",
-        "otherInput": "refused",
+        "differentInput": "refused",
         "error": {
           "code": "10052",
           "kind": "already exists",
@@ -1487,7 +1539,9 @@
       "name": "read",
       "steps": [
         {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+          ]
         }
       ],
       "notes": []
@@ -1496,7 +1550,9 @@
       "name": "update",
       "steps": [
         {
-          "call": "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}",
+          "oneOfCalls": [
+            "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+          ],
           "when": "enabled, minTLS or ciphers change"
         }
       ],
@@ -1523,7 +1579,9 @@
       "name": "delete",
       "steps": [
         {
-          "call": "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+          "oneOfCalls": [
+            "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
+          ]
         }
       ],
       "readLag": {
@@ -1544,7 +1602,9 @@
       "name": "list",
       "steps": [
         {
-          "call": "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+          "oneOfCalls": [
+            "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+          ]
         }
       ],
       "notes": []
@@ -1556,7 +1616,7 @@
       "kind": "permission",
       "message": "Authentication error",
       "status": 403,
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1601,6 +1661,7 @@
       "notes": [
         {
           "behaviour": "A token without the call's R2 permission gets this error also for a bucket or a domain that doesn't exist. Cloudflare checks the permission before it looks up the bucket and the domain, so this error doesn't show whether they exist. The error carries a `documentation_url` of `https://developers.cloudflare.com/api/resources/r2`.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1622,7 +1683,7 @@
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1670,7 +1731,7 @@
       "kind": "not found",
       "message": "The specified bucket does not exist.",
       "status": 404,
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1689,7 +1750,7 @@
       "calls": [
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1736,7 +1797,7 @@
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
         "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1782,7 +1843,7 @@
       "calls": [
         "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1801,7 +1862,7 @@
       "calls": [
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1832,7 +1893,7 @@
       "calls": [
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1864,7 +1925,7 @@
         "POST /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom",
         "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain}"
       ],
-      "unlisted": true,
+      "missingFromApiModel": true,
       "proof": {
         "tests": [
           {
@@ -1919,6 +1980,7 @@
       "notes": [
         {
           "behaviour": "The status is 500 and the message asks the caller to try again, but the error is returned for inputs that the call refuses. A repeated call with the same input fails the same way, so a retry doesn't help.",
+          "status": "verified",
           "proof": {
             "tests": [
               {
@@ -1949,16 +2011,16 @@
   ],
   "limits": [
     {
-      "kind": "resource",
-      "what": "custom domains per bucket",
+      "scope": "resource",
+      "measure": "custom domains per bucket",
       "max": "100",
       "proof": {
         "source": "https://developers.cloudflare.com/r2/platform/limits/"
       }
     },
     {
-      "kind": "call",
-      "what": "R2 REST API calls per account",
+      "scope": "call",
+      "measure": "R2 REST API calls per account",
       "max": "1,200 per 5 minutes",
       "proof": {
         "source": "https://developers.cloudflare.com/r2/platform/limits/"

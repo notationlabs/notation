@@ -715,7 +715,7 @@ function assertLateReplaceAllowed(
   }
   if (!reason) return;
   throw new Error(
-    `Cannot replace ${resource.id} in this deploy: an output that it uses changed after deploy applied it, and ${reason}. Deploy again to replace it.`,
+    `Cannot replace ${resource.id} in this deploy: an output that it uses changed after deploy applied it, and ${reason}. Deploy again to replace it. ${sameErrorAgain(resource)}`,
   );
 }
 
@@ -1244,9 +1244,19 @@ async function* assertNoBlockingDependents(
   );
   if (blocking.length === 0) return;
   throw new Error(
-    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} ${blocking.length === 1 ? "blocks" : "block"} that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it.`,
+    `Cannot replace ${resource.id} in this deploy: it is replaced by deleting it first, and ${blocking.join(", ")} ${blocking.length === 1 ? "blocks" : "block"} that delete. Deploy decided the replace only after it started to apply ${resource.id}, after a takeover or a credential rotation, when it can no longer delete those first. The record of ${resource.id} is up to date, so deploy again to replace it. ${sameErrorAgain(resource)}`,
   );
 }
+
+/**
+ * Says what to change when deploying again keeps failing. The next deploy
+ * decides the replace before it applies the resources that use the output,
+ * so it fails again only when it changes the output once more, as when the
+ * replace needs a new credential value and the rotation updates the
+ * resource whose output it uses.
+ */
+const sameErrorAgain = (resource: BaseResource) =>
+  `If the next deploy fails with this error again, each deploy changes an output that ${resource.id} uses after it applies ${resource.id}, and deploying again won't replace it. Change the configuration or the dependency so that ${resource.id} takes that output in a param that an update can change, or no longer uses it.`;
 
 /**
  * Checks each record in `cascade`, before a delete-first replace deletes any

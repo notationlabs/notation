@@ -10,7 +10,7 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test run`   | Run the suite once, as CI and the pre-commit hook do        |
 | `pok test watch` | Re-run tests on change                                      |
 | `pok test e2e`   | Build, then run the end-to-end tests, except the slow tests |
-| `pok test slow`  | Run the slow tests, also the slow end-to-end tests          |
+| `pok test slow`  | Run the slow tests, except the end-to-end tests             |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
 
@@ -67,17 +67,16 @@ To tag one test, pass `{ tags: ["slow"] }` as its second argument. A package
 with slow end-to-end tests also needs a `test:e2e:slow` script, as
 `packages/cloudflare` has.
 
-| Command               | What it runs                                           |
-| --------------------- | ------------------------------------------------------ |
-| `pok test slow local` | The slow tests that deploy to no provider account      |
-| `pok test slow e2e`   | Build, then the slow end-to-end tests                  |
-| `pok test slow`       | Both, and the end-to-end tests only if the others pass |
+| Command             | What it runs                                      |
+| ------------------- | ------------------------------------------------- |
+| `pok test slow`     | The slow tests that deploy to no provider account |
+| `pok test slow e2e` | Build, then the slow end-to-end tests             |
 
-`pok test slow local` runs the tests with the tag, and then goes beyond it.
+`pok test slow` runs the tests with the tag, and then goes beyond it.
 `apply-graph.property.test.ts` and `apply-graph.oracle.test.ts` in
 `packages/reconciler/test/apply-graph` build and deploy random states.
 `pok test run` runs them at a single seed, so that the suite stays quick, and
-`pok test slow local` runs them again at more seeds and counts. Run it when you change
+`pok test slow` runs them again at more seeds and counts. Run it when you change
 `buildApplyGraph`, or the reconciler code that the deploys go through. It can
 take an hour.
 

@@ -463,7 +463,7 @@ function loopError(
   return new ResourceCycleError(
     subject +
       `${cause}.${refuses ? " Nothing was changed." : ""} ` +
-      `If a retired instance is left from an earlier deploy, deploy the previous version of the code to delete it, then deploy this version.`,
+      `If a retired instance is left from an earlier deploy, deploy the previous version of the code to delete it, then deploy this version. The deploy of the previous version can report a failure and still delete the retired instance, so deploy this version after it even when it fails.`,
   );
 }
 
