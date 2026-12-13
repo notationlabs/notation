@@ -14,7 +14,7 @@ import {
   type DeployUnit,
 } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
-import { collectDependents } from "./dependency-graph";
+import { collectDependents, dependentsIndex } from "./dependency-graph";
 import { replaceOrder } from "./physical-names";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
 import type { ResourceRegistry } from "./resource-registry";
@@ -595,6 +595,18 @@ function constructApplyGraph(
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   const placeholderUses: ApplyGraph["placeholderUses"] = new Map();
+  // The records with an edge to each record, in state and, for the records
+  // in code, in code. Each cascade follows the second only for the records
+  // applied before it.
+  const stateDependents = dependentsIndex(stateEdges);
+  const codeDependents = dependentsIndex(
+    new Map(
+      records.flatMap(({ id }) => {
+        const resource = resourceById.get(id);
+        return resource ? [[id, getDependencyIds(resource)]] : [];
+      }),
+    ),
+  );
   // Only a resource with a record has an instance to delete, and only a
   // record can block that delete. So a resource without a record has no
   // cascade, and each member of a cascade is a record.
@@ -645,6 +657,7 @@ function constructApplyGraph(
         (dependent, dependency) =>
           stateEdges.get(dependent)!.includes(dependency) &&
           blocksDelete(dependent, dependency),
+        stateDependents,
       ).filter(
         (id) =>
           resourceById.has(id) &&
@@ -672,7 +685,12 @@ function constructApplyGraph(
         .get(dependent)!
         .includes(dependency) && blocksDelete(dependent, dependency);
 
-    const found = new Set(collectDependents(replaced.id, edgesById, blocks));
+    const found = new Set(
+      collectDependents(replaced.id, edgesById, blocks, (id) => [
+        ...stateDependents(id),
+        ...codeDependents(id).filter((dependent) => applied.has(dependent)),
+      ]),
+    );
     const cascade = records
       .filter(({ id }) => found.has(id))
       .map(({ id }) => ({
@@ -788,6 +806,7 @@ function constructApplyGraph(
       node.pendingUpdate ? [] : currentEdges.get(node.id)!,
     ]),
   );
+  const currentDependents = dependentsIndex(currentEdges);
   holdBackNewEdges(nodes, resources, currentEdges, certainEdges, (id) => {
     const blocking = [
       id,
@@ -797,6 +816,7 @@ function constructApplyGraph(
         (dependent, dependency) =>
           currentEdges.get(dependent)!.includes(dependency) &&
           blocksDelete(dependent, dependency),
+        currentDependents,
       ),
     ];
     return new Set(
@@ -1072,7 +1092,8 @@ function addCredentialNodes(
   for (const group of chainGroups(credentials, resourceById)) {
     // The turns of a group are ordered by a topological order, which a loop
     // made by an earlier group leaves without some of its nodes.
-    if (findLoop(nodes)) return;
+    const order = topologicalOrder(nodes);
+    if (order.length < nodes.size) return;
     // The producers of the group whose credentials each consumer takes.
     const producersOf = new Map<string, string[]>();
     for (const { producer, consumers } of group) {
@@ -1121,7 +1142,7 @@ function addCredentialNodes(
       }
       return turns;
     });
-    const turns = chainOrder(nodes, consumerTurns);
+    const turns = chainOrder(nodes, order, consumerTurns);
     const rotates = group.some((entry) => entry.rotates);
     // The end node of each consumer whose last turn in the chain has been
     // added. Such a consumer is refreshed after each later turn that
@@ -1319,7 +1340,7 @@ function chainGroups(
 
 /**
  * Orders the turns of a chain by the graph as it is before the chain is
- * added. Each turn starts after the end of the turn before it, so a turn
+ * added, of which `order` is the topological order. Each turn starts after the end of the turn before it, so a turn
  * goes after every turn whose start its end waits for. Among the turns that
  * can go next, the one whose start comes first in a topological order goes
  * first. When none can, the turn whose start comes first goes next anyway.
@@ -1330,24 +1351,17 @@ function chainGroups(
  */
 function chainOrder<T extends { start: string; end: string }>(
   nodes: Map<string, ApplyGraphNode>,
+  order: string[],
   turns: T[],
 ): T[] {
   if (turns.length < 2) return turns;
-  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
-  const dependents = new Map<string, string[]>();
-  for (const node of nodes.values()) {
-    for (const { id } of node.after) {
-      dependents.set(id, [...(dependents.get(id) ?? []), node.id]);
-    }
-  }
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const later = laterOf(nodes);
   // The nodes that wait for the start of each turn, through any edges.
   const waitsForStart = new Map<string, Set<string>>();
   for (const { start } of turns) {
     if (waitsForStart.has(start)) continue;
-    waitsForStart.set(
-      start,
-      reached(start, (id) => dependents.get(id) ?? []),
-    );
+    waitsForStart.set(start, reached(start, later));
   }
   const left = [...turns].sort(
     (a, b) => rank.get(a.start)! - rank.get(b.start)!,
@@ -1389,6 +1403,21 @@ const earlierOf =
   (id: string): string[] =>
     nodes.get(id)?.after.map((edge) => edge.id) ?? [];
 
+/** The IDs of the nodes that wait for node `id` directly. */
+function laterOf(
+  nodes: Map<string, ApplyGraphNode>,
+): (id: string) => readonly string[] {
+  const later = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    for (const { id } of node.after) {
+      const waiting = later.get(id);
+      if (waiting) waiting.push(node.id);
+      else later.set(id, [node.id]);
+    }
+  }
+  return (id) => later.get(id) ?? [];
+}
+
 /**
  * The IDs that `next` reaches from `id` in one or more steps. With
  * `earlierOf`, these are the nodes that `id` waits for through any edges.
@@ -1415,26 +1444,56 @@ function reached(
  * is left out.
  */
 function topologicalOrder(nodes: Map<string, ApplyGraphNode>): string[] {
-  const position = new Map([...nodes.keys()].map((id, index) => [id, index]));
-  const waiting = new Map<string, number>();
-  const dependents = new Map<string, string[]>();
-  for (const node of nodes.values()) {
-    const earlier = unique(node.after.map(({ id }) => id));
-    waiting.set(node.id, earlier.length);
-    for (const id of earlier) {
-      dependents.set(id, [...(dependents.get(id) ?? []), node.id]);
-    }
+  const ids = [...nodes.keys()];
+  const position = new Map(ids.map((id, index) => [id, index]));
+  // By position: the number of distinct nodes that each node waits for, and
+  // the nodes that wait for it.
+  const waiting = new Array<number>(ids.length).fill(0);
+  const dependents: number[][] = ids.map(() => []);
+  for (const [index, node] of [...nodes.values()].entries()) {
+    // An edge to a node that the graph does not have is never satisfied.
+    const earlier = new Set(node.after.map(({ id }) => position.get(id) ?? -1));
+    waiting[index] = earlier.size;
+    for (const other of earlier) if (other >= 0) dependents[other]!.push(index);
   }
-  const ready = [...nodes.keys()].filter((id) => waiting.get(id) === 0);
+  // The ready nodes, as a binary heap of positions, so that the next node
+  // is the one added first.
+  const ready: number[] = [];
+  const push = (value: number) => {
+    let index = ready.push(value) - 1;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (ready[parent]! <= value) break;
+      ready[index] = ready[parent]!;
+      index = parent;
+    }
+    ready[index] = value;
+  };
+  const pop = (): number => {
+    const top = ready[0]!;
+    const last = ready.pop()!;
+    if (ready.length > 0) {
+      let index = 0;
+      for (;;) {
+        let child = 2 * index + 1;
+        if (child >= ready.length) break;
+        if (child + 1 < ready.length && ready[child + 1]! < ready[child]!)
+          child++;
+        if (ready[child]! >= last) break;
+        ready[index] = ready[child]!;
+        index = child;
+      }
+      ready[index] = last;
+    }
+    return top;
+  };
+  for (const [index, count] of waiting.entries()) if (count === 0) push(index);
   const order: string[] = [];
   while (ready.length > 0) {
-    ready.sort((a, b) => position.get(a)! - position.get(b)!);
-    const id = ready.shift()!;
-    order.push(id);
-    for (const dependent of dependents.get(id) ?? []) {
-      const left = waiting.get(dependent)! - 1;
-      waiting.set(dependent, left);
-      if (left === 0) ready.push(dependent);
+    const index = pop();
+    order.push(ids[index]!);
+    for (const dependent of dependents[index]!) {
+      if (--waiting[dependent]! === 0) push(dependent);
     }
   }
   return order;
