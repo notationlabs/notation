@@ -696,6 +696,10 @@ describe.each(crashScenarios)(
 
     it.each(["redeliver", "fresh"] as const)(
       "converges after a stop at each step of the consumers, when the deploy is %s, without creating a resource twice",
+      // A deploy for each step key: 3 to 7 s each here, more on CI.
+      // `credential-crash.property.test.ts` also stops batched deploys at
+      // each step, and has the same tag.
+      { tags: ["slow"], timeout: 600_000 },
       async (then) => {
         const keys = await points();
         expect(keys.length).toBeGreaterThan(0);
@@ -730,7 +734,6 @@ describe.each(crashScenarios)(
         }
         expect(problems).toEqual([]);
       },
-      600_000,
     );
 
     it("converges after a stop before the create effect of a replacement settles", async () => {
