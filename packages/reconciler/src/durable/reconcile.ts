@@ -1758,6 +1758,7 @@ function persistResourceState(
         resource.id,
         current.version,
         result.actualVersion,
+        CONFLICT_EXPLANATION,
       );
     }
     ref.current = {
@@ -1767,6 +1768,17 @@ function persistResourceState(
     };
   };
 }
+
+// The deployment hold keeps other deploys out, so the record was moved by a
+// writer that the hold does not stop. One is this deploy itself: an earlier
+// delivery that ran another version of notation wrote the record under steps
+// that this version does not replay, so this version's write starts from an
+// older version.
+const CONFLICT_EXPLANATION =
+  "The record changed after this deploy read it, so the deploy stopped before this write. " +
+  "This happens when an earlier delivery of the same deploy ran another version of notation, " +
+  "or when something outside the deployment hold wrote the record. " +
+  "Run the command again: a new deploy starts from the record as it is now";
 
 function holdLost({ lease }: DurableWorkflowOptions): DeploymentHoldLostError {
   return new DeploymentHoldLostError(lease.deploymentId, lease.executionId);
@@ -1806,6 +1818,7 @@ function removeResourceState(
         resource.id,
         current.version,
         result.actualVersion,
+        CONFLICT_EXPLANATION,
       );
     }
   };
