@@ -1,0 +1,1090 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEventSourceMappingInput,
+  UpdateEventSourceMappingInput,
+  GetEventSourceMappingOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/event-source-mapping";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaEventSourceMappingKey = {
+  UUID: string;
+};
+
+export type LambdaEventSourceMappingCreateParams = {
+  FunctionName: string;
+  Enabled?: boolean;
+  StartingPosition?: (typeof values)["StartingPosition"][number];
+  StartingPositionTimestamp?: Date;
+  BatchSize?: number;
+  MaximumBatchingWindowInSeconds?: number;
+  ParallelizationFactor?: number;
+  EventSourceArn?: string;
+  FilterCriteria?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["FilterCriteria"]["value"]
+  >;
+  KMSKeyArn?: string;
+  MetricsConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["MetricsConfig"]["value"]
+  >;
+  LoggingConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["LoggingConfig"]["value"]
+  >;
+  ScalingConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["ScalingConfig"]["value"]
+  >;
+  DestinationConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["DestinationConfig"]["value"]
+  >;
+  Topics?: Array<string>;
+  Queues?: Array<string>;
+  SourceAccessConfigurations?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["SourceAccessConfigurations"]["value"]
+  >;
+  MaximumRecordAgeInSeconds?: number;
+  BisectBatchOnFunctionError?: boolean;
+  MaximumRetryAttempts?: number;
+  TumblingWindowInSeconds?: number;
+  FunctionResponseTypes?: Array<
+    (typeof values)["FunctionResponseTypes"][number]
+  >;
+  AmazonManagedKafkaEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["AmazonManagedKafkaEventSourceConfig"]["value"]
+  >;
+  SelfManagedKafkaEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["SelfManagedKafkaEventSourceConfig"]["value"]
+  >;
+  DocumentDBEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["DocumentDBEventSourceConfig"]["value"]
+  >;
+  ProvisionedPollerConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["ProvisionedPollerConfig"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type LambdaEventSourceMappingUpdateParams = {
+  FunctionName: string;
+  Enabled?: boolean;
+  BatchSize?: number;
+  MaximumBatchingWindowInSeconds?: number;
+  ParallelizationFactor?: number;
+  FilterCriteria?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["FilterCriteria"]["value"]
+  >;
+  KMSKeyArn?: string;
+  MetricsConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["MetricsConfig"]["value"]
+  >;
+  LoggingConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["LoggingConfig"]["value"]
+  >;
+  ScalingConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["ScalingConfig"]["value"]
+  >;
+  DestinationConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["DestinationConfig"]["value"]
+  >;
+  SourceAccessConfigurations?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["SourceAccessConfigurations"]["value"]
+  >;
+  MaximumRecordAgeInSeconds?: number;
+  BisectBatchOnFunctionError?: boolean;
+  MaximumRetryAttempts?: number;
+  TumblingWindowInSeconds?: number;
+  FunctionResponseTypes?: Array<
+    (typeof values)["FunctionResponseTypes"][number]
+  >;
+  AmazonManagedKafkaEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["AmazonManagedKafkaEventSourceConfig"]["value"]
+  >;
+  SelfManagedKafkaEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["SelfManagedKafkaEventSourceConfig"]["value"]
+  >;
+  DocumentDBEventSourceConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["DocumentDBEventSourceConfig"]["value"]
+  >;
+  ProvisionedPollerConfig?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["ProvisionedPollerConfig"]["value"]
+  >;
+};
+
+export type LambdaEventSourceMappingReadResult = {
+  FunctionArn?: string;
+  FilterCriteriaError?: v.InferOutput<
+    (typeof lambdaEventSourceMappingItems)["FilterCriteriaError"]["value"]
+  >;
+  LastModified?: Date;
+  LastProcessingResult?: string;
+  State?: (typeof values)["State"][number];
+  StateTransitionReason?: string;
+  EventSourceMappingArn?: string;
+};
+
+export type LambdaEventSourceMappingSchema = {
+  Key: LambdaEventSourceMappingKey;
+  CreateParams: LambdaEventSourceMappingCreateParams;
+  UpdateParams: LambdaEventSourceMappingUpdateParams;
+  ReadResult: LambdaEventSourceMappingReadResult;
+};
+
+// TODO: Lambda assigns the UUID. A program can't choose it, so to find a
+//   mapping that it created before, it lists the mappings of the function or of
+//   the event source.
+// TODO: An SQS queue has at most one mapping to each function.
+//   CreateEventSourceMapping of a second is refused with
+//   `ResourceConflictException`, whose message gives the existing mapping's UUID
+//   and the function's name, also when the request gave its ARN.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns UUID.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+const lambdaEventSourceMapping = resource<LambdaEventSourceMappingSchema>({
+  type: "aws/lambda/LambdaEventSourceMapping",
+  provider: "@notation/aws/resources",
+});
+
+const lambdaEventSourceMappingItems = {
+  // TODO: check: 36 to 36 characters.
+  // TODO: AWS refuses in GetEventSourceMapping, UpdateEventSourceMapping,
+  //   DeleteEventSourceMapping with ValidationException invalid input: fewer than
+  //   36 characters.
+  // TODO: GetEventSourceMapping of 36 characters that aren't a UUID answers
+  //   `ResourceNotFoundException`, as for a UUID that no mapping has.
+  // TODO: UpdateEventSourceMapping keeps it, also when it moves the mapping to
+  //   another function.
+  /**
+   * The mapping's identifier, which Lambda assigns.
+   *
+   * Constraint: 36 to 36 characters.
+   */
+  UUID: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidParameterValueException invalid input: a function whose execution
+  //   role may not receive the queue's messages.
+  // TODO: when the aws/lambda/function doesn't exist, AWS refuses the call with
+  //   InvalidParameterValueException invalid input.
+  // TODO: UpdateEventSourceMapping with another FunctionName moves the mapping
+  //   to that function: `FunctionArn` changes, and listing by the old function no
+  //   longer finds it.
+  // TODO: For some seconds after the function's execution role is given the
+  //   polling permissions, CreateEventSourceMapping is still refused with `The
+  //   function execution role does not have permissions to call ReceiveMessage on
+  //   SQS`. A program that has just changed the role retries with backoff: in the
+  //   test the refusal cleared after about 15 seconds, and the retry created the
+  //   mapping.
+  // TODO: GetEventSourceMapping doesn't return it.
+  /**
+   * The name or ARN of the Lambda function.
+   *
+   * Constraint: 1 to 256 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+   */
+  FunctionName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_]+(:(\$LATEST|[a-zA-Z0-9-_]+))?$`.
+  // TODO: The function's unqualified ARN, also when the request gave its name.
+  /**
+   * The ARN of the Lambda function.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:function:[a-zA-Z0-9-_]+(:(\$LATEST|[a-zA-Z0-9-_]+))?$`.
+   */
+  FunctionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: No call returns `Enabled`. `State` shows it: `Enabled` or `Disabled`,
+  //   and `Enabling` or `Disabling` while it changes.
+  // TODO: GetEventSourceMapping doesn't return it.
+  /** When true, the event source mapping is active. */
+  Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AWS refuses in CreateEventSourceMapping with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  // TODO: Required for Kinesis, DynamoDB and Amazon MSK sources.
+  /**
+   * The position in a stream from which to start reading.
+   *
+   * Default: the read leaves it out.
+   */
+  StartingPosition: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.StartingPosition),
+  },
+  // TODO: AWS refuses in CreateEventSourceMapping with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  // TODO: It can't be in the future.
+  /**
+   * With `StartingPosition` `AT_TIMESTAMP`, the time from which to start reading.
+   *
+   * Default: the read leaves it out.
+   */
+  StartingPositionTimestamp: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.date(),
+  },
+  // TODO: check: 1 to 10000.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 10000 or less than 1.
+  // TODO: AWS refuses when MaximumBatchingWindowInSeconds is 0 in every call
+  //   that sets it with InvalidParameterValueException invalid input: more than
+  //   10 for an SQS queue.
+  // TODO: UpdateEventSourceMapping checks the window only when it sends
+  //   BatchSize. An update that sends only `MaximumBatchingWindowInSeconds` 0 is
+  //   accepted on a mapping whose BatchSize is over 10, which leaves a state that
+  //   CreateEventSourceMapping refuses, and an update that then sends the same
+  //   BatchSize is refused.
+  /**
+   * The maximum number of records in each batch that Lambda pulls from your stream or queue and sends to your function.
+   *
+   * Constraint: 1 to 10000.
+   *
+   * Default: `10`.
+   */
+  BatchSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 300.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   ValidationException invalid input: more than 300.
+  /**
+   * The maximum amount of time, in seconds, that Lambda spends gathering records before invoking the function.
+   *
+   * Constraint: 0 to 300.
+   *
+   * Default: `0`.
+   */
+  MaximumBatchingWindowInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 10.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Kinesis and DynamoDB Streams only) The number of batches to process concurrently from each shard.
+   *
+   * Constraint: 1 to 10.
+   *
+   * Default: the read leaves it out.
+   */
+  ParallelizationFactor: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  // TODO: when the aws/sqs/queue doesn't exist, AWS refuses the call with
+  //   InvalidParameterValueException invalid input.
+  // TODO: The field also takes the ARN of a Kinesis stream, a DynamoDB stream,
+  //   an Amazon MSK cluster, an Amazon MQ broker or a DocumentDB change stream.
+  //   Only SQS queues were tested.
+  /**
+   * The Amazon Resource Name (ARN) of the event source.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+   */
+  EventSourceArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A pattern reads back as it was sent. `{"Filters": []}` removes it
+  //   too.
+  // TODO: FilterCriteria.Filters[].Pattern: check: 0 to 4096 characters.
+  //   Matches `^[\s\S]*$`.
+  /**
+   * An object that defines the filter criteria that determine whether Lambda should process an event.
+   *
+   * Default: the read leaves it out.
+   */
+  FilterCriteria: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of filters. */
+      Filters: v.optional(
+        v.array(
+          v.object({
+            /**
+             * A filter pattern.
+             *
+             * Constraint: 0 to 4096 characters. Matches `^[\s\S]*$`.
+             */
+            Pattern: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: FilterCriteriaError.ErrorCode: check: 10 to 50 characters. Matches
+  //   `^[A-Za-z]+Exception$`.
+  // TODO: FilterCriteriaError.Message: check: 10 to 2048 characters. Matches
+  //   `.*`.
+  /**
+   * An object that contains details about an error related to filter criteria encryption.
+   *
+   * Default: the read leaves it out.
+   */
+  FilterCriteriaError: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The KMS exception that resulted from filter criteria encryption or decryption.
+       *
+       * Constraint: 10 to 50 characters. Matches `^[A-Za-z]+Exception$`.
+       */
+      ErrorCode: v.optional(v.string()),
+      /**
+       * The error message.
+       *
+       * Constraint: 10 to 2048 characters. Matches `.*`.
+       */
+      Message: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+  // TODO: With a customer managed key, the read shows the key's ARN and the
+  //   filter criteria as sent.
+  /**
+   * The ARN of the Key Management Service (KMS) customer managed key that Lambda uses to encrypt your function's filter criteria.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:[a-z0-9-.]+:.*)|()$`.
+   *
+   * Default: the read leaves it out.
+   */
+  KMSKeyArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: `{"Metrics": []}` reads back as `{"Metrics": []}`; it doesn't remove
+  //   the configuration.
+  // TODO: MetricsConfig.Metrics: check: 0 to 3 entries.
+  /**
+   * The metrics configuration for your event source.
+   *
+   * Default: the read leaves it out.
+   */
+  MetricsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The metrics you want your event source mapping to produce, including EventCount, ErrorCount, KafkaMetrics.
+       *
+       * Constraint: 0 to 3 entries.
+       */
+      Metrics: v.optional(v.array(v.picklist(values["MetricsConfig.Metrics"]))),
+    }),
+  },
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Amazon MSK, and self-managed Apache Kafka only) The logging configuration for your event source.
+   *
+   * Default: the read leaves it out.
+   */
+  LoggingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The log level you want your event source mapping to use. */
+      SystemLogLevel: v.optional(
+        v.picklist(values["LoggingConfig.SystemLogLevel"]),
+      ),
+    }),
+  },
+  // TODO: ScalingConfig.MaximumConcurrency: check: 2 to 1000.
+  // TODO: ScalingConfig.MaximumConcurrency: AWS refuses in at least one of the
+  //   calls that set it with ValidationException invalid input: less than 2 or
+  //   more than 1000.
+  /**
+   * (Amazon SQS only) The scaling configuration for the event source.
+   *
+   * Default: the read leaves it out.
+   */
+  ScalingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Limits the number of concurrent instances that the Amazon SQS event source can invoke.
+       *
+       * Constraint: 2 to 1000.
+       */
+      MaximumConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: A State change after create doesn't change it.
+  /** The date that the event source mapping was last updated. */
+  LastModified: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /**
+   * The result of the event source mapping's last processing attempt.
+   *
+   * Default: the read leaves it out.
+   */
+  LastProcessingResult: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while Creating or Enabling or Disabling or Updating or Deleting,
+  //   blocks UpdateEventSourceMapping, DeleteEventSourceMapping.
+  // TODO: A new mapping is `Creating` and becomes `Enabled` within two minutes.
+  //   An update moves an Enabled mapping to `Updating` and back to `Enabled`, and
+  //   is applied at once to a Disabled one, which stays `Disabled`. `Enabled`
+  //   true moves a Disabled mapping through `Enabling`, and false an Enabled one
+  //   through `Disabling`.
+  /** The state of the event source mapping. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /**
+   * Indicates whether a user or Lambda made the last change to the event source mapping.
+   *
+   * Default: `USER_INITIATED`.
+   */
+  StateTransitionReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  // TODO: DestinationConfig.OnSuccess.Destination: check: 0 to 350 characters.
+  //   Matches
+  //   `^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  // TODO: DestinationConfig.OnFailure.Destination: check: 0 to 350 characters.
+  //   Matches
+  //   `^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  /**
+   * (Kinesis, DynamoDB Streams, Amazon MSK, and self-managed Apache Kafka) A configuration object that specifies the destination of an event after Lambda processes it.
+   *
+   * Default: the read leaves it out.
+   */
+  DestinationConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The destination configuration for successful invocations. */
+      OnSuccess: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the destination resource.
+           *
+           * Constraint: 0 to 350 characters. Matches `^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+           */
+          Destination: v.optional(v.string()),
+        }),
+      ),
+      /** The destination configuration for failed invocations. */
+      OnFailure: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the destination resource.
+           *
+           * Constraint: 0 to 350 characters. Matches `^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+           */
+          Destination: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: 1 to 1 entries. Each entry: 1 to 249 characters. Matches
+  //   `^[^.]([a-zA-Z0-9\-_.]+)$`.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * The name of the Kafka topic.
+   *
+   * Constraint: 1 to 1 entries. Each entry: 1 to 249 characters. Matches `^[^.]([a-zA-Z0-9\-_.]+)$`.
+   *
+   * Default: the read leaves it out.
+   */
+  Topics: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: check: 1 to 1 entries. Each entry: 1 to 1000 characters. Matches
+  //   `^[\s\S]*$`.
+  // TODO: For an SQS queue, CreateEventSourceMapping accepts `Queues`, which
+  //   the docs give for Amazon MQ only, and the mapping doesn't have it: no
+  //   answer returns it.
+  /**
+   * (Amazon MQ) The name of the Amazon MQ broker destination queue to consume.
+   *
+   * Constraint: 1 to 1 entries. Each entry: 1 to 1000 characters. Matches `^[\s\S]*$`.
+   *
+   * Default: the read leaves it out.
+   */
+  Queues: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: SourceAccessConfigurations[].URI: check: 1 to 200 characters. Matches
+  //   `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+  /**
+   * An array of the authentication protocol, VPC components, or virtual host to secure and define your event source.
+   *
+   * Default: the read leaves it out.
+   */
+  SourceAccessConfigurations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The type of authentication protocol, VPC components, or virtual host for your event source. */
+        Type: v.optional(
+          v.picklist(values["SourceAccessConfigurations[].Type"]),
+        ),
+        /**
+         * The value for your chosen configuration in Type.
+         *
+         * Constraint: 1 to 200 characters. Matches `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+         */
+        URI: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: -1 to 604800.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Kinesis, DynamoDB Streams, Amazon MSK, and self-managed Apache Kafka) Discard records older than the specified age.
+   *
+   * Constraint: -1 to 604800.
+   *
+   * Default: the read leaves it out.
+   */
+  MaximumRecordAgeInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Kinesis, DynamoDB Streams, Amazon MSK, and self-managed Apache Kafka) If the function returns an error, split the batch in two and retry.
+   *
+   * Default: the read leaves it out.
+   */
+  BisectBatchOnFunctionError: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: -1 to 10000.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Kinesis, DynamoDB Streams, Amazon MSK, and self-managed Apache Kafka) Discard records after the specified number of retries.
+   *
+   * Constraint: -1 to 10000.
+   *
+   * Default: the read leaves it out.
+   */
+  MaximumRetryAttempts: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 900.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: any value, for an SQS queue.
+  /**
+   * (Kinesis and DynamoDB Streams only) The duration in seconds of a processing window for DynamoDB and Kinesis Streams event sources.
+   *
+   * Constraint: 0 to 900.
+   *
+   * Default: the read leaves it out.
+   */
+  TumblingWindowInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 1 entries.
+  /**
+   * (Kinesis, DynamoDB Streams, Amazon MSK, self-managed Apache Kafka, and Amazon SQS) A list of current response type enums applied to the event source mapping.
+   *
+   * Constraint: 0 to 1 entries.
+   *
+   * Default: `[]`.
+   */
+  FunctionResponseTypes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.FunctionResponseTypes)),
+  },
+  // TODO: AmazonManagedKafkaEventSourceConfig.ConsumerGroupId: check: 1 to 200
+  //   characters. Matches `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+  // TODO:
+  //   AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaRegistryURI:
+  //   check: 1 to 10000 characters. Matches `^[a-zA-Z0-9-\/*:_+=.@-]*$`.
+  // TODO:
+  //   AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs[].URI:
+  //   check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  /**
+   * Specific configuration settings for an Amazon Managed Streaming for Apache Kafka (Amazon MSK) event source.
+   *
+   * Default: the read leaves it out.
+   */
+  AmazonManagedKafkaEventSourceConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The identifier for the Kafka consumer group to join.
+       *
+       * Constraint: 1 to 200 characters. Matches `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+       */
+      ConsumerGroupId: v.optional(v.string()),
+      /** Specific configuration settings for a Kafka schema registry. */
+      SchemaRegistryConfig: v.optional(
+        v.object({
+          /**
+           * The URI for your schema registry.
+           *
+           * Constraint: 1 to 10000 characters. Matches `^[a-zA-Z0-9-\/*:_+=.@-]*$`.
+           */
+          SchemaRegistryURI: v.optional(v.string()),
+          /** The record format that Lambda delivers to your function after schema validation. */
+          EventRecordFormat: v.optional(
+            v.picklist(
+              values[
+                "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.EventRecordFormat"
+              ],
+            ),
+          ),
+          /** An array of access configuration objects that tell Lambda how to authenticate with your schema registry. */
+          AccessConfigs: v.optional(
+            v.array(
+              v.object({
+                /** The type of authentication Lambda uses to access your schema registry. */
+                Type: v.optional(
+                  v.picklist(
+                    values[
+                      "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs[].Type"
+                    ],
+                  ),
+                ),
+                /**
+                 * The URI of the secret (Secrets Manager secret ARN) to authenticate with your schema registry.
+                 *
+                 * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+                 */
+                URI: v.optional(v.string()),
+              }),
+            ),
+          ),
+          /** An array of schema validation configuration objects, which tell Lambda the message attributes you want to validate and filter using your schema registry. */
+          SchemaValidationConfigs: v.optional(
+            v.array(
+              v.object({
+                /** The attributes you want your schema registry to validate and filter for. */
+                Attribute: v.optional(
+                  v.picklist(
+                    values[
+                      "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs[].Attribute"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: SelfManagedKafkaEventSourceConfig.ConsumerGroupId: check: 1 to 200
+  //   characters. Matches `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+  // TODO:
+  //   SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaRegistryURI:
+  //   check: 1 to 10000 characters. Matches `^[a-zA-Z0-9-\/*:_+=.@-]*$`.
+  // TODO:
+  //   SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs[].URI:
+  //   check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  /**
+   * Specific configuration settings for a self-managed Apache Kafka event source.
+   *
+   * Default: the read leaves it out.
+   */
+  SelfManagedKafkaEventSourceConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The identifier for the Kafka consumer group to join.
+       *
+       * Constraint: 1 to 200 characters. Matches `^[ a-zA-Z0-9-\/*:_+=.@-]*$`.
+       */
+      ConsumerGroupId: v.optional(v.string()),
+      /** Specific configuration settings for a Kafka schema registry. */
+      SchemaRegistryConfig: v.optional(
+        v.object({
+          /**
+           * The URI for your schema registry.
+           *
+           * Constraint: 1 to 10000 characters. Matches `^[a-zA-Z0-9-\/*:_+=.@-]*$`.
+           */
+          SchemaRegistryURI: v.optional(v.string()),
+          /** The record format that Lambda delivers to your function after schema validation. */
+          EventRecordFormat: v.optional(
+            v.picklist(
+              values[
+                "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.EventRecordFormat"
+              ],
+            ),
+          ),
+          /** An array of access configuration objects that tell Lambda how to authenticate with your schema registry. */
+          AccessConfigs: v.optional(
+            v.array(
+              v.object({
+                /** The type of authentication Lambda uses to access your schema registry. */
+                Type: v.optional(
+                  v.picklist(
+                    values[
+                      "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs[].Type"
+                    ],
+                  ),
+                ),
+                /**
+                 * The URI of the secret (Secrets Manager secret ARN) to authenticate with your schema registry.
+                 *
+                 * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+                 */
+                URI: v.optional(v.string()),
+              }),
+            ),
+          ),
+          /** An array of schema validation configuration objects, which tell Lambda the message attributes you want to validate and filter using your schema registry. */
+          SchemaValidationConfigs: v.optional(
+            v.array(
+              v.object({
+                /** The attributes you want your schema registry to validate and filter for. */
+                Attribute: v.optional(
+                  v.picklist(
+                    values[
+                      "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs[].Attribute"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The mode that Lambda uses to consume records from your self-managed Apache Kafka topic. */
+      ConsumptionMode: v.optional(
+        v.picklist(values["SelfManagedKafkaEventSourceConfig.ConsumptionMode"]),
+      ),
+    }),
+  },
+  // TODO: DocumentDBEventSourceConfig.DatabaseName: check: 1 to 63 characters.
+  //   Matches `^[^ /\.$\x22]*$`.
+  // TODO: DocumentDBEventSourceConfig.CollectionName: check: 1 to 57
+  //   characters. Matches `^(^(?!(system\x2e)))(^[_a-zA-Z0-9])([^$]*)$`.
+  /**
+   * Specific configuration settings for a DocumentDB event source.
+   *
+   * Default: the read leaves it out.
+   */
+  DocumentDBEventSourceConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The name of the database to consume within the DocumentDB cluster.
+       *
+       * Constraint: 1 to 63 characters. Matches `^[^ /\.$\x22]*$`.
+       */
+      DatabaseName: v.optional(v.string()),
+      /**
+       * The name of the collection to consume within the database.
+       *
+       * Constraint: 1 to 57 characters. Matches `^(^(?!(system\x2e)))(^[_a-zA-Z0-9])([^$]*)$`.
+       */
+      CollectionName: v.optional(v.string()),
+      /** Determines what DocumentDB sends to your event stream during document update operations. */
+      FullDocument: v.optional(
+        v.picklist(values["DocumentDBEventSourceConfig.FullDocument"]),
+      ),
+    }),
+  },
+  // TODO: check: 85 to 120 characters. Matches
+  //   `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:event-source-mapping:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`.
+  // TODO: `arn:aws:lambda:{region}:{account}:event-source-mapping:{UUID}`.
+  // TODO: UpdateEventSourceMapping keeps it, also when it moves the mapping to
+  //   another function.
+  /**
+   * The Amazon Resource Name (ARN) of the event source mapping.
+   *
+   * Constraint: 85 to 120 characters. Matches `^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:event-source-mapping:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`.
+   */
+  EventSourceMappingArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: ProvisionedPollerConfig.MinimumPollers: check: 1 to 200.
+  // TODO: ProvisionedPollerConfig.MaximumPollers: check: 1 to 10000.
+  // TODO: ProvisionedPollerConfig.PollerGroupName: check: 0 to 128 characters.
+  //   Matches `^[a-zA-Z0-9-_]*$`.
+  /**
+   * (Amazon SQS, Amazon MSK, and self-managed Apache Kafka only) The provisioned mode configuration for the event source.
+   *
+   * Default: the read leaves it out.
+   */
+  ProvisionedPollerConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The minimum number of event pollers this event source can scale down to.
+       *
+       * Constraint: 1 to 200.
+       */
+      MinimumPollers: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The maximum number of event pollers this event source can scale up to.
+       *
+       * Constraint: 1 to 10000.
+       */
+      MaximumPollers: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * (Amazon MSK and self-managed Apache Kafka) The name of the provisioned poller group.
+       *
+       * Constraint: 0 to 128 characters. Matches `^[a-zA-Z0-9-_]*$`.
+       */
+      PollerGroupName: v.optional(v.string()),
+    }),
+  },
+  // TODO: No answer of the mapping's calls returns the tags. ListTags, with the
+  //   EventSourceMappingArn, reads them, and TagResource and UntagResource change
+  //   them. Those calls are in the aws/lambda/function blueprint, since a call
+  //   can be in one blueprint of a service only.
+  // TODO: GetEventSourceMapping doesn't return it.
+  /** The mapping's tags. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaEventSourceMappingCreateParams,
+): CreateEventSourceMappingInput => ({
+  EventSourceArn: params.EventSourceArn,
+  FunctionName: params.FunctionName,
+  Enabled: params.Enabled,
+  BatchSize: params.BatchSize,
+  FilterCriteria: params.FilterCriteria,
+  KMSKeyArn: params.KMSKeyArn,
+  MetricsConfig: params.MetricsConfig,
+  LoggingConfig: params.LoggingConfig,
+  ScalingConfig: params.ScalingConfig,
+  MaximumBatchingWindowInSeconds: params.MaximumBatchingWindowInSeconds,
+  ParallelizationFactor: params.ParallelizationFactor,
+  StartingPosition: params.StartingPosition,
+  StartingPositionTimestamp: params.StartingPositionTimestamp,
+  DestinationConfig: params.DestinationConfig,
+  MaximumRecordAgeInSeconds: params.MaximumRecordAgeInSeconds,
+  BisectBatchOnFunctionError: params.BisectBatchOnFunctionError,
+  MaximumRetryAttempts: params.MaximumRetryAttempts,
+  Tags: params.Tags,
+  TumblingWindowInSeconds: params.TumblingWindowInSeconds,
+  Topics: params.Topics,
+  Queues: params.Queues,
+  SourceAccessConfigurations: params.SourceAccessConfigurations,
+  FunctionResponseTypes: params.FunctionResponseTypes,
+  AmazonManagedKafkaEventSourceConfig:
+    params.AmazonManagedKafkaEventSourceConfig,
+  SelfManagedKafkaEventSourceConfig: params.SelfManagedKafkaEventSourceConfig,
+  DocumentDBEventSourceConfig: params.DocumentDBEventSourceConfig,
+  ProvisionedPollerConfig: params.ProvisionedPollerConfig,
+});
+
+const updateRequest = (
+  key: LambdaEventSourceMappingKey,
+  params: LambdaEventSourceMappingUpdateParams,
+): UpdateEventSourceMappingInput => ({
+  UUID: key.UUID,
+  FunctionName: params.FunctionName,
+  Enabled: params.Enabled,
+  BatchSize: params.BatchSize,
+  FilterCriteria: params.FilterCriteria ?? {},
+  KMSKeyArn: params.KMSKeyArn,
+  MetricsConfig: params.MetricsConfig ?? {},
+  LoggingConfig: params.LoggingConfig,
+  ScalingConfig: params.ScalingConfig ?? {},
+  MaximumBatchingWindowInSeconds: params.MaximumBatchingWindowInSeconds,
+  ParallelizationFactor: params.ParallelizationFactor,
+  DestinationConfig: params.DestinationConfig,
+  MaximumRecordAgeInSeconds: params.MaximumRecordAgeInSeconds,
+  BisectBatchOnFunctionError: params.BisectBatchOnFunctionError,
+  MaximumRetryAttempts: params.MaximumRetryAttempts,
+  TumblingWindowInSeconds: params.TumblingWindowInSeconds,
+  SourceAccessConfigurations: params.SourceAccessConfigurations,
+  FunctionResponseTypes: params.FunctionResponseTypes ?? [],
+  AmazonManagedKafkaEventSourceConfig:
+    params.AmazonManagedKafkaEventSourceConfig,
+  SelfManagedKafkaEventSourceConfig: params.SelfManagedKafkaEventSourceConfig,
+  DocumentDBEventSourceConfig: params.DocumentDBEventSourceConfig,
+  ProvisionedPollerConfig: params.ProvisionedPollerConfig,
+});
+
+const keyRequest = (key: LambdaEventSourceMappingKey) => ({ UUID: key.UUID });
+
+const readParams = (output: GetEventSourceMappingOutput) => ({
+  FunctionArn: output.FunctionArn,
+  StartingPosition: output.StartingPosition,
+  StartingPositionTimestamp: output.StartingPositionTimestamp,
+  BatchSize: output.BatchSize,
+  MaximumBatchingWindowInSeconds: output.MaximumBatchingWindowInSeconds,
+  ParallelizationFactor: output.ParallelizationFactor,
+  EventSourceArn: output.EventSourceArn,
+  FilterCriteria: output.FilterCriteria,
+  FilterCriteriaError: output.FilterCriteriaError,
+  KMSKeyArn: output.KMSKeyArn,
+  MetricsConfig: output.MetricsConfig,
+  LoggingConfig: output.LoggingConfig,
+  ScalingConfig: output.ScalingConfig,
+  LastModified: output.LastModified,
+  LastProcessingResult: output.LastProcessingResult,
+  State: output.State,
+  StateTransitionReason: output.StateTransitionReason,
+  DestinationConfig: output.DestinationConfig,
+  Topics: output.Topics,
+  Queues: output.Queues,
+  SourceAccessConfigurations: output.SourceAccessConfigurations,
+  MaximumRecordAgeInSeconds: output.MaximumRecordAgeInSeconds,
+  BisectBatchOnFunctionError: output.BisectBatchOnFunctionError,
+  MaximumRetryAttempts: output.MaximumRetryAttempts,
+  TumblingWindowInSeconds: output.TumblingWindowInSeconds,
+  FunctionResponseTypes: output.FunctionResponseTypes,
+  AmazonManagedKafkaEventSourceConfig:
+    output.AmazonManagedKafkaEventSourceConfig,
+  SelfManagedKafkaEventSourceConfig: output.SelfManagedKafkaEventSourceConfig,
+  DocumentDBEventSourceConfig: output.DocumentDBEventSourceConfig,
+  EventSourceMappingArn: output.EventSourceMappingArn,
+  ProvisionedPollerConfig: output.ProvisionedPollerConfig,
+});
+
+/**
+ * A poller that Lambda runs to read records from a stream or queue and invoke a
+ * function with them in batches.
+ *
+ * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.3.0.
+ */
+export const LambdaEventSourceMapping = lambdaEventSourceMapping
+  .defineSchema(lambdaEventSourceMappingItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        const output = await lambda.createEventSourceMapping(
+          createRequest(params),
+        );
+        return { UUID: output.UUID };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetEventSourceMappingOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getEventSourceMapping(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getEventSourceMapping);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "LambdaEventSourceMapping was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.updateEventSourceMapping(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Get and List read the mapping while it is `Deleting`, within two
+    //   minutes, until Get answers `ResourceNotFoundException`. A Disabled
+    //   mapping is gone within 10 seconds.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteEventSourceMapping(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.deleteEventSourceMapping);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaEventSourceMappingInstance = InstanceType<
+  typeof LambdaEventSourceMapping
+>;

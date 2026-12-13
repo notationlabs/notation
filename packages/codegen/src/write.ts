@@ -9,6 +9,24 @@ import { draft, draftPaths, type Draft } from "./draft.ts";
  * repo, and whether it was written.
  */
 export function writeDraft(blueprintFile: string, repoDir: string) {
+  const { packageDir, draft: result } = draftFile(blueprintFile, repoDir);
+  const full = path.join(packageDir, result.path);
+  const file = path.relative(repoDir, full);
+  if (fs.existsSync(full)) return { packageDir, file, written: false };
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, result.code);
+  return { packageDir, file, written: true };
+}
+
+/**
+ * Drafts the blueprint in a file as `writeDraft` does, with the related
+ * blueprints next to it and the files of its provider package in the repo,
+ * without writing the draft.
+ */
+export function draftFile(
+  blueprintFile: string,
+  repoDir: string,
+): { packageDir: string; draft: Draft } {
   const blueprint = loadBlueprint(blueprintFile);
   const related = new Map<string, Blueprint>();
   const fileOf = blueprintFiles(blueprintFile, blueprint);
@@ -26,17 +44,13 @@ export function writeDraft(blueprintFile: string, repoDir: string) {
     throw new Error(`The package ${packageDir} doesn't exist`);
   }
 
-  const result: Draft = draft(blueprint, {
-    related,
-    exists: (file) => fs.existsSync(path.join(packageDir, file)),
-  });
-
-  const full = path.join(packageDir, result.path);
-  const file = path.relative(repoDir, full);
-  if (fs.existsSync(full)) return { packageDir, file, written: false };
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, result.code);
-  return { packageDir, file, written: true };
+  return {
+    packageDir,
+    draft: draft(blueprint, {
+      related,
+      exists: (file) => fs.existsSync(path.join(packageDir, file)),
+    }),
+  };
 }
 
 /**

@@ -1,0 +1,368 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AddPermissionInput,
+  GetPolicyOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/permission";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaPermissionKey = {
+  FunctionName: string;
+  Qualifier: string;
+  StatementId: string;
+};
+
+export type LambdaPermissionCreateParams = {
+  FunctionName: string;
+  Qualifier: string;
+  StatementId: string;
+  Action: string;
+  Principal: string;
+  SourceArn?: string;
+  SourceAccount?: string;
+  EventSourceToken?: string;
+  PrincipalOrgID?: string;
+  FunctionUrlAuthType?: (typeof values)["FunctionUrlAuthType"][number];
+  InvokedViaFunctionUrl?: boolean;
+};
+
+export type LambdaPermissionUpdateParams = {};
+
+export type LambdaPermissionReadResult = {
+  Statement?: string;
+  RevisionId?: string;
+};
+
+export type LambdaPermissionSchema = {
+  Key: LambdaPermissionKey;
+  CreateParams: LambdaPermissionCreateParams;
+  UpdateParams: LambdaPermissionUpdateParams;
+  ReadResult: LambdaPermissionReadResult;
+};
+
+// TODO: A statement ID is unique within one policy. The function's unqualified
+//   ARN, each version and each alias has a policy of its own.
+// TODO: AddPermission and RemovePermission don't change a statement. To change
+//   one with them, a program removes it and adds it again.
+// TODO: PutResourcePolicy replaces the whole policy of a function, version or
+//   alias, which overwrites the statements that AddPermission added, and
+//   DeleteResourcePolicy deletes them. This blueprint doesn't use those calls.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+const lambdaPermission = resource<LambdaPermissionSchema>({
+  type: "aws/lambda/LambdaPermission",
+  provider: "@notation/aws/resources",
+});
+
+const lambdaPermissionItems = {
+  // TODO: check: 1 to 256 characters. Matches
+  //   `^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+  // TODO: when the aws/lambda/function doesn't exist, AWS refuses the call with
+  //   ResourceNotFoundException invalid input.
+  // TODO: On a function that doesn't exist, RemovePermission is refused with
+  //   `ResourceNotFoundException` and the message `No policy found for:
+  //   {FunctionArn}`.
+  // TODO: derive FunctionName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the function whose policy has the statement.
+   *
+   * Constraint: 1 to 256 characters. Matches `^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$`.
+   */
+  FunctionName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters. Matches
+  //   `^\$(LATEST(\.PUBLISHED)?)|[a-zA-Z0-9-_$]+$`.
+  // TODO: AWS refuses in AddPermission with InvalidParameterValueException
+  //   invalid input: `$LATEST`.
+  // TODO: AWS refuses in AddPermission with ResourceNotFoundException invalid
+  //   input: the name of an alias that the function doesn't have.
+  // TODO: AWS refuses in RemovePermission with ResourceNotFoundException not
+  //   found: the name of an alias that the function doesn't have.
+  // TODO: AWS refuses in AddPermission with ResourceNotFoundException invalid
+  //   input: the number of a version that the function doesn't have.
+  // TODO: RemovePermission removes a statement added with a Qualifier only when
+  //   it is given the Qualifier: without it, the answer is `Statement
+  //   {StatementId} is not found in resource policy.`.
+  // TODO: derive Qualifier, or leave it a param that the user sets.
+  /**
+   * The version or alias of the function whose policy has the statement. Without it, the statement is in the policy of the unqualified function.
+   *
+   * Constraint: 1 to 128 characters. Matches `^\$(LATEST(\.PUBLISHED)?)|[a-zA-Z0-9-_$]+$`.
+   */
+  Qualifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 100 characters of a-z, A-Z, 0-9, - and _.
+  //   RemovePermission also takes a dot.
+  // TODO: AWS refuses in AddPermission with ValidationException invalid input:
+  //   more than 100 characters.
+  // TODO: AWS refuses in AddPermission with ValidationException invalid input:
+  //   a character other than a-z, A-Z, 0-9, - and _, such as a space or a dot.
+  // TODO: AWS refuses in RemovePermission with ValidationException invalid
+  //   input: a character other than a-z, A-Z, 0-9, -, _ and ., such as a space.
+  /**
+   * A statement identifier that differentiates the statement from others in the same policy.
+   *
+   * Constraint: 1 to 100 characters of a-z, A-Z, 0-9, - and _. RemovePermission also takes a dot.
+   */
+  StatementId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 10,000 characters: `lambda:` and an action name of
+  //   letters, `lambda:*`, or `*`.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: an action of another service, such as `s3:GetObject`.
+  // TODO: Lambda doesn't check that a `lambda:` action exists, or its letter
+  //   case: `lambda:NotARealAction` and `lambda:invokefunction` are accepted and
+  //   kept as given.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * The action that the principal can use on the function.
+   *
+   * Constraint: Up to 10,000 characters: `lambda:` and an action name of letters, `lambda:*`, or `*`.
+   */
+  Action: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters. Matches `^[^\s]+$`.
+  // TODO: AWS refuses in every call that sets it with
+  //   InvalidParameterValueException invalid input: a value that isn't an
+  //   accepted service principal, an account ID, the ARN of an existing IAM
+  //   principal or `*`, such as a word, a short number, the ARN of a role that
+  //   doesn't exist, or `alexa-appkit.amazonaws.com`.
+  // TODO: An account ID is stored as `{"AWS": "arn:aws:iam::{account}:root"}`,
+  //   the ARN of an IAM principal as `{"AWS": "{arn}"}`, a service as
+  //   `{"Service": "{service}"}`, and `*` as `"*"`.
+  // TODO: `*` is accepted without a condition for `lambda:InvokeFunction` on an
+  //   account that doesn't block public policies.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * The Amazon Web Services service, Amazon Web Services account, IAM user, or IAM role that invokes the function.
+   *
+   * Constraint: 0 to 2048 characters. Matches `^[^\s]+$`.
+   */
+  Principal: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10000 characters. Matches
+  //   `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+  // TODO: Stored as the condition `ArnLike` `AWS:SourceArn`.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * For Amazon Web Services services, the ARN of the Amazon Web Services resource that invokes the function.
+   *
+   * Constraint: 0 to 10000 characters. Matches `^arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$`.
+   */
+  SourceArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 12 characters. Matches `^\d{12}$`.
+  // TODO: Stored as the condition `StringEquals` `AWS:SourceAccount`.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * For Amazon Web Services service, the ID of the Amazon Web Services account that owns the resource.
+   *
+   * Constraint: 0 to 12 characters. Matches `^\d{12}$`.
+   */
+  SourceAccount: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters. Matches `^[a-zA-Z0-9._\-]+$`.
+  // TODO: Stored as the condition `StringEquals` `lambda:EventSourceToken`.
+  // TODO: The docs give the token for Alexa Smart Home functions, but
+  //   AddPermission refuses the principals `alexa-connectedhome.amazonaws.com`
+  //   and `alexa-appkit.amazonaws.com` with `The provided principal was invalid.
+  //   ...` in the test account. It accepts the token with an account as the
+  //   principal.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * For Alexa Smart Home functions, a token that the invoker must supply.
+   *
+   * Constraint: 0 to 256 characters. Matches `^[a-zA-Z0-9._\-]+$`.
+   */
+  EventSourceToken: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 12 to 34 characters. Matches `^o-[a-z0-9]{10,32}$`.
+  // TODO: Stored as the condition `StringEquals` `aws:PrincipalOrgID`. The ID
+  //   of an organization that the account isn't in is accepted.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * The identifier for your organization in Organizations.
+   *
+   * Constraint: 12 to 34 characters. Matches `^o-[a-z0-9]{10,32}$`.
+   */
+  PrincipalOrgID: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Stored as the condition `StringEquals` `lambda:FunctionUrlAuthType`.
+  // TODO: GetPolicy doesn't return it.
+  /** The type of authentication that your function URL uses. */
+  FunctionUrlAuthType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.FunctionUrlAuthType),
+  },
+  // TODO: `true` is stored as the condition `Bool`
+  //   `lambda:InvokedViaFunctionUrl` `"true"`.
+  // TODO: GetPolicy doesn't return it.
+  /** Indicates whether the permission applies when the function is invoked through a function URL. */
+  InvokedViaFunctionUrl: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: The statement is JSON with the keys `Sid`, `Effect` (`Allow`),
+  //   `Principal`, `Action`, `Resource` (the function's, version's or alias's
+  //   ARN) and, when a request gave a condition, `Condition`.
+  // TODO: GetPolicy doesn't return it.
+  /** The statement that AddPermission added to the policy, as JSON. */
+  Statement: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a precondition of AddPermission, RemovePermission.
+  // TODO: The policy's RevisionId changes with each statement that is added or
+  //   removed. A RevisionId on a function that has no policy yet is refused with
+  //   `PreconditionFailedException`.
+  /** The identifier of the policy's current revision. */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaPermissionCreateParams,
+): AddPermissionInput => ({
+  FunctionName: params.FunctionName,
+  StatementId: params.StatementId,
+  Action: params.Action,
+  Principal: params.Principal,
+  SourceArn: params.SourceArn,
+  FunctionUrlAuthType: params.FunctionUrlAuthType,
+  InvokedViaFunctionUrl: params.InvokedViaFunctionUrl,
+  SourceAccount: params.SourceAccount,
+  EventSourceToken: params.EventSourceToken,
+  Qualifier: params.Qualifier,
+  RevisionId: params.RevisionId,
+  PrincipalOrgID: params.PrincipalOrgID,
+});
+
+const readRequest = (key: LambdaPermissionKey) => ({
+  FunctionName: key.FunctionName,
+  Qualifier: key.Qualifier,
+});
+
+const deleteRequest = (key: LambdaPermissionKey) => ({
+  FunctionName: key.FunctionName,
+  StatementId: key.StatementId,
+  Qualifier: key.Qualifier,
+});
+
+const readParams = (output: GetPolicyOutput) => ({
+  RevisionId: output.RevisionId,
+});
+
+/**
+ * A statement in the resource-based policy of a function, a version or an
+ * alias, that lets a principal, such as another account or an AWS service, call
+ * the function.
+ *
+ * Follows the blueprint `aws/lambda/permission` at version 2.1.0.
+ */
+export const LambdaPermission = lambdaPermission
+  .defineSchema(lambdaPermissionItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceConflictException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.addPermission(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: No call reads one statement. GetPolicy, with the Qualifier, returns
+    //   the whole policy as JSON. The program finds the statement whose `Sid` is
+    //   the StatementId. The permission doesn't exist when no statement has it,
+    //   or when GetPolicy is refused with `ResourceNotFoundException`. The
+    //   statement keeps the request's values in the form that the notes of
+    //   `Principal` and the condition fields give, not as the request sent them.
+    read: async (key) => {
+      let output: GetPolicyOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getPolicy(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LambdaPermission was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.removePermission(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.removePermission);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaPermissionInstance = InstanceType<typeof LambdaPermission>;

@@ -1,0 +1,732 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateWorkerInput,
+  EditWorkerInput,
+  GetWorkerOutput,
+} from "@notation/blueprints-cloudflare/workers";
+import { values } from "@notation/blueprints-cloudflare/workers/worker";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workers } from "src/api/workers";
+
+export type WorkersWorkerKey = {
+  AccountId: string;
+  WorkerId: string;
+};
+
+export type WorkersWorkerCreateParams = {
+  AccountId: string;
+  WorkerName: string;
+  Subdomain?: v.InferOutput<(typeof workersWorkerItems)["Subdomain"]["value"]>;
+  Logpush?: boolean;
+  Observability?: v.InferOutput<
+    (typeof workersWorkerItems)["Observability"]["value"]
+  >;
+  TailConsumers?: v.InferOutput<
+    (typeof workersWorkerItems)["TailConsumers"]["value"]
+  >;
+  Tags?: Array<string>;
+  PreviewsBaseConfig?: v.InferOutput<
+    (typeof workersWorkerItems)["PreviewsBaseConfig"]["value"]
+  >;
+};
+
+export type WorkersWorkerUpdateParams = {
+  WorkerName: string;
+  Subdomain?: v.InferOutput<(typeof workersWorkerItems)["Subdomain"]["value"]>;
+  Logpush?: boolean;
+  Observability?: v.InferOutput<
+    (typeof workersWorkerItems)["Observability"]["value"]
+  >;
+  TailConsumers?: v.InferOutput<
+    (typeof workersWorkerItems)["TailConsumers"]["value"]
+  >;
+  Tags?: Array<string>;
+  PreviewsBaseConfig?: v.InferOutput<
+    (typeof workersWorkerItems)["PreviewsBaseConfig"]["value"]
+  >;
+};
+
+export type WorkersWorkerReadResult = {
+  References?: v.InferOutput<
+    (typeof workersWorkerItems)["References"]["value"]
+  >;
+  CreatedOn?: string;
+  UpdatedOn?: string;
+  DeployedOn?: string;
+};
+
+export type WorkersWorkerSchema = {
+  Key: WorkersWorkerKey;
+  CreateParams: WorkersWorkerCreateParams;
+  UpdateParams: WorkersWorkerUpdateParams;
+  ReadResult: WorkersWorkerReadResult;
+};
+
+// TODO: The `worker_id` path parameter takes the Worker's `id` or its `name`. A
+//   `worker_id` with an upper-case letter is refused with error 10003, as if it
+//   were missing.
+// TODO: A PATCH with a new `name` renames the Worker. It keeps its `id`,
+//   versions and schedules; the old name is then not found, and the
+//   `/workers/scripts` calls take the new name.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns WorkerId.
+// TODO: schedules is not a param, since POST
+//   /accounts/{account_id}/workers/workers doesn't send it. It is set by PUT
+//   /accounts/{account_id}/workers/scripts/{script_name}/schedules.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const workersWorker = resource<WorkersWorkerSchema>({
+  type: "cloudflare/workers/WorkersWorker",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersWorkerItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the Worker. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A PATCH that renames the Worker keeps it.
+  /** The Worker's immutable identifier, which Cloudflare assigns. */
+  WorkerId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Lower-case letters, digits, underscores and dashes, not
+  //   starting with a dash; 1 to 256 characters. Unique in the account.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/workers/workers,
+  //   PATCH /accounts/{account_id}/workers/workers/{worker_id} with 10016 invalid
+  //   input: a name with an upper-case letter, a dot or a space, a name that
+  //   starts with a dash, or a name longer than 256 characters.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/workers/workers/{worker_id}, PUT
+  //   /accounts/{account_id}/workers/workers/{worker_id} with 10040 already
+  //   exists: the name of another Worker of the account.
+  // TODO: An underscore and a trailing dash are accepted. The OpenAPI model
+  //   gives no length limit.
+  /**
+   * The name of the Worker. The `/workers/scripts` calls address the Worker by this name.
+   *
+   * Constraint: Lower-case letters, digits, underscores and dashes, not starting with a dash; 1 to 256 characters. Unique in the account.
+   */
+  WorkerName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: The legacy `GET
+  //   /accounts/{account_id}/workers/scripts/{script_name}/subdomain` reads the
+  //   same setting as `subdomain.enabled`, and shows a change made with the
+  //   Worker's PATCH.
+  // TODO: subdomain.enabled: Cloudflare refuses in every call that sets it with
+  //   100132 invalid input: `true` for a Worker whose name is longer than 63
+  //   characters.
+  // TODO: subdomain.preview_url_suffix: an output inside an input value, left
+  //   out.
+  // TODO: subdomain.preview_url_suffix: Returned also while `previews_enabled`
+  //   is false.
+  // TODO: subdomain.preview_url_suffix: A read leaves `preview_url_suffix` out
+  //   only when the account has no workers.dev subdomain.
+  // TODO: subdomain.previews_enabled: Cloudflare refuses in every call that
+  //   sets it with 100315 invalid input: `true` for a Worker whose name is longer
+  //   than 54 characters.
+  // TODO: subdomain.previews_enabled: It is set apart from `subdomain.enabled`,
+  //   on create and by a PATCH. A PATCH whose `subdomain` leaves out
+  //   `previews_enabled` keeps it.
+  // TODO: subdomain.url: an output inside an input value, left out.
+  // TODO: subdomain.url: `https://<name>.<account subdomain>.workers.dev`, also
+  //   while the subdomain is disabled. The account subdomain is the one that `GET
+  //   /accounts/{account_id}/workers/subdomain` returns.
+  // TODO: subdomain.url: A read leaves `url` out only when the account has no
+  //   workers.dev subdomain.
+  /** Subdomain settings for the Worker. */
+  Subdomain: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether the *.workers.dev subdomain is enabled for the Worker.
+       *
+       * Default: `false`.
+       */
+      enabled: v.optional(v.boolean()),
+      /**
+       * Whether [preview URLs](https://developers.cloudflare.com/workers/configuration/previews/) are enabled for the Worker.
+       *
+       * Default: `false`.
+       */
+      previews_enabled: v.optional(v.boolean()),
+    }),
+  },
+  /**
+   * Whether logpush is enabled for the Worker.
+   *
+   * Default: `false`.
+   */
+  Logpush: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: A PATCH ignores `traces` (also an out-of-range rate in it) and
+  //   `logs.persist`, which only create and PUT set. A PATCH that sets `enabled:
+  //   true` without `logs` turns `logs.enabled` on too.
+  // TODO: observability.head_sampling_rate: check: 0 to 1, such as 0.1 for 10%.
+  // TODO: observability.head_sampling_rate: Cloudflare refuses in at least one
+  //   of the calls that set it with 100308 invalid input: a rate below 0 or above
+  //   1.
+  // TODO: observability.logs.head_sampling_rate: check: 0 to 1, such as 0.1 for
+  //   10%.
+  // TODO: observability.logs.head_sampling_rate: Cloudflare refuses in at least
+  //   one of the calls that set it with 100308 invalid input: a rate below 0 or
+  //   above 1.
+  // TODO: observability.traces.head_sampling_rate: check: 0 to 1, such as 0.1
+  //   for 10%.
+  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
+  //   it.
+  /** Observability settings for the Worker. */
+  Observability: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether observability is enabled for the Worker.
+       *
+       * Default: `false`.
+       */
+      enabled: v.optional(v.boolean()),
+      /**
+       * The share of the requests that are sampled for observability, from 0 to 1.
+       *
+       * Constraint: 0 to 1, such as 0.1 for 10%.
+       *
+       * Default: `1`.
+       */
+      head_sampling_rate: v.optional(v.number()),
+      /**
+       * Real-time Issues settings for the Worker.
+       *
+       * Default: the read leaves it out.
+       */
+      issues: v.optional(
+        v.object({
+          /** Whether real-time Issues are enabled for the Worker. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Log settings for the Worker. */
+      logs: v.optional(
+        v.object({
+          /**
+           * A list of destinations where logs will be exported to.
+           *
+           * Default: `[]`.
+           */
+          destinations: v.optional(v.array(v.string())),
+          /**
+           * Whether logs are enabled for the Worker.
+           *
+           * Default: `false`.
+           */
+          enabled: v.optional(v.boolean()),
+          /**
+           * The share of the requests whose logs are kept, from 0 to 1.
+           *
+           * Constraint: 0 to 1, such as 0.1 for 10%.
+           *
+           * Default: `1`.
+           */
+          head_sampling_rate: v.optional(v.number()),
+          /**
+           * Whether [invocation logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs) are enabled for the Worker.
+           *
+           * Default: `true`.
+           */
+          invocation_logs: v.optional(v.boolean()),
+          /**
+           * Whether log persistence is enabled for the Worker.
+           *
+           * Default: `true`.
+           */
+          persist: v.optional(v.boolean()),
+        }),
+      ),
+      /**
+       * Whether query strings are removed from request URLs in logs and traces.
+       *
+       * Default: `false`.
+       */
+      redact_query_string: v.optional(v.boolean()),
+      /** Trace settings for the Worker. */
+      traces: v.optional(
+        v.object({
+          /**
+           * A list of destinations where traces will be exported to.
+           *
+           * Default: `[]`.
+           */
+          destinations: v.optional(v.array(v.string())),
+          /**
+           * Whether traces are enabled for the Worker.
+           *
+           * Default: `false`.
+           */
+          enabled: v.optional(v.boolean()),
+          /**
+           * The share of the requests that are traced, from 0 to 1.
+           *
+           * Constraint: 0 to 1, such as 0.1 for 10%.
+           *
+           * Default: `1`.
+           */
+          head_sampling_rate: v.optional(v.number()),
+          /**
+           * Whether trace persistence is enabled for the Worker.
+           *
+           * Default: `true`.
+           */
+          persist: v.optional(v.boolean()),
+          /** Controls how inbound trace context (traceparent/tracestate) headers on incoming requests are handled. */
+          propagation_policy: v.optional(
+            v.picklist(values["observability.traces.propagation_policy"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: An entry names its consumer with `name`. A `service` sent beside
+  //   `name` is ignored, and a read returns each entry with `name` and `service`,
+  //   both set to the consumer's name.
+  // TODO: tail_consumers[].name: when the cloudflare/workers/worker doesn't
+  //   exist, Cloudflare refuses the call with 10203 invalid input.
+  // TODO: tail_consumers[].service: an output inside an input value, left out.
+  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
+  //   it.
+  /**
+   * Other Workers that should consume logs from the Worker.
+   *
+   * Default: `[]`.
+   */
+  TailConsumers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Name of the consumer Worker. */
+        name: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: At most 10 tags, without `,` or `&`. Duplicates and empty tags
+  //   are kept.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   100103 quota: more than 10 tags, duplicates included.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   100134 invalid input: a tag with `,` or `&`.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: A Worker has at most 10 tags, counting duplicates: 10 are accepted
+  //   and 11 are refused with error 100103, whose message also says 10. The model
+  //   says at most 8, as a set. Tags are read back as sent, in order and with
+  //   duplicates.
+  /**
+   * Tags associated with the Worker.
+   *
+   * Constraint: At most 10 tags, without `,` or `&`. Duplicates and empty tags are kept.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: previews_base_config.observability.head_sampling_rate: check: 0 to 1,
+  //   such as 0.1 for 10%.
+  // TODO: previews_base_config.observability.logs.head_sampling_rate: check: 0
+  //   to 1, such as 0.1 for 10%.
+  // TODO: previews_base_config.observability.traces.head_sampling_rate: check:
+  //   0 to 1, such as 0.1 for 10%.
+  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
+  //   it.
+  /**
+   * Template configuration used when creating new Previews for this Worker.
+   *
+   * Default: the read leaves it out.
+   */
+  PreviewsBaseConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Cache options used when creating new Previews. */
+      cache_options: v.optional(
+        v.object({
+          /** Whether cached responses are shared across Worker version uploads. */
+          cross_version_cache: v.optional(v.boolean()),
+          /** Whether caching is enabled for this Worker. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Bindings used when creating new Previews, keyed by binding name. */
+      env: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /** The kind of resource that the binding provides. */
+            type: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Resource limits enforced at runtime for newly created Previews. */
+      limits: v.optional(
+        v.object({
+          /** The amount of CPU time this Worker can use in milliseconds. */
+          cpu_ms: v.optional(v.pipe(v.number(), v.integer())),
+          /** The number of subrequests this Worker can make per request. */
+          subrequests: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Whether logpush is enabled when creating new Previews. */
+      logpush: v.optional(v.boolean()),
+      /** Observability settings used when creating new Previews. */
+      observability: v.optional(
+        v.object({
+          /** Whether observability is enabled for the Worker. */
+          enabled: v.optional(v.boolean()),
+          /**
+           * The share of the requests that are sampled for observability, from 0 to 1.
+           *
+           * Constraint: 0 to 1, such as 0.1 for 10%.
+           */
+          head_sampling_rate: v.optional(v.number()),
+          /** Real-time Issues settings for the Worker. */
+          issues: v.optional(
+            v.object({
+              /** Whether real-time Issues are enabled for the Worker. */
+              enabled: v.optional(v.boolean()),
+            }),
+          ),
+          /** Log settings for the Worker. */
+          logs: v.optional(
+            v.object({
+              /** A list of destinations where logs will be exported to. */
+              destinations: v.optional(v.array(v.string())),
+              /** Whether logs are enabled for the Worker. */
+              enabled: v.optional(v.boolean()),
+              /**
+               * The share of the requests whose logs are kept, from 0 to 1.
+               *
+               * Constraint: 0 to 1, such as 0.1 for 10%.
+               */
+              head_sampling_rate: v.optional(v.number()),
+              /** Whether [invocation logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs) are enabled for the Worker. */
+              invocation_logs: v.optional(v.boolean()),
+              /** Whether log persistence is enabled for the Worker. */
+              persist: v.optional(v.boolean()),
+            }),
+          ),
+          /** Whether query strings are removed from request URLs in logs and traces. */
+          redact_query_string: v.optional(v.boolean()),
+          /** Trace settings for the Worker. */
+          traces: v.optional(
+            v.object({
+              /** A list of destinations where traces will be exported to. */
+              destinations: v.optional(v.array(v.string())),
+              /** Whether traces are enabled for the Worker. */
+              enabled: v.optional(v.boolean()),
+              /**
+               * The share of the requests that are traced, from 0 to 1.
+               *
+               * Constraint: 0 to 1, such as 0.1 for 10%.
+               */
+              head_sampling_rate: v.optional(v.number()),
+              /** Whether trace persistence is enabled for the Worker. */
+              persist: v.optional(v.boolean()),
+              /** Controls how inbound trace context (traceparent/tracestate) headers on incoming requests are handled. */
+              propagation_policy: v.optional(
+                v.picklist(
+                  values[
+                    "previews_base_config.observability.traces.propagation_policy"
+                  ],
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** Placement configuration used when creating new Previews. */
+      placement: v.optional(
+        v.object({
+          /** How new Previews are placed: `smart` enables [Smart Placement](https://developers.cloudflare.com/workers/configuration/smart-placement), and `targeted` places them near the `region`, `hostname`, `host` or `target` that the placement names. */
+          mode: v.optional(
+            v.picklist(values["previews_base_config.placement.mode"]),
+          ),
+          /** Cloud region for targeted placement in format 'provider:region'. */
+          region: v.optional(v.string()),
+          /** HTTP hostname for targeted placement. */
+          hostname: v.optional(v.string()),
+          /** TCP host and port for targeted placement. */
+          host: v.optional(v.string()),
+          /** Array of placement targets (currently limited to single target). */
+          target: v.optional(
+            v.array(
+              v.object({
+                /** Cloud region in format 'provider:region'. */
+                region: v.optional(v.string()),
+                /** HTTP hostname for targeted placement. */
+                hostname: v.optional(v.string()),
+                /** TCP host:port for targeted placement. */
+                host: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** Other Workers that should consume logs from newly created Previews. */
+      tail_consumers: v.optional(
+        v.array(
+          v.object({
+            /** Name of the consumer Worker. */
+            name: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: references.durable_objects: There is one entry for each Worker that
+  //   binds a namespace of the Worker, the Worker itself included when it binds
+  //   its own class. A class that no Worker binds has no entry.
+  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
+  //   it.
+  /** Other resources that reference the Worker and depend on it existing. */
+  References: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Other Workers that reference the Worker as an outbound for a dispatch namespace. */
+      dispatch_namespace_outbounds: v.optional(
+        v.array(
+          v.object({
+            /** ID of the dispatch namespace. */
+            namespace_id: v.optional(v.string()),
+            /** Name of the dispatch namespace. */
+            namespace_name: v.optional(v.string()),
+            /** ID of the Worker using the dispatch namespace. */
+            worker_id: v.optional(v.string()),
+            /** Name of the Worker using the dispatch namespace. */
+            worker_name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Custom domains connected to the Worker. */
+      domains: v.optional(
+        v.array(
+          v.object({
+            /** ID of the TLS certificate issued for the custom domain. */
+            certificate_id: v.optional(v.string()),
+            /** Full hostname of the custom domain, including the zone name. */
+            hostname: v.optional(v.string()),
+            /** ID of the custom domain. */
+            id: v.optional(v.string()),
+            /** ID of the zone. */
+            zone_id: v.optional(v.string()),
+            /** Name of the zone. */
+            zone_name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Workers that bind a Durable Object namespace that the Worker hosts, the Worker itself included when it binds its own class. */
+      durable_objects: v.optional(
+        v.array(
+          v.object({
+            /** ID of the Durable Object namespace being used. */
+            namespace_id: v.optional(v.string()),
+            /** Name of the Durable Object namespace being used. */
+            namespace_name: v.optional(v.string()),
+            /** ID of the Worker using the Durable Object implementation. */
+            worker_id: v.optional(v.string()),
+            /** Name of the Worker using the Durable Object implementation. */
+            worker_name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Queues that send messages to the Worker. */
+      queues: v.optional(
+        v.array(
+          v.object({
+            /** ID of the queue consumer configuration. */
+            queue_consumer_id: v.optional(v.string()),
+            /** ID of the queue. */
+            queue_id: v.optional(v.string()),
+            /** Name of the queue. */
+            queue_name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Other Workers that reference the Worker using [service bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/). */
+      workers: v.optional(
+        v.array(
+          v.object({
+            /** ID of the referencing Worker. */
+            id: v.optional(v.string()),
+            /** Name of the referencing Worker. */
+            name: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: A PATCH and a deployed version keep it.
+  /** When the Worker was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the Worker was most recently updated. */
+  UpdatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A deployed version sets it; a version that isn't deployed doesn't.
+  //   `updated_on` changes with a PATCH, not with a version.
+  /**
+   * When the Worker's most recent deployment was created.
+   *
+   * Default: `null`.
+   */
+  DeployedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersWorkerCreateParams,
+): CreateWorkerInput => ({
+  account_id: params.AccountId,
+  name: params.WorkerName,
+  subdomain: params.Subdomain,
+  logpush: params.Logpush,
+  observability: params.Observability,
+  tail_consumers: params.TailConsumers,
+  tags: params.Tags,
+  previews_base_config: params.PreviewsBaseConfig,
+});
+
+const updateRequest = (
+  key: WorkersWorkerKey,
+  params: WorkersWorkerUpdateParams,
+): EditWorkerInput => ({
+  account_id: key.AccountId,
+  worker_id: key.WorkerId,
+  name: params.WorkerName,
+  subdomain: params.Subdomain,
+  logpush: params.Logpush,
+  observability: params.Observability,
+  tail_consumers: params.TailConsumers,
+  tags: params.Tags,
+  previews_base_config: params.PreviewsBaseConfig,
+});
+
+const keyRequest = (key: WorkersWorkerKey) => ({
+  account_id: key.AccountId,
+  worker_id: key.WorkerId,
+});
+
+const readParams = (output: GetWorkerOutput) => ({
+  WorkerName: output.name,
+  Subdomain: output.subdomain,
+  Logpush: output.logpush,
+  Tags: output.tags,
+  CreatedOn: output.created_on,
+  UpdatedOn: output.updated_on,
+  DeployedOn: output.deployed_on,
+});
+
+/**
+ * A Worker of the Workers API: the named container of a Worker's versions and
+ * deployments, which holds the settings that apply to every version, such as
+ * its workers.dev subdomain, logs and tail consumers.
+ *
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.6.0.
+ */
+export const WorkersWorker = workersWorker
+  .defineSchema(workersWorkerItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10040
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await workers.createWorker(createRequest(params));
+        return { WorkerId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GET /accounts/{account_id}/workers/workers/{worker_id}, make
+    //   GET /accounts/{account_id}/workers/scripts/{script_name}/schedules.
+    read: async (key) => {
+      let output: GetWorkerOutput | undefined;
+      try {
+        output = await workers.getWorker(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.getWorker);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkersWorker was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after PATCH /accounts/{account_id}/workers/workers/{worker_id},
+    //   make PUT /accounts/{account_id}/workers/scripts/{script_name}/schedules
+    //   when schedules change.
+    // TODO: A version, deployed or not, doesn't carry the Worker's settings
+    //   (`subdomain`, `logpush`, `observability`, `tail_consumers`, `tags`), and
+    //   a deployed version leaves them as they were. Only the Worker's PATCH and
+    //   PUT change them.
+    update: async (key, _patch, params) => {
+      try {
+        await workers.editWorker(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a Worker deletes the Durable Object namespaces that it
+    //   hosts, with their objects. The delete refuses a Worker that other Workers
+    //   bind with a service binding (error 10142) or a Durable Object binding
+    //   (error 10064), or name in their `tail_consumers` (error 100109);
+    //   `force=true` deletes it anyway, and removes it from those Workers'
+    //   `tail_consumers`.
+    delete: async (key) => {
+      try {
+        await workers.deleteWorker(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.deleteWorker);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersWorkerInstance = InstanceType<typeof WorkersWorker>;

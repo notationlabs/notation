@@ -1,0 +1,529 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAccountTokenInput,
+  GetAccountTokenOutput,
+} from "@notation/blueprints-cloudflare/tokens";
+import { values } from "@notation/blueprints-cloudflare/tokens/account-token";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { tokens } from "src/api/tokens";
+
+export type TokensAccountTokenKey = {
+  AccountId: string;
+  AccountTokenId: string;
+};
+
+export type TokensAccountTokenCreateParams = {
+  AccountId: string;
+  AccountTokenName: string;
+  Policies: v.InferOutput<
+    (typeof tokensAccountTokenItems)["Policies"]["value"]
+  >;
+  Condition?: v.InferOutput<
+    (typeof tokensAccountTokenItems)["Condition"]["value"]
+  >;
+  ExpiresOn?: string;
+  NotBefore?: string;
+};
+
+export type TokensAccountTokenUpdateParams = {};
+
+export type TokensAccountTokenReadResult = {
+  Value?: string;
+  TokenPrefix?: string;
+  TokenSuffix?: string;
+  IssuedOn?: string;
+  ModifiedOn?: string;
+  LastUsedOn?: string;
+  CreatorEmailAtCreation?: string;
+  ProvisionerType?: string;
+  ProvisionerId?: string;
+};
+
+export type TokensAccountTokenSchema = {
+  Key: TokensAccountTokenKey;
+  CreateParams: TokensAccountTokenCreateParams;
+  UpdateParams: TokensAccountTokenUpdateParams;
+  ReadResult: TokensAccountTokenReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params: PUT
+//   /accounts/{account_id}/tokens/{token_id}, PUT
+//   /accounts/{account_id}/tokens/{token_id}/value.
+// TODO: Cloudflare assigns `id`. A token's name isn't unique: a create with the
+//   name of a token that exists makes another token with its own `id`. A create
+//   whose outcome is unknown can't be checked by its name alone, and a retried
+//   create can make a second token.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns AccountTokenId.
+// TODO: status is not a param, since POST /accounts/{account_id}/tokens doesn't
+//   send it. It is set by PUT /accounts/{account_id}/tokens/{token_id}.
+const tokensAccountToken = resource<TokensAccountTokenSchema>({
+  type: "cloudflare/tokens/TokensAccountToken",
+  provider: "@notation/cloudflare/resources",
+});
+
+const tokensAccountTokenItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the token. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 characters. A GET of a `{token_id}` of another length gets
+  //   no route: it fails with 400 and code 7003.
+  // TODO: A PUT and a roll keep it.
+  /**
+   * The token's identifier, which Cloudflare assigns. It is the `{token_id}` path parameter of the calls that address one token.
+   *
+   * Constraint: 32 characters. A GET of a `{token_id}` of another length gets no route: it fails with 400 and code 7003.
+   */
+  AccountTokenId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by PUT
+  //   /accounts/{account_id}/tokens/{token_id}, which the update doesn't make.
+  // TODO: check: 1 to 120 characters.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 400
+  //   invalid input: a value that isn't a string, including `null` in a PUT.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/tokens with 400
+  //   invalid input: an empty string, or a string of more than 120 characters.
+  // TODO: Cloudflare removes whitespace at the start and end of the name. The
+  //   POST and the reads return the name without it.
+  // TODO: A name of only whitespace is accepted, and the POST, GET and the list
+  //   then return `name` as `null`.
+  // TODO: A PUT with a name of only whitespace is accepted and keeps the
+  //   token's name: its answer and the next GET give the name from before. On a
+  //   token whose name is `null`, a PUT without a name or with a name of only
+  //   whitespace answers with `name` `null`, and the name stays `null`.
+  // TODO: A name with non-ASCII characters and emoji is stored and returned as
+  //   sent.
+  /**
+   * The token's name.
+   *
+   * Constraint: 1 to 120 characters.
+   */
+  AccountTokenName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by PUT
+  //   /accounts/{account_id}/tokens/{token_id}, which the update doesn't make.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 400
+  //   invalid input: a value that isn't a list, including `null` in a PUT.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: A create with `policies: []` makes a token with no policies. A PUT
+  //   with `policies: []` changes nothing: the token keeps its policies.
+  // TODO: The POST returns the policies in the order sent. GET and the list
+  //   return them in the reverse order.
+  // TODO: policies[].id: an output inside an input value, left out.
+  // TODO: policies[].id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: any value.
+  // TODO: policies[].id: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/tokens/{token_id} with 1001 invalid input: the `id`
+  //   of a policy that isn't one of the token's, such as a policy of another
+  //   token.
+  // TODO: policies[].id: In a PUT, a policy with the `id` of one of the token's
+  //   policies keeps that `id` and is changed in place, and a policy without an
+  //   `id` gets a new one, even when it is the same as a policy that the token
+  //   has.
+  // TODO: policies[].effect: Cloudflare refuses in at least one of the calls
+  //   that set it with 400 invalid input: any other value.
+  // TODO: policies[].permission_groups: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 400 invalid input: an empty list.
+  // TODO: policies[].permission_groups: A permission group listed twice in a
+  //   policy is kept once.
+  // TODO: policies[].permission_groups: The reads return each policy's
+  //   permission groups in one order, whatever order they were sent in.
+  // TODO: policies[].permission_groups: A permission group scoped to zones,
+  //   such as Zone Read, is accepted on the account's resource.
+  // TODO: policies[].permission_groups[].id: check: 32 characters.
+  // TODO: policies[].permission_groups[].id: Cloudflare refuses in at least one
+  //   of the calls that set it with 400 invalid input: a string that isn't 32
+  //   characters.
+  // TODO: policies[].permission_groups[].id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 permission: the id of Account API
+  //   Tokens Write, when the caller is a token created through the API.
+  // TODO: policies[].permission_groups[].id: Cloudflare refuses in every call
+  //   that sets it with 1001 invalid input: a 32-character ID of no permission
+  //   group.
+  // TODO: policies[].permission_groups[].name: an output inside an input value,
+  //   left out.
+  // TODO: policies[].resources: check: At least one entry. Each key is a
+  //   resource name, such as `com.cloudflare.api.account.<account id>` or
+  //   `com.cloudflare.api.account.zone.<zone id>`. Each value is `*`, or a map
+  //   with at least one entry, whose keys are resource names below the key and
+  //   whose values are `*`, such as `{ "com.cloudflare.api.account.zone.*": "*"
+  //   }`.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 400 invalid input: an empty map.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: a key that isn't a
+  //   resource name.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: a value other than
+  //   `*` or a map, such as `"read"` or `1`, whether it is the value of a key or
+  //   a value inside a map.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: a map inside a map,
+  //   such as a map as the value of `com.cloudflare.api.account.zone.*` under the
+  //   account's resource.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 500 unknown: an empty map as the value
+  //   of a key.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: the name of a zone
+  //   that doesn't exist.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: the name of an
+  //   account other than the one in the path.
+  // TODO: policies[].resources: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input:
+  //   `com.cloudflare.api.account.zone.*` as a key, not nested under the account.
+  // TODO: policies[].resources: A value is either `*` or a map of resource
+  //   names, as in `{ "com.cloudflare.api.account.<account id>": {
+  //   "com.cloudflare.api.account.zone.*": "*" } }`, which grants the policy on
+  //   every zone of the account. The POST and GET return either form as sent.
+  // TODO: GET /accounts/{account_id}/tokens/{token_id} doesn't return it.
+  /** The access policies of the token. Each one allows or denies the permission groups on the resources. */
+  Policies: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Whether the policy allows or denies the permission groups on the resources. */
+        effect: v.picklist(values["policies[].effect"]),
+        /** The permission groups that the policy allows or denies. */
+        permission_groups: v.array(
+          v.object({
+            /**
+             * The permission group's identifier, as `GET /accounts/{account_id}/tokens/permission_groups` lists it.
+             *
+             * Constraint: 32 characters.
+             */
+            id: v.string(),
+          }),
+        ),
+        /**
+         * The resources that the policy applies to, keyed by resource name, such as `com.cloudflare.api.account.<account id>`. Each value is `*`, or a map of resource names below the key whose values are `*`.
+         *
+         * Constraint: At least one entry. Each key is a resource name, such as `com.cloudflare.api.account.<account id>` or `com.cloudflare.api.account.zone.<zone id>`. Each value is `*`, or a map with at least one entry, whose keys are resource names below the key and whose values are `*`, such as `{ "com.cloudflare.api.account.zone.*": "*" }`.
+         */
+        resources: v.record(v.string(), v.unknown()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by PUT
+  //   /accounts/{account_id}/tokens/{token_id}, which the update doesn't make.
+  // TODO: Cloudflare refuses in every call that sets it with 1001 invalid
+  //   input: `request_ip` without `in` or `not_in`.
+  // TODO: A condition of `{}` is the same as none: the POST and the reads leave
+  //   the member out. A PUT with `condition: null` also removes the condition.
+  // TODO: A PUT's condition replaces the whole condition. A `request_ip` with
+  //   only `in` drops a stored `not_in`, and the other way round.
+  // TODO: condition.request_ip: Cloudflare refuses a call made with the token's
+  //   value from an address outside `in` or inside `not_in`, with 401 and code
+  //   10000, `Authentication error`.
+  // TODO: condition.request_ip: An empty `in` or `not_in` doesn't restrict the
+  //   token: a call made with the value of a token whose `request_ip` is `{ "in":
+  //   [] }`, `{ "not_in": [] }`, or both, is accepted, as a call made with a
+  //   token without a condition is. An empty `in` doesn't refuse every address.
+  // TODO: condition.request_ip.in: check: IPv4 or IPv6 ranges in CIDR notation,
+  //   with a prefix of at least 8 bits.
+  // TODO: condition.request_ip.in: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: an entry that isn't
+  //   a range in CIDR notation, such as an address without a prefix length, or a
+  //   range with a prefix shorter than 8 bits, such as `0.0.0.0/0` or `::/0`.
+  // TODO: condition.request_ip.in: The ranges are stored as sent. Host bits and
+  //   upper-case letters are kept, so `10.1.2.3/8` isn't made `10.0.0.0/8`. An
+  //   empty list is stored and returned as `[]`. A list that isn't sent isn't
+  //   added.
+  // TODO: condition.request_ip.in: The error names only the first entry that
+  //   isn't valid.
+  // TODO: condition.request_ip.not_in: check: IPv4 or IPv6 ranges in CIDR
+  //   notation, with a prefix of at least 8 bits.
+  // TODO: condition.request_ip.not_in: Cloudflare refuses in POST
+  //   /accounts/{account_id}/tokens with 1001 invalid input: an entry that isn't
+  //   a range in CIDR notation, such as an address without a prefix length, or a
+  //   range with a prefix shorter than 8 bits, such as `0.0.0.0/0` or `::/0`.
+  // TODO: condition.request_ip.not_in: The ranges are stored as sent. Host bits
+  //   and upper-case letters are kept, so `10.1.2.3/8` isn't made `10.0.0.0/8`.
+  //   An empty list is stored and returned as `[]`. A list that isn't sent isn't
+  //   added.
+  // TODO: condition.request_ip.not_in: The error names only the first entry
+  //   that isn't valid.
+  /**
+   * The conditions under which Cloudflare accepts the token.
+   *
+   * Default: the read leaves it out.
+   */
+  Condition: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The client IP ranges that may or may not use the token. */
+      request_ip: v.optional(
+        v.object({
+          /**
+           * The IPv4 and IPv6 ranges, in CIDR notation, from which the token may be used.
+           *
+           * Constraint: IPv4 or IPv6 ranges in CIDR notation, with a prefix of at least 8 bits.
+           */
+          in: v.optional(v.array(v.string())),
+          /**
+           * The IPv4 and IPv6 ranges, in CIDR notation, from which the token may not be used.
+           *
+           * Constraint: IPv4 or IPv6 ranges in CIDR notation, with a prefix of at least 8 bits.
+           */
+          not_in: v.optional(v.array(v.string())),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by PUT
+  //   /accounts/{account_id}/tokens/{token_id}, which the update doesn't make.
+  // TODO: check: A time in UTC in the form `2005-12-30T01:02:03Z`, without
+  //   fractions of a second.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 400
+  //   invalid input: a time in another form, such as one with milliseconds, an
+  //   offset, no zone, or only a date.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tokens/{token_id}
+  //   with 1001 invalid input: a time in the past.
+  // TODO: A PUT with `""` also removes the time. A create with `null` is the
+  //   same as none.
+  // TODO: The time is returned as sent.
+  // TODO: A create with an `expires_on` in the past succeeds. It answers the
+  //   token with `status` `expired` and a value. GET then fails with 404 and code
+  //   1003, and the list leaves the token out, also with `include_expired=true`.
+  // TODO: Within seconds after `expires_on` passes, Cloudflare refuses the
+  //   value with 401 and code 10000, and GET reports `status` `expired`. The
+  //   default list then leaves the token out.
+  // TODO: A `not_before` after `expires_on`, or equal to it, is accepted.
+  /**
+   * The time from which Cloudflare refuses the token, in ISO 8601 format.
+   *
+   * Constraint: A time in UTC in the form `2005-12-30T01:02:03Z`, without fractions of a second.
+   *
+   * Default: the read leaves it out.
+   */
+  ExpiresOn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by PUT
+  //   /accounts/{account_id}/tokens/{token_id}, which the update doesn't make.
+  // TODO: check: A time in UTC in the form `2005-12-30T01:02:03Z`, without
+  //   fractions of a second.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/tokens with 400
+  //   invalid input: a time in another form, such as one with milliseconds, an
+  //   offset, no zone, or only a date.
+  // TODO: A PUT with `""` also removes the time. A create with `null` is the
+  //   same as none.
+  // TODO: The time is returned as sent.
+  // TODO: A `not_before` in the past is accepted, and the token is active.
+  // TODO: Before `not_before`, GET reports `status` `active`, but Cloudflare
+  //   refuses the value with 401 and code 10000.
+  /**
+   * The time before which Cloudflare refuses the token, in ISO 8601 format.
+   *
+   * Constraint: A time in UTC in the form `2005-12-30T01:02:03Z`, without fractions of a second.
+   *
+   * Default: the read leaves it out.
+   */
+  NotBefore: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 53 characters, starting with `cfat_`.
+  // TODO: Only the create and the roll return the value. GET and the list never
+  //   do.
+  // TODO: Cloudflare refuses a new value with 401 and code 10000,
+  //   `Authentication error`, right after the create, and accepts it within
+  //   seconds.
+  // TODO: Within seconds of a roll, Cloudflare accepts the new value and
+  //   refuses the old one.
+  // TODO: A PUT keeps the value.
+  // TODO: Within seconds of a delete, Cloudflare refuses the value with status
+  //   401.
+  /**
+   * The token's secret, which a caller sends as a bearer token.
+   *
+   * Constraint: 53 characters, starting with `cfat_`.
+   */
+  Value: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  /** The part of the value before its first underscore, such as `cfat`. */
+  TokenPrefix: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A roll sets it to the last 4 characters of the new value. A PUT keeps
+  //   it.
+  /** The last 4 characters of the value. */
+  TokenSuffix: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A PUT and a roll keep it.
+  /** The time at which the token was created. */
+  IssuedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Every PUT that succeeds sets it, also one that changes nothing, such
+  //   as a PUT with an empty body. A roll sets it too. The time has a resolution
+  //   of one second.
+  /** The time at which the token was last changed. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A call of `GET /accounts/{account_id}/tokens/verify` with the value
+  //   set it, within 4 minutes, to the time of that call. A call with the value
+  //   to another API, the list of KV namespaces, made before it, didn't set it in
+  //   the same time.
+  /**
+   * The time at which the token was last used.
+   *
+   * Default: `null`.
+   */
+  LastUsedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A PUT and a roll keep it.
+  /** The email address of the user who created the token, as it was when the token was created. */
+  CreatorEmailAtCreation: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /**
+   * The type of service that provisioned the token, such as `com.cloudflare.api.oauthtoken`.
+   *
+   * Default: the read leaves it out.
+   */
+  ProvisionerType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The identifier of the service that provisioned the token, such as an OAuth client's identifier.
+   *
+   * Default: the read leaves it out.
+   */
+  ProvisionerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: TokensAccountTokenCreateParams,
+): CreateAccountTokenInput => ({
+  account_id: params.AccountId,
+  name: params.AccountTokenName,
+  policies: params.Policies,
+  condition: params.Condition,
+  expires_on: params.ExpiresOn,
+  not_before: params.NotBefore,
+});
+
+const keyRequest = (key: TokensAccountTokenKey) => ({
+  account_id: key.AccountId,
+  token_id: key.AccountTokenId,
+});
+
+const readParams = (output: GetAccountTokenOutput) => ({
+  AccountTokenName: output.name,
+  Condition: output.condition,
+  ExpiresOn: output.expires_on,
+  NotBefore: output.not_before,
+  TokenPrefix: output.token_prefix,
+  TokenSuffix: output.token_suffix,
+  IssuedOn: output.issued_on,
+  ModifiedOn: output.modified_on,
+  LastUsedOn: output.last_used_on,
+  CreatorEmailAtCreation: output.creator_email_at_creation,
+  ProvisionerType: output.provisioner_type,
+  ProvisionerId: output.provisioner_id,
+});
+
+/**
+ * An API token that the account owns, with policies that grant permission
+ * groups on resources, and a secret value that authenticates calls to
+ * Cloudflare's API.
+ *
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.6.0.
+ */
+export const TokensAccountToken = tokensAccountToken
+  .defineSchema(tokensAccountTokenItems)
+  .defineOperations({
+    create: async (params) => {
+      try {
+        const output = await tokens.createAccountToken(createRequest(params));
+        return { AccountTokenId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetAccountTokenOutput | undefined;
+      try {
+        output = await tokens.getAccountToken(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, tokens.getAccountToken);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TokensAccountToken was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      try {
+        await tokens.deleteAccountToken(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, tokens.deleteAccountToken);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type TokensAccountTokenInstance = InstanceType<
+  typeof TokensAccountToken
+>;

@@ -1,0 +1,289 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDeploymentInput,
+  GetDeploymentOutput,
+} from "@notation/blueprints-cloudflare/workers";
+import { values } from "@notation/blueprints-cloudflare/workers/deployment";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workers } from "src/api/workers";
+
+export type WorkersDeploymentKey = {
+  AccountId: string;
+  ScriptName: string;
+  DeploymentId: string;
+};
+
+export type WorkersDeploymentCreateParams = {
+  AccountId: string;
+  ScriptName: string;
+  Strategy?: (typeof values)["strategy"][number];
+  Versions: v.InferOutput<(typeof workersDeploymentItems)["Versions"]["value"]>;
+  Annotations?: v.InferOutput<
+    (typeof workersDeploymentItems)["Annotations"]["value"]
+  >;
+  CodeUpdateStrategy?: v.InferOutput<
+    (typeof workersDeploymentItems)["CodeUpdateStrategy"]["value"]
+  >;
+};
+
+export type WorkersDeploymentUpdateParams = {};
+
+export type WorkersDeploymentReadResult = {
+  Source?: string;
+  AuthorEmail?: string;
+  CreatedOn?: string;
+};
+
+export type WorkersDeploymentSchema = {
+  Key: WorkersDeploymentKey;
+  CreateParams: WorkersDeploymentCreateParams;
+  UpdateParams: WorkersDeploymentUpdateParams;
+  ReadResult: WorkersDeploymentReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns DeploymentId.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workers/version, which has no resource in the
+//   package yet.
+const workersDeployment = resource<WorkersDeploymentSchema>({
+  type: "cloudflare/workers/WorkersDeployment",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersDeploymentItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the Worker. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
+  //   the call with 10007 not found.
+  // TODO: derive ScriptName, or leave it a param that the user sets.
+  /** The name of the Worker that the deployment belongs to. */
+  ScriptName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  DeploymentId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Strategy for routing traffic across the listed versions.
+   *
+   * Default: `percentage`.
+   */
+  Strategy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.strategy),
+  },
+  // TODO: check: One or two different versions of the Worker.
+  // TODO: Cloudflare refuses in every call that sets it with 10210 invalid
+  //   input: an empty list, or more than two versions.
+  // TODO: Cloudflare refuses in every call that sets it with 10210 invalid
+  //   input: percentages that don't total 100.
+  // TODO: Cloudflare refuses two entries with the same version_id, with 10210
+  //   invalid input.
+  // TODO: versions[].version_id: Cloudflare refuses in every call that sets it
+  //   with 10210 invalid input: a value that isn't a UUID.
+  // TODO: versions[].version_id: when the cloudflare/workers/version doesn't
+  //   exist, Cloudflare refuses the call with 10210 invalid input.
+  // TODO: versions[].version_id: On a Worker that has no deployment yet, an
+  //   unknown version id gets error 10013 with status 500 in place of 10210, and
+  //   no deployment is made.
+  // TODO: versions[].percentage: check: 0 to 100, with decimals, such as 33.33.
+  //   The percentages of the versions total 100.
+  // TODO: versions[].percentage: A split of two versions, such as 50/50 or
+  //   33.33/66.67, and a version at 0%, are read back as sent.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/scripts/{script_name}/deployments/{deployment_id}
+  //   doesn't return it.
+  /**
+   * Worker versions included in this deployment.
+   *
+   * Constraint: One or two different versions of the Worker.
+   */
+  Versions: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Identifier of the Worker Version. */
+        version_id: v.string(),
+        /**
+         * The share of the traffic that the version gets, in percent.
+         *
+         * Constraint: 0 to 100, with decimals, such as 33.33. The percentages of the versions total 100.
+         */
+        percentage: v.number(),
+      }),
+    ),
+  },
+  // TODO: A `workers/message` longer than 1,000 bytes is cut at a character
+  //   boundary and ends with `...`, so that it fits in 1,000 bytes. A message of
+  //   1,000 bytes is kept whole.
+  // TODO: A request that sends `workers/triggered_by` is refused with error
+  //   10210. Cloudflare sets it: `deployment` for a deployment made by this call
+  //   or by a version created with `deploy=true`, `secret` for one made by
+  //   putting a secret.
+  // TODO: annotations.workers/triggered_by: an output inside an input value,
+  //   left out.
+  /** Metadata attached to the deployment. */
+  Annotations: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Human-readable message about the deployment. */
+      "workers/message": v.optional(v.string()),
+    }),
+  },
+  // TODO: code_update_strategy.max_delay: check: 0 to 86400, to the
+  //   millisecond, such as 1.5.
+  // TODO: code_update_strategy.max_delay: Cloudflare refuses in every call that
+  //   sets it with 10210 invalid input: a value below 0 or above 86400, or one
+  //   finer than a millisecond, such as 0.0001.
+  // TODO: code_update_strategy.max_delay: accepted only when
+  //   code_update_strategy.mode is deferred.
+  // TODO: code_update_strategy.max_delay: A deployment isn't read back with its
+  //   `code_update_strategy`.
+  // TODO: GET
+  //   /accounts/{account_id}/workers/scripts/{script_name}/deployments/{deployment_id}
+  //   doesn't return it.
+  /** Choose whether to apply Durable Object code updates immediately or defer them. */
+  CodeUpdateStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** When Durable Objects run the new code: `immediate` updates them at once, and `deferred` lets active Durable Objects hibernate first, waiting at most `max_delay` seconds. */
+      mode: v.picklist(values["code_update_strategy.mode"]),
+      /**
+       * With `mode` `deferred`, the longest time in seconds to wait before forcing the update. When it is left out, the default maximum delay applies.
+       *
+       * Constraint: 0 to 86400, to the millisecond, such as 1.5.
+       */
+      max_delay: v.optional(v.number()),
+    }),
+  },
+  Source: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Default: the read leaves it out. */
+  AuthorEmail: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersDeploymentCreateParams,
+): CreateDeploymentInput => ({
+  account_id: params.AccountId,
+  script_name: params.ScriptName,
+  strategy: params.Strategy,
+  versions: params.Versions,
+  annotations: params.Annotations,
+  code_update_strategy: params.CodeUpdateStrategy,
+});
+
+const keyRequest = (key: WorkersDeploymentKey) => ({
+  account_id: key.AccountId,
+  script_name: key.ScriptName,
+  deployment_id: key.DeploymentId,
+});
+
+const readParams = (output: GetDeploymentOutput) => ({
+  Strategy: output.strategy,
+  Annotations: output.annotations,
+  Source: output.source,
+  AuthorEmail: output.author_email,
+  CreatedOn: output.created_on,
+});
+
+/**
+ * The split of a Worker's traffic between one or two of its versions. The
+ * latest deployment serves the Worker's traffic.
+ *
+ * Follows the blueprint `cloudflare/workers/deployment` at version 1.3.0.
+ */
+export const WorkersDeployment = workersDeployment
+  .defineSchema(workersDeploymentItems)
+  .defineOperations({
+    // TODO: A version created with `deploy=true` also makes a deployment, of
+    //   that version at 100%. A version created without it makes none.
+    // TODO: A deployment can't cross a Durable Object lifecycle change made
+    //   with `exports`, or a deletion of a resource that the version binds.
+    // TODO: Right after a version is created with `deploy=true`, `GET
+    //   .../deployments` can answer for a few seconds without the deployment of
+    //   the version, listing only the previous deployments. It happens in the
+    //   same episodes as the refusals of `GET .../versions/{version_id}` after a
+    //   create. The cited test passed on 2026-12-10 in soaks at 17:03–17:09 and
+    //   17:22–17:28 UTC, each of 40 new Workers and 60 deploys to Workers older
+    //   than 30 seconds. Tests of other Workers on the account ran during the
+    //   soak at 17:03–17:09 UTC. In each, 2 and 3 of the deploys to the older
+    //   Workers were missing, all in a single round at 17:06:49 and 17:26:42 UTC,
+    //   for up to 2.1 seconds, and the new Workers' deployments were listed at
+    //   once.
+    create: async (params) => {
+      try {
+        const output = await workers.createDeployment(createRequest(params));
+        return { DeploymentId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDeploymentOutput | undefined;
+      try {
+        output = await workers.getDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.getDeployment);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkersDeployment was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Deleting the Worker deletes its deployments.
+    delete: async (key) => {
+      try {
+        await workers.deleteDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workers.deleteDeployment);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersDeploymentInstance = InstanceType<typeof WorkersDeployment>;

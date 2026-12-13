@@ -1,0 +1,622 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateIntegrationInput,
+  UpdateIntegrationInput,
+  GetIntegrationOutput,
+} from "@notation/blueprints-aws-apigatewayv2";
+import { values } from "@notation/blueprints-aws-apigatewayv2/integration";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+
+export type APIGatewayV2IntegrationKey = {
+  ApiId: string;
+  IntegrationId: string;
+};
+
+export type APIGatewayV2IntegrationCreateParams = {
+  ApiId: string;
+  ConnectionId?: string;
+  ConnectionType?: (typeof values)["ConnectionType"][number];
+  ContentHandlingStrategy?: (typeof values)["ContentHandlingStrategy"][number];
+  CredentialsArn?: string;
+  Description?: string;
+  IntegrationMethod?: (typeof values)["IntegrationMethod"][number];
+  IntegrationSubtype?: (typeof values)["IntegrationSubtype"][number];
+  IntegrationType: (typeof values)["IntegrationType"][number];
+  IntegrationUri?: string;
+  PassthroughBehavior?: (typeof values)["PassthroughBehavior"][number];
+  PayloadFormatVersion?: (typeof values)["PayloadFormatVersion"][number];
+  RequestParameters?: Record<string, string>;
+  RequestTemplates?: Record<string, string>;
+  ResponseParameters?: Record<string, Record<string, string>>;
+  TemplateSelectionExpression?: string;
+  TimeoutInMillis?: number;
+  TlsConfig?: v.InferOutput<
+    (typeof apiGatewayV2IntegrationItems)["TlsConfig"]["value"]
+  >;
+};
+
+export type APIGatewayV2IntegrationUpdateParams = {
+  ConnectionId?: string;
+  ConnectionType?: (typeof values)["ConnectionType"][number];
+  ContentHandlingStrategy?: (typeof values)["ContentHandlingStrategy"][number];
+  CredentialsArn?: string;
+  Description?: string;
+  IntegrationMethod?: (typeof values)["IntegrationMethod"][number];
+  IntegrationSubtype?: (typeof values)["IntegrationSubtype"][number];
+  IntegrationType: (typeof values)["IntegrationType"][number];
+  IntegrationUri?: string;
+  PassthroughBehavior?: (typeof values)["PassthroughBehavior"][number];
+  PayloadFormatVersion?: (typeof values)["PayloadFormatVersion"][number];
+  RequestParameters?: Record<string, string>;
+  RequestTemplates?: Record<string, string>;
+  ResponseParameters?: Record<string, Record<string, string>>;
+  TemplateSelectionExpression?: string;
+  TimeoutInMillis?: number;
+  TlsConfig?: v.InferOutput<
+    (typeof apiGatewayV2IntegrationItems)["TlsConfig"]["value"]
+  >;
+};
+
+export type APIGatewayV2IntegrationReadResult = {
+  ApiGatewayManaged?: boolean;
+  IntegrationResponseSelectionExpression?: string;
+};
+
+export type APIGatewayV2IntegrationSchema = {
+  Key: APIGatewayV2IntegrationKey;
+  CreateParams: APIGatewayV2IntegrationCreateParams;
+  UpdateParams: APIGatewayV2IntegrationUpdateParams;
+  ReadResult: APIGatewayV2IntegrationReadResult;
+};
+
+// TODO: API Gateway assigns the IntegrationId, seven lowercase letters and
+//   digits, which is unique within the API. Nothing else about an integration is
+//   unique: an API can have several integrations with the same values.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns IntegrationId.
+// TODO: depend on aws/apigatewayv2/api, which has no resource in the package
+//   yet.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const apiGatewayV2Integration = resource<APIGatewayV2IntegrationSchema>({
+  type: "aws/apigatewayv2/APIGatewayV2Integration",
+  provider: "@notation/aws/resources",
+});
+
+const apiGatewayV2IntegrationItems = {
+  // TODO: when the aws/apigatewayv2/api doesn't exist, AWS refuses the call
+  //   with NotFoundException invalid input.
+  // TODO: derive ApiId, or leave it a param that the user sets.
+  /** The ID of the API that the integration belongs to. */
+  ApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A route names the integration as its `Target`, in the form
+  //   `integrations/{IntegrationId}`.
+  // TODO: UpdateIntegration keeps it.
+  /** The integration's ID, which API Gateway assigns. */
+  IntegrationId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The integration that CreateApi makes from its quick create members
+  //   (`Target`) has `ApiGatewayManaged` `true`. UpdateIntegration changes its
+  //   members and it stays managed.
+  /**
+   * Whether API Gateway manages the integration, which it does for the integration that quick create makes.
+   *
+   * Default: the read leaves it out.
+   */
+  ApiGatewayManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 1 to 1024 characters, as the API model gives.
+  // TODO: AWS refuses when ConnectionType is unset in at least one of the calls
+  //   that set it with BadRequestException invalid input: any value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: the ID of a VPC link that the account
+  //   doesn't have.
+  // TODO: required when ConnectionType is VPC_LINK, which the schema may not
+  //   check.
+  // TODO: The error of a request that leaves out ConnectionId when it is
+  //   required is `BadRequestException` with the message `ConnectionId must be
+  //   set to vpcLinkId for ConnectionType VPC_LINK`.
+  /**
+   * The ID of the VPC link of a private integration. Supported only for HTTP APIs.
+   *
+   * Constraint: 1 to 1024 characters, as the API model gives.
+   *
+   * Default: the read leaves it out.
+   */
+  ConnectionId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The network connection to the integration endpoint: INTERNET, or VPC_LINK for a private integration.
+   *
+   * Default: `INTERNET`.
+   */
+  ConnectionType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ConnectionType),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any value, on an HTTP API.
+  // TODO: A WebSocket API keeps the value.
+  /**
+   * How a WebSocket API converts the response payload: from Base64 to binary (CONVERT_TO_BINARY) or from binary to Base64 (CONVERT_TO_TEXT). Supported only for WebSocket APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  ContentHandlingStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ContentHandlingStrategy),
+  },
+  // TODO: check: An IAM role ARN of the same account.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value that isn't a role ARN, including
+  //   `arn:aws:iam::*:user/*`, on an HTTP API.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   AccessDeniedException invalid input: the ARN of a role of another account.
+  // TODO: required when IntegrationSubtype is set, which the schema may not
+  //   check.
+  // TODO: when the aws/iam/role doesn't exist, AWS accepts the call.
+  // TODO: The API reference gives `arn:aws:iam::*:user/*` as the value that
+  //   passes the caller's identity through. An HTTP API refuses it.
+  // TODO: Without CredentialsArn, an integration with an IntegrationSubtype is
+  //   refused with `BadRequestException` and the message `Role ARN must be
+  //   specified for AWS integration configuration with Subtype:
+  //   {IntegrationSubtype}`.
+  /**
+   * The ARN of the IAM role that API Gateway assumes to call the integration.
+   *
+   * Constraint: An IAM role ARN of the same account.
+   *
+   * Default: the read leaves it out.
+   */
+  CredentialsArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A description of 1025 characters is accepted and kept whole, although
+  //   the API model limits it to 1024.
+  /**
+   * The integration's description.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value that isn't one of the values.
+  // TODO: AWS refuses in UpdateIntegration with BadRequestException invalid
+  //   input: an empty string.
+  // TODO: required when IntegrationType is HTTP or HTTP_PROXY, which the schema
+  //   may not check.
+  // TODO: The error of a request that leaves out IntegrationMethod when it is
+  //   required is `BadRequestException` with the message `HttpMethod parameter
+  //   method must be specified for integrationType {type}`, where `{type}` is
+  //   `HTTPPROXY` or `HTTP`.
+  // TODO: An AWS_PROXY Lambda integration keeps another method, such as GET.
+  // TODO: A WebSocket API's AWS integration without IntegrationMethod gets
+  //   `POST`.
+  /**
+   * The HTTP method that API Gateway calls the integration with.
+   *
+   * Default: the read leaves it out.
+   */
+  IntegrationMethod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IntegrationMethod),
+  },
+  // TODO: UpdateIntegration that changes the type to a proxy type drops it.
+  /**
+   * The expression that selects the integration response of a WebSocket API's HTTP, AWS or MOCK integration.
+   *
+   * Default: the read leaves it out.
+   */
+  IntegrationResponseSelectionExpression: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses when IntegrationType is unset in at least one of the
+  //   calls that set it with BadRequestException invalid input: any value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a value that isn't one of the values,
+  //   including one of them in other letter case.
+  // TODO: AWS refuses when PayloadFormatVersion is 2.0 in at least one of the
+  //   calls that set it with BadRequestException invalid input: any value.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any value, without the request
+  //   parameters that the action needs, such as QueueUrl and MessageBody for
+  //   SQS-SendMessage.
+  // TODO: An integration with an IntegrationSubtype has no IntegrationUri or
+  //   IntegrationMethod. Its RequestParameters give the action's parameters, such
+  //   as `QueueUrl` and `MessageBody` of SQS-SendMessage, which the subtype
+  //   reference lists for each subtype. API Gateway doesn't check that the role
+  //   or the resources that the parameters name exist when it creates the
+  //   integration.
+  /**
+   * The AWS service action that an HTTP API's AWS_PROXY integration calls, such as `SQS-SendMessage`. Supported only for HTTP APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  IntegrationSubtype: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IntegrationSubtype),
+  },
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: `AWS`, `HTTP` or `MOCK`, on an HTTP API.
+  // TODO: UpdateIntegration changes the type, such as HTTP_PROXY to AWS_PROXY
+  //   on an HTTP API or MOCK to HTTP to HTTP_PROXY on a WebSocket API.
+  /** The kind of backend: AWS_PROXY (a Lambda function or an AWS service action), HTTP_PROXY (an HTTP endpoint), and, only on WebSocket APIs, AWS, HTTP and MOCK. */
+  IntegrationType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.IntegrationType),
+  },
+  // TODO: check: 1 to 2048 characters, as the API model gives.
+  // TODO: AWS refuses when IntegrationType is AWS_PROXY in at least one of the
+  //   calls that set it with BadRequestException invalid input: a value that
+  //   isn't an ARN, such as a function's name.
+  // TODO: AWS refuses when IntegrationType is HTTP_PROXY in at least one of the
+  //   calls that set it with BadRequestException invalid input: a URL without a
+  //   scheme.
+  // TODO: AWS refuses in UpdateIntegration with BadRequestException invalid
+  //   input: an empty string on UpdateIntegration.
+  // TODO: AWS refuses when IntegrationSubtype is set in at least one of the
+  //   calls that set it with BadRequestException invalid input: any value.
+  // TODO: when the aws/lambda/function doesn't exist, AWS accepts the call.
+  // TODO: An AWS_PROXY integration without an IntegrationSubtype needs an
+  //   IntegrationUri: without one it is refused with `BadRequestException` and
+  //   the message `Invalid integration URI specified`.
+  // TODO: A Lambda integration takes the function's ARN, a qualified ARN, or
+  //   the invocation URI
+  //   `arn:aws:apigateway:{region}:lambda:path/2015-03-31/functions/{FunctionArn}/invocations`,
+  //   and the read returns the value as it was sent.
+  // TODO: The integration doesn't let API Gateway invoke the function. Until a
+  //   Lambda permission lets `apigateway.amazonaws.com` invoke it, a request to
+  //   the route is answered with status 500 and `{"message":"Internal Server
+  //   Error"}`.
+  /**
+   * The backend: a Lambda function's ARN or invocation URI, a URL, or, for a private integration, the ARN of a load balancer listener or Cloud Map service.
+   *
+   * Constraint: 1 to 2048 characters, as the API model gives.
+   *
+   * Default: the read leaves it out.
+   */
+  IntegrationUri: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: An HTTP API accepts the field and doesn't keep it.
+  // TODO: A WebSocket API accepts a value that isn't one of the values and
+  //   keeps `WHEN_NO_MATCH`.
+  /**
+   * What a WebSocket API does with a request whose content type has no template in RequestTemplates. Supported only for WebSocket APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  PassthroughBehavior: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.PassthroughBehavior),
+  },
+  // TODO: AWS refuses when IntegrationType is HTTP_PROXY in at least one of the
+  //   calls that set it with BadRequestException invalid input: `2.0`.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: `2.0` on a WebSocket API, and a value
+  //   other than `1.0` and `2.0`.
+  // TODO: An HTTP API refuses an integration without PayloadFormatVersion with
+  //   `BadRequestException` and the message `PayloadFormatVersion is a required
+  //   parameter for integration`.
+  /**
+   * The format of the payload that API Gateway sends to the integration: `1.0`, or `2.0` for an HTTP API's Lambda integration.
+   *
+   * Default: chosen by the provider.
+   */
+  PayloadFormatVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.PayloadFormatVersion),
+  },
+  // TODO: check: On an HTTP API without an IntegrationSubtype, each key is
+  //   `<action>:<header|querystring|path>[.<name>]` with the action `append`,
+  //   `overwrite` or `remove`. On a WebSocket API, each key is
+  //   `integration.request.{location}.{name}`. Values are 1 to 512 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a key that isn't in the form of the
+  //   API's protocol.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateIntegration with an entry whose value is an empty string
+  //   removes that entry, and an empty map changes nothing. Removing every entry
+  //   leaves the read without RequestParameters.
+  /**
+   * How API Gateway changes the request before it sends it to the integration, or, with an IntegrationSubtype, the parameters of the AWS service action.
+   *
+   * Constraint: On an HTTP API without an IntegrationSubtype, each key is `<action>:<header|querystring|path>[.<name>]` with the action `append`, `overwrite` or `remove`. On a WebSocket API, each key is `integration.request.{location}.{name}`. Values are 1 to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  RequestParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: check: Each template is 0 to 32768 characters, as the API model
+  //   gives.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any value, on an HTTP API.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateIntegration with an entry whose value is an empty string
+  //   removes that entry.
+  /**
+   * The Velocity templates that a WebSocket API applies to the request payload, by content type. Supported only for WebSocket APIs.
+   *
+   * Constraint: Each template is 0 to 32768 characters, as the API model gives.
+   *
+   * Default: the read leaves it out.
+   */
+  RequestTemplates: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: check: Each key is a status code from 200 to 599. Each key of its map
+  //   is `overwrite:statuscode`, or `append:header.{name}`,
+  //   `overwrite:header.{name}` or `remove:header.{name}`. Supported only for
+  //   HTTP APIs.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a status code outside 200 to 599, or
+  //   that isn't a number.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: a mapping other than
+  //   `overwrite:statuscode` or an action on a header, such as
+  //   `overwrite:querystring.a`.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any value, on an integration of a
+  //   WebSocket API.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: UpdateIntegration removes a mapping that it is sent with the value
+  //   `""`, and a status code that it is sent as `{}`, with its mappings. A
+  //   status code whose last mapping is removed is removed too. Once no status
+  //   code is left, the reads return `{}`, not an absent field.
+  /**
+   * How API Gateway changes the integration's response before it returns it to the client, by the response's status code. Each status code maps to the mappings that apply to a response with that code.
+   *
+   * Constraint: Each key is a status code from 200 to 599. Each key of its map is `overwrite:statuscode`, or `append:header.{name}`, `overwrite:header.{name}` or `remove:header.{name}`. Supported only for HTTP APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  ResponseParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.record(v.string(), v.string())),
+  },
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: any value, on an HTTP API.
+  // TODO: A WebSocket API keeps the value.
+  /**
+   * The expression that selects a WebSocket API's request template. Supported only for WebSocket APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  TemplateSelectionExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 50 to 30000 on an HTTP API, and 50 to 29000 on a WebSocket
+  //   API.
+  // TODO: AWS refuses in every call that sets it with BadRequestException
+  //   invalid input: less than 50 or more than 30000, on an HTTP API.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   BadRequestException invalid input: more than 29000, on a WebSocket API.
+  /**
+   * How long API Gateway waits for the integration, in milliseconds.
+   *
+   * Constraint: 50 to 30000 on an HTTP API, and 50 to 29000 on a WebSocket API.
+   *
+   * Default: chosen by the provider.
+   */
+  TimeoutInMillis: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: An integration with ConnectionType INTERNET accepts TlsConfig and
+  //   doesn't keep it.
+  // TODO: TlsConfig.ServerNameToVerify: check: 1 to 512 characters, as the API
+  //   model gives.
+  /**
+   * The TLS configuration of a private integration. Supported only for HTTP APIs.
+   *
+   * Default: the read leaves it out.
+   */
+  TlsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The host name that API Gateway verifies on the integration's certificate and sends for SNI.
+       *
+       * Constraint: 1 to 512 characters, as the API model gives.
+       */
+      ServerNameToVerify: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayV2IntegrationCreateParams,
+): CreateIntegrationInput => ({
+  ApiId: params.ApiId,
+  ConnectionId: params.ConnectionId,
+  ConnectionType: params.ConnectionType,
+  ContentHandlingStrategy: params.ContentHandlingStrategy,
+  CredentialsArn: params.CredentialsArn,
+  Description: params.Description,
+  IntegrationMethod: params.IntegrationMethod,
+  IntegrationSubtype: params.IntegrationSubtype,
+  IntegrationType: params.IntegrationType,
+  IntegrationUri: params.IntegrationUri,
+  PassthroughBehavior: params.PassthroughBehavior,
+  PayloadFormatVersion: params.PayloadFormatVersion,
+  RequestParameters: params.RequestParameters,
+  RequestTemplates: params.RequestTemplates,
+  ResponseParameters: params.ResponseParameters,
+  TemplateSelectionExpression: params.TemplateSelectionExpression,
+  TimeoutInMillis: params.TimeoutInMillis,
+  TlsConfig: params.TlsConfig,
+});
+
+const updateRequest = (
+  key: APIGatewayV2IntegrationKey,
+  params: APIGatewayV2IntegrationUpdateParams,
+): UpdateIntegrationInput => ({
+  ApiId: key.ApiId,
+  ConnectionId: params.ConnectionId,
+  ConnectionType: params.ConnectionType,
+  ContentHandlingStrategy: params.ContentHandlingStrategy,
+  CredentialsArn: params.CredentialsArn ?? "",
+  Description: params.Description ?? "",
+  IntegrationId: key.IntegrationId,
+  IntegrationMethod: params.IntegrationMethod,
+  IntegrationSubtype: params.IntegrationSubtype,
+  IntegrationType: params.IntegrationType,
+  IntegrationUri: params.IntegrationUri,
+  PassthroughBehavior: params.PassthroughBehavior,
+  PayloadFormatVersion: params.PayloadFormatVersion,
+  RequestParameters: params.RequestParameters,
+  RequestTemplates: params.RequestTemplates,
+  ResponseParameters: params.ResponseParameters,
+  TemplateSelectionExpression: params.TemplateSelectionExpression,
+  TimeoutInMillis: params.TimeoutInMillis,
+  TlsConfig: params.TlsConfig,
+});
+
+const keyRequest = (key: APIGatewayV2IntegrationKey) => ({
+  ApiId: key.ApiId,
+  IntegrationId: key.IntegrationId,
+});
+
+const readParams = (output: GetIntegrationOutput) => ({
+  ApiGatewayManaged: output.ApiGatewayManaged,
+  ConnectionId: output.ConnectionId,
+  ConnectionType: output.ConnectionType,
+  ContentHandlingStrategy: output.ContentHandlingStrategy,
+  CredentialsArn: output.CredentialsArn,
+  Description: output.Description,
+  IntegrationMethod: output.IntegrationMethod,
+  IntegrationResponseSelectionExpression:
+    output.IntegrationResponseSelectionExpression,
+  IntegrationSubtype: output.IntegrationSubtype,
+  IntegrationType: output.IntegrationType,
+  IntegrationUri: output.IntegrationUri,
+  PassthroughBehavior: output.PassthroughBehavior,
+  PayloadFormatVersion: output.PayloadFormatVersion,
+  RequestParameters: output.RequestParameters,
+  RequestTemplates: output.RequestTemplates,
+  ResponseParameters: output.ResponseParameters,
+  TemplateSelectionExpression: output.TemplateSelectionExpression,
+  TimeoutInMillis: output.TimeoutInMillis,
+  TlsConfig: output.TlsConfig,
+});
+
+/**
+ * An integration of an HTTP or WebSocket API: the backend, such as a Lambda
+ * function, an HTTP endpoint or an AWS service action, that a route sends its
+ * requests to.
+ *
+ * Follows the blueprint `aws/apigatewayv2/integration` at version 2.3.0.
+ */
+export const APIGatewayV2Integration = apiGatewayV2Integration
+  .defineSchema(apiGatewayV2IntegrationItems)
+  .defineOperations({
+    // TODO: Each CreateIntegration makes a new integration with a new ID, even
+    //   with the same values as an existing one, so a retried create can leave a
+    //   second integration.
+    create: async (params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        const output = await apiGatewayV2.createIntegration(
+          createRequest(params),
+        );
+        return { IntegrationId: output.IntegrationId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetIntegrationOutput | undefined;
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        output = await apiGatewayV2.getIntegration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.getIntegration);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayV2Integration was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.updateIntegration(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A program deletes or retargets the routes whose Target names the
+    //   integration before it deletes the integration.
+    delete: async (key) => {
+      const apiGatewayV2 = apiGatewayV2Client();
+      try {
+        await apiGatewayV2.deleteIntegration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGatewayV2.deleteIntegration);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayV2IntegrationInstance = InstanceType<
+  typeof APIGatewayV2Integration
+>;

@@ -1,0 +1,219 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutRolePolicyInput,
+  GetRolePolicyOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMRolePolicyKey = {
+  RoleName: string;
+  PolicyName: string;
+};
+
+export type IAMRolePolicyCreateParams = {
+  RoleName: string;
+  PolicyName: string;
+  PolicyDocument: string;
+};
+
+export type IAMRolePolicyUpdateParams = {
+  PolicyDocument: string;
+};
+
+export type IAMRolePolicyReadResult = {};
+
+export type IAMRolePolicySchema = {
+  Key: IAMRolePolicyKey;
+  CreateParams: IAMRolePolicyCreateParams;
+  UpdateParams: IAMRolePolicyUpdateParams;
+  ReadResult: IAMRolePolicyReadResult;
+};
+
+// TODO: A policy name is unique within its role, and names are compared without
+//   letter case. Putting `P1` on a role that has `p1` replaces the document of
+//   `p1`, and the role keeps the name `p1`. Two roles can each have an inline
+//   policy with the same name.
+// TODO: GetRolePolicy finds the role and the policy by names in any letter
+//   case, and returns `RoleName` and `PolicyName` in the case that the request
+//   sent, not in the case that IAM stores. DeleteRolePolicy finds the policy by
+//   its name in any letter case.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const iamRolePolicy = resource<IAMRolePolicySchema>({
+  type: "aws/iam/IAMRolePolicy",
+  provider: "@notation/aws/resources",
+});
+
+const iamRolePolicyItems = {
+  // TODO: check: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   NoSuchEntityException invalid input.
+  // TODO: derive RoleName, or leave it a param that the user sets.
+  /**
+   * The name of the role that the policy is embedded in.
+   *
+   * Constraint: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+   */
+  RoleName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+  // TODO: AWS refuses in PutRolePolicy with ValidationError invalid input: more
+  //   than 128 characters.
+  // TODO: AWS refuses in PutRolePolicy with ValidationError invalid input: a
+  //   character other than a-z, A-Z, 0-9 and _ + = , . @ -, such as a space, `/`,
+  //   `*`, `?`, `!`, `#` or `:`, or an empty name.
+  /**
+   * The policy's name.
+   *
+   * Constraint: 1 to 128 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
+   */
+  PolicyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A JSON IAM identity policy of 1 to 131,072 characters of tab,
+  //   line feed, carriage return and U+0020 to U+00FF. No statement has a
+  //   `Principal`, each statement names its resources, and each `Sid` has only
+  //   A-Z, a-z and 0-9.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a string that isn't JSON, a
+  //   document without `Statement` or with an empty `Statement` list, or a
+  //   statement whose `Effect` isn't `Allow` or `Deny`.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a statement with a
+  //   `Principal`.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a statement with neither
+  //   `Resource` nor `NotResource`.
+  // TODO: AWS refuses in every call that sets it with
+  //   MalformedPolicyDocumentException invalid input: a `Sid` with a character
+  //   other than A-Z, a-z and 0-9.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: a character above U+00FF, such as U+0100 or U+20AC, a control
+  //   character other than tab, line feed and carriage return, or an empty
+  //   string.
+  // TODO: AWS refuses in every call that sets it with ValidationError invalid
+  //   input: more than 131,072 characters, white space included.
+  // TODO: GetRolePolicy returns the document URL-encoded (RFC 3986). A program
+  //   decodes it before it parses it.
+  // TODO: IAM keeps a document of up to 10,240 characters, white space
+  //   included, exactly as it was sent. It keeps a longer document with the white
+  //   space between its tokens removed. A program compares the parsed documents,
+  //   not the strings.
+  // TODO: PutRolePolicy doesn't check that actions name a service: an action
+  //   such as `nosuchservice:Get` is accepted and stored. A document without
+  //   `Version` is accepted too.
+  /**
+   * The policy, as a JSON string.
+   *
+   * Constraint: A JSON IAM identity policy of 1 to 131,072 characters of tab, line feed, carriage return and U+0020 to U+00FF. No statement has a `Principal`, each statement names its resources, and each `Sid` has only A-Z, a-z and 0-9.
+   */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMRolePolicyCreateParams,
+): PutRolePolicyInput => ({
+  RoleName: params.RoleName,
+  PolicyName: params.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const updateRequest = (
+  key: IAMRolePolicyKey,
+  params: IAMRolePolicyUpdateParams,
+): PutRolePolicyInput => ({
+  RoleName: key.RoleName,
+  PolicyName: key.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const keyRequest = (key: IAMRolePolicyKey) => ({
+  RoleName: key.RoleName,
+  PolicyName: key.PolicyName,
+});
+
+const readParams = (output: GetRolePolicyOutput) => ({
+  PolicyDocument: output.PolicyDocument,
+});
+
+/**
+ * A permissions policy that is embedded in one role, and can't outlive the
+ * role.
+ *
+ * Follows the blueprint `aws/iam/role-policy` at version 2.1.0.
+ */
+export const IAMRolePolicy = iamRolePolicy
+  .defineSchema(iamRolePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: IAM is eventually consistent. A policy that GetRolePolicy already
+    //   returns, or a change to it, can take a few seconds to apply to the role's
+    //   permissions.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.putRolePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRolePolicyOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getRolePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getRolePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMRolePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PutRolePolicy only when PolicyDocument changes.
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.putRolePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteRolePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteRolePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IAMRolePolicyInstance = InstanceType<typeof IAMRolePolicy>;
