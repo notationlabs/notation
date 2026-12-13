@@ -20,6 +20,7 @@ const customDomain = loadBlueprint(
   `${fixtures}cloudflare/r2/custom-domain.json`,
 );
 const logGroup = loadBlueprint(`${fixtures}aws/cloudwatch-logs/log-group.json`);
+const secret = loadBlueprint(`${fixtures}cloudflare/secrets-store/secret.json`);
 
 // Options for a package that has the given files.
 function options(files: string[] = []): DraftOptions {
@@ -664,6 +665,53 @@ describe("a read that addresses the resource by an output that the create return
   it("keeps the identity's key when the read sends it", () => {
     const { code } = draft(logGroup, options());
     expect(code).toMatch(/LogGroupKey = \{\s+LogGroupName: string;\s+\};/);
+  });
+});
+
+describe("a create whose body is a list of resources", () => {
+  const post =
+    "POST /accounts/{account_id}/secrets_store/stores/{store_id}/secrets";
+  const { code } = draft(secret, options());
+
+  it("sends the resource as the list's one entry", () => {
+    expect(code).toContain(
+      "body: [{ name: params.SecretName, value: params.Value, comment: params.Comment, scopes: params.Scopes, }],",
+    );
+  });
+
+  it("checks that the answer has one entry, and returns the key from it", () => {
+    expect(code).toContain(
+      "const output = await secretsStore.createSecrets(createRequest(params));",
+    );
+    expect(code).toContain("if (output.length !== 1) {");
+    expect(code).toContain("return { SecretId: output[0]!.id };");
+  });
+
+  it("is refused when the key is in a list of the answer, but the body isn't a list", () => {
+    const blueprint: Blueprint = structuredClone(secret);
+    const create = blueprint.calls.find((call) => call.name === post)!;
+    create.sends = create.sends.map((entry) => ({
+      ...entry,
+      path: entry.path.replace(/^\$\[\]\./, ""),
+    }));
+
+    expect(() => draft(blueprint, options())).toThrow(
+      `${post} returns id at result[].id, in a list, so the draft can't tell which entry is the resource's`,
+    );
+  });
+
+  it("is refused for a call other than the create, which would send every entry", () => {
+    const blueprint: Blueprint = structuredClone(secret);
+    const patch = blueprint.calls.find(
+      (call) => call.clientFunction === "updateSecret",
+    )!;
+    patch.sends = patch.sends.map((entry) =>
+      entry.path === "value" ? { ...entry, path: "$[].value" } : entry,
+    );
+
+    expect(() => draft(blueprint, options())).toThrow(
+      "sends body[].value, but [] means every entry of a list",
+    );
   });
 });
 

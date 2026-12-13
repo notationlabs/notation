@@ -477,6 +477,32 @@ function clientWriter(
 }
 
 /**
+ * Returns a function that turns a call's request path into a path in the
+ * input of the call's method. A Cloudflare method takes the request's body,
+ * at the path `$`, as `body`.
+ *
+ * A create whose body is a list of resources, at `$[]`, as Cloudflare's
+ * create of secrets is, sends the resource as the list's one entry.
+ */
+function inputPath(blueprint: Blueprint, operation: DraftOperation) {
+  if (blueprint.provider === "AWS") return (path: string) => path;
+  return (path: string) => {
+    if (operation.lifecycle === "create" && /^\$\[\](\.|$)/.test(path)) {
+      return path.replace(/^\$\[\]/, "body[0]");
+    }
+    return path.replace(/^\$(?=\.|\[|$)/, "body");
+  };
+}
+
+/** Whether a create sends the resource as the one entry of a list body. */
+function sendsOneEntry(blueprint: Blueprint, create: Call): boolean {
+  return (
+    blueprint.provider !== "AWS" &&
+    create.sends.some((entry) => isMapped(entry) && /^\$\[\]/.test(entry.path))
+  );
+}
+
+/**
  * Returns a function that turns a call's response path into a path in what
  * the call's method returns. A Cloudflare method returns the `result` of the
  * answer, unless the answer has `result_info`, the cursor of a list's pages.
@@ -1316,8 +1342,10 @@ function requestEntries(
   fromKey = false,
 ): [string, string][] {
   const { call } = operation;
+  const toInput = inputPath(index.blueprint, operation);
   const sent = new Map<string, Mapping[]>();
-  for (const entry of call.sends.filter(isMapped)) {
+  for (const mapping of call.sends.filter(isMapped)) {
+    const entry = { ...mapping, path: toInput(mapping.path) };
     const top = topField(index, entry.field);
     sent.set(top, [...(sent.get(top) ?? []), entry]);
   }
@@ -1645,8 +1673,8 @@ function operationBodies(
   sameKey: boolean,
   readTodos: string[],
   lookup: string,
-  /** What the create returns, from its call's `output`, if anything. */
-  created: string | undefined,
+  /** The statements that return the create's result from its call's `output`. */
+  created: string[] | undefined,
 ): { code: string[]; matchError: boolean; mappers: Set<Mapper> } {
   const { create, read, update } = operations;
   const remove = operations.delete;
@@ -1684,7 +1712,10 @@ function operationBodies(
   const code = [
     `${todoLines([...create.todos, ...createTodos(context, create)], "    ")}    create: async (params) => {\n${tryCall(
       created
-        ? `const output = await ${call(create, "createRequest(params)")};\n        return ${created};`
+        ? [
+            `const output = await ${call(create, "createRequest(params)")};`,
+            ...created,
+          ].join("\n        ")
         : `await ${call(create, "createRequest(params)")};`,
       ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
@@ -1720,21 +1751,26 @@ function operationBodies(
 }
 
 /**
- * Returns the object of the key that the provider assigns, which the create
- * returns, read from the create call's `output`, or undefined when the
- * provider assigns no key.
+ * Returns the statements that return the key that the provider assigns, read
+ * from the create call's `output`, or undefined when the provider assigns no
+ * key.
  */
 function createdKey(
   context: Context,
   create: DraftOperation,
   params: Param[],
-): string | undefined {
+): string[] | undefined {
   const { blueprint } = context;
   const assigned = params.filter(
     (param) => param.role && param.propertyType === "computed",
   );
   if (assigned.length === 0) return undefined;
 
+  // A create that sends one entry of a list body answers with a list too. The
+  // blueprint doesn't record that the answer has an entry for each entry of
+  // the request, so the create checks that it has one.
+  const oneEntry = sendsOneEntry(blueprint, create.call);
+  let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const members = assigned.map((param) => {
     const returned = create.call.returns
@@ -1745,16 +1781,27 @@ function createdKey(
         `${create.call.name} doesn't return ${param.path}, a key that ${blueprint.provider} assigns`,
       );
     }
-    const path = toOutput(returned.path);
-    if (path.includes("[]")) {
+    let path = toOutput(returned.path);
+    if (oneEntry && path.startsWith("[].")) {
+      inList = true;
+      path = path.slice(3);
+    } else if (path.includes("[]")) {
       throw new Error(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );
     }
     const access = path.split(".").map(propertyAccess).join("");
-    return `${param.name}: output${access}`;
+    return `${param.name}: ${inList ? "output[0]!" : "output"}${access}`;
   });
-  return `{ ${members.join(", ")} }`;
+
+  const value = `return { ${members.join(", ")} };`;
+  if (!inList) return [value];
+  return [
+    "if (output.length !== 1) {",
+    `  throw new Error(\`${create.call.clientFunction ?? create.call.name} answered with \${output.length} entries for a request of one\`);`,
+    "}",
+    value,
+  ];
 }
 
 // A resource with dependencies derives its params from them.
