@@ -511,6 +511,66 @@ describe("a create that sends fields inside an object", () => {
   });
 });
 
+/**
+ * Returns a copy of the log group blueprint with a list param `layers`,
+ * whose entries have the inputs `arn` and `weight` and the output `size`,
+ * that CreateLogGroup sends as `[path, field]`.
+ */
+function sendingEntries(sends: [string, string][]) {
+  const copy: Blueprint = structuredClone(logGroup);
+  const input = (name: string, type: string) => ({
+    name,
+    type,
+    role: "input" as const,
+    notes: [],
+  });
+  copy.fields.push({
+    ...input("layers", "list<object>"),
+    fields: [
+      input("arn", "string"),
+      input("weight", "integer"),
+      { ...input("size", "long"), role: "output" },
+    ],
+  });
+  copy.calls
+    .find((entry) => entry.name === "CreateLogGroup")!
+    .sends.push(...sends.map(([path, field]) => ({ path, field })));
+  return copy;
+}
+
+describe("a create that sends a list built from the entries of a list param", () => {
+  it("sends a member of each entry as the request's entry", () => {
+    const { code } = draft(
+      sendingEntries([["Layers[]", "layers[].arn"]]),
+      options(),
+    );
+
+    expect(code).toContain("Layers: params.Layers?.map((entry) => entry.arn),");
+  });
+
+  it("sends an object for each entry when the request's entries have members", () => {
+    const { code } = draft(
+      sendingEntries([
+        ["Layers[].Id", "layers[].arn"],
+        ["Layers[].Weight", "layers[].weight"],
+      ]),
+      options(),
+    );
+
+    expect(code).toContain(
+      "Layers: params.Layers?.map((entry) => ({ Id: entry.arn, Weight: entry.weight, })),",
+    );
+  });
+
+  it("is refused when the request has no list for the entries", () => {
+    expect(() =>
+      draft(sendingEntries([["LayerArn", "layers[].arn"]]), options()),
+    ).toThrow(
+      "CreateLogGroup sends layers[].arn, a field of an entry of a list in layers, which the request can't set",
+    );
+  });
+});
+
 describe("a json field", () => {
   it("takes any value", () => {
     const { code } = draft(

@@ -1242,7 +1242,7 @@ function requestEntries(
       if (entry.field === top) entries.push([expression, entry.path]);
     }
     if (inside.length > 0) {
-      entries.push(...insideEntries(call, top, expression, inside));
+      entries.push(...insideEntries(index, call, top, expression, inside));
     }
   }
   return entries;
@@ -1253,27 +1253,23 @@ function requestEntries(
 // that the request leaves the object out when the param is unset. When they
 // aren't in one object of the request, each is sent on its own.
 function insideEntries(
+  index: FieldIndex,
   call: Call,
   top: string,
   expression: string,
-  inside: Mapping[],
+  mappings: Mapping[],
 ): [string, string][] {
-  for (const entry of inside) {
-    if (entry.field.includes("[]")) {
-      throw new Error(
-        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
-      );
-    }
-  }
   const value = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+  const inEntries = mappings.filter((entry) => entry.field.includes("[]"));
+  const inside = mappings.filter((entry) => !inEntries.includes(entry));
+  const projected =
+    inEntries.length > 0
+      ? entryProjections(index, call, top, value, inEntries)
+      : [];
+  if (inside.length === 0) return projected;
+
   const access = (entry: Mapping, optional: boolean) =>
-    `${value}${entry.field
-      .slice(top.length + 1)
-      .split(".")
-      .map(
-        (name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`,
-      )
-      .join("")}`;
+    `${value}${memberAccess(entry.field.slice(top.length + 1), optional)}`;
 
   const segments = inside.map((entry) => entry.path.split("."));
   const shared: string[] = [];
@@ -1284,7 +1280,13 @@ function insideEntries(
     shared.push(name);
   }
   if (shared.length === 0) {
-    return inside.map((entry) => [access(entry, true), entry.path]);
+    return [
+      ...projected,
+      ...inside.map((entry): [string, string] => [
+        access(entry, true),
+        entry.path,
+      ]),
+    ];
   }
 
   const object = literal(
@@ -1294,7 +1296,65 @@ function insideEntries(
     ]),
     call.name,
   );
-  return [[`${value} && ${object}`, shared.join(".")]];
+  return [...projected, [`${value} && ${object}`, shared.join(".")]];
+}
+
+/** `.a?.b` for `a.b`, with `?.` before the first name too when `optional`. */
+function memberAccess(path: string, optional: boolean): string {
+  return path
+    .split(".")
+    .map((name, i) => `${i > 0 || optional ? "?" : ""}${propertyAccess(name)}`)
+    .join("");
+}
+
+// A request can send a list whose entries are built from the entries of a
+// list param, such as Lambda's `Layers`, a list of ARNs, from the `Arn` of
+// each entry of the param `Layers`. Each list of the request becomes a `map`
+// over the param. A field in a list inside an entry, and a list param sent to
+// a request path without a list, are refused, as no request entry matches
+// one entry of the param.
+function entryProjections(
+  index: FieldIndex,
+  call: Call,
+  top: string,
+  value: string,
+  mappings: Mapping[],
+): [string, string][] {
+  const lists = new Map<string, [string, string][]>();
+  for (const entry of mappings) {
+    const member = entry.field.startsWith(`${top}[].`)
+      ? entry.field.slice(top.length + 3)
+      : undefined;
+    const [list, rest, ...more] = entry.path.split("[]");
+    if (
+      parseType(index.get(top).type).collections[0] !== "list" ||
+      member === undefined ||
+      member.includes("[]") ||
+      rest === undefined ||
+      more.length > 0
+    ) {
+      throw new Error(
+        `${call.name} sends ${entry.field}, a field of an entry of a list in ${top}, which the request can't set`,
+      );
+    }
+    const entries = lists.get(list!) ?? [];
+    entries.push([
+      `entry${memberAccess(member, false)}`,
+      rest.replace(/^\./, ""),
+    ]);
+    lists.set(list!, entries);
+  }
+
+  return [...lists].map(([list, entries]) => {
+    const whole = entries.find(([, path]) => path === "");
+    if (whole && entries.length > 1) {
+      throw new Error(
+        `${call.name} sends ${list}[] as a value, and also values inside its entries`,
+      );
+    }
+    const built = whole ? whole[0] : `(${literal(entries, call.name)})`;
+    return [`${value}?.map((entry) => ${built})`, list];
+  });
 }
 
 // A param left out of the config is unset with the value that the blueprint
