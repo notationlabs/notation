@@ -1,5 +1,16 @@
 # @notation/cloudflare
 
+## 0.35.0
+
+### Patch Changes
+
+- Updated dependencies [db559b5]
+  - @notation/resource@0.35.0
+  - @notation/core@0.35.0
+  - @notation/std@0.35.0
+  - @notation/build@0.35.0
+  - @notation/utils@0.35.0
+
 ## 0.34.0
 
 ### Minor Changes

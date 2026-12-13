@@ -1,5 +1,13 @@
 # @notation/build
 
+## 0.35.0
+
+### Patch Changes
+
+- Updated dependencies [db559b5]
+  - @notation/resource@0.35.0
+  - @notation/core@0.35.0
+
 ## 0.34.0
 
 ### Patch Changes
