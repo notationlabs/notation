@@ -56,19 +56,51 @@ export function errorId(error: ErrorRef & { status?: number }): string {
   return `${error.code ?? `status ${error.status}`} ${error.kind}`;
 }
 
-const TYPE = /^(?:(list|map)<(?:string, )?)?([a-z]+)>?$/;
+const SCALAR = /^[a-z]+$/;
+const LIST = /^list<(.+)>$/;
+const MAP = /^map<string, (.+)>$/;
+const SHAPES = new Set(["", "list", "map", "map map"]);
 
-/** Splits a type such as `map<string, enum>` into `map` and `enum`. */
+/**
+ * Splits a type such as `map<string, map<string, enum>>` into its
+ * collections, outermost first, and the type of its innermost entries:
+ * `["map", "map"]` and `enum`.
+ */
 export function parseType(type: string): {
-  collection?: "list" | "map";
+  collections: ("list" | "map")[];
   item: string;
 } {
-  const match = TYPE.exec(type);
-  if (!match) throw new Error(`Unknown field type ${type}`);
-  return {
-    collection: match[1] as "list" | "map" | undefined,
-    item: match[2]!,
-  };
+  const collections: ("list" | "map")[] = [];
+  let rest = type;
+  for (;;) {
+    const list = LIST.exec(rest);
+    const map = list ? undefined : MAP.exec(rest);
+    if (list) collections.push("list");
+    else if (map) collections.push("map");
+    else break;
+    rest = (list ?? map)![1]!;
+  }
+  // The schema allows a list or a map of a scalar, and a map of maps of one.
+  const shape = collections.join(" ");
+  if (!SCALAR.test(rest) || !SHAPES.has(shape)) {
+    throw new Error(`Unknown field type ${type}`);
+  }
+  return { collections, item: rest };
+}
+
+/**
+ * Wraps the type or validator of a value's innermost entries in its
+ * collections, such as `Record<string, Record<string, string>>`.
+ */
+export function wrapCollections(
+  collections: ("list" | "map")[],
+  entry: string,
+  wrappers: { list: (entry: string) => string; map: (entry: string) => string },
+): string {
+  return collections.reduceRight(
+    (inner, collection) => wrappers[collection](inner),
+    entry,
+  );
 }
 
 /** The fields of a blueprint by path, such as `lifecycle.rules[].id`. */
@@ -161,7 +193,9 @@ export class FieldIndex {
 }
 
 function containerOf(path: string, field: Field): string {
-  return parseType(field.type).collection ? `${path}[]` : path;
+  // A path has one `[]` for a list or map field, however deep its entries
+  // are nested, as the blueprints' paths have.
+  return parseType(field.type).collections.length > 0 ? `${path}[]` : path;
 }
 
 /** True if the call refuses a request that leaves out the field. */
@@ -213,15 +247,16 @@ export class BlueprintEmitter {
    */
   value(path: string): string {
     const field = this.index.get(path);
-    const { collection, item } = parseType(field.type);
+    const { collections, item } = parseType(field.type);
     const entry =
       item === "object"
         ? this.object(this.index.container(path), field.role === "output")
         : this.scalar(path, item);
 
-    if (collection === "list") return `v.array(${entry})`;
-    if (collection === "map") return `v.record(v.string(), ${entry})`;
-    return entry;
+    return wrapCollections(collections, entry, {
+      list: (inner) => `v.array(${inner})`,
+      map: (inner) => `v.record(v.string(), ${inner})`,
+    });
   }
 
   // When members of the object are required for some values of a sibling
@@ -361,7 +396,7 @@ export function requestType(
   timestamp: Timestamp,
 ): string {
   const field = index.get(path);
-  const { collection, item } = parseType(field.type);
+  const { collections, item } = parseType(field.type);
   let entry: string;
 
   if (item === "object") {
@@ -381,9 +416,10 @@ export function requestType(
     entry = scalarType(field, timestamp);
   }
 
-  if (collection === "list") return `Array<${entry}>`;
-  if (collection === "map") return `Record<string, ${entry}>`;
-  return entry;
+  return wrapCollections(collections, entry, {
+    list: (inner) => `Array<${inner}>`,
+    map: (inner) => `Record<string, ${inner}>`,
+  });
 }
 
 function scalarType(field: Field, timestamp: Timestamp): string {

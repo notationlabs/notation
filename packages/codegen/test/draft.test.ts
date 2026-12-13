@@ -380,6 +380,35 @@ describe("a timestamp field", () => {
   });
 });
 
+describe("a map of maps", () => {
+  const { code } = draft(
+    retyped(logGroup, { tags: "map<string, map<string, string>>" }),
+    options(),
+  );
+
+  it("is a record of records in the param's type", () => {
+    expect(code).toContain("  Tags?: Record<string, Record<string, string>>;");
+  });
+
+  it("is checked as a record of records", () => {
+    expect(code).toMatch(
+      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.record\(v\.string\(\), v\.string\(\)\)\),/,
+    );
+  });
+
+  it("is refused in a list, or with keys that aren't strings, as the schema refuses it", () => {
+    for (const type of [
+      "list<map<string, string>>",
+      "map<string, map<string, map<string, string>>>",
+      "map<string, map<integer, string>>",
+    ]) {
+      expect(() => draft(retyped(logGroup, { tags: type }), options())).toThrow(
+        `Unknown field type ${type}`,
+      );
+    }
+  });
+});
+
 /**
  * Returns a copy of the bucket blueprint whose call sends the given fields
  * too, as `[path, field]`.
