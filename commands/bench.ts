@@ -115,7 +115,6 @@ function summarize(name: string, results: Result[]): string {
     `calls ${one.deploy.mutations} rot ${one.deploy.rotations} del ${one.deploy.deletes}`,
     `steps ${one.deploy.steps} writes ${one.deploy.storeWrites}`,
     `peak ${one.deploy.peakInFlight}`,
-    `loop ${ms(Math.max(...results.map(({ deploy }) => deploy.eventLoopMaxMs as number)))}`,
     `rss ${Math.round(Math.max(...results.map(({ maxRssMb }) => maxRssMb)))}`,
     `refused ${refused}`,
     ...(one.deploy.failed ? ["failed"] : []),

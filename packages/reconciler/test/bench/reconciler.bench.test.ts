@@ -6,6 +6,11 @@
  * deploys it once, and once more to check that the second deploy makes no
  * call.
  *
+ * The graph is built synchronously, so its build time is also the time for
+ * which the build blocks the event loop, and with it the timer that renews
+ * the deployment's lease. The in-memory deploy does not wait on timers, so
+ * a timer cannot measure the blocking of the deploy here.
+ *
  * `BENCH_FIXTURE` selects a fixture by its name, and `BENCH_OUT` names a
  * file to which each fixture appends one line of JSON. Without them, every
  * fixture runs and prints its line.
@@ -70,15 +75,6 @@ async function measure(fixture: Fixture) {
   if (fixture.nextProcess) clearHeldCredentials();
   const steps = runtime.rows("step_responses");
   const storeWrites = runtime.rows("store_applied_steps");
-  // The longest time that a timer every 5 ms waited past its due time,
-  // such as while the graph is built. The lease is renewed by a timer too.
-  let tick = performance.now();
-  let eventLoopMaxMs = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    eventLoopMaxMs = Math.max(eventLoopMaxMs, now - tick - 5);
-    tick = now;
-  }, 5);
   // The time at which each resource first completed an operation.
   const completed = new Map<string, number>();
   const push = runtime.events.push.bind(runtime.events);
@@ -100,7 +96,6 @@ async function measure(fixture: Fixture) {
     .then(() => undefined)
     .catch((error: unknown) => error as Error);
   const deployMs = performance.now() - started;
-  clearInterval(timer);
   const calls = [...world.calls];
   const firstUnrelated = Math.min(
     ...(fixture.unrelated ?? []).map(
@@ -141,7 +136,6 @@ async function measure(fixture: Fixture) {
         : undefined,
       steps: runtime.rows("step_responses") - steps,
       storeWrites: runtime.rows("store_applied_steps") - storeWrites,
-      eventLoopMaxMs,
       mismatches: mismatches.length,
     },
     again: {
