@@ -30,12 +30,34 @@ A run that failed with an error is re-run the same way, after you fix the cause.
 
 ## Unfinished creates
 
-If a crash occurs right after sending a `create` call, Notation has already persisted the pending resource and any generated physical name. On the next run, Notation recovers automatically:
+Before Notation sends a `create` call, it saves a `creating` record with the params and any generated physical name. If the run stops before it records what the provider made, the next run starts from that record:
 
 1. `notation plan` flags the unfinished create for inspection.
-2. `notation deploy` queries the provider by its saved name and adopts the live resource into state if found, or completes `create` cleanly if absent.
+2. `notation deploy` looks for the resource that the earlier create may have made. If it finds one, it takes that resource over into state; if not, it creates the resource.
+
+How deploy looks depends on where the resource's key comes from:
+
+| Key | How deploy looks | Example |
+| :--- | :--- | :--- |
+| A param, such as a name | Reads the resource at that key | `LambdaIamRole`, keyed by `RoleName` |
+| Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
+| Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken` |
+
+**The last row can leave a stray resource.** If the earlier create did make the resource, nothing records it, and deploy can't find it again. Deploy prints a warning when it creates such a resource again:
+
+```txt [Terminal]
+! creating token cloudflare/tokens/AccountToken again: an earlier create of it did not finish, and deploy can't look up what it made. If it made one, that one has no record, so find it at the provider and delete it by hand
+```
+
+The warning is also emitted as the event `reconciler.create.repeated`. Check the provider's console for a second resource of that type, and delete the one that state does not name.
 
 Any retired instances left behind by an interrupted create-first replacement appear as `delete-retired` in `plan` and retry automatically on the next `deploy`. If a resource was created without saving a required output, the next `deploy` backfills it via `read` (or prompts you to recreate it with `--replace` when `read` is unsupported).
+
+## Upgrading Notation after an interrupted run
+
+A run that a newer version of Notation starts is a new run, like any other: it reads state, not the old run's checkpoints, so the tables above apply to it.
+
+One case is specific to an upgrade from a version before 0.33. Those versions saved the key that the provider assigned only after the resource was read back. If such a version stopped between the create and that read, the `creating` record has no key. For a class that has a `find`, the new run finds the resource. For a class without one, the new run creates it again and prints the warning from [Unfinished creates](#unfinished-creates).
 
 ## Deployment holds
 

@@ -124,6 +124,11 @@ export function formatPrettyEvent(
         ` read ${formatTarget(style, event.resourceId, event.resourceType)} returned an invalid ${event.field}` +
         style("dim", ` (${event.issues.join("; ")})`)
       );
+    case "reconciler.create.repeated":
+      return (
+        style("yellow", "!") +
+        ` creating ${formatTarget(style, event.resourceId, event.resourceType)} again: an earlier create of it did not finish, and deploy can't look up what it made. If it made one, that one has no record, so find it at the provider and delete it by hand`
+      );
     case "reconciler.source.warning":
       return (
         style("yellow", "!") +
