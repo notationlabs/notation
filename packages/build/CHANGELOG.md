@@ -1,5 +1,12 @@
 # @notation/build
 
+## 0.34.0
+
+### Patch Changes
+
+- @notation/core@0.34.0
+- @notation/resource@0.34.0
+
 ## 0.33.0
 
 ### Patch Changes

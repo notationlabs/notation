@@ -1,5 +1,15 @@
 # @notation/core
 
+## 0.34.0
+
+### Patch Changes
+
+- Updated dependencies [9f168f2]
+  - @notation/reconciler@0.34.0
+  - @notation/resource@0.34.0
+  - @notation/state@0.34.0
+  - @notation/utils@0.34.0
+
 ## 0.33.0
 
 ### Minor Changes
