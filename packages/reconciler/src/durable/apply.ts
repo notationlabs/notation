@@ -84,6 +84,12 @@ type ApplyOutcome =
        * which differs when a later delivery makes another.
        */
       changed?: string;
+      /**
+       * Set with `changed`: the consumers in whose turns deploy obtained the
+       * versions that led to the change. They come from the graph, so a
+       * redelivery returns the same. See `LateCause`.
+       */
+      turns?: string[];
     }
   | { status: "failed"; error: unknown }
   /**
@@ -635,12 +641,14 @@ async function* refreshNode(
     `refresh:${ids.join(":")}:${tag}`,
   );
   return yield* settle(async function* () {
+    const turns = [node.consumer!];
     const changed = yield* refreshResource(scoped, opts, resource, {
       key: `refresh:${ids.join(":")}:${tag}`,
       versions,
       cycle,
+      cause: { kind: "turns", turns },
     });
-    return changed || rotated ? { status: "done", changed: tag } : done;
+    return changed || rotated ? { status: "done", changed: tag, turns } : done;
   });
 }
 
@@ -690,14 +698,25 @@ async function* repairNode(
     `notation:deploy:${encodeURIComponent(node.resourceId)}:repair:${tag}`,
     `repair:${tag}`,
   );
+  // The outcome of an earlier delivery's node may lack `turns`.
+  const turns = [
+    ...new Set(
+      read.flatMap(({ outcome }) =>
+        outcome.status === "done" && outcome.changed
+          ? (outcome.turns ?? [])
+          : [],
+      ),
+    ),
+  ];
   return yield* settle(async function* () {
     yield* refreshResource(scoped, opts, resource, {
       key: `repair:${tag}`,
       cycle,
+      cause: { kind: "turns", turns },
     });
     // Set also when there was no change to make, as an earlier delivery may
     // have made it under another tag, and stopped before its dependents.
-    return { status: "done", changed: tag };
+    return { status: "done", changed: tag, turns };
   });
 }
 
