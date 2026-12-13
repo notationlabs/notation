@@ -10,6 +10,7 @@ import {
   runOperation,
   toEmitStep,
   updateResourceOperation,
+  type PersistState,
   type StepRunner,
 } from "@notation/reconciler";
 import type { BaseResource, DurableObject } from "@notation/resource";
@@ -43,39 +44,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function role(read: Partial<GetRoleOutput["Role"]> = {}) {
+function role(read: Partial<GetRoleOutput["Role"]> = {}): BaseResource {
   const iam = iamClient();
-  vi.spyOn(iam, "getRole").mockImplementation(async () => ({
-    Role: {
-      Path: "/",
-      RoleName: "app-role",
-      RoleId: "AROAEXAMPLEID",
-      Arn: "arn:aws:iam::123456789012:role/app-role",
-      CreateDate: new Date(created),
-      AssumeRolePolicyDocument: encodeURIComponent(
-        JSON.stringify(lambdaTrustPolicy),
-      ),
-      MaxSessionDuration: 3600,
-      Description: "new",
-      ...read,
-    },
-  }));
+  vi.spyOn(iam, "getRole").mockImplementation(
+    async () =>
+      ({
+        Role: {
+          Path: "/",
+          RoleName: "app-role",
+          RoleId: "AROAEXAMPLEID",
+          Arn: "arn:aws:iam::123456789012:role/app-role",
+          CreateDate: new Date(created),
+          AssumeRolePolicyDocument: encodeURIComponent(
+            JSON.stringify(lambdaTrustPolicy),
+          ),
+          MaxSessionDuration: 3600,
+          Description: "new",
+          ...read,
+        },
+      }) as GetRoleOutput,
+  );
   vi.spyOn(iam, "updateRole").mockResolvedValue({} as any);
   return new LambdaIamRole("role", { config: { Description: "new" } as any });
 }
 
-function api(read: Record<string, unknown> = {}) {
+function api(read: Record<string, unknown> = {}): BaseResource {
   const client = apiGatewayV2Client();
-  vi.spyOn(client, "getApi").mockImplementation(async () => ({
-    ApiId: "api-1",
-    ApiEndpoint: "https://api-1.execute-api.eu-west-2.amazonaws.com",
-    CreatedDate: new Date(created),
-    Name: "app",
-    ProtocolType: "HTTP",
-    RouteSelectionExpression: "$request.method $request.path",
-    Description: "new",
-    ...read,
-  }));
+  vi.spyOn(client, "getApi").mockImplementation(
+    async () =>
+      ({
+        ApiId: "api-1",
+        ApiEndpoint: "https://api-1.execute-api.eu-west-2.amazonaws.com",
+        CreatedDate: new Date(created),
+        Name: "app",
+        ProtocolType: "HTTP",
+        RouteSelectionExpression: "$request.method $request.path",
+        Description: "new",
+        ...read,
+      }) as Awaited<ReturnType<typeof client.getApi>>,
+  );
   vi.spyOn(client, "updateApi").mockResolvedValue({} as any);
   return new Api("api", {
     config: { ProtocolType: "HTTP", Description: "new" } as any,
@@ -98,7 +105,7 @@ async function update(
   const { params, output: read } = await recorded(resource, key);
   const output = { ...read, ...before };
   resource.setOutput(output);
-  const persist = vi.fn(async function* () {});
+  const persist = vi.fn<PersistState>(async function* () {});
   await runOperation(
     updateResourceOperation(stepRunner, {
       resource,
@@ -111,7 +118,7 @@ async function update(
       emit: toEmitStep(() => {}),
     }),
   );
-  return persist.mock.calls.at(-1)![0] as { output: DurableObject };
+  return persist.mock.calls.at(-1)![0]!;
 }
 
 const cases = [
@@ -176,7 +183,7 @@ describe.each(cases)("$name", ({ field, make, key, names }) => {
         [resource.id]: {
           version: 1,
           id: resource.id,
-          type: (resource.constructor as { type: string }).type,
+          type: (resource.constructor as unknown as { type: string }).type,
           provider: "test",
           config: {},
           params,
