@@ -14,7 +14,7 @@ import {
   type DeployUnit,
 } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
-import { collectDependents } from "./dependency-graph";
+import { collectDependents, dependentsIndex } from "./dependency-graph";
 import { replaceOrder } from "./physical-names";
 import { getDependencyIds, recordedEdges, retiredEdges } from "./plan";
 import type { ResourceRegistry } from "./resource-registry";
@@ -40,7 +40,11 @@ import type { ResourceRegistry } from "./resource-registry";
  *   operation of `consumer` receives and that deploy does not hold, after
  *   the `decide` of `consumer`, or its `full-decide` with `full`. It
  *   rotates the credential, which writes the resource's record, or loads
- *   the value of a source.
+ *   the value of a source. In a batch, it acts for each consumer of the
+ *   resource whose turn is in the batch.
+ * - `early`: in a batch, applies what the resource's `decide` decided, or
+ *   its `full-decide` with `full`, before the batch's `obtain` nodes, if the
+ *   decision receives no credential from them and deletes nothing first.
  * - `refresh`: runs after the `obtain` nodes of the turn of `consumer`, in
  *   its `full-decide` phase when `full` is set. It updates the resource
  *   when its record has an older version of a credential than the one that
@@ -58,6 +62,7 @@ export type ApplyNodeKind =
   | "full"
   | "del-for"
   | "obtain"
+  | "early"
   | "refresh"
   | "repair";
 
@@ -86,14 +91,15 @@ export type ApplyGraphNode = {
    */
   retiredOnly?: boolean;
   /**
-   * For `obtain`: the consumer whose operation receives the credentials.
-   * For `refresh`: the consumer whose turn's `obtain` nodes it follows.
+   * For `obtain`: the consumer whose operation receives the credentials, or
+   * the first one of a batch. For `refresh`: the consumer whose turn's
+   * `obtain` nodes it follows, or the first one of a batch.
    */
   consumer?: string;
   /**
    * For `obtain`: the node acts on the `full-decide` of `consumer`, a
-   * placeholder. For `refresh`: it follows the `obtain` nodes of such a
-   * turn.
+   * placeholder. For `early`: on the `full-decide` of its own resource. For
+   * `refresh`: it follows the `obtain` nodes of such a turn.
    */
   full?: boolean;
   /**
@@ -103,6 +109,11 @@ export type ApplyGraphNode = {
    * that a redelivery took from the journal with an older version.
    */
   taken?: boolean;
+  /**
+   * For `refresh` after a batch of several turns: the consumers of the
+   * batch, in whose turns its `obtain` nodes act.
+   */
+  batch?: string[];
   /**
    * For `refresh`: the `obtain` nodes of the turn it follows. The chain of
    * the resource's record can make it wait for other `obtain` nodes too.
@@ -119,12 +130,14 @@ export type ApplyGraphNode = {
 /**
  * The resources in code that take a credential of `producer`. `rotates` is
  * set when an `obtain` node can rotate one of them, so that earlier
- * consumers need a `refresh` node.
+ * consumers need a `refresh` node. `single` is set when the producer has no
+ * other credential, so that its consumers can share a batch.
  */
 export type CredentialConsumers = {
   producer: string;
   consumers: string[];
   rotates: boolean;
+  single?: boolean;
 };
 
 export type ApplyGraph = {
@@ -245,9 +258,12 @@ export function applyNodeId(
  * Neither way alone gives a graph without a loop for every state. Each pair
  * of D and Y is "apply before", unless the fewest pairs that fall back to
  * "delete before" for a graph without a loop include it. The search for
- * them switches only pairs whose `del-for` node is on a loop, and gives up
- * after `FALLBACK_SEARCH_LIMIT` graphs: the loop of the graph with every
- * pair "apply before" then makes its cascades unorderable, as below.
+ * them switches only pairs whose `del-for` node is on a loop. It searches
+ * each group of connected loops by itself, in graphs without the cascades
+ * of the other groups, so a group without an order does not affect another
+ * (see `PairSearch`). The groups share `FALLBACK_SEARCH_LIMIT` graphs. A
+ * group that the search has not ordered when they run out gives up: the
+ * loop of its first graph then makes its cascades unorderable, as below.
  *
  * The producers of `credentials` that can rotate, and share a consumer,
  * directly or through other producers, have one chain. Each other producer
@@ -297,6 +313,23 @@ export function applyNodeId(
  * loop as any other, so a chain can switch a pair that the graph without
  * the chains applies before.
  *
+ * Turns that can run at once share a batch, which takes the place of one
+ * turn in the chain. A batch has one `obtain` node for each producer P:
+ *
+ *     Ci:decide ─▶ Ci:early ─▶ P:obtain ─▶ Ci:replace-delete, Ci:apply
+ *
+ * `P:obtain` waits for the decide and early nodes of every turn of the batch
+ * that takes P's credential, and rotates nothing if one of them did not
+ * finish. Consecutive turns share a batch when none of them acts before
+ * another one decides, and each takes a credential of one producer, which
+ * has a single credential (`single`). Any other turn is a batch of its own.
+ * If its consumer took two credentials and the second rotation failed, the
+ * consumer would be left with a revoked value of the first.
+ *
+ * The chain without batches decides which pairs fall back to "delete before"
+ * and which cascades are unorderable, so batches change neither. If the same
+ * graph with batches has a loop, deploy uses the chain.
+ *
  * When a placeholder takes a credential of another placeholder of its
  * cycle, the full nodes of the two run one after the other, in the order
  * of the cycle's placeholders, as an `obtain` node of one writes the record
@@ -336,84 +369,408 @@ export function applyNodeId(
  * a pair throws the error.
  */
 export function buildApplyGraph(opts: ApplyGraphOptions): ApplyGraph {
-  const unorderable = new Map<string, ResourceCycleError>();
-  for (;;) {
-    const { nodes, placeholderUses, loop, inTurns, capped } = fallBack(
+  const search = new PairSearch(opts);
+  const chain = search.run();
+  // The batches change no pair and no unorderable cascade, which the chain
+  // decided. Plan and deploy both build the graph here, so they agree.
+  let batched: Constructed | undefined;
+  if (opts.credentials?.some(canBatch)) {
+    if (opts.stats) opts.stats.graphs += 1;
+    batched = constructApplyGraph(
       opts,
-      unorderable,
+      new Set(search.switched()),
+      new Set(search.unorderable.keys()),
+      { batches: true },
     );
-    if (!loop) {
-      addRepairNodes(nodes, opts.units);
-      return {
-        nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
-        unorderable,
-        placeholderUses,
-      };
-    }
-    const replaced = unique(
-      loop.flatMap((id) => nodes.get(id)!.replaced ?? []),
+  }
+  const { nodes, placeholderUses } = batched && !batched.loop ? batched : chain;
+  if (batched && opts.stats) opts.stats.batched = !batched.loop;
+  addRepairNodes(nodes, opts.units);
+  if (opts.stats) {
+    opts.stats.groups = search.groups;
+    opts.stats.merges = search.merges;
+    opts.stats.switched = search.switched();
+  }
+  return {
+    nodes: topologicalOrder(nodes).map((id) => nodes.get(id)!),
+    unorderable: search.unorderable,
+    placeholderUses,
+  };
+}
+
+/**
+ * The most graphs that the search for pairs to switch builds, for all
+ * groups of loops together, before it gives up on the groups that it has
+ * not ordered. The search of a group grows exponentially with the pairs on
+ * its loops, and no random state has needed more than a few hundred.
+ */
+export const FALLBACK_SEARCH_LIMIT = 1000;
+
+type Constructed = ReturnType<typeof constructApplyGraph>;
+
+/**
+ * A loop of a graph: the resources of its nodes, the resources whose
+ * cascades it goes through, and whether it goes through the turns of a
+ * credential chain.
+ */
+type FoundLoop = { ids: string[]; replaced: string[]; inTurns: boolean };
+
+/**
+ * A group of connected loops, as the resources Y whose cascades the loops
+ * go through. A pair `[D, Y]` belongs to the cascade of Y, so no two groups
+ * have a pair in common.
+ */
+type LoopGroup = {
+  replaced: Set<string>;
+  /** The sets of pairs to try, breadth first, and those queued so far. */
+  queue: string[][];
+  queued: Set<string>;
+  /** The loops through which the group was found. */
+  found: FoundLoop;
+  /** The loop of the group's first graph, and of its first dead end. */
+  first?: FoundLoop;
+  stuck?: FoundLoop;
+  /** The pairs that remove the group's loops, once the search found them. */
+  switched?: string[];
+  /** The cascades that were unorderable when it found them. */
+  leftOut?: number;
+};
+
+/**
+ * The search for pairs to switch to "delete before". See "Apply Graph" in
+ * `docs/internals/durable-execution.md`.
+ *
+ * 1. Build the graph with the pairs of every group that is ordered, without
+ *    the cascades in `unorderable`. If it has no loop, it is the result.
+ * 2. Otherwise, each set of connected loops joins the groups whose cascades
+ *    it goes through into one group, with the cascades that are in no
+ *    group. If the loops go through the cascades of a single group, which
+ *    has no loop without the other groups, the switches of the other groups
+ *    close them, and all groups are joined. A joined group is searched again
+ *    from the start.
+ * 3. Search the groups that are not ordered, one graph each in turn, each
+ *    in graphs without the cascades of the other groups. A group's search
+ *    is breadth first, from no pairs switched: each graph that has a loop
+ *    queues a set for each "apply before" pair on that loop, with that pair
+ *    switched as well. Loops that are not connected to the group's loops go
+ *    through cascades of no group, which become groups of their own. A group
+ *    whose queue runs out has a loop that no switch removes, and the
+ *    cascades on the loop of its first dead end become unorderable. Then go
+ *    back to step 1.
+ *
+ * All groups share `FALLBACK_SEARCH_LIMIT` graphs, which count those of
+ * steps 1 and 3. Once the search has built them all, each group that it
+ * has not ordered gives up: the cascades on the loop of its first graph
+ * become unorderable. From then on, step 1 makes the cascades on a loop that
+ * it finds unorderable, and builds the graph again. Each such graph leaves
+ * out more cascades, so the search ends.
+ */
+class PairSearch {
+  readonly unorderable = new Map<string, ResourceCycleError>();
+  groups = 0;
+  merges = 0;
+  #groups: LoopGroup[] = [];
+  #built = 0;
+  readonly #limit: number;
+  // The last graph built: a group's first graph is often the graph of
+  // step 1, and the graph of step 1 the last graph of a group.
+  #last?: { key: string; graph: Constructed };
+
+  constructor(private readonly opts: ApplyGraphOptions) {
+    this.#limit = Math.max(
+      1,
+      opts.fallbackSearchLimit ?? FALLBACK_SEARCH_LIMIT,
     );
-    if (replaced.length === 0) {
-      throw loopError(nodes, loop, { refuses: true, inTurns });
+  }
+
+  /** The pairs that the ordered groups switch. */
+  switched(): string[] {
+    return this.#groups.flatMap(({ switched }) => switched ?? []).sort();
+  }
+
+  run(): Constructed {
+    for (;;) {
+      const graph = this.#construct(this.switched(), [
+        ...this.unorderable.keys(),
+      ]);
+      if (!graph.loop) return graph;
+      const components = loopComponents(graph);
+      if (this.#exhausted || !this.#join(components)) {
+        // No budget is left, or joining would search the same group
+        // again, so the cascades on the loop are left out. Each graph of
+        // step 1 then leaves out more.
+        this.#giveUp(
+          foundLoop(graph, graph.loop),
+          Math.min(this.#built, this.#limit),
+        );
+        continue;
+      }
+      this.#search();
     }
-    for (const id of replaced) {
-      unorderable.set(id, loopError(nodes, loop, { inTurns, capped }));
+  }
+
+  get #exhausted() {
+    return this.#built >= this.#limit;
+  }
+
+  #construct(switched: string[], leftOut: string[]): Constructed {
+    const key = JSON.stringify([switched, [...leftOut].sort()]);
+    if (this.#last?.key === key) return this.#last.graph;
+    this.#built += 1;
+    if (this.opts.stats) this.opts.stats.graphs += 1;
+    const graph = constructApplyGraph(
+      this.opts,
+      new Set(switched),
+      new Set(leftOut),
+    );
+    this.#last = { key, graph };
+    return graph;
+  }
+
+  /**
+   * Makes the cascades on `found` unorderable, or refuses the whole deploy
+   * if it goes through none.
+   */
+  #giveUp(found: FoundLoop, capped?: number) {
+    if (found.replaced.length === 0) {
+      throw loopError(found, { refuses: true });
+    }
+    const error = loopError(found, { capped });
+    for (const id of found.replaced) this.unorderable.set(id, error);
+  }
+
+  /**
+   * Step 2. Returns false, and changes nothing, if the loops would make one
+   * group again of a group that has no loop by itself since the cascades
+   * in `unorderable` last changed: its search would end as before.
+   */
+  #join(components: Component[]): boolean {
+    let groups = [...this.#groups];
+    const joinedAll = (component: Component) => {
+      const on = groups.filter((group) =>
+        component.replaced.some((id) => group.replaced.has(id)),
+      );
+      const fresh = component.replaced.some((id) =>
+        on.every((group) => !group.replaced.has(id)),
+      );
+      return on.length === 1 && !fresh;
+    };
+    if (components.some(joinedAll)) {
+      const [only] = groups;
+      // A guard, which no test reaches: a single group that was ordered with
+      // the cascades in `unorderable` as they are now has the graph of step
+      // 1, which then has no loop. If it was reached, joining would search
+      // the same group again, so the search stops instead.
+      if (groups.length === 1 && only!.leftOut === this.unorderable.size) {
+        return false;
+      }
+      // Every loop joins one group.
+      components = [
+        {
+          ...components[0]!,
+          replaced: unique([
+            ...groups.flatMap(({ replaced }) => [...replaced]),
+            ...components.flatMap(({ replaced }) => replaced),
+          ]),
+        },
+      ];
+    }
+    for (const component of components) {
+      const on = groups.filter((group) =>
+        component.replaced.some((id) => group.replaced.has(id)),
+      );
+      if (on.length > 0) this.merges += 1;
+      groups = [
+        ...groups.filter((group) => !on.includes(group)),
+        this.#group(
+          [
+            ...on.flatMap(({ replaced }) => [...replaced]),
+            ...component.replaced,
+          ],
+          component,
+        ),
+      ];
+    }
+    this.#groups = groups;
+    return true;
+  }
+
+  #group(replaced: Iterable<string>, found: FoundLoop): LoopGroup {
+    this.groups += 1;
+    return {
+      replaced: new Set(replaced),
+      queue: [[]],
+      queued: new Set([""]),
+      found,
+    };
+  }
+
+  /**
+   * Step 3: searches the groups that are not ordered, one graph each in
+   * turn, until each is ordered or has no order, or the budget runs out.
+   */
+  #search() {
+    for (;;) {
+      const open = this.#groups.filter(({ switched }) => !switched);
+      if (open.length === 0) return;
+      for (const group of open) {
+        if (!this.#groups.includes(group)) continue;
+        if (this.#exhausted) {
+          for (const left of this.#groups.filter(({ switched }) => !switched)) {
+            this.#drop(left);
+            this.#giveUp(left.first ?? left.found, this.#limit);
+          }
+          return;
+        }
+        this.#step(group);
+      }
+    }
+  }
+
+  #drop(group: LoopGroup) {
+    this.#groups = this.#groups.filter((other) => other !== group);
+  }
+
+  /** Builds the next graph of a group's search. */
+  #step(group: LoopGroup) {
+    const switched = group.queue.shift();
+    if (!switched) {
+      // Every set of pairs leaves a loop, so the group has no order.
+      this.#drop(group);
+      this.#giveUp(group.stuck!);
+      return;
+    }
+    const leftOut = [
+      ...this.unorderable.keys(),
+      ...this.#groups.flatMap((other) =>
+        other === group ? [] : [...other.replaced],
+      ),
+    ];
+    const graph = this.#construct(switched, leftOut);
+    if (!graph.loop) {
+      group.switched = switched;
+      group.leftOut = this.unorderable.size;
+      return;
+    }
+    const components = loopComponents(graph);
+    const foreign = components.filter(
+      ({ replaced }) =>
+        replaced.length > 0 && replaced.every((id) => !group.replaced.has(id)),
+    );
+    if (foreign.length > 0) {
+      // Loops of cascades of no group. Each becomes a group of its own, and
+      // this group builds the same set again without them.
+      for (const component of foreign) {
+        this.#groups.push(this.#group(component.replaced, component));
+      }
+      group.queue.unshift(switched);
+      return;
+    }
+    for (const { replaced } of components) {
+      for (const id of replaced) group.replaced.add(id);
+    }
+    const found = foundLoop(graph, graph.loop);
+    group.first ??= found;
+    const pairs = unique(
+      graph.loop.flatMap((id) => graph.applyBefore.get(id) ?? []),
+    );
+    if (pairs.length === 0) group.stuck ??= found;
+    for (const pair of pairs) {
+      const next = [...switched, pair].sort();
+      if (group.queued.has(next.join())) continue;
+      group.queued.add(next.join());
+      group.queue.push(next);
     }
   }
 }
 
-/**
- * The most graphs that the search for pairs to switch builds before it
- * gives up. Its worst case grows exponentially with the pairs on the
- * loops, and no random state has needed more than a few hundred.
- */
-export const FALLBACK_SEARCH_LIMIT = 1000;
+/** The loop `loop` of `graph`, as `FoundLoop`. */
+function foundLoop(graph: Constructed, loop: string[]): FoundLoop {
+  return {
+    ids: unique(loop.map((id) => graph.nodes.get(id)!.resourceId)),
+    replaced: replacedOn(graph.nodes, loop),
+    inTurns: Boolean(graph.inTurns),
+  };
+}
+
+/** A set of connected loops of a graph, as `FoundLoop`. */
+type Component = FoundLoop;
 
 /**
- * Finds the fewest pairs to fall back to "delete before" so that the graph
- * has no loop. Returns the first graph without a loop, or else a loop whose
- * cascades `buildApplyGraph` leaves out: a loop with no pair on it, or the
- * first graph's loop if the search builds `capped` graphs, its limit.
- * `inTurns` says that the loop goes through the turns of a credential chain.
+ * The sets of connected loops of `graph`: its strongly connected
+ * components that have a loop. Each node of one waits for each other node
+ * of it, through any edges.
  */
-function fallBack(
-  opts: ApplyGraphOptions,
-  unorderable: ReadonlyMap<string, unknown>,
-): {
-  nodes: Map<string, ApplyGraphNode>;
-  placeholderUses: ApplyGraph["placeholderUses"];
-  loop?: string[];
-  inTurns?: boolean;
-  capped?: number;
-} {
-  // Breadth first, from the graph with every pair "apply before": each
-  // graph's children switch one more pair, for each pair on its loop. So
-  // the first graph without a loop has the fewest switched pairs of the
-  // graphs that the search reaches. A greedy search that keeps its first
-  // switch can reach a loop with no pair where another switch removes it.
-  const limit = Math.max(1, opts.fallbackSearchLimit ?? FALLBACK_SEARCH_LIMIT);
-  const queue: string[][] = [[]];
-  const seen = new Set([""]);
-  let first: ReturnType<typeof constructApplyGraph> | undefined;
-  let stuck: ReturnType<typeof constructApplyGraph> | undefined;
-  for (const [index, switched] of queue.entries()) {
-    // The first graph's loop has a pair on it, so it goes through a cascade.
-    if (index === limit) return { ...first!, capped: limit };
-    const graph = constructApplyGraph(opts, new Set(switched), unorderable);
-    first ??= graph;
-    if (!graph.loop) return graph;
-    const pairs = unique(
-      graph.loop.flatMap((id) => graph.applyBefore.get(id) ?? []),
-    );
-    if (pairs.length === 0) stuck ??= graph;
-    for (const pair of pairs) {
-      const next = [...switched, pair].sort();
-      if (seen.has(next.join())) continue;
-      seen.add(next.join());
-      queue.push(next);
+function loopComponents(graph: Constructed): Component[] {
+  const { nodes } = graph;
+  // Tarjan's algorithm, without recursion, as a graph can be deep.
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: Component[] = [];
+  let counter = 0;
+  for (const start of nodes.keys()) {
+    if (index.has(start)) continue;
+    const path: [string, number][] = [[start, 0]];
+    index.set(start, counter);
+    low.set(start, counter++);
+    stack.push(start);
+    onStack.add(start);
+    while (path.length > 0) {
+      const top = path.at(-1)!;
+      const [id] = top;
+      const edges = nodes.get(id)?.after ?? [];
+      if (top[1] < edges.length) {
+        const next = edges[top[1]++]!.id;
+        if (!nodes.has(next)) continue;
+        if (!index.has(next)) {
+          index.set(next, counter);
+          low.set(next, counter++);
+          stack.push(next);
+          onStack.add(next);
+          path.push([next, 0]);
+        } else if (onStack.has(next)) {
+          low.set(id, Math.min(low.get(id)!, index.get(next)!));
+        }
+        continue;
+      }
+      path.pop();
+      const parent = path.at(-1)?.[0];
+      if (parent !== undefined) {
+        low.set(parent, Math.min(low.get(parent)!, low.get(id)!));
+      }
+      if (low.get(id) !== index.get(id)) continue;
+      const members: string[] = [];
+      for (;;) {
+        const member = stack.pop()!;
+        onStack.delete(member);
+        members.push(member);
+        if (member === id) break;
+      }
+      const looped =
+        members.length > 1 ||
+        nodes.get(id)!.after.some((edge) => edge.id === id);
+      if (!looped) continue;
+      components.push({
+        ids: unique(members.map((member) => nodes.get(member)!.resourceId)),
+        replaced: replacedOn(nodes, members),
+        inTurns: Boolean(graph.inTurns),
+      });
     }
   }
-  return stuck!;
+  return components;
+}
+
+/**
+ * The resources whose cascades the nodes `ids` are in. Each edge that a
+ * cascade adds goes to or from one of its `del-for` nodes.
+ */
+function replacedOn(
+  nodes: Map<string, ApplyGraphNode>,
+  ids: Iterable<string>,
+): string[] {
+  return unique([...ids].flatMap((id) => nodes.get(id)!.replaced ?? []));
 }
 
 type ApplyGraphOptions = {
@@ -424,6 +781,20 @@ type ApplyGraphOptions = {
   credentials?: CredentialConsumers[];
   /** Overrides `FALLBACK_SEARCH_LIMIT`, for tests. */
   fallbackSearchLimit?: number;
+  /**
+   * Filled in for tests and benchmarks: the graphs that the build
+   * constructs, the groups of loops that it searches, the times it joins
+   * groups, the pairs that it switches to "delete before", and, when some
+   * turns could share a batch, whether the graph has batches or fell back
+   * to the chain.
+   */
+  stats?: {
+    graphs: number;
+    groups?: number;
+    merges?: number;
+    switched?: string[];
+    batched?: boolean;
+  };
 };
 
 /**
@@ -433,22 +804,14 @@ type ApplyGraphOptions = {
  * the replaced resource joins a cycle. See "Apply Graph" in `docs/internals/durable-execution.md`.
  *
  * @param refuses Deploy refuses before any change.
- * @param inTurns The loop goes through the turns of a credential chain.
  * @param capped The number of graphs after which the search for pairs to
  *   switch gave up, so the loop may have an order that it did not find.
  */
 function loopError(
-  nodes: Map<string, ApplyGraphNode>,
-  loop: string[],
-  {
-    refuses = false,
-    inTurns = false,
-    capped,
-  }: { refuses?: boolean; inTurns?: boolean; capped?: number },
+  { ids, replaced, inTurns }: FoundLoop,
+  { refuses = false, capped }: { refuses?: boolean; capped?: number },
 ): ResourceCycleError {
   const list = (ids: string[]) => listIds(ids.map((id) => ({ id })));
-  const ids = unique(loop.map((id) => nodes.get(id)!.resourceId));
-  const replaced = unique(loop.flatMap((id) => nodes.get(id)!.replaced ?? []));
   const subject = `Deploy cannot order the changes to ${list(ids)}${replaced.length > 0 ? ` for a delete-first replace of ${list(replaced)}` : ""}: `;
   const cause = inTurns
     ? "some of them take credentials that deploy can rotate, one at a time, and these turns form a loop with the deletes that their records in state block"
@@ -470,15 +833,16 @@ function loopError(
 /**
  * Builds the graph of `buildApplyGraph`, with "delete before" for the pairs
  * of a dependent and a replaced resource in `deleteBefore`, and without the
- * cascades of the resources in `unorderable`. Returns the
+ * cascades of the resources in `leftOut`. Returns the
  * graph, the pair of each `del-for` node that is "apply before", and the
  * nodes of a loop if the graph has one, with `inTurns` if the loop goes
  * through the turns of a credential chain.
  */
-function constructApplyGraph(
+export function constructApplyGraph(
   opts: ApplyGraphOptions,
   deleteBefore: ReadonlySet<string>,
-  unorderable: ReadonlyMap<string, unknown>,
+  leftOut: ReadonlySet<string>,
+  { batches = false }: { batches?: boolean } = {},
 ): {
   nodes: Map<string, ApplyGraphNode>;
   applyBefore: Map<string, string>;
@@ -592,11 +956,23 @@ function constructApplyGraph(
   // The pair of each `del-for` node that is "apply before".
   const applyBefore = new Map<string, string>();
   const placeholderUses: ApplyGraph["placeholderUses"] = new Map();
+  // The records with an edge to each record, in state and, for the records
+  // in code, in code. Each cascade follows the second only for the records
+  // applied before it.
+  const stateDependents = dependentsIndex(stateEdges);
+  const codeDependents = dependentsIndex(
+    new Map(
+      records.flatMap(({ id }) => {
+        const resource = resourceById.get(id);
+        return resource ? [[id, getDependencyIds(resource)]] : [];
+      }),
+    ),
+  );
   // Only a resource with a record has an instance to delete, and only a
   // record can block that delete. So a resource without a record has no
   // cascade, and each member of a cascade is a record.
   for (const replaced of resources) {
-    if (!recordById.has(replaced.id) || unorderable.has(replaced.id)) {
+    if (!recordById.has(replaced.id) || leftOut.has(replaced.id)) {
       continue;
     }
     // A create-first replace deletes no record before it. The cleanup deletes
@@ -642,6 +1018,7 @@ function constructApplyGraph(
         (dependent, dependency) =>
           stateEdges.get(dependent)!.includes(dependency) &&
           blocksDelete(dependent, dependency),
+        stateDependents,
       ).filter(
         (id) =>
           resourceById.has(id) &&
@@ -669,7 +1046,12 @@ function constructApplyGraph(
         .get(dependent)!
         .includes(dependency) && blocksDelete(dependent, dependency);
 
-    const found = new Set(collectDependents(replaced.id, edgesById, blocks));
+    const found = new Set(
+      collectDependents(replaced.id, edgesById, blocks, (id) => [
+        ...stateDependents(id),
+        ...codeDependents(id).filter((dependent) => applied.has(dependent)),
+      ]),
+    );
     const cascade = records
       .filter(({ id }) => found.has(id))
       .map(({ id }) => ({
@@ -785,6 +1167,7 @@ function constructApplyGraph(
       node.pendingUpdate ? [] : currentEdges.get(node.id)!,
     ]),
   );
+  const currentDependents = dependentsIndex(currentEdges);
   holdBackNewEdges(nodes, resources, currentEdges, certainEdges, (id) => {
     const blocking = [
       id,
@@ -794,6 +1177,7 @@ function constructApplyGraph(
         (dependent, dependency) =>
           currentEdges.get(dependent)!.includes(dependency) &&
           blocksDelete(dependent, dependency),
+        currentDependents,
       ),
     ];
     return new Set(
@@ -816,6 +1200,7 @@ function constructApplyGraph(
     decidesAfter,
     isPlaceholder,
     sameUnit: (a, b) => unitOf.get(a) === unitOf.get(b),
+    batches,
   });
 
   // A chain can nest one turn inside another, which makes a loop with an
@@ -1044,11 +1429,13 @@ function addCredentialNodes(
     decidesAfter,
     isPlaceholder,
     sameUnit,
+    batches,
   }: {
     resourceById: Map<string, BaseResource>;
     decidesAfter: Map<string, Set<string>>;
     isPlaceholder: (resource: BaseResource) => boolean;
     sameUnit: (a: BaseResource, b: BaseResource) => boolean;
+    batches: boolean;
   },
 ): void {
   const add = addTo(nodes);
@@ -1069,7 +1456,9 @@ function addCredentialNodes(
   for (const group of chainGroups(credentials, resourceById)) {
     // The turns of a group are ordered by a topological order, which a loop
     // made by an earlier group leaves without some of its nodes.
-    if (findLoop(nodes)) return;
+    const order = topologicalOrder(nodes);
+    if (order.length < nodes.size) return;
+    const entryOf = new Map(group.map((entry) => [entry.producer, entry]));
     // The producers of the group whose credentials each consumer takes.
     const producersOf = new Map<string, string[]>();
     for (const { producer, consumers } of group) {
@@ -1085,13 +1474,7 @@ function addCredentialNodes(
     // The turns of the consumers: the decide node that starts each, the
     // node that ends it, and the producers that obtain in it.
     const consumerTurns = [...producersOf].flatMap(([consumer, producers]) => {
-      const turns: {
-        consumer: string;
-        full: boolean;
-        producers: string[];
-        start: string;
-        end: string;
-      }[] = [];
+      const turns: Turn[] = [];
       // A placeholder that takes a credential only through the
       // contributions that its first node leaves out has no first turn
       // for it.
@@ -1118,57 +1501,118 @@ function addCredentialNodes(
       }
       return turns;
     });
-    const turns = chainOrder(nodes, consumerTurns);
+    const turns = chainOrder(nodes, order, consumerTurns);
     const rotates = group.some((entry) => entry.rotates);
+    const steps =
+      batches && rotates
+        ? batchTurns(nodes, turns, actsOn, (id) => canBatch(entryOf.get(id)!))
+        : turns.map((turn) => [turn]);
     // The end node of each consumer whose last turn in the chain has been
-    // added. Such a consumer is refreshed after each later turn that
+    // added. Such a consumer is refreshed after each later batch that
     // obtains a credential it takes.
     const ended = new Map<string, string>();
     // The last refresh node of each consumer so far, after which its next
     // one runs, so that none takes the record back to an older version.
     const latest = new Map<string, string>();
-    // The refresh nodes after the turn before, which the `obtain` nodes of
-    // the next turn wait for, so that no rotation revokes a version that
+    // The refresh nodes after the batch before, which the `obtain` nodes of
+    // the next batch wait for, so that no rotation revokes a version that
     // one of them is about to send.
     let refreshes: string[] = [];
-    turns.forEach((turn, index) => {
-      const { consumer, full, producers, start, end } = turn;
+    steps.forEach((batch, index) => {
+      const { consumer, full } = batch[0]!;
+      const producers = unique(batch.flatMap((turn) => turn.producers));
       // Without a rotation, a turn waits for no earlier turn. See
       // `buildApplyGraph`.
-      const earlier = rotates ? turns.slice(0, index) : [];
-      if (earlier.length > 0) {
-        waitFor(nodes, start, after(earlier.at(-1)!.end, "ordering"));
+      const before = rotates ? steps.slice(0, index) : [];
+      for (const { start } of batch) {
+        for (const { end } of before.at(-1) ?? []) {
+          waitFor(nodes, start, after(end, "ordering"));
+        }
+        // A refresh can change an output of a consumer that a later
+        // consumer takes. If that consumer decided before the refresh, it
+        // could decide a replace on the old output, which its repair node
+        // could not undo.
+        for (const id of refreshes)
+          waitFor(nodes, start, after(id, "ordering"));
       }
-      const obtains = producers.map(
-        (producer) =>
-          add(
-            "obtain",
-            producer,
-            [
-              after(start, "sequence"),
-              // The earlier turns with an `obtain` node of any producer of
-              // this turn, not only of `producer`. A sibling `obtain` node
-              // that may not rotate leaves the consumer blocked, so this
-              // node must not rotate either.
-              ...earlier
-                .filter((other) =>
-                  other.producers.some((id) => producers.includes(id)),
-                )
-                .map((other) => after(other.end, "ordering")),
-              ...refreshes.map((id) => after(id, "ordering")),
-            ],
-            { consumer, ...(full ? { full } : {}) },
-          ).id,
-      );
-      for (const id of actsOn.get(start) ?? []) {
-        for (const obtain of obtains) {
-          waitFor(nodes, id, after(obtain, "sequence"));
+      // The early node of each turn of a batch of several waits for all
+      // that the turn's last node waits for, except its replace-delete node:
+      // it applies no decision that deletes the resource first.
+      const early = new Map<string, string>();
+      if (batch.length > 1) {
+        for (const { consumer: id, start, end, full } of batch) {
+          const node = add(
+            "early",
+            id,
+            nodes
+              .get(end)!
+              .after.filter(
+                (edge) => nodes.get(edge.id)!.kind !== "replace-delete",
+              )
+              .map((edge) => after(edge.id, edge.kind)),
+            full ? { full } : {},
+          );
+          early.set(start, node.id);
+          waitFor(nodes, end, after(node.id, "sequence"));
         }
       }
-      const last = !turns
-        .slice(index + 1)
-        .some((other) => other.consumer === consumer);
-      if (last) ended.set(consumer, end);
+      const obtainOf = new Map<string, string>();
+      for (const producer of producers) {
+        const own = batch.filter((turn) => turn.producers.includes(producer));
+        const shared = own.flatMap((turn) => turn.producers);
+        // A single turn's `obtain` node acts only if its decide node
+        // finished. A batch's acts for the consumers whose decide nodes
+        // finished, and rotates nothing unless all of them did.
+        const kind = batch.length === 1 ? "sequence" : "ordering";
+        const node = add(
+          "obtain",
+          producer,
+          [
+            ...own.map(({ start }) => after(start, kind)),
+            ...own.flatMap(({ start }) =>
+              early.has(start) ? [after(early.get(start)!, "ordering")] : [],
+            ),
+            // The earlier turns with an `obtain` node of any producer of
+            // this turn, not only of `producer`. A sibling `obtain` node
+            // that may not rotate leaves the consumer blocked, so this
+            // node must not rotate either.
+            ...before
+              .flat()
+              .filter((turn) =>
+                turn.producers.some((id) => shared.includes(id)),
+              )
+              .map(({ end }) => after(end, "ordering")),
+            ...refreshes.map((id) => after(id, "ordering")),
+          ],
+          // Named after the first consumer of the batch that takes the
+          // producer's credential.
+          {
+            consumer: own[0]!.consumer,
+            ...(own[0]!.full ? { full: true } : {}),
+          },
+        );
+        obtainOf.set(producer, node.id);
+      }
+      const obtains = [...obtainOf.values()];
+      for (const { start, producers } of batch) {
+        for (const id of actsOn.get(start) ?? []) {
+          for (const producer of producers) {
+            waitFor(nodes, id, after(obtainOf.get(producer)!, "sequence"));
+          }
+        }
+        // The `obtain` nodes of a later group, such as a source's, run
+        // before the early node too.
+        if (early.has(start)) {
+          actsOn.set(start, [...(actsOn.get(start) ?? []), early.get(start)!]);
+        }
+      }
+      for (const { consumer: id, end } of batch) {
+        const last = !steps
+          .slice(index + 1)
+          .flat()
+          .some((turn) => turn.consumer === id);
+        if (last) ended.set(id, end);
+      }
       if (!rotates) return;
       refreshes = [];
       for (const [id, lastEnd] of ended) {
@@ -1185,7 +1629,12 @@ function addCredentialNodes(
           {
             consumer,
             ...(full ? { full } : {}),
-            ...(id === consumer ? { taken: true } : {}),
+            ...(batch.some((turn) => turn.end === lastEnd)
+              ? { taken: true }
+              : {}),
+            ...(batch.length > 1
+              ? { batch: unique(batch.map((turn) => turn.consumer)) }
+              : {}),
             obtains,
           },
         ).id;
@@ -1316,7 +1765,7 @@ function chainGroups(
 
 /**
  * Orders the turns of a chain by the graph as it is before the chain is
- * added. Each turn starts after the end of the turn before it, so a turn
+ * added, of which `order` is the topological order. Each turn starts after the end of the turn before it, so a turn
  * goes after every turn whose start its end waits for. Among the turns that
  * can go next, the one whose start comes first in a topological order goes
  * first. When none can, the turn whose start comes first goes next anyway.
@@ -1327,24 +1776,17 @@ function chainGroups(
  */
 function chainOrder<T extends { start: string; end: string }>(
   nodes: Map<string, ApplyGraphNode>,
+  order: string[],
   turns: T[],
 ): T[] {
   if (turns.length < 2) return turns;
-  const rank = new Map(topologicalOrder(nodes).map((id, index) => [id, index]));
-  const dependents = new Map<string, string[]>();
-  for (const node of nodes.values()) {
-    for (const { id } of node.after) {
-      dependents.set(id, [...(dependents.get(id) ?? []), node.id]);
-    }
-  }
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const later = laterOf(nodes);
   // The nodes that wait for the start of each turn, through any edges.
   const waitsForStart = new Map<string, Set<string>>();
   for (const { start } of turns) {
     if (waitsForStart.has(start)) continue;
-    waitsForStart.set(
-      start,
-      reached(start, (id) => dependents.get(id) ?? []),
-    );
+    waitsForStart.set(start, reached(start, later));
   }
   const left = [...turns].sort(
     (a, b) => rank.get(a.start)! - rank.get(b.start)!,
@@ -1363,6 +1805,69 @@ function chainOrder<T extends { start: string; end: string }>(
     left.splice(left.indexOf(next), 1);
   }
   return ordered;
+}
+
+/** Whether turns of the producer's consumers can share a batch. */
+const canBatch = ({ rotates, single, consumers }: CredentialConsumers) =>
+  rotates && Boolean(single) && consumers.length > 1;
+
+/**
+ * A turn of a consumer in a credential chain: the decide node that starts
+ * it, the node that ends it, and the producers that obtain in it.
+ */
+type Turn = {
+  consumer: string;
+  full: boolean;
+  producers: string[];
+  start: string;
+  end: string;
+};
+
+/**
+ * Splits the turns of a chain, in their order, into batches of consecutive
+ * turns that can run at once. `actsOn` gives the nodes that act on the
+ * decision of a turn, by its start. See `buildApplyGraph`.
+ */
+function batchTurns(
+  nodes: Map<string, ApplyGraphNode>,
+  turns: Turn[],
+  actsOn: ReadonlyMap<string, string[]>,
+  canBatch: (producer: string) => boolean,
+): Turn[][] {
+  const earlier = earlierOf(nodes);
+  const waitsFor = new Map(
+    turns.map((turn) => [turn, reached(turn.end, earlier)]),
+  );
+  // Every node that acts on a decision of the batch runs after its `obtain`
+  // nodes, which wait for the decide and early nodes of the batch.
+  const actsBefore = (a: Turn, b: Turn) =>
+    (actsOn.get(a.start) ?? []).some((id) => waitsFor.get(b)!.has(id));
+  // A consumer that takes the credentials of several producers keeps its
+  // turns to itself: if one rotation failed after another, it would be
+  // left with a revoked value of the first.
+  const alone = ({ consumer, producers }: Turn) =>
+    !producers.every(canBatch) ||
+    turns.some(
+      (turn) =>
+        turn.consumer === consumer &&
+        unique([...turn.producers, ...producers]).length > 1,
+    );
+  const batches: Turn[][] = [];
+  for (const turn of turns) {
+    const batch = batches.at(-1);
+    const joins =
+      batch &&
+      ![turn, ...batch].some(alone) &&
+      !batch.some(
+        (other) =>
+          other.consumer === turn.consumer ||
+          actsBefore(other, turn) ||
+          actsBefore(turn, other),
+      );
+    if (joins) batch.push(turn);
+    else batches.push([turn]);
+  }
+  return batches;
 }
 
 /**
@@ -1385,6 +1890,21 @@ const earlierOf =
   (nodes: Map<string, ApplyGraphNode>) =>
   (id: string): string[] =>
     nodes.get(id)?.after.map((edge) => edge.id) ?? [];
+
+/** The IDs of the nodes that wait for node `id` directly. */
+function laterOf(
+  nodes: Map<string, ApplyGraphNode>,
+): (id: string) => readonly string[] {
+  const later = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    for (const { id } of node.after) {
+      const waiting = later.get(id);
+      if (waiting) waiting.push(node.id);
+      else later.set(id, [node.id]);
+    }
+  }
+  return (id) => later.get(id) ?? [];
+}
 
 /**
  * The IDs that `next` reaches from `id` in one or more steps. With
@@ -1412,26 +1932,56 @@ function reached(
  * is left out.
  */
 function topologicalOrder(nodes: Map<string, ApplyGraphNode>): string[] {
-  const position = new Map([...nodes.keys()].map((id, index) => [id, index]));
-  const waiting = new Map<string, number>();
-  const dependents = new Map<string, string[]>();
-  for (const node of nodes.values()) {
-    const earlier = unique(node.after.map(({ id }) => id));
-    waiting.set(node.id, earlier.length);
-    for (const id of earlier) {
-      dependents.set(id, [...(dependents.get(id) ?? []), node.id]);
-    }
+  const ids = [...nodes.keys()];
+  const position = new Map(ids.map((id, index) => [id, index]));
+  // By position: the number of distinct nodes that each node waits for, and
+  // the nodes that wait for it.
+  const waiting = new Array<number>(ids.length).fill(0);
+  const dependents: number[][] = ids.map(() => []);
+  for (const [index, node] of [...nodes.values()].entries()) {
+    // An edge to a node that the graph does not have is never satisfied.
+    const earlier = new Set(node.after.map(({ id }) => position.get(id) ?? -1));
+    waiting[index] = earlier.size;
+    for (const other of earlier) if (other >= 0) dependents[other]!.push(index);
   }
-  const ready = [...nodes.keys()].filter((id) => waiting.get(id) === 0);
+  // The ready nodes, as a binary heap of positions, so that the next node
+  // is the one added first.
+  const ready: number[] = [];
+  const push = (value: number) => {
+    let index = ready.push(value) - 1;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (ready[parent]! <= value) break;
+      ready[index] = ready[parent]!;
+      index = parent;
+    }
+    ready[index] = value;
+  };
+  const pop = (): number => {
+    const top = ready[0]!;
+    const last = ready.pop()!;
+    if (ready.length > 0) {
+      let index = 0;
+      for (;;) {
+        let child = 2 * index + 1;
+        if (child >= ready.length) break;
+        if (child + 1 < ready.length && ready[child + 1]! < ready[child]!)
+          child++;
+        if (ready[child]! >= last) break;
+        ready[index] = ready[child]!;
+        index = child;
+      }
+      ready[index] = last;
+    }
+    return top;
+  };
+  for (const [index, count] of waiting.entries()) if (count === 0) push(index);
   const order: string[] = [];
   while (ready.length > 0) {
-    ready.sort((a, b) => position.get(a)! - position.get(b)!);
-    const id = ready.shift()!;
-    order.push(id);
-    for (const dependent of dependents.get(id) ?? []) {
-      const left = waiting.get(dependent)! - 1;
-      waiting.set(dependent, left);
-      if (left === 0) ready.push(dependent);
+    const index = pop();
+    order.push(ids[index]!);
+    for (const dependent of dependents[index]!) {
+      if (--waiting[dependent]! === 0) push(dependent);
     }
   }
   return order;

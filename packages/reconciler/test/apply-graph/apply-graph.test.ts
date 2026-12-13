@@ -326,17 +326,38 @@ function copies(scenario: Scenario, count: number): Scenario {
   };
 }
 
-// Ten copies of a state whose graph switches one pair to "delete before"
-// after the first graph has two on its loop. The search for the fewest
-// pairs switches one more pair at each level, so for these it builds 1,024
-// graphs, more than `FALLBACK_SEARCH_LIMIT`. Without the first copy's
-// cascades, it builds 512.
-const overSearchLimit = copies(
-  scenarios[
-    "a chain of four whose edges reverse in code, two of them replaced"
-  ]!,
-  10,
-);
+// A chain of nine records of a type that blocks the delete of its own type,
+// where only the last uses the first in code. Its loops are connected, and
+// the search needs about 2,900 graphs to remove them, more than
+// `FALLBACK_SEARCH_LIMIT`. The chain of four beside it is a group of its
+// own, which needs two graphs.
+const overSearchLimit = (() => {
+  const chain = Array.from({ length: 9 }, (_, index) => `a${index}`);
+  const four =
+    scenarios[
+      "a chain of four whose edges reverse in code, two of them replaced"
+    ]!;
+  return {
+    types: { ...four.types, A: { blocks: ["A"] } },
+    old: [
+      ...chain.map((id, index) => ({
+        id,
+        type: "A",
+        deps: index === 0 ? [] : [n(chain[index - 1]!)],
+      })),
+      ...four.old,
+    ],
+    next: [
+      ...chain.map((id) => ({
+        id,
+        type: "A",
+        deps: id === "a8" ? [n("a0")] : [],
+      })),
+      ...four.next,
+    ],
+    forced: ["a0", ...four.forced],
+  } satisfies Scenario;
+})();
 
 describe("apply graph", () => {
   describe("deploys each scenario of the models in one deploy", () => {
@@ -1035,9 +1056,9 @@ describe("deletes that deploy cannot order", () => {
     runtime.close();
   });
 
-  it("fails the replace on the first loop when the search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
+  it("fails only the replace whose search for pairs to switch reaches its limit, deploys the rest, and converges on the next deploy", async () => {
     const message =
-      "Deploy cannot order the changes to c0x3, c0x5 and c0x1 for a delete-first replace of c0x3 and c0x1: " +
+      "Deploy cannot order the changes to a0, a1, a2, a3, a4, a5, a6, a7 and a8 for a delete-first replace of a0 and a7: " +
       "by their records in state, they block each other's deletes in a loop, and deploy gave up after it built 1000 graphs";
     const { types, old, next, forced } = overSearchLimit;
     const world = defineWorld(types);
@@ -1058,27 +1079,19 @@ describe("deletes that deploy cannot order", () => {
       .deploy("next", world.declare(next, paths))
       .catch((error: unknown) => error);
 
-    // c0x1 and c0x5 wait for c0x3, so they are left as they are.
+    // a8 uses a0, so it is left as it is. The chain of four is ordered.
     expect(error).toMatchObject({
       name: "ResourcesFailedError",
-      failed: [
-        { resourceId: "c0x3", message: expect.stringContaining(message) },
-      ],
-      blocked: [
-        expect.objectContaining({ resourceId: "c0x1" }),
-        expect.objectContaining({ resourceId: "c0x5" }),
-      ],
+      failed: [{ resourceId: "a0", message: expect.stringContaining(message) }],
+      blocked: [expect.objectContaining({ resourceId: "a8" })],
     });
-    expect(world.calls.filter((call) => call.includes(" c0"))).toEqual([
-      "update c0x6",
-    ]);
     expect(
       world
         .mismatches(next, paths)
-        .filter((problem) => !problem.startsWith("c0")),
+        .filter((problem) => !/^a[08] /.test(problem)),
     ).toEqual([]);
-    // The other copies have converged, so the search for c0's pairs stays
-    // within its limit.
+    // The other records of the chain have moved away, so the next search
+    // stays within its limit.
     await runtime.abandon("next");
     await runtime.deploy("again", world.declare(next, paths));
     expect(world.mismatches(next, paths)).toEqual([]);
@@ -1926,12 +1939,12 @@ describe("buildApplyGraph", () => {
       "x3",
     ]);
     // Without a limit given, the search gives up after
-    // `FALLBACK_SEARCH_LIMIT` graphs, which eight copies stay within.
+    // `FALLBACK_SEARCH_LIMIT` graphs, on the group that it has not ordered.
     expect(FALLBACK_SEARCH_LIMIT).toBe(1000);
-    expect([...build(copies(scenario, 8)).unorderable.keys()]).toEqual([]);
+    expect([...build(copies(scenario, 10)).unorderable.keys()]).toEqual([]);
     expect([...build(overSearchLimit).unorderable.keys()].sort()).toEqual([
-      "c0x1",
-      "c0x3",
+      "a0",
+      "a7",
     ]);
   });
 
@@ -2177,13 +2190,17 @@ describe("buildApplyGraph", () => {
   it("chains the consumers of a producer in a topological order, from the last node of one to the decide of the next", () => {
     const graph = graphOf(real, bucketCode, {}, bucketConsumers());
 
+    // Each turn also starts after the refresh nodes of the turn before.
     expect(afterOf(graph, "decide:rule")).toEqual([
       { id: "apply:bucket", kind: "dependency" },
       { id: "apply:domain", kind: "ordering" },
+      { id: "refresh:domain:domain", kind: "ordering" },
     ]);
     expect(afterOf(graph, "decide:public")).toEqual([
       { id: "apply:bucket", kind: "dependency" },
       { id: "apply:rule", kind: "ordering" },
+      { id: "refresh:domain:rule", kind: "ordering" },
+      { id: "refresh:rule:rule", kind: "ordering" },
     ]);
   });
 
@@ -2364,6 +2381,200 @@ describe("buildApplyGraph", () => {
     // `f` shares no consumer with the others, so its turn is in a chain of
     // its own.
     expect(waitsFor(graph, "decide:f", "apply:c")).toBe(false);
+  });
+
+  describe("batches", () => {
+    const types = { P: { blocks: [] }, C: { blocks: [] } };
+    const producer = (id: string): CodeResource => ({
+      id,
+      type: "P",
+      deps: [],
+    });
+    const consumer = (id: string, ...deps: string[]): CodeResource => ({
+      id,
+      type: "C",
+      deps: deps.map(n),
+    });
+
+    it("obtains once for consumers that can take their turns at once, after each has decided and applied what needs no new value", () => {
+      const code = [
+        producer("p"),
+        consumer("a", "p"),
+        consumer("b", "p"),
+        consumer("c", "p", "b"),
+      ];
+      const graph = graphOf(types, code, {}, [
+        {
+          producer: "p",
+          consumers: ["a", "b", "c"],
+          rotates: true,
+          single: true,
+        },
+      ]);
+
+      // `c` depends on `b`, so it decides after `b` is applied.
+      expect(ids(graph, "obtain")).toEqual(["obtain:p:a", "obtain:p:c"]);
+      expect(ids(graph, "early").sort()).toEqual(["early:a", "early:b"]);
+      expect(afterOf(graph, "obtain:p:a")).toEqual([
+        { id: "decide:a", kind: "ordering" },
+        { id: "decide:b", kind: "ordering" },
+        { id: "early:a", kind: "ordering" },
+        { id: "early:b", kind: "ordering" },
+      ]);
+      expect(afterOf(graph, "apply:b")).toEqual([
+        { id: "decide:b", kind: "sequence" },
+        { id: "replace-delete:b", kind: "sequence" },
+        { id: "early:b", kind: "sequence" },
+        { id: "obtain:p:a", kind: "sequence" },
+      ]);
+      expect(afterOf(graph, "decide:c")).toEqual([
+        { id: "apply:p", kind: "dependency" },
+        { id: "apply:b", kind: "dependency" },
+        { id: "apply:a", kind: "ordering" },
+        { id: "refresh:a:a", kind: "ordering" },
+        { id: "refresh:b:a", kind: "ordering" },
+      ]);
+      expect(ids(graph, "refresh").sort()).toEqual([
+        "refresh:a:a",
+        "refresh:a:c",
+        "refresh:b:a",
+        "refresh:b:c",
+        "refresh:c:c",
+      ]);
+      // The next rotation waits for the refreshes after the batch.
+      for (const id of ["refresh:a:a", "refresh:b:a"]) {
+        expect(waitsFor(graph, "obtain:p:c", id)).toBe(true);
+      }
+    });
+
+    it.each([
+      {
+        name: "of a producer with several credentials",
+        credentials: [
+          { producer: "p", consumers: ["a", "b"], rotates: true },
+          { producer: "q", consumers: [], rotates: true, single: true },
+        ],
+      },
+      {
+        name: "that take the credentials of two producers",
+        credentials: ["p", "q"].map((producer) => ({
+          producer,
+          consumers: ["a", "b"],
+          rotates: true,
+          single: true,
+        })),
+      },
+    ])("chains consumers $name", ({ credentials }) => {
+      const code = [
+        producer("p"),
+        producer("q"),
+        consumer("a", "p", "q"),
+        consumer("b", "p", "q"),
+      ];
+      const graph = graphOf(types, code, {}, credentials);
+
+      expect(ids(graph, "early")).toEqual([]);
+      expect(waitsFor(graph, "decide:b", "apply:a")).toBe(true);
+    });
+
+    it("rotates each producer of a batch only after the turns that take its credential", () => {
+      // `c` takes both credentials, which puts the producers in one chain.
+      const code = [
+        producer("p"),
+        producer("q"),
+        consumer("a", "p"),
+        consumer("b", "q"),
+        consumer("c", "p", "q", "a", "b"),
+      ];
+      const graph = graphOf(types, code, {}, [
+        { producer: "p", consumers: ["a", "c"], rotates: true, single: true },
+        { producer: "q", consumers: ["b", "c"], rotates: true, single: true },
+      ]);
+
+      expect(ids(graph, "early").sort()).toEqual(["early:a", "early:b"]);
+      // Each `obtain` node is named after the first consumer of the batch
+      // that takes its producer's credential.
+      expect(ids(graph, "obtain")).toEqual(
+        expect.arrayContaining(["obtain:p:a", "obtain:q:b"]),
+      );
+      expect(waitsFor(graph, "obtain:p:a", "early:b")).toBe(false);
+      expect(waitsFor(graph, "obtain:q:b", "early:a")).toBe(false);
+      expect(waitsFor(graph, "apply:a", "obtain:q:b")).toBe(false);
+      expect(waitsFor(graph, "decide:c", "apply:a")).toBe(true);
+    });
+
+    // `a` and `b` share a batch, and `a` also takes the key of a source.
+    const withSource = {
+      types: {
+        P: { blocks: [], producer: true },
+        S: { blocks: [], producer: true, source: true },
+        C: { blocks: [] },
+      },
+      code: (source: boolean): CodeResource[] => {
+        const takes = (id: string) => ({ ...n(id), credential: true });
+        return [
+          { id: "p", type: "P", deps: [] },
+          { id: "s", type: "S", deps: [] },
+          {
+            id: "a",
+            type: "C",
+            deps: [takes("p"), ...(source ? [takes("s")] : [])],
+          },
+          { id: "b", type: "C", deps: [takes("p")] },
+        ];
+      },
+    };
+
+    it("loads a source's key before the update of a batch that receives it", async () => {
+      const { types, code } = withSource;
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      try {
+        await runtime.deploy("old", world.declare(code(false), {}));
+        world.calls.length = 0;
+        const paths = { b: "/new/" };
+        await runtime.nextProcess("next", world.declare(code(true), paths));
+
+        expect(world.mismatches(code(true), paths)).toEqual([]);
+        // `b` needs a new value, so `a` is updated before the rotation and
+        // refreshed after it.
+        expect(world.calls.slice(0, 3)).toEqual([
+          "load s",
+          "update a",
+          "rotate p",
+        ]);
+        expect(world.calls.filter((call) => call === "update a")).toHaveLength(
+          2,
+        );
+      } finally {
+        runtime.close();
+      }
+    });
+
+    it("rotates nothing when an update of the batch fails, so that no consumer is left with a revoked value", async () => {
+      const { types, code } = withSource;
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      try {
+        await runtime.deploy("old", world.declare(code(false), {}));
+        world.calls.length = 0;
+        world.failing.add("update a");
+        const paths = { b: "/new/" };
+        const next = () => world.declare(code(true), paths);
+        await expect(runtime.nextProcess("next", next())).rejects.toThrow(
+          "update a failed",
+        );
+
+        expect(world.calls).toEqual(["load s"]);
+        expect(world.revokedHeld(code(true), new Set())).toEqual([]);
+
+        await runtime.abandon("next");
+        await runtime.nextProcess("again", next());
+        expect(world.mismatches(code(true), paths)).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
   });
 
   it("deletes the records that block a consumer's delete only after its obtain node", () => {

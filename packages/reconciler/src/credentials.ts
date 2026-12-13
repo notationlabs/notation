@@ -601,7 +601,8 @@ export function findCredentialConsumers(
  * The resources in code that take a credential of each resource in code.
  * `rotates` is set for a producer with a `rotate` operation. Only such a
  * producer can change a version that a consumer has taken, so only its
- * consumers get `refresh` nodes.
+ * consumers get `refresh` nodes. `single` is set for a producer with one
+ * credential.
  */
 export function credentialConsumers(
   resources: BaseResource[],
@@ -618,6 +619,7 @@ export function credentialConsumers(
           credentialNames(producer.schema).some((name) =>
             Boolean(producer.rotate?.[name]),
           ),
+        single: credentialNames(producer.schema).length === 1,
       },
     ];
   });
