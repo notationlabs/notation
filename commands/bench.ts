@@ -24,7 +24,8 @@ type Result = {
 
 // Runs each fixture of the reconciler benchmark in a fresh process,
 // `BENCH_RUNS` times (3 by default), one process at a time.
-// `BENCH_FILTER` selects the fixtures whose name contains it, and
+// `BENCH_FILTER` selects the fixtures whose name matches it, a regular
+// expression, and
 // `BENCH_LABEL` names the report, `tmp/bench/<label>.jsonl`.
 export const command = defineCommand({
   label: "Benchmark the apply graph and deploy of the reconciler",
@@ -46,7 +47,9 @@ export const command = defineCommand({
     ]);
     const names = (JSON.parse(listed.stdout) as { name: string }[])
       .map(({ name }) => name.split(" > ").at(-1)!)
-      .filter((name) => name !== "selects a fixture" && name.includes(filter));
+      .filter(
+        (name) => name !== "selects a fixture" && new RegExp(filter).test(name),
+      );
     for (const name of names) {
       for (let run = 0; run < runs; run++) {
         const result = await execa(

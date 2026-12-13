@@ -11,7 +11,7 @@
  * fixture runs and prints its line.
  */
 import { appendFileSync } from "node:fs";
-import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { buildApplyGraph } from "../../src/apply-graph";
 import {
@@ -70,7 +70,15 @@ async function measure(fixture: Fixture) {
   if (fixture.nextProcess) clearHeldCredentials();
   const steps = runtime.rows("step_responses");
   const storeWrites = runtime.rows("store_applied_steps");
-  const delay = monitorEventLoopDelay({ resolution: 5 });
+  // The longest time that a timer every 5 ms waited past its due time,
+  // such as while the graph is built. The lease is renewed by a timer too.
+  let tick = performance.now();
+  let eventLoopMaxMs = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    eventLoopMaxMs = Math.max(eventLoopMaxMs, now - tick - 5);
+    tick = now;
+  }, 5);
   // The time at which each resource first completed an operation.
   const completed = new Map<string, number>();
   const push = runtime.events.push.bind(runtime.events);
@@ -86,14 +94,13 @@ async function measure(fixture: Fixture) {
     }
     return push(...events);
   };
-  delay.enable();
   const started = performance.now();
   const error = await runtime
     .deploy("next", world.declare(scenario.next, paths))
     .then(() => undefined)
     .catch((error: unknown) => error as Error);
   const deployMs = performance.now() - started;
-  delay.disable();
+  clearInterval(timer);
   const calls = [...world.calls];
   const firstUnrelated = Math.min(
     ...(fixture.unrelated ?? []).map(
@@ -134,7 +141,7 @@ async function measure(fixture: Fixture) {
         : undefined,
       steps: runtime.rows("step_responses") - steps,
       storeWrites: runtime.rows("store_applied_steps") - storeWrites,
-      eventLoopMaxMs: delay.max / 1e6,
+      eventLoopMaxMs,
       mismatches: mismatches.length,
     },
     again: {
