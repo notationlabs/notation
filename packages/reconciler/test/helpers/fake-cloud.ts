@@ -147,6 +147,35 @@ export function defineWorld(types: Record<string, TypeInfo>) {
 
   const isSource = (type: string) => Boolean(types[type]!.source);
 
+  // For the benchmarks: each provider call waits `latency` milliseconds
+  // first, and `peakInFlight` is the most calls that were in progress at
+  // once.
+  const load = { latency: 0, inFlight: 0, peakInFlight: 0 };
+  const slow =
+    (call: (...args: any[]) => Promise<any>) =>
+    async (...args: any[]) => {
+      load.inFlight += 1;
+      load.peakInFlight = Math.max(load.peakInFlight, load.inFlight);
+      try {
+        if (load.latency > 0) {
+          await new Promise((resolve) => setTimeout(resolve, load.latency));
+        }
+        return await call(...args);
+      } finally {
+        load.inFlight -= 1;
+      }
+    };
+  const withLoad = (Class: any) =>
+    class extends Class {
+      constructor(...args: any[]) {
+        super(...args);
+        for (const op of ["create", "read", "update", "delete"] as const) {
+          if (this[op]) this[op] = slow(this[op]);
+        }
+        if (this.rotate) this.rotate = { Key: slow(this.rotate.Key) };
+      }
+    };
+
   const classes = Object.fromEntries(
     Object.entries(types).map(([name, info]) => {
       if (info.source) {
@@ -349,7 +378,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             calls.push(`delete ${found.rid}`);
           },
         });
-      return [name, Class];
+      return [name, withLoad(Class)];
     }),
   );
   const registry = createResourceRegistry(Object.values(classes) as any);
@@ -511,6 +540,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     calls,
     failing,
     held,
+    load,
     registry,
     declare,
     mismatches,

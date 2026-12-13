@@ -424,6 +424,8 @@ type ApplyGraphOptions = {
   credentials?: CredentialConsumers[];
   /** Overrides `FALLBACK_SEARCH_LIMIT`, for tests. */
   fallbackSearchLimit?: number;
+  /** Counts the graphs that the build constructs, for tests and benchmarks. */
+  stats?: { graphs: number };
 };
 
 /**
@@ -487,6 +489,7 @@ function constructApplyGraph(
   inTurns?: boolean;
 } {
   const { units, records, registry } = opts;
+  if (opts.stats) opts.stats.graphs += 1;
   const resources = units.flatMap((unit) => unit.members);
   const resourceById = new Map(resources.map((r) => [r.id, r]));
   const inCode = new Set(resources);
