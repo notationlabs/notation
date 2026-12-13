@@ -129,9 +129,10 @@ describe("the installed drafts", () => {
     "typecheck in the %s package, but for the pinned errors",
     (packageName) => {
       const packageDir = path.join(packages, packageName);
-      const dir = fs.mkdtempSync(
-        path.join(packageDir, "node_modules/.cache/codegen-drafts-"),
-      );
+      // A fresh install has no node_modules/.cache.
+      const cache = path.join(packageDir, "node_modules/.cache");
+      fs.mkdirSync(cache, { recursive: true });
+      const dir = fs.mkdtempSync(path.join(cache, "codegen-drafts-"));
       try {
         const ofPackage = drafted.filter(
           ({ draft }) => draft.packageName === packageName,
