@@ -332,3 +332,17 @@ A run that is still waiting for the hold has nothing to release, so `release()` 
 - **The process goes on running** – In a long-lived host, the runtime goes on running the execution, which fails with `DeploymentHoldLostError` at its next cloud operation, or, if it is waiting for the hold, once the hold is free, without taking it. A runtime that the host supplied stays busy until then, so `close()` throws until the execution has failed.
 
 See [Durable Execution](../internals/durable-execution.md#deployment-hold) for how the workflow acquires and waits for the hold.
+
+## Upgrading Notation
+
+**Notation does not promise that one version can continue an execution that another version started.** A deploy's journal holds the steps of the version that ran it, and a newer version can name and order its steps differently. For example, 0.33 added a step that writes the record of a create before the read-back, and a 0.32 journal has no such step.
+
+`NodeDurableRuntime.run` never continues an earlier execution: it admits a new execution ID and delivers only that one. So `deployApp`, `destroyApp` and the CLI always start fresh after an upgrade, from the state that the old version left (see [Recovery](../core/recovery.md#upgrading-notation-after-an-interrupted-run)).
+
+A host that runs its own dispatcher over the durable store can redeliver an execution after its process stops. Such a host should upgrade in this order:
+
+1. **Drain or pin workers by version.** Let each worker finish the executions that it started before it runs the new version, or route each execution to workers of the version that admitted it.
+2. **Redeliver an execution that is still in flight before you admit a new one.** If an execution of the old version is still unfinished, let the new version deliver it first. The redelivery replays the old journal, so it recovers a create whose key only that journal holds. Where the new version can't continue, the execution fails before any provider call, with `VersionConflict` (the record moved past the version that the journal read) or `DeploymentHoldLostError` (the old execution had already released its hold).
+3. **Then run a new deploy.** The new deploy starts from state as it is.
+
+These outcomes come from a test that kills a 0.32.1 process at each step of a create, a replace and a credential rotation, and then continues with the current version. See `packages/reconciler/test/upgrade`.

@@ -520,14 +520,14 @@ function staleReaders(live: Live): string[] {
     .map((name) => `${name} has ${live.readers.get(name)}`);
 }
 
-const watched = (types: Types, b: string) => {
+const watched = (types: Types, b: string, w = "w") => {
   const { token, all, secrets } = declare(types, [
     { id: "a" },
     { id: "b", name: b },
   ]);
   const watcher = new types.Watcher("w", {
     config: {
-      name: "w",
+      name: w,
       Value: (token.credentials as any).Value,
       seen: secrets[0]!.outputRef("revision"),
     },
@@ -860,7 +860,7 @@ function asExpected(row: Row): boolean {
   }
   return row.scenario === WATCHER
     ? row.redelivery.startsWith(
-        "failed: Cannot replace w in this deploy: it is replaced by deleting it first, and binding blocks that delete.",
+        "failed: Cannot replace w in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied w, when deploy rotated a credential for the change to secret:b, and binding blocks its delete, as w is replaced by deleting it first.",
       )
     : row.redelivery === "ok";
 }
@@ -907,5 +907,54 @@ describe.each(runs)("crash sweep: $name$token", (scenario) => {
       ),
     ).toEqual([]);
     expect(rows.filter((row) => !asExpected(row))).toEqual([]);
+  }, 1_800_000);
+});
+
+// `w` is renamed, so its replace rotates the token in w's own turn, and
+// the refresh of `a` after that turn moves the revision that `w` reads. See
+// "fails a replace whose own rotation changes what it reads" in
+// credential-rotation.test.ts. The error must name w's own change after a
+// crash at every step, as it does without one. A crash after w's create
+// leaves `w` on a revoked value, as the redelivery holds no values and
+// rotates again. The next deploy then finds w's record behind, and rotates
+// before it applies `a`, so it converges. Otherwise it fails in the same way.
+describe("crash sweep: watcher renamed, whose own rotation changes what it reads", () => {
+  const scenario: Scenario = {
+    name: "watcher renamed",
+    old: (t) => watched(t, "b"),
+    next: (t) => watched(t, "b", "w2"),
+    expected: { a: "Value", b: "Value", w2: "Value" },
+  };
+  const own =
+    "Cannot replace w in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied w, when deploy rotated a credential for w's own change, and binding blocks its delete";
+
+  it("names w's own change in each redelivery, and the next deploy fails again unless the crash left w behind", async () => {
+    const keys: string[] = [];
+    const rows = [await once(scenario, undefined, keys)];
+    for (const key of new Set(keys)) rows.push(await once(scenario, key));
+
+    expect(rows.filter((row) => row.key !== "(none)" && !row.crashed)).toEqual(
+      [],
+    );
+    const replayed = (row: Row) =>
+      ["notation:hold:release", "$$workflow-result$$"].includes(row.key) &&
+      row.redelivery.includes(
+        "no longer reaches its recorded outcome on replay",
+      );
+    expect(
+      rows.filter((row) => !row.redelivery.includes(own) && !replayed(row)),
+    ).toEqual([]);
+    expect(
+      rows.filter(
+        (row) =>
+          row.stale.length > 0 &&
+          (row.stale.some((left) => !left.startsWith("w2=")) ||
+            row.third !== "ok"),
+      ),
+    ).toEqual([]);
+    expect(
+      rows.filter((row) => row.stale.length === 0 && !row.third.includes(own)),
+    ).toEqual([]);
+    expect(rows.filter((row) => row.thirdStale.length > 0)).toEqual([]);
   }, 1_800_000);
 });

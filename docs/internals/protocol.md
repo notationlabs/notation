@@ -15,6 +15,7 @@ The reconciler emits a discriminated union `ReconcilerEvent` (`packages/reconcil
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and its `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when dynamic import of a persisted `provider` fails during orphan cleanup |
 | `reconciler.source.warning` | Forwards `warn` diagnostics raised by a credential source `read` |
+| `reconciler.create.repeated` | Warns that a create runs again over an unfinished `creating` record of a class that has no `find`, and has a provider-assigned key or no `read`, so an earlier create may have left a resource with no record |
 
 `reconciler.operation.lifecycle` transitions through `"start" | "success" | "error" | "skip" | "dry-run"` and carries optional `reason`, `replacedDependency`, `credential`, `errorName`, and `errorMessage` fields. `reconciler.deploy.decision` reports `"create" | "update" | "replace" | "drift-update" | "drift-replace" | "drift-recreate" | "noop"` with optional `replaceFields`, `replaceOrder` (`"create-first" | "delete-first"`), and `placeholder: true` for cycle placeholders. `reconciler.orphan-deletion.skipped` sets `reason: "resource-type-not-registered"` during `deploy` or `destroy`.
 

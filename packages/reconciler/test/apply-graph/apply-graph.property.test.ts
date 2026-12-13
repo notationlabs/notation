@@ -351,6 +351,26 @@ async function run(
       };
     };
 
+    /**
+     * Checks the cloud after a deploy of the next code succeeded, and returns
+     * `outcome`. No instance, retired or not, may hold a revoked key. A deploy
+     * of the same code in the same process, which holds the keys, changes
+     * nothing, and destroy then deletes every instance.
+     */
+    const settled = async (outcome: Outcome): Promise<Outcome> => {
+      expect(world.revokedReachable()).toEqual([]);
+      // A failure that the deploys never reached would fail these instead.
+      world.failing.clear();
+      world.calls.length = 0;
+      await runtime.deploy("repeat", world.declare(scenario.next, paths));
+      expect(world.calls.filter((call) => !call.startsWith("load "))).toEqual(
+        [],
+      );
+      await runtime.destroy("destroy", world.declare(scenario.next, paths));
+      expect([...world.live.values()].map(({ rid }) => rid)).toEqual([]);
+      return outcome;
+    };
+
     if (failure) world.failing.add(`${failure.op} ${failure.rid}`);
     const {
       error: first,
@@ -378,13 +398,16 @@ async function run(
           if (isLateReplace(error)) continue;
           expect(error).toBeUndefined();
           expect(world.mismatches(scenario.next, paths)).toEqual([]);
-          return { kind: "converged", lateReplace: true };
+          return await settled({ kind: "converged", lateReplace: true });
         }
         return { kind: "late replace", message: (first as Error).message };
       }
       expect(first).toBeUndefined();
       expect(world.mismatches(scenario.next, paths)).toEqual([]);
-      return { kind: "converged", rotated: rotated(world.calls) };
+      return await settled({
+        kind: "converged",
+        rotated: rotated(world.calls),
+      });
     }
     const revoked = world.revokedHeld(scenario.next, notApplied(first));
     await runtime.abandon("next");
@@ -402,14 +425,14 @@ async function run(
     }
     expect(again).toBeUndefined();
     expect(world.mismatches(scenario.next, paths)).toEqual([]);
-    return {
+    return await settled({
       kind: "converged",
       failed: true,
       rotated: rotated(world.calls),
       ...(revoked.length > 0
         ? { revoked, after: `${failure.op} ${failure.rid}` }
         : {}),
-    };
+    });
   } finally {
     runtime.close();
   }
@@ -495,7 +518,8 @@ const rotated = (calls: string[]) =>
 /**
  * What the deploys after a failed deploy reached: convergence after
  * `retries` failed deploys, or no convergence after three. `left over`
- * means that a deploy succeeded but the cloud does not match the code, and
+ * means that a deploy succeeded but the cloud does not match the code, or
+ * an instance in it holds a revoked key, and
  * `known refusal` that the third deploy failed as `isKnownRefusal` says.
  * `retired refusal` means that it failed as `isRetiredRefusal` says, and that
  * the old code and then the next code converged after it.
@@ -519,9 +543,13 @@ type AfterFailure =
  */
 async function runAfterFailure(
   r: () => number,
-  { cycle, extra }: { cycle: boolean; extra: boolean },
+  {
+    cycle,
+    extra,
+    credentials = false,
+  }: { cycle: boolean; extra: boolean; credentials?: boolean },
 ): Promise<{ scenario: Scenario; failure: string; outcome: AfterFailure }> {
-  const scenario = randomScenario(r, { cycle, mutate: MUTATE });
+  const scenario = randomScenario(r, { cycle, mutate: MUTATE, credentials });
   const ids = [
     ...new Set([...scenario.old, ...scenario.next].map(({ id }) => id)),
   ];
@@ -576,7 +604,10 @@ async function runAfterFailure(
       errors.push(error.message);
       await runtime.abandon(`again${attempt}`);
     }
-    const left = world.mismatches(scenario.next, paths);
+    const left = [
+      ...world.mismatches(scenario.next, paths),
+      ...world.revokedReachable(),
+    ];
     if (errors.length === 3 && !knownRefusal && retiredRefusal) {
       // The way out that the error names. The deploy of the old code can fail
       // too, and still delete the retired instance.
@@ -1121,9 +1152,23 @@ describe("apply graph, random scenarios", () => {
     { name: "with a cycle", cycle: true, extra: false },
     { name: "without cycles, with extra replaces", cycle: false, extra: true },
     { name: "with a cycle, with extra replaces", cycle: true, extra: true },
+    // Retired instances that hold a revoked key must be gone once a deploy
+    // succeeds.
+    {
+      name: "without cycles, with credentials",
+      cycle: false,
+      extra: false,
+      credentials: true,
+    },
+    {
+      name: "with a cycle, with credentials",
+      cycle: true,
+      extra: false,
+      credentials: true,
+    },
   ])(
     "converges within three deploys after a failed deploy, $name",
-    async ({ cycle, extra }) => {
+    async ({ cycle, extra, credentials }) => {
       const r = rng(1 + SEED);
       const counts = new Map<string, number>();
       const flagged: unknown[] = [];
@@ -1131,6 +1176,7 @@ describe("apply graph, random scenarios", () => {
         const { scenario, failure, outcome } = await runAfterFailure(r, {
           cycle,
           extra,
+          credentials,
         });
         const key =
           outcome.kind === "skipped"
@@ -1151,7 +1197,7 @@ describe("apply graph, random scenarios", () => {
           path,
           [
             JSON.stringify({
-              label: `after a failure, cycle: ${cycle}, extra: ${extra}, seed: ${1 + SEED}`,
+              label: `after a failure, cycle: ${cycle}, extra: ${extra}, credentials: ${Boolean(credentials)}, seed: ${1 + SEED}`,
               counts: Object.fromEntries(counts),
             }),
             ...flagged.map((entry) => JSON.stringify(entry)),
