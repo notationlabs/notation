@@ -179,7 +179,7 @@ export type WireReconcilerEvent = ReconcilerEvent & {
 };
 ```
 
-Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one of seven `event` discriminators:
+Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one of these `event` discriminators:
 
 | Event | Description |
 | :--- | :--- |
@@ -190,5 +190,6 @@ Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one o
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when loading a `provider` package fails |
 | `reconciler.source.warning` | Forwards a warning `message` from a credential source |
+| `reconciler.create.repeated` | Warns that deploy creates a resource again over an unfinished create that it can't look up, which may have left a resource with no record |
 
 Lifecycle events include `operation`, `status` (`"start" | "success" | "error" | "skip" | "dry-run"`), `resourceId`, `resourceType`, and optional `reason` (`"taken-over" | "dependency-replaced" | "retired" | "read-not-implemented" | "not-created" | "key-unknown" | "passed"`), `replacedDependency`, `credential`, `errorName`, and `errorMessage`. Decision events include `resourceId`, `resourceType`, `decision` (`"create" | "update" | "replace" | "drift-update" | "drift-replace" | "drift-recreate" | "noop"`), optional `replaceFields`, `replaceOrder` (`"create-first" | "delete-first"`), and `placeholder: true`. See [Event Protocol](../internals/protocol.md) for wire encoding details.
