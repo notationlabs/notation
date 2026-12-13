@@ -12,6 +12,8 @@ aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out limit, which no
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out nextToken, which no field maps
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupClass, since the request is built from the key
 aws/cloudwatch-logs/log-group update: AssociateKmsKey leaves out resourceIdentifier, which no field maps. Used instead of logGroupName to set the key for query results.
+aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
+aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
 aws/eventbridge/target read: ListTargetsByRule leaves out Limit, which no field maps. 1 to 100.
 aws/eventbridge/target delete: RemoveTargets leaves out Force, which no field maps. Lets the call remove a target of a rule that an AWS service manages, which is refused with ManagedRuleException without it.

@@ -748,15 +748,16 @@ describe("an update call that sends an immutable param", () => {
     );
   });
 
-  // As aws/eventbridge/rule 0.4.0 records it, in blueprint format 2.1.0.
-  const ignoredBy = (calls: string[]) => {
+  const ignoredBy = (calls: [string, ...string[]]) => {
     const blueprint = withUpdatedBy(undefined);
-    Object.assign(
-      blueprint.fields.find((field) => field.name === "Tags")!,
+    blueprint.fields.find((field) => field.name === "Tags")!.ignoredOnUpdateBy =
       {
-        ignoredOnUpdateBy: { calls, proof: { tests: [] } },
-      },
-    );
+        calls,
+        proof: {
+          source:
+            "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
+        },
+      };
     return blueprint;
   };
 

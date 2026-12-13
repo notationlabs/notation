@@ -103,19 +103,6 @@ export function wrapCollections(
   );
 }
 
-/**
- * The calls in the field's `ignoredOnUpdateBy`, which, made on an existing
- * resource, leave the field as it is, whether the request sends it or leaves
- * it out.
- */
-export function ignoredOnUpdateBy(field: Field): string[] {
-  // TODO: read field.ignoredOnUpdateBy once @notation/blueprints-schema
-  // 2.1.0, which adds it, is installed. 2.0.0 doesn't type it.
-  const record = (field as { ignoredOnUpdateBy?: { calls: string[] } })
-    .ignoredOnUpdateBy;
-  return record?.calls ?? [];
-}
-
 /** The fields of a blueprint by path, such as `lifecycle.rules[].id`. */
 export class FieldIndex {
   readonly blueprint: Blueprint;

@@ -2,7 +2,6 @@ import {
   BlueprintEmitter,
   FieldIndex,
   callRefName,
-  ignoredOnUpdateBy,
   describeCondition,
   errorId,
   isMapped,
@@ -1533,7 +1532,8 @@ function unmappedSends(operation: DraftOperation): Omission[] {
 function unchangedBy(field: Field, call: Call): boolean {
   if (isRequiredBy(field, call.name)) return false;
   return (
-    field.createOnly === true || ignoredOnUpdateBy(field).includes(call.name)
+    field.createOnly === true ||
+    (field.ignoredOnUpdateBy?.calls.includes(call.name) ?? false)
   );
 }
 
