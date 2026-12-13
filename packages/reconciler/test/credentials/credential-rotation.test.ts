@@ -5,10 +5,15 @@
  * fails when a secret stores a value that is not live.
  */
 import * as v from "valibot";
-import { ResourceNotFoundError, resource } from "@notation/resource";
+import {
+  ResourceNotFoundError,
+  resource,
+  type BaseResource,
+} from "@notation/resource";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
+import { ResourcesFailedError } from "../../src/durable/graph";
 import { createPlan } from "../../src/planner";
 import { createRuntime } from "../helpers/in-memory-runtime";
 
@@ -21,8 +26,12 @@ type Live = {
   secrets: Map<string, string>;
   /** The values in the `keys` param of each secret. */
   keys: Map<string, string[]>;
-  /** The revision of each secret, which each create and update moves on. */
+  /**
+   * The revision of each secret, which each create and update moves on,
+   * except an update of a secret in `frozen`.
+   */
   revisions: Map<string, number>;
+  frozen: Set<string>;
   /** The secret that each binding uses. */
   bindings: Map<string, string>;
   /** The revision of the secret that each reader last received. */
@@ -43,6 +52,7 @@ function createLive(): Live {
     secrets: new Map(),
     keys: new Map(),
     revisions: new Map(),
+    frozen: new Set(),
     bindings: new Map(),
     readers: new Map(),
     calls: [],
@@ -169,6 +179,7 @@ function define(live: Live) {
         live.lost.delete(key.name);
       }
       if (patch.keys !== undefined) live.keys.set(key.name, patch.keys);
+      if (live.frozen.has(key.name)) return;
       live.revisions.set(key.name, live.revisions.get(key.name)! + 1);
     },
     delete: async (key: any) => {
@@ -728,16 +739,20 @@ describe("the refresh nodes of a consumer", () => {
   // replaces only because of another param. Here `w` reads the revision of
   // `a`, which the refresh of `a` moves on. `b` depends on `w`, so `w` is
   // refreshed after the `obtain` node of `b`'s turn, when `b` is renamed.
-  const watched = (types: Types, b: string, { bound = false } = {}) => {
+  const watched = (
+    types: Types,
+    b: string,
+    { bound = false, w = "w", reads = true } = {},
+  ) => {
     const { token, all, secrets } = declare(types, [
       { id: "a" },
       { id: "b", name: b },
     ]);
     const watcher = new types.Watcher("w", {
       config: {
-        name: "w",
+        name: w,
         Value: (token.credentials as any).Value,
-        seen: secrets[0]!.outputRef("revision"),
+        seen: reads ? secrets[0]!.outputRef("revision") : "fixed",
       },
     });
     secrets[1]!.dependOn(watcher);
@@ -776,12 +791,19 @@ describe("the refresh nodes of a consumer", () => {
     const types = define(live);
     const runtime = createRuntime();
     await runtime.deploy("first", watched(types, "b", { bound: true }));
+    live.calls.length = 0;
 
     await expect(
       runtime.nextProcess("second", watched(types, "b2", { bound: true })),
     ).rejects.toThrow(
-      "Cannot replace w in this deploy: it is replaced by deleting it first, and binding blocks that delete",
+      "Cannot replace w in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied w, when deploy rotated a credential for the change to secret:b, and binding blocks its delete, as w is replaced by deleting it first. Deploy can delete those records first only before it applies w. The next deploy decides the replace before it applies w, so it deletes binding first. Deploy again now. Stop if that deploy fails with an error that names w's own change: deploying again won't help then, and that error says what to change. Until a deploy succeeds, w and the resources that this failure leaves as they are keep their credential values, which can include a value that a rotation in this deploy revoked.",
     );
+    expect(live.calls).toEqual([
+      "rotate Value",
+      "delete b",
+      "update a",
+      "create b2",
+    ]);
     expect(stale(live, { a: "Value", b2: "Value" })).toEqual([]);
 
     live.calls.length = 0;
@@ -790,6 +812,124 @@ describe("the refresh nodes of a consumer", () => {
       live.calls.indexOf("delete w"),
     );
     expect(stale(live, { a: "Value", b2: "Value", w: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  // Renaming `w` replaces it in its decide node, and the replacement needs
+  // the token's value, so the `obtain` node of w's own turn rotates it. The
+  // refresh of `a` after that turn moves the revision that `w` has just
+  // taken, and the repair of `w` decides another replace, which the binding
+  // blocks. Each fresh deploy does the same, as its replace of `w` rotates
+  // again. `other` is unrelated, and its update goes through each time.
+  const renamed = (types: Types, value: string, options = {}) => {
+    const other = new types.Reader("other", {
+      config: { name: "other", seen: value },
+    });
+    return [
+      ...watched(types, "b", { bound: true, w: "w2", ...options }),
+      other,
+    ];
+  };
+  const revision = (live: Live) => String(live.revisions.get("a"));
+  const selfTriggered =
+    "Cannot replace w in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied w, when deploy rotated a credential for w's own change, and binding blocks its delete, as w is replaced by deleting it first. Deploy can delete those records first only before it applies w. Each deploy that changes w rotates that credential again, which can change the revision of secret:a again, so deploying again will likely fail in the same way. Change the code so that w takes the revision of secret:a in a param that an update can change, or no longer uses the revision of secret:a. If the provider stops changing the revision of secret:a when it updates the resource, the next deploy can replace w, but if it fails with this cause again, it will keep failing until the code changes. Until a deploy succeeds, w and the resources that this failure leaves as they are keep their credential values, which can include a value that a rotation in this deploy revoked.";
+
+  async function failsSelfTriggered(
+    runtime: ReturnType<typeof createRuntime>,
+    live: Live,
+    name: string,
+    code: BaseResource[],
+  ) {
+    live.calls.length = 0;
+    const error = await runtime.nextProcess(name, code).then(
+      () => undefined,
+      (error: unknown) => error as InstanceType<typeof ResourcesFailedError>,
+    );
+    expect(error?.message).toContain(`  w: ${selfTriggered}`);
+    expect(error?.failed.map(({ resourceId }) => resourceId)).toEqual(["w"]);
+    expect(error?.blocked.map(({ resourceId }) => resourceId)).toEqual([
+      "binding",
+      "secret:b",
+    ]);
+    expect(stale(live, { a: "Value", b: "Value", w2: "Value" })).toEqual([]);
+    return live.calls.filter((call) => call !== "update other");
+  }
+
+  it("fails a replace whose own rotation changes what it reads, in each fresh deploy, until the code changes", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", renamed(types, "x", { w: "w" }));
+
+    const second = await failsSelfTriggered(
+      runtime,
+      live,
+      "second",
+      renamed(types, "y"),
+    );
+    expect(second).toEqual([
+      "rotate Value",
+      "delete binding",
+      "delete w",
+      "update a",
+      "create w2",
+      "create binding",
+      "update b",
+    ]);
+    expect(live.calls).toContain("update other");
+    expect(live.readers.get("other")).toBe("y");
+    for (const name of ["third", "fourth"]) {
+      const before = revision(live);
+      const calls = await failsSelfTriggered(
+        runtime,
+        live,
+        name,
+        renamed(types, name),
+      );
+      expect(calls).toEqual(second.map((call) => call.replace(/ w$/, " w2")));
+      expect(live.readers.get("other")).toBe(name);
+      expect(revision(live)).toBe(String(Number(before) + 1));
+    }
+
+    // As the error says: `w` no longer reads the revision.
+    await runtime.nextProcess(
+      "fifth",
+      renamed(types, "fourth", { reads: false }),
+    );
+    live.calls.length = 0;
+    await runtime.nextProcess(
+      "sixth",
+      renamed(types, "fourth", { reads: false }),
+    );
+    expect(live.calls).toEqual([]);
+    expect(stale(live, { a: "Value", b: "Value", w2: "Value" })).toEqual([]);
+    runtime.close();
+  });
+
+  it("replaces it on the next deploy when the provider stops moving the output it reads", async () => {
+    const live = createLive();
+    const types = define(live);
+    const runtime = createRuntime();
+    await runtime.deploy("first", renamed(types, "x", { w: "w" }));
+    await failsSelfTriggered(runtime, live, "second", renamed(types, "x"));
+    live.frozen.add("a");
+    live.calls.length = 0;
+
+    await runtime.nextProcess("third", renamed(types, "x"));
+
+    expect(live.calls).toEqual([
+      "rotate Value",
+      "delete binding",
+      "delete w2",
+      "update a",
+      "create w2",
+      "create binding",
+      "update b",
+    ]);
+    expect((await runtime.state.get("w"))!.params.seen).toBe(revision(live));
+    live.calls.length = 0;
+    await runtime.nextProcess("fourth", renamed(types, "x"));
+    expect(live.calls).toEqual([]);
     runtime.close();
   });
 });
@@ -1166,7 +1306,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     await expect(
       runtime.nextProcess("second", cycle(types, "b2", true)),
     ).rejects.toThrow(
-      "Cannot replace p in this deploy: an output that it uses changed after deploy applied it, and the other resources in its cycle already use it.",
+      "Cannot replace p in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied p, when deploy rotated a credential for the change to secret:b, and the other resources in its cycle already use it. The next deploy decides the replace before it applies p, so it replaces it before the other resources in its cycle use it.",
     );
 
     expect(live.readers.get("p")).toBe("1");
@@ -1194,7 +1334,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     return [...all, first, ...rest];
   };
   const advice = (id: string) =>
-    `If the next deploy fails with this error again, each deploy changes an output that ${id} uses after it applies ${id}, and deploying again won't replace it.`;
+    `Deploy again now. Stop if that deploy fails with an error that names ${id}'s own change: deploying again won't help then, and that error says what to change.`;
 
   it("fails when consumers already took the credentials of a resource that needs a replace, and the next deploy replaces it", async () => {
     const live = createLive();
@@ -1218,7 +1358,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
       (error: Error) => error,
     );
     expect(error?.message).toContain(
-      "Cannot replace issuer in this deploy: an output that it uses changed after deploy applied it, and secret:c already took its credentials.",
+      "Cannot replace issuer in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied issuer, when deploy rotated a credential for the change to secret:b, and secret:c already took its credentials. The next deploy decides the replace before it applies issuer, so it replaces it before secret:c takes its credentials.",
     );
     expect(error?.message).toContain(advice("issuer"));
     expect(live.calls).not.toContain("delete issuer");
@@ -1257,7 +1397,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
       (error: Error) => error,
     );
     expect(error?.message).toContain(
-      "Cannot replace owner in this deploy: an output that it uses changed after deploy applied it, and its delete would take secret:b and child with it.",
+      "Cannot replace owner in this deploy: its param seen, which takes the revision of secret:a, changed after deploy applied owner, when deploy rotated a credential for the change to secret:b, and its delete would take secret:b and child with it. The next deploy decides the replace before it applies owner, so it replaces it before it applies secret:b and child.",
     );
     expect(error?.message).toContain(advice("owner"));
     expect(live.calls).not.toContain("delete owner");
@@ -1294,7 +1434,7 @@ describe("a resource that reads an output of a consumer that is refreshed", () =
     live.calls.length = 0;
 
     await expect(runtime.nextProcess("second", next("b2"))).rejects.toThrow(
-      "Cannot replace entry in this deploy: it uses an output that deploy changed after it applied entry, and the replacement needs a credential whose value deploy does not have in memory. Deploy again to replace it.",
+      "Cannot replace entry in this deploy: its params name and seen, which take the revision of secret:a, changed after deploy applied entry, when deploy rotated a credential for the change to secret:b, and the replacement needs a credential whose value deploy does not have in memory. Deploy can't rotate the credential now, as that would revoke the value that the resources it applied before entry use. The next deploy decides the replace before it applies entry, so it obtains the credential before it applies entry.",
     );
     expect(live.calls).not.toContain("rotate Other");
     expect(live.calls).not.toContain("delete entry");

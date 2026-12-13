@@ -89,8 +89,8 @@ const apiSchema = api.defineSchema({
   CreatedDate: {
     propertyType: "computed",
     presence: "required",
-    volatile: true,
     value: v.date(),
+    immutable: true,
   },
   Description: {
     propertyType: "param",

@@ -152,6 +152,11 @@ export async function* createResourceOperation(
         throw new Error(
           `Cannot change the key of ${resource.id}: its unfinished create cannot be looked up.`,
         );
+      } else {
+        // Without a find, and with a key that the provider assigns or no
+        // read, the earlier create may have made a resource that nothing
+        // here can find.
+        yield* emitCreateRepeated(params);
       }
     }
     if (
@@ -182,6 +187,7 @@ export async function* createResourceOperation(
         versions.pending,
       );
       created = { ...created, sent: versions.sent(created.sent) };
+      if (created.repeated) yield* emitCreateRepeated(params);
     } catch (caught) {
       const error = appliedPendingError(resource, caught) ?? caught;
       if (!ResourceAlreadyExistsError.is(error)) {
@@ -722,6 +728,12 @@ type CreateAttemptResult = {
    * effect recorded before effects returned versions.
    */
   sent?: Record<string, string>;
+  /**
+   * Set when a delivery performed the create again over an earlier perform
+   * whose outcome was not recorded, with no lookup to check what that
+   * perform made.
+   */
+  repeated?: true;
 };
 
 /**
@@ -760,6 +772,10 @@ async function* createAttempt(
   // last error in this delivery is kept, so that an effect that runs out of
   // attempts can report it.
   let lastError: unknown;
+  // The effect asks for a lookup only when an earlier perform's outcome is
+  // unknown. Without one, this delivery performs the create again, and the
+  // result records that, so that each replay warns the same way.
+  let repeated = false;
 
   try {
     return yield* createEffect();
@@ -780,7 +796,10 @@ async function* createAttempt(
         MAX_CREATE_LOOKUP_ATTEMPTS,
       ),
       lookup: async () => {
-        if (!lookup) return { status: "not-found" };
+        if (!lookup) {
+          repeated = true;
+          return { status: "not-found" };
+        }
         try {
           return await lookup();
         } catch (error) {
@@ -804,6 +823,7 @@ async function* createAttempt(
             ...(credentials ? { credentials } : {}),
             ...(invalid ? { invalid } : {}),
             sent: getSentVersions(resourceParams),
+            ...(repeated ? { repeated: true as const } : {}),
           };
         } catch (error) {
           // The effect records the error. See `runPendingOperation`.
@@ -839,6 +859,18 @@ function withLastError(error: unknown, lastError: unknown): unknown {
     configurable: true,
   });
   return explained;
+}
+
+/** Warns that deploy creates the resource again. See `CreateRepeatedEvent`. */
+async function* emitCreateRepeated(
+  params: CreateResourceParams,
+): AsyncGenerator<unknown, void, unknown> {
+  yield* params.emit({
+    level: "warn",
+    event: "reconciler.create.repeated",
+    resourceId: params.resource.id,
+    resourceType: params.resource.type,
+  });
 }
 
 function createEffectId(

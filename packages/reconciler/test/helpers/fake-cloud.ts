@@ -506,6 +506,28 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     return problems;
   }
 
+  /**
+   * Lists every instance in the cloud that holds a key that a rotate
+   * revoked, as `<rid>@<serial> holds <keys>`: retired instances and
+   * resources that the code no longer declares as well as the newest. After
+   * a deploy that succeeded, each of them still serves an obsolete value,
+   * since the cleanup should have deleted every instance that it retired.
+   * The cloud has no resource that deploy keeps on purpose, so none is
+   * excepted.
+   */
+  function revokedReachable() {
+    const problems: string[] = [];
+    for (const item of live.values()) {
+      const revoked = item.secrets.filter(
+        (key) => issued.get(key.slice(0, key.lastIndexOf("#"))) !== key,
+      );
+      if (revoked.length > 0) {
+        problems.push(`${item.rid}@${item.serial} holds ${revoked}`);
+      }
+    }
+    return problems;
+  }
+
   return {
     live,
     calls,
@@ -515,6 +537,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     declare,
     mismatches,
     revokedHeld,
+    revokedReachable,
   };
 }
 

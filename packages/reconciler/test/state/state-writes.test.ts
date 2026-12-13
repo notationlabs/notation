@@ -49,6 +49,9 @@ describe("conditional state persistence", () => {
 
     await expect(runtime.run("deploy-2")).rejects.toMatchObject({
       name: "VersionConflict",
+      message: expect.stringMatching(
+        /^State version conflict for raced: expected 3, got 4\. The record changed after this deploy read it, .* Run the command again: a new deploy starts from the record as it is now$/,
+      ),
     });
     // The losing write left the other writer's record intact.
     // Version 3 is the deploy's own write before the update.
@@ -87,7 +90,9 @@ describe("conditional state persistence", () => {
       name: "VersionConflict",
       // A conflict names the version the record moved to; only a genuinely
       // absent record may be reported as "missing".
-      message: expect.stringMatching(/expected 2, got 3$/),
+      message: expect.stringMatching(
+        /expected 2, got 3\. The record changed after/,
+      ),
     });
     // State survives a removal that could not be proven safe.
     expect(await runtime.state.get("delete-raced")).toBeDefined();
