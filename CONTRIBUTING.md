@@ -35,6 +35,21 @@ Two more names say what kind of test a file holds. `pok test run` runs both:
 - `<name>.oracle.test.ts` holds tests that compare the code with a brute-force
   search for the right answer.
 
+The tests of the reconciler are in folders by subject, under
+`packages/reconciler/test`:
+
+| Folder               | What its tests cover                                                          |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `apply-graph/`       | The order in which deploy and destroy change resources, and what runs at once |
+| `credentials/`       | Credentials that resources issue, load, take and rotate                       |
+| `plan/`              | What plan shows, and the overrides such as `--replace`                        |
+| `recovery/`          | What follows an operation that was interrupted, or whose read failed          |
+| `retired-instances/` | Instances that a replace left behind, and that are still to be deleted        |
+| `helpers/`           | No tests: the fake cloud, the in-memory runtime, and generators and checks    |
+
+The files outside a folder cover one module each, except
+`durable-reconciliation.test.ts`, which covers deploy and destroy as a whole.
+
 ### Slow tests
 
 A test of any kind that takes minutes has the tag `slow`, which
@@ -57,9 +72,9 @@ with slow end-to-end tests also needs a `test:e2e:slow` script, as
 
 `pok test slow local` runs the tests with the tag, and then goes beyond it.
 `apply-graph.property.test.ts` and `apply-graph.oracle.test.ts` in
-`packages/reconciler/test` build and deploy random states. `pok test run` runs
-them at a single seed, so that the suite stays quick, and `pok test slow local`
-runs them again at more seeds and counts. Run it when you change
+`packages/reconciler/test/apply-graph` build and deploy random states.
+`pok test run` runs them at a single seed, so that the suite stays quick, and
+`pok test slow local` runs them again at more seeds and counts. Run it when you change
 `buildApplyGraph`, or the reconciler code that the deploys go through. It can
 take an hour.
 
@@ -73,7 +88,7 @@ tests that `-t` does not match without failing.
 To run one slow file, pass the tag and its path to Vitest:
 
 ```
-pnpm exec vitest run --tags-filter slow packages/reconciler/test/credential-crash.property.test.ts
+pnpm exec vitest run --tags-filter slow packages/reconciler/test/credentials/credential-crash.property.test.ts
 ```
 
 ### End-to-end tests

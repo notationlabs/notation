@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { execa } from "execa";
 
 const files = [
-  "packages/reconciler/test/apply-graph.property.test.ts",
-  "packages/reconciler/test/apply-graph.oracle.test.ts",
+  "packages/reconciler/test/apply-graph/apply-graph.property.test.ts",
+  "packages/reconciler/test/apply-graph/apply-graph.oracle.test.ts",
 ];
 const out = "tmp/slow";
 

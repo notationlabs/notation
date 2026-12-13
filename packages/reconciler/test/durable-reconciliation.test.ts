@@ -39,8 +39,8 @@ import { instanceHash, type Overrides } from "../src/overrides";
 import { findReportedError } from "../src/reported-error";
 import { markError } from "@notation/blueprints-core/internal";
 import { createProcessCrash, type ProcessCrash } from "@notation/test-utils";
-import { defineWorld } from "./apply-graph-world";
-import { createRuntime as createCredentialsRuntime } from "./credentials-runtime";
+import { defineWorld } from "./helpers/fake-cloud";
+import { createRuntime as createCredentialsRuntime } from "./helpers/in-memory-runtime";
 
 const logger = pino({ level: "silent" });
 

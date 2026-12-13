@@ -12,7 +12,7 @@ import { clearHeldCredentials } from "../src/credentials";
 import * as durable from "../src/durable";
 import { createPlan } from "../src/planner";
 import { SourcePrefetchError } from "../src/prefetch";
-import { createRuntime } from "./credentials-runtime";
+import { createRuntime } from "./helpers/in-memory-runtime";
 
 type Fetched = { executionId: string; values: Record<string, string> };
 
