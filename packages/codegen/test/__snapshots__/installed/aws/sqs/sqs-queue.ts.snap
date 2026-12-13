@@ -680,6 +680,9 @@ export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
   // TODO: before GetQueueAttributes, make GetQueueUrl when the queue's URL
   //   isn't known.
   // TODO: after GetQueueAttributes, make ListQueueTags.
+  // TODO: the request of GetQueueAttributes leaves out AttributeNames, which
+  //   no field maps. The attributes to return. `All` returns every attribute.
+  //   Without it, the response has no attributes.
   read: async (key) => {
     let output: GetQueueAttributesOutput | undefined;
     const sqs = sqsClient();

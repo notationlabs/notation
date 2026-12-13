@@ -18,7 +18,7 @@ export type ContainersImageRegistryKey = {
 export type ContainersImageRegistryCreateParams = {
   AccountId: string;
   Domain: string;
-  Kind: (typeof values)["kind"][number];
+  Kind: Exclude<(typeof values)["kind"][number], "default">;
   Auth: v.InferOutput<(typeof containersImageRegistryItems)["Auth"]["value"]>;
 };
 
@@ -86,7 +86,7 @@ const containersImageRegistryItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
-    value: v.picklist(values.kind),
+    value: v.picklist(["ECR", "DockerHub", "GAR"]),
   },
   // TODO: auth.public_credential: The list returns it as `public_key`.
   // TODO: auth.private_credential: Deleting the registry leaves the secret.
@@ -155,6 +155,9 @@ export const ContainersImageRegistry = containersImageRegistry
     // TODO: when the resource exists, Cloudflare answers a create with the same
     //   input with "refused" and one with other input with "unknown", with 1000
     //   already exists.
+    // TODO: the request of POST /accounts/{account_id}/containers/registries
+    //   leaves out is_public, which no field maps. Only `false`, the default: a
+    //   public registry needs no configuration.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.

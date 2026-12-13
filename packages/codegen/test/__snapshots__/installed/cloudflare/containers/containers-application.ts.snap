@@ -625,6 +625,14 @@ export const ContainersApplication = containersApplication
     //   never exist. Once the version has returned, the same POST, sent again on
     //   1606, succeeds within 60 seconds; once the namespace list shows the
     //   namespace as container-enabled, within 90 seconds.
+    // TODO: the request of POST /accounts/{account_id}/containers/applications
+    //   leaves out durable_objects.script_name, which no field maps. The Worker
+    //   that hosts the namespace. Sent with `class_name` in place of
+    //   `namespace_id`.
+    // TODO: the request of POST /accounts/{account_id}/containers/applications
+    //   leaves out durable_objects.class_name, which no field maps. The
+    //   namespace's Durable Object class. Sent with `script_name` in place of
+    //   `namespace_id`.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
@@ -688,6 +696,12 @@ export const ContainersApplication = containersApplication
     //   ratio: 0.75) with version 2. Count of target instances queried = 1. Count
     //   of healthy target instances observed = 0.` So a caller that waits for
     //   `active_rollout_id` to go needs a time limit.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id} leaves
+    //   out configuration.authorized_keys, since the param is immutable.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id} leaves
+    //   out configuration.wrangler_ssh, since the param is immutable.
     update: async (key, _patch, params) => {
       try {
         await containers.modifyApplication(updateRequest(key, params));

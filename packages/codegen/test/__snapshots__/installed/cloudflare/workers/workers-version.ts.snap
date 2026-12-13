@@ -74,59 +74,10 @@ export type WorkersVersionDependencies = {
 //   the params makes, since Cloudflare assigns VersionId.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
 //   package yet.
-// TODO: bindings[].instance_name: optional, since the validator can't check
-//   that it is required when bindings[].type is ai_search.
-// TODO: bindings[].namespace: optional, since the validator can't check that it
-//   is required when bindings[].type is ai_search_namespace or messaging or
-//   artifacts or dispatch_namespace.
-// TODO: bindings[].dataset: optional, since the validator can't check that it
-//   is required when bindings[].type is analytics_engine.
-// TODO: bindings[].database_id: optional, since the validator can't check that
-//   it is required when bindings[].type is d1.
-// TODO: bindings[].id: optional, since the validator can't check that it is
-//   required when bindings[].type is hyperdrive.
-// TODO: bindings[].part: optional, since the validator can't check that it is
-//   required when bindings[].type is data_blob or text_blob or wasm_module.
-// TODO: bindings[].namespace_id: optional, since the validator can't check that
-//   it is required when bindings[].type is kv_namespace or ratelimit.
-// TODO: bindings[].certificate_id: optional, since the validator can't check
-//   that it is required when bindings[].type is mtls_certificate.
-// TODO: bindings[].text: optional, since the validator can't check that it is
-//   required when bindings[].type is plain_text or secret_text.
-// TODO: bindings[].pipeline: optional, since the validator can't check that it
-//   is required when bindings[].type is pipelines.
-// TODO: bindings[].stream: optional, since the validator can't check that it is
-//   required when bindings[].type is k2.
-// TODO: bindings[].queue_name: optional, since the validator can't check that
-//   it is required when bindings[].type is queue.
-// TODO: bindings[].simple: optional, since the validator can't check that it is
-//   required when bindings[].type is ratelimit.
-// TODO: bindings[].bucket_name: optional, since the validator can't check that
-//   it is required when bindings[].type is r2_bucket.
-// TODO: bindings[].service: optional, since the validator can't check that it
-//   is required when bindings[].type is service.
-// TODO: bindings[].index_name: optional, since the validator can't check that
-//   it is required when bindings[].type is vectorize.
-// TODO: bindings[].secret_name: optional, since the validator can't check that
-//   it is required when bindings[].type is secrets_store_secret.
-// TODO: bindings[].store_id: optional, since the validator can't check that it
-//   is required when bindings[].type is secrets_store_secret.
-// TODO: bindings[].app_id: optional, since the validator can't check that it is
-//   required when bindings[].type is flagship.
-// TODO: bindings[].algorithm: optional, since the validator can't check that it
-//   is required when bindings[].type is secret_key.
-// TODO: bindings[].format: optional, since the validator can't check that it is
-//   required when bindings[].type is secret_key.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
 // TODO: bindings[].key_jwk: optional, since the validator can't check that it
 //   is required when bindings[].format is jwk.
-// TODO: bindings[].usages: optional, since the validator can't check that it is
-//   required when bindings[].type is secret_key.
-// TODO: bindings[].workflow_name: optional, since the validator can't check
-//   that it is required when bindings[].type is workflow.
-// TODO: bindings[].service_id: optional, since the validator can't check that
-//   it is required when bindings[].type is vpc_service.
 const workersVersion = resource<WorkersVersionSchema>({
   type: "cloudflare/workers/WorkersVersion",
   provider: "@notation/cloudflare/resources",
@@ -473,81 +424,233 @@ const workersVersionItems = {
     presence: "optional",
     immutable: true,
     value: v.array(
-      v.object({
-        /** The kind of resource that the binding provides. */
-        type: v.picklist(values["bindings[].type"]),
-        /** The name of the binding, which is a property of the Worker's `env`. */
-        name: v.string(),
-        /** The user-chosen instance name. */
-        instance_name: v.optional(v.string()),
-        /** The namespace the instance belongs to. */
-        namespace: v.optional(v.string()),
-        /** The name of the dataset to bind to. */
-        dataset: v.optional(v.string()),
-        /** Identifier of the D1 database to bind to. */
-        database_id: v.optional(v.string()),
-        /** Identifier of the D1 database to bind to. */
-        id: v.optional(v.string()),
-        /** The name of the file containing the data content. */
-        part: v.optional(v.string()),
-        /** Outbound worker. */
-        outbound: v.optional(
-          v.object({
-            /** Pass information from the Dispatch Worker to the Outbound Worker through the parameters. */
-            params: v.optional(
-              v.array(
+      v.variant("type", [
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai_search"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The user-chosen instance name. */
+          instance_name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ai_search_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("messaging"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("analytics_engine"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the dataset to bind to. */
+          dataset: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("artifacts"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("assets"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("browser"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("d1"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          database_id: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("data_blob"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("dispatch_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The namespace the instance belongs to. */
+          namespace: v.string(),
+          /** Outbound worker. */
+          outbound: v.optional(
+            v.object({
+              /** Pass information from the Dispatch Worker to the Outbound Worker through the parameters. */
+              params: v.optional(
+                v.array(
+                  v.object({
+                    /** Name of the parameter. */
+                    name: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** Outbound worker. */
+              worker: v.optional(
                 v.object({
-                  /** Name of the parameter. */
-                  name: v.optional(v.string()),
+                  /** Entrypoint to invoke on the outbound worker. */
+                  entrypoint: v.optional(v.string()),
+                  /** Environment of the outbound worker. */
+                  environment: v.optional(v.string()),
+                  /** Name of the outbound worker. */
+                  service: v.optional(v.string()),
                 }),
               ),
-            ),
-            /** Outbound worker. */
-            worker: v.optional(
-              v.object({
-                /** Entrypoint to invoke on the outbound worker. */
-                entrypoint: v.optional(v.string()),
-                /** Environment of the outbound worker. */
-                environment: v.optional(v.string()),
-                /** Name of the outbound worker. */
-                service: v.optional(v.string()),
-              }),
-            ),
-          }),
-        ),
-        /** The exported class name of the Durable Object. */
-        class_name: v.optional(v.string()),
-        /** The dispatch namespace the Durable Object script belongs to. */
-        dispatch_namespace: v.optional(v.string()),
-        /** The environment of the script_name to bind to. */
-        environment: v.optional(v.string()),
-        /** Namespace identifier tag. */
-        namespace_id: v.optional(v.string()),
-        /** The script where the Durable Object is defined, if it is external to this Worker. */
-        script_name: v.optional(v.string()),
-        /** The old name of the inherited binding. */
-        old_name: v.optional(v.string()),
-        /** Identifier for the version to inherit the binding from. */
-        version_id: v.optional(v.string()),
-        /** Identifier of the certificate to bind to. */
-        certificate_id: v.optional(v.string()),
-        /** The text value to use. */
-        text: v.optional(v.string()),
-        /**
-         * JSON data to use.
-         *
-         * Default: `null`.
-         */
-        json: v.optional(v.unknown()),
-        /** Name of the Pipeline to bind to. */
-        pipeline: v.optional(v.string()),
-        /** ID of a K2 stream owned by the account deploying the Worker. */
-        stream: v.optional(v.string()),
-        /** Name of the Queue to bind to. */
-        queue_name: v.optional(v.string()),
-        /** The rate limit configuration. */
-        simple: v.optional(
-          v.object({
+            }),
+          ),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("durable_object_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The exported class name of the Durable Object. */
+          class_name: v.optional(v.string()),
+          /** The dispatch namespace the Durable Object script belongs to. */
+          dispatch_namespace: v.optional(v.string()),
+          /** The environment of the script_name to bind to. */
+          environment: v.optional(v.string()),
+          /** Namespace identifier tag. */
+          namespace_id: v.optional(v.string()),
+          /** The script where the Durable Object is defined, if it is external to this Worker. */
+          script_name: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("hyperdrive"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the D1 database to bind to. */
+          id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("inherit"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The old name of the inherited binding. */
+          old_name: v.optional(v.string()),
+          /** Identifier for the version to inherit the binding from. */
+          version_id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("images"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("json"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /**
+           * JSON data to use.
+           *
+           * Default: `null`.
+           */
+          json: v.optional(v.unknown()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("kv_namespace"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Namespace identifier tag. */
+          namespace_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("media"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("mtls_certificate"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the certificate to bind to. */
+          certificate_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("plain_text"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The text value to use. */
+          text: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("pipelines"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Pipeline to bind to. */
+          pipeline: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("k2"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** ID of a K2 stream owned by the account deploying the Worker. */
+          stream: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("queue"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Queue to bind to. */
+          queue_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("ratelimit"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Namespace identifier tag. */
+          namespace_id: v.string(),
+          /** The rate limit configuration. */
+          simple: v.object({
             /** The number of requests that the limit allows in each period. */
             limit: v.optional(v.number()),
             /** Duration in seconds to apply the mitigation action after the rate limit is exceeded. */
@@ -555,50 +658,154 @@ const workersVersionItems = {
             /** The period in seconds. */
             period: v.optional(v.pipe(v.number(), v.integer())),
           }),
-        ),
-        /** R2 bucket to bind to. */
-        bucket_name: v.optional(v.string()),
-        /** The [jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions) of the R2 bucket. */
-        jurisdiction: v.optional(v.picklist(values["bindings[].jurisdiction"])),
-        /** List of allowed destination addresses. */
-        allowed_destination_addresses: v.optional(v.array(v.string())),
-        /** List of allowed sender addresses. */
-        allowed_sender_addresses: v.optional(v.array(v.string())),
-        /** Destination address for the email. */
-        destination_address: v.optional(v.string()),
-        /** Entrypoint to invoke on the target Worker. */
-        entrypoint: v.optional(v.string()),
-        /** Name of Worker to bind to. */
-        service: v.optional(v.string()),
-        /** Name of the Vectorize index to bind to. */
-        index_name: v.optional(v.string()),
-        /** Name of the secret in the store. */
-        secret_name: v.optional(v.string()),
-        /** ID of the store containing the secret. */
-        store_id: v.optional(v.string()),
-        /** ID of the Flagship app to bind to for feature flag evaluation. */
-        app_id: v.optional(v.string()),
-        /** Algorithm-specific key parameters, as SubtleCrypto's `importKey` takes them, such as `{ "name": "HMAC", "hash": "SHA-256" }`. */
-        algorithm: v.optional(v.unknown()),
-        /** Data format of the key. */
-        format: v.optional(v.picklist(values["bindings[].format"])),
-        /** Base64-encoded key data. */
-        key_base64: v.optional(v.string()),
-        /** Key data in JSON Web Key format. */
-        key_jwk: v.optional(v.unknown()),
-        /** Allowed operations with the key. */
-        usages: v.optional(v.array(v.picklist(values["bindings[].usages"]))),
-        /** Name of the Workflow to bind to. */
-        workflow_name: v.optional(v.string()),
-        /** Identifier of the VPC service to bind to. */
-        service_id: v.optional(v.string()),
-        /** Enables Gateway identity for the binding. */
-        identity: v.optional(v.picklist(values["bindings[].identity"])),
-        /** Identifier of the network to bind to. */
-        network_id: v.optional(v.string()),
-        /** UUID of the Cloudflare Tunnel to bind to. */
-        tunnel_id: v.optional(v.string()),
-      }),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("r2_bucket"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** R2 bucket to bind to. */
+          bucket_name: v.string(),
+          /** The [jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions) of the R2 bucket. */
+          jurisdiction: v.optional(
+            v.picklist(values["bindings[].jurisdiction"]),
+          ),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secret_text"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The text value to use. */
+          text: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("send_email"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** List of allowed destination addresses. */
+          allowed_destination_addresses: v.optional(v.array(v.string())),
+          /** List of allowed sender addresses. */
+          allowed_sender_addresses: v.optional(v.array(v.string())),
+          /** Destination address for the email. */
+          destination_address: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("service"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The environment of the script_name to bind to. */
+          environment: v.optional(v.string()),
+          /** Entrypoint to invoke on the target Worker. */
+          entrypoint: v.optional(v.string()),
+          /** Name of Worker to bind to. */
+          service: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("text_blob"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vectorize"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the Vectorize index to bind to. */
+          index_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("version_metadata"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secrets_store_secret"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Name of the secret in the store. */
+          secret_name: v.string(),
+          /** ID of the store containing the secret. */
+          store_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("flagship"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** ID of the Flagship app to bind to for feature flag evaluation. */
+          app_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("secret_key"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Algorithm-specific key parameters, as SubtleCrypto's `importKey` takes them, such as `{ "name": "HMAC", "hash": "SHA-256" }`. */
+          algorithm: v.unknown(),
+          /** Data format of the key. */
+          format: v.picklist(values["bindings[].format"]),
+          /** Base64-encoded key data. */
+          key_base64: v.optional(v.string()),
+          /** Key data in JSON Web Key format. */
+          key_jwk: v.optional(v.unknown()),
+          /** Allowed operations with the key. */
+          usages: v.array(v.picklist(values["bindings[].usages"])),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("workflow"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The exported class name of the Durable Object. */
+          class_name: v.optional(v.string()),
+          /** The script where the Durable Object is defined, if it is external to this Worker. */
+          script_name: v.optional(v.string()),
+          /** Name of the Workflow to bind to. */
+          workflow_name: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("wasm_module"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The name of the file containing the data content. */
+          part: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vpc_service"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Identifier of the VPC service to bind to. */
+          service_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("vpc_network"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** Enables Gateway identity for the binding. */
+          identity: v.optional(v.picklist(values["bindings[].identity"])),
+          /** Identifier of the network to bind to. */
+          network_id: v.optional(v.string()),
+          /** UUID of the Cloudflare Tunnel to bind to. */
+          tunnel_id: v.optional(v.string()),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("worker_loader"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+        }),
+      ]),
     ),
   },
   // TODO: Only a deployed version applies its exports: `deploy=true`, or a
@@ -1026,6 +1233,15 @@ export const WorkersVersion = workersVersion
     //   refused. The versions of Workers older than 30 seconds (up to 2.5
     //   minutes) were refused only with 10071, never with 10007. Reads of Workers
     //   that no call changed weren't refused.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out
+    //   deploy, which no field maps. Deploys the version to all of the Worker's
+    //   traffic, with a new deployment.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out
+    //   env, which no field maps. The bindings keyed by name, each without its
+    //   `name`. It carries the same bindings as `bindings`. A request sends one
+    //   of them.
     create: async (params) => {
       try {
         const output = await workers.createVersion(createRequest(params));
@@ -1035,6 +1251,9 @@ export const WorkersVersion = workersVersion
       }
     },
 
+    // TODO: the request of GET
+    //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
+    //   leaves out include, which no field maps. Adds `modules` to the answer.
     read: async (key) => {
       let output: GetVersionOutput | undefined;
       try {

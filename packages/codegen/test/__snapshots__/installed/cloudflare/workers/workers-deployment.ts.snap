@@ -249,6 +249,11 @@ export const WorkersDeployment = workersDeployment
     //   Workers were missing, all in a single round at 17:06:49 and 17:26:42 UTC,
     //   for up to 2.1 seconds, and the new Workers' deployments were listed at
     //   once.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/workers/scripts/{script_name}/deployments leaves
+    //   out force, which no field maps. Creates the deployment even when
+    //   Cloudflare would block it, such as a rollback to a version from before a
+    //   secret changed.
     create: async (params) => {
       try {
         const output = await workers.createDeployment(createRequest(params));

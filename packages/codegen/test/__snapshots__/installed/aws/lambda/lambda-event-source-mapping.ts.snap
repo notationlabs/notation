@@ -1027,6 +1027,13 @@ const readParams = (output: GetEventSourceMappingOutput) => ({
 export const LambdaEventSourceMapping = lambdaEventSourceMapping
   .defineSchema(lambdaEventSourceMappingItems)
   .defineOperations({
+    // TODO: the request of CreateEventSourceMapping leaves out
+    //   SelfManagedEventSource, which no field maps. The self-managed Kafka
+    //   cluster's bootstrap servers. Not a field: the schema can't type its
+    //   `Endpoints`, a map of lists.
+    // TODO: the request of CreateEventSourceMapping leaves out
+    //   SelfManagedEventSource.Endpoints, which no field maps.
+    //   `KAFKA_BOOTSTRAP_SERVERS`, with a list of the servers' `host:port`.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.

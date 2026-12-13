@@ -472,6 +472,9 @@ export const IAMRole = iamRole.defineSchema(iamRoleItems).defineOperations({
   // TODO: after UpdateRole, make TagRole when tags are added or their values
   //   change.
   // TODO: after UpdateRole, make UntagRole when tags are removed.
+  // TODO: the request of UpdateRole leaves out ResetMaxSigninSessionDuration,
+  //   which no field maps. `true` removes the role's
+  //   `MaxSigninSessionDuration`.
   update: async (key, _patch, params) => {
     const iam = iamClient();
     try {

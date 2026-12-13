@@ -10,6 +10,7 @@ import {
   namesCall,
   parseType,
   propertyAccess,
+  propertyKey,
   requestType,
   type Blueprint,
   type Call,
@@ -46,6 +47,24 @@ export type Draft = {
 
   /** The resource module's code. */
   code: string;
+
+  /**
+   * What the requests of the calls that the module makes leave out, which
+   * the module's TODOs list too.
+   */
+  omitted: Omission[];
+};
+
+/** A path that a call can send, which the draft's request leaves out. */
+export type Omission = {
+  operation: Lifecycle;
+  call: string;
+
+  /** The path in the request, as the blueprint gives it. */
+  path: string;
+
+  /** Why the request leaves it out, such as `which no field maps`. */
+  reason: string;
 };
 
 type DraftPaths = ReturnType<typeof draftPaths>;
@@ -299,7 +318,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     context,
     inOrder(operations).map((operation) => operation.call),
   );
-  const code = resourceModule(
+  const { code, omitted } = resourceModule(
     { ...context, client },
     {
       params: paramsToWrite,
@@ -311,7 +330,12 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     },
   );
 
-  return { packageName: paths.packageName, path: paths.resource, code };
+  return {
+    packageName: paths.packageName,
+    path: paths.resource,
+    code,
+    omitted,
+  };
 }
 
 function draftContext(blueprint: Blueprint): Context {
@@ -1158,15 +1182,19 @@ function todoLines(todos: string[], indent: string): string {
     .join("");
 }
 
-function resourceModule(context: CallContext, input: ResourceInput): string {
+function resourceModule(
+  context: CallContext,
+  input: ResourceInput,
+): { code: string; omitted: Omission[] } {
   const { blueprint, name } = context;
-  const { params, operations, shape, dependencies } = input;
+  const { params, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
   const itemsName = `${camel(name)}Items`;
 
   const uses = { values: false };
-  const schema = schemaItems(context, params, operations.create);
-  const requests = requestBuilders(context, params, operations);
+  const schema = schemaItems(context, params, input.operations.create);
+  const requests = requestBuilders(context, params, input.operations);
+  const operations = withOmissions(input.operations, requests.omitted);
   const read = readParams(
     context,
     operations.read,
@@ -1208,13 +1236,41 @@ function resourceModule(context: CallContext, input: ResourceInput): string {
       : "",
     `${todoLines([...input.resourceTodos, ...schema.todos], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
+    binaryHelpers([...requests.code, read.code].join("\n")),
     ...requests.code,
     read.code,
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
   ].filter(Boolean);
 
-  return `${code.join("\n\n")}\n`;
+  return { code: `${code.join("\n\n")}\n`, omitted: requests.omitted };
+}
+
+// An operation says, in a TODO, each path that its call can send and its
+// request leaves out, so that a draft whose call needs one doesn't look
+// finished.
+function withOmissions(
+  operations: Operations,
+  omitted: Omission[],
+): Operations {
+  const add = (operation: DraftOperation): DraftOperation => ({
+    ...operation,
+    todos: [
+      ...operation.todos,
+      ...omitted
+        .filter((entry) => entry.operation === operation.lifecycle)
+        .map(
+          (entry) =>
+            `the request of ${entry.call} leaves out ${entry.path}, ${entry.reason}`,
+        ),
+    ],
+  });
+  return {
+    create: add(operations.create),
+    read: add(operations.read),
+    update: operations.update && add(operations.update),
+    delete: add(operations.delete),
+  };
 }
 
 /** What the resource module names from the modules that it imports. */
@@ -1351,13 +1407,30 @@ function requestEntries(
   operation: DraftOperation,
   params: Param[],
   source: (param: Param) => string | undefined,
+  /** Gets each path that the request leaves out. */
+  omitted: Omission[],
   fromKey = false,
 ): [string, string][] {
   const { call } = operation;
+  const omit = (mappings: SentMapping[], reason: string) => {
+    for (const entry of mappings) {
+      omitted.push({
+        operation: operation.lifecycle,
+        call: call.name,
+        path: entry.blueprintPath,
+        reason,
+      });
+    }
+  };
+  omitted.push(...unmappedSends(operation));
   const toInput = inputPath(index.blueprint, operation);
-  const sent = new Map<string, Mapping[]>();
+  const sent = new Map<string, SentMapping[]>();
   for (const mapping of call.sends.filter(isMapped)) {
-    const entry = { ...mapping, path: toInput(mapping.path) };
+    const entry = {
+      ...mapping,
+      path: toInput(mapping.path),
+      blueprintPath: mapping.path,
+    };
     const top = topField(index, entry.field);
     sent.set(top, [...(sent.get(top) ?? []), entry]);
   }
@@ -1368,11 +1441,29 @@ function requestEntries(
     const expression = param && source(param);
     const inside = mappings.filter((entry) => entry.field !== top);
     if (!expression && param) {
-      if (fromKey && !isRequiredBy(param.field, call.name)) continue;
+      if (fromKey && !isRequiredBy(param.field, call.name)) {
+        omit(mappings, "since the request is built from the key");
+        continue;
+      }
+      if (
+        param.propertyType === "computed" &&
+        !isRequiredBy(param.field, call.name)
+      ) {
+        omit(
+          mappings,
+          `since ${top} is an output, which the params don't have`,
+        );
+        continue;
+      }
       if (!fromKey && param.immutable && inside.length === mappings.length) {
+        omit(mappings, "since the param is immutable");
         continue;
       }
       if (!fromKey && param.immutable && unchangedBy(param.field, call)) {
+        omit(
+          mappings,
+          `since the param is immutable, and ${call.name} doesn't change it`,
+        );
         continue;
       }
       if (!fromKey && param.immutable) {
@@ -1387,13 +1478,45 @@ function requestEntries(
       );
     }
     for (const entry of mappings) {
-      if (entry.field === top) entries.push([expression, entry.path]);
+      if (entry.field === top) {
+        entries.push([binaryAs(index, top, expression, "bytes"), entry.path]);
+      }
     }
     if (inside.length > 0) {
       entries.push(...insideEntries(index, call, top, expression, inside));
     }
   }
   return entries;
+}
+
+/** A mapping whose path is in the method's input, with the blueprint's path. */
+type SentMapping = Mapping & { blueprintPath: string };
+
+// A send that no field maps has no value in the params. A send whose members
+// are mapped, such as SetQueueAttributes' `Attributes`, is sent with them.
+function unmappedSends(operation: DraftOperation): Omission[] {
+  const { call } = operation;
+  const mapped = call.sends.filter(isMapped).map((entry) => entry.path);
+  return call.sends
+    .filter((entry) => !isMapped(entry))
+    .filter(
+      (entry) =>
+        !mapped.some(
+          (path) =>
+            path.startsWith(`${entry.path}.`) ||
+            path.startsWith(`${entry.path}[`),
+        ),
+    )
+    .map((entry) => {
+      const required = "required" in entry && entry.required;
+      const text = "text" in entry && entry.text ? `. ${entry.text}` : "";
+      return {
+        operation: operation.lifecycle,
+        call: call.name,
+        path: entry.path,
+        reason: `which no field maps${required ? `, though ${call.name} requires it` : ""}${text}`,
+      };
+    });
 }
 
 /**
@@ -1446,7 +1569,7 @@ function insideEntries(
     return [
       ...projected,
       ...inside.map((entry): [string, string] => [
-        access(entry, true),
+        binaryAs(index, entry.field, access(entry, true), "bytes"),
         entry.path,
       ]),
     ];
@@ -1454,12 +1577,104 @@ function insideEntries(
 
   const object = literal(
     inside.map((entry, i) => [
-      access(entry, false),
+      binaryAs(index, entry.field, access(entry, false), "bytes"),
       segments[i]!.slice(shared.length).join("."),
     ]),
     call.name,
   );
   return [...projected, [`${value} && ${object}`, shared.join(".")]];
+}
+
+// A param can't hold bytes, as the reconciler records params and a class
+// instance such as Uint8Array isn't durable. So a binary field is a string
+// param, which a request sends as its UTF-8 bytes, and a read decodes. The
+// helpers that convert them are named so that no property access matches.
+const BINARY_HELPERS = { bytes: "utf8Bytes", text: "utf8Text" } as const;
+
+function hasBinary(index: FieldIndex, path: string): boolean {
+  const field = index.get(path);
+  if (parseType(field.type).item === "binary") return true;
+  if (!field.fields) return false;
+  return index
+    .children(index.container(path))
+    .some((member) => hasBinary(index, member));
+}
+
+/**
+ * Returns the expression of the field's value with each binary value in it
+ * converted to bytes for a request, or to text from a response. An object
+ * with a binary member is copied with the member converted, and a list or a
+ * map with binary entries is mapped.
+ */
+function binaryAs(
+  index: FieldIndex,
+  path: string,
+  expression: string,
+  to: keyof typeof BINARY_HELPERS,
+): string {
+  if (!hasBinary(index, path)) return expression;
+  const field = index.get(path);
+  const { collections, item } = parseType(field.type);
+
+  const entry = (value: string): string => {
+    if (item === "binary") return `${BINARY_HELPERS[to]}(${value})`;
+    const members = index
+      .children(index.container(path))
+      .filter((member) => index.get(member).role !== "output" || to === "text")
+      .filter((member) => hasBinary(index, member))
+      .map((member) => {
+        const name = index.get(member).name;
+        const converted = binaryAs(
+          index,
+          member,
+          `${value}${propertyAccess(name)}`,
+          to,
+        );
+        return `${propertyKey(name)}: ${converted}`;
+      });
+    return `${value} && { ...${value}, ${members.join(", ")} }`;
+  };
+
+  const wrap = (value: string, depth: number): string => {
+    if (depth === collections.length) return entry(value);
+    const name = `entry${depth}`;
+    const inner = wrap(name, depth + 1);
+    if (collections[depth] === "list") {
+      return `${value}?.map((${name}) => ${inner})`;
+    }
+    return `${value} && Object.fromEntries(Object.entries(${value}).map(([key${depth}, ${name}]) => [key${depth}, ${inner}]))`;
+  };
+
+  const value = /^[\w$.?]+$/.test(expression) ? expression : `(${expression})`;
+  return wrap(value, 0);
+}
+
+/** The helpers that `binaryAs` calls in the code, with a TODO. */
+function binaryHelpers(code: string): string {
+  const uses = (name: string) =>
+    new RegExp(`(?<![\\w$.])${name}\\(`).test(code);
+  const helpers: string[] = [];
+  if (uses(BINARY_HELPERS.bytes)) {
+    helpers.push(
+      `function ${BINARY_HELPERS.bytes}(text: string): Uint8Array;`,
+      `function ${BINARY_HELPERS.bytes}(text: string | undefined): Uint8Array | undefined;`,
+      `function ${BINARY_HELPERS.bytes}(text: string | undefined): Uint8Array | undefined {\n  return text === undefined ? undefined : new TextEncoder().encode(text);\n}`,
+    );
+  }
+  if (uses(BINARY_HELPERS.text)) {
+    helpers.push(
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array): string;`,
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array | null | undefined): string | undefined;`,
+      `function ${BINARY_HELPERS.text}(bytes: Uint8Array | null | undefined): string | undefined {\n  return bytes == null ? undefined : new TextDecoder().decode(bytes);\n}`,
+    );
+  }
+  if (helpers.length === 0) return "";
+  return `${todoLines(
+    [
+      "a binary field is a string param, which a request sends as its UTF-8 bytes and a read decodes as UTF-8. Change the encoding when the param holds other data, such as base64",
+    ],
+    "",
+  )}${helpers.join("\n")}`;
 }
 
 /** `.a?.b` for `a.b`, with `?.` before the first name too when `optional`. */
@@ -1502,7 +1717,12 @@ function entryProjections(
     }
     const entries = lists.get(list!) ?? [];
     entries.push([
-      `entry${memberAccess(member, false)}`,
+      binaryAs(
+        index,
+        entry.field,
+        `entry${memberAccess(member, false)}`,
+        "bytes",
+      ),
       rest.replace(/^\./, ""),
     ]);
     lists.set(list!, entries);
@@ -1542,8 +1762,15 @@ function requestBuilders(
   context: CallContext,
   params: Param[],
   operations: Operations,
-): { code: string[]; types: string[]; sameKey: boolean; keySent: boolean } {
+): {
+  code: string[];
+  types: string[];
+  sameKey: boolean;
+  keySent: boolean;
+  omitted: Omission[];
+} {
   const { name, client } = context;
+  const omitted: Omission[] = [];
   const { create, read, update } = operations;
   const fromKey = (param: Param) =>
     param.role ? `key.${param.name}` : undefined;
@@ -1552,13 +1779,16 @@ function requestBuilders(
     context.index,
     create,
     params,
-    (param) => `params.${param.name}`,
+    (param) =>
+      param.propertyType === "computed" ? undefined : `params.${param.name}`,
+    omitted,
   );
   const readEntries = requestEntries(
     context.index,
     read,
     params,
     fromKey,
+    omitted,
     true,
   );
   const deleteEntries = requestEntries(
@@ -1566,6 +1796,7 @@ function requestBuilders(
     operations.delete,
     params,
     fromKey,
+    omitted,
     true,
   );
   const sameKey = JSON.stringify(readEntries) === JSON.stringify(deleteEntries);
@@ -1582,6 +1813,7 @@ function requestBuilders(
       update,
       params,
       updateSource(update),
+      omitted,
     );
     types.push(client.inputType(update.call));
     code.push(
@@ -1594,7 +1826,7 @@ function requestBuilders(
       : `const readRequest = (key: ${name}Key) => (${request(read, readEntries)});\n\nconst deleteRequest = (key: ${name}Key) => (${request(operations.delete, deleteEntries)});`,
   );
 
-  return { code, types, sameKey, keySent: readEntries.length > 0 };
+  return { code, types, sameKey, keySent: readEntries.length > 0, omitted };
 }
 
 function readParams(
@@ -1609,7 +1841,7 @@ function readParams(
     .filter((param) => readValues.has(param.name))
     .map(
       (param) =>
-        `  ${param.name}: output.${readValues.get(param.name)!.replace(/\./g, "?.")},`,
+        `  ${param.name}: ${binaryAs(context.index, param.path, `output.${readValues.get(param.name)!.replace(/\./g, "?.")}`, "text")},`,
     );
 
   return {

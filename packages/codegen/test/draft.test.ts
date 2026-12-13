@@ -763,6 +763,170 @@ describe("an update call that sends an immutable param", () => {
   });
 });
 
+describe("a binary field", () => {
+  const { code } = draft(retyped(logGroup, { kmsKeyId: "binary" }), options());
+
+  it("is a string param, as a param can't hold bytes", () => {
+    expect(code).toContain("  KmsKeyId: string;");
+    expect(code).toMatch(/KmsKeyId: \{[^}]*value: v\.string\(\),/);
+  });
+
+  it("is sent as the UTF-8 bytes of the string, and read as UTF-8 text, with a TODO", () => {
+    expect(code).toContain("kmsKeyId: utf8Bytes(params.KmsKeyId),");
+    expect(code).toContain("KmsKeyId: utf8Text(output.kmsKeyId),");
+    expect(code).toContain(
+      "return text === undefined ? undefined : new TextEncoder().encode(text);",
+    );
+    expect(code).toContain("// TODO: a binary field is a string param");
+  });
+
+  it("is converted in each entry of a list param that is sent whole", () => {
+    const blueprint = sendingEntries([["Layers", "layers"]]);
+    blueprint.fields
+      .find((field) => field.name === "layers")!
+      .fields!.find((field) => field.name === "arn")!.type = "binary";
+    const { code } = draft(blueprint, options());
+
+    expect(code).toContain(
+      "Layers: params.Layers?.map((entry0) => entry0 && { ...entry0, arn: utf8Bytes(entry0.arn) }),",
+    );
+  });
+
+  it("leaves out the helpers when no field is binary", () => {
+    expect(draft(logGroup, options()).code).not.toContain("utf8Bytes");
+  });
+});
+
+describe("an input enum with values that only a read returns", () => {
+  const blueprint: Blueprint = structuredClone(logGroup);
+  blueprint.fields.find(
+    (field) => field.name === "logGroupClass",
+  )!.readOnlyValues = { values: ["DELIVERY"] };
+  const { code } = draft(blueprint, options());
+
+  it("leaves them out of the param's type and validator, as a request can't send them", () => {
+    expect(code).toContain(
+      'LogGroupClass?: Exclude<(typeof values)["logGroupClass"][number], "DELIVERY">;',
+    );
+    expect(code).toContain(
+      'value: v.picklist(["STANDARD", "INFREQUENT_ACCESS", "ESSENTIALS"]),',
+    );
+  });
+});
+
+describe("an object whose members are required by the values of a sibling enum", () => {
+  // A list param `rules` of entries with an enum `kind`, `size`, which kind
+  // `big` requires and alone accepts, and `unit`, which `size` requires.
+  const rules = () => {
+    const blueprint = sendingEntries([]);
+    const input = (name: string, type: string, rest: Partial<Field> = {}) => ({
+      name,
+      type,
+      role: "input" as const,
+      notes: [],
+      ...rest,
+    });
+    blueprint.fields.push(
+      input("rules", "list<object>", {
+        fields: [
+          input("kind", "enum", {
+            values: ["big", "small"],
+            requiredBy: [{ call: "CreateLogGroup" }],
+          }),
+          input("size", "integer", {
+            requiredWhen: { field: "rules[].kind", is: ["big"] },
+            acceptedWhen: { field: "rules[].kind", is: ["big"] },
+          }),
+          input("unit", "string", {
+            requiredWhen: { field: "rules[].size", set: true },
+          }),
+        ],
+      }) as Field,
+    );
+    blueprint.calls
+      .find((call) => call.name === "CreateLogGroup")!
+      .sends.push({ path: "rules", field: "rules" });
+    return draft(blueprint, options()).code;
+  };
+  const code = rules();
+
+  it("is checked by a variant on the enum, with the members that each value accepts", () => {
+    expect(code).toMatch(
+      /v\.variant\("kind", \[\s+v\.object\(\{\s+kind: v\.literal\("big"\),\s+size: v\.pipe\(v\.number\(\), v\.integer\(\)\),\s+unit: v\.optional\(v\.string\(\)\),\s+\}\),\s+v\.object\(\{\s+kind: v\.literal\("small"\),\s+unit: v\.optional\(v\.string\(\)\),\s+\}\),\s+\]\)/,
+    );
+  });
+
+  it("reports a condition on another field, which the variant doesn't check", () => {
+    expect(code).toMatch(
+      /TODO: rules\[\]\.unit: optional, since the validator can't check that it is\s+\/\/\s+required when rules\[\]\.size is set\./,
+    );
+    expect(code).not.toContain("TODO: rules[].size: optional");
+  });
+});
+
+describe("a send that the request leaves out", () => {
+  it("is named in a TODO of the operation, with the call's text, when no field maps it", () => {
+    const { code, omitted } = draft(logGroup, options());
+
+    expect(code).toMatch(
+      /TODO: the request of DescribeLogGroups leaves out limit, which no field\s+\/\/\s+maps\./,
+    );
+    expect(omitted).toContainEqual({
+      operation: "read",
+      call: "DescribeLogGroups",
+      path: "limit",
+      reason: expect.stringMatching(/^which no field maps/),
+    });
+  });
+
+  it("says when the call requires it", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    const limit = blueprint.calls
+      .find((call) => call.name === "DescribeLogGroups")!
+      .sends.find((entry) => entry.path === "limit")!;
+    Object.assign(limit, { required: true });
+
+    expect(draft(blueprint, options()).omitted).toContainEqual(
+      expect.objectContaining({
+        path: "limit",
+        reason: expect.stringMatching(
+          /^which no field maps, though DescribeLogGroups requires it/,
+        ),
+      }),
+    );
+  });
+
+  it("is named when a request built from the key leaves out a field", () => {
+    expect(draft(logGroup, options()).omitted).toContainEqual({
+      operation: "read",
+      call: "DescribeLogGroups",
+      path: "logGroupClass",
+      reason: "since the request is built from the key",
+    });
+  });
+
+  it("is named when the create can send an output, which the params don't have", () => {
+    const blueprint: Blueprint = structuredClone(logGroup);
+    blueprint.calls
+      .find((call) => call.name === "CreateLogGroup")!
+      .sends.push({ path: "arn", field: "arn" });
+    const { code, omitted } = draft(blueprint, options());
+
+    expect(code).not.toContain("params.Arn");
+    expect(omitted).toContainEqual({
+      operation: "create",
+      call: "CreateLogGroup",
+      path: "arn",
+      reason: "since arn is an output, which the params don't have",
+    });
+  });
+
+  it("isn't named when the request sends its members", () => {
+    const { omitted } = draft(secret, options());
+    expect(omitted.map((entry) => entry.path)).not.toContain("$");
+  });
+});
+
 describe("a json field", () => {
   it("takes any value", () => {
     const { code } = draft(

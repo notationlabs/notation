@@ -1285,6 +1285,15 @@ const lambdaFunctionItems = {
   },
 } as const;
 
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+
 const createRequest = (
   params: LambdaFunctionCreateParams,
 ): CreateFunctionInput => ({
@@ -1293,7 +1302,7 @@ const createRequest = (
   Role: params.Role,
   Handler: params.Handler,
   Code: params.Code && {
-    ZipFile: params.Code.ZipFile,
+    ZipFile: utf8Bytes(params.Code.ZipFile),
     S3Bucket: params.Code.S3Bucket,
     S3Key: params.Code.S3Key,
     S3ObjectVersion: params.Code.S3ObjectVersion,
@@ -1406,6 +1415,12 @@ export const LambdaFunction = lambdaFunction
     //   ResourceConflictException already exists.
     // TODO: A new function is Pending for a few seconds. Lambda refuses
     //   UpdateFunctionConfiguration and UpdateFunctionCode until it is Active.
+    // TODO: the request of CreateFunction leaves out Publish, which no field
+    //   maps. `true` publishes version 1 of the function from its initial
+    //   configuration as part of the call. It isn't stored on the function: the
+    //   version is a resource of its own.
+    // TODO: the request of CreateFunction leaves out PublishTo, which no field
+    //   maps. Publishes to `$LATEST.PUBLISHED`.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
@@ -1421,6 +1436,9 @@ export const LambdaFunction = lambdaFunction
     // TODO: after GetFunction, make GetFunctionRecursionConfig.
     // TODO: after GetFunction, make GetRuntimeManagementConfig.
     // TODO: after GetFunction, make GetFunctionCodeSigningConfig.
+    // TODO: the request of GetFunction leaves out Qualifier, which no field
+    //   maps. A version or alias of the function. The unpublished version,
+    //   `$LATEST`, by default.
     read: async (key) => {
       let output: GetFunctionOutput | undefined;
       const lambda = lambdaClient();
@@ -1474,6 +1492,9 @@ export const LambdaFunction = lambdaFunction
     // TODO: DeleteFunction deletes the function and its versions and aliases at
     //   once, also while it is Pending. Its event source mappings remain and must
     //   be deleted on their own.
+    // TODO: the request of DeleteFunction leaves out Qualifier, which no field
+    //   maps. A version to delete. Without it, the function and all of its
+    //   versions and aliases are deleted.
     delete: async (key) => {
       const lambda = lambdaClient();
       try {

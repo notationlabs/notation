@@ -145,6 +145,13 @@ export const IAMAttachedPolicy = iamAttachedPolicy
     //   policy attached to the role, so the program pages through the list and
     //   keeps the entry whose `PolicyArn` equals the attachment's. The attachment
     //   doesn't exist when no entry has it.
+    // TODO: the request of ListAttachedRolePolicies leaves out PathPrefix,
+    //   which no field maps. Returns the policies whose paths begin with the
+    //   prefix. The default is `/`, which returns every policy.
+    // TODO: the request of ListAttachedRolePolicies leaves out Marker, which no
+    //   field maps.
+    // TODO: the request of ListAttachedRolePolicies leaves out MaxItems, which
+    //   no field maps. 1 to 1,000. The default is 100.
     // TODO: ListAttachedRolePolicies returns its result in pages, and the draft
     //   reads only the first page.
     read: async (key) => {

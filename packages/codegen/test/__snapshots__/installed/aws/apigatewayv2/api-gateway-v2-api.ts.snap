@@ -417,6 +417,16 @@ const readParams = (output: GetApiOutput) => ({
 export const APIGatewayV2Api = apiGatewayV2Api
   .defineSchema(apiGatewayV2ApiItems)
   .defineOperations({
+    // TODO: the request of CreateApi leaves out CredentialsArn, which no field
+    //   maps. Quick create: the credentials of the integration that quick create
+    //   makes, the ARN of a role of the caller's account. API Gateway doesn't
+    //   check that the role exists.
+    // TODO: the request of CreateApi leaves out RouteKey, which no field maps.
+    //   Quick create: the route key of the route that quick create makes,
+    //   `$default` by default.
+    // TODO: the request of CreateApi leaves out Target, which no field maps.
+    //   Quick create: the URL or the Lambda function ARN of the HTTP_PROXY or
+    //   AWS_PROXY integration that quick create makes.
     create: async (params) => {
       const apiGatewayV2 = apiGatewayV2Client();
       try {
@@ -449,6 +459,15 @@ export const APIGatewayV2Api = apiGatewayV2Api
     //   it.
     // TODO: after UpdateApi, make TagResource when tags are added or changed.
     // TODO: after UpdateApi, make UntagResource when tags are removed.
+    // TODO: the request of UpdateApi leaves out CredentialsArn, which no field
+    //   maps. Quick create: changes the credentials of the integration that quick
+    //   create made.
+    // TODO: the request of UpdateApi leaves out RouteKey, which no field maps.
+    //   Quick create: a route key other than that of the route that quick create
+    //   made is refused.
+    // TODO: the request of UpdateApi leaves out Target, which no field maps.
+    //   Quick create: changes the URI of the integration that quick create made.
+    //   On an HTTP API without one, makes a `$default` route and its integration.
     update: async (key, _patch, params) => {
       const apiGatewayV2 = apiGatewayV2Client();
       try {

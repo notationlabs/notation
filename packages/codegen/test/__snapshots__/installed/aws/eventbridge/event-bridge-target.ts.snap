@@ -930,6 +930,10 @@ export const EventBridgeTarget = eventBridgeTarget
     // TODO: No call reads one target. ListTargetsByRule lists every target of
     //   the rule, so the program pages through the list and keeps the entry whose
     //   `Id` is the target's. The target doesn't exist when no entry has it.
+    // TODO: the request of ListTargetsByRule leaves out NextToken, which no
+    //   field maps.
+    // TODO: the request of ListTargetsByRule leaves out Limit, which no field
+    //   maps. 1 to 100.
     // TODO: ListTargetsByRule returns its result in pages, and the draft reads
     //   only the first page.
     read: async (key) => {
@@ -959,6 +963,9 @@ export const EventBridgeTarget = eventBridgeTarget
       }
     },
 
+    // TODO: the request of RemoveTargets leaves out Force, which no field maps.
+    //   Lets the call remove a target of a rule that an AWS service manages,
+    //   which is refused with ManagedRuleException without it.
     delete: async (key) => {
       const eventBridge = eventBridgeClient();
       try {

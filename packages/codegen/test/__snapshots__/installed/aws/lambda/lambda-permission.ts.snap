@@ -286,7 +286,6 @@ const createRequest = (
   SourceAccount: params.SourceAccount,
   EventSourceToken: params.EventSourceToken,
   Qualifier: params.Qualifier,
-  RevisionId: params.RevisionId,
   PrincipalOrgID: params.PrincipalOrgID,
 });
 
@@ -318,6 +317,8 @@ export const LambdaPermission = lambdaPermission
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceConflictException already exists.
+    // TODO: the request of AddPermission leaves out RevisionId, since
+    //   RevisionId is an output, which the params don't have.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
@@ -353,6 +354,8 @@ export const LambdaPermission = lambdaPermission
       return { ...key, ...readParams(output) };
     },
 
+    // TODO: the request of RemovePermission leaves out RevisionId, since the
+    //   request is built from the key.
     delete: async (key) => {
       const lambda = lambdaClient();
       try {

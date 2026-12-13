@@ -718,6 +718,10 @@ export const WorkersWorker = workersWorker
     //   (error 10064), or name in their `tail_consumers` (error 100109);
     //   `force=true` deletes it anyway, and removes it from those Workers'
     //   `tail_consumers`.
+    // TODO: the request of DELETE
+    //   /accounts/{account_id}/workers/workers/{worker_id} leaves out force,
+    //   which no field maps. Deletes the Worker even when other Workers still
+    //   refer to it.
     delete: async (key) => {
       try {
         await workers.deleteWorker(keyRequest(key));

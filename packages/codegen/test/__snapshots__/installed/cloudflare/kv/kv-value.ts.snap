@@ -228,11 +228,25 @@ const kvValueItems = {
   },
 } as const;
 
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+function utf8Text(bytes: Uint8Array): string;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined {
+  return bytes == null ? undefined : new TextDecoder().decode(bytes);
+}
+
 const createRequest = (params: KVValueCreateParams): PutValueInput => ({
   account_id: params.AccountId,
   namespace_id: params.NamespaceId,
   key_name: params.KeyName,
-  value: params.Value,
+  value: utf8Bytes(params.Value),
   metadata: params.Metadata,
   expiration: params.Expiration,
   expiration_ttl: params.ExpirationTtl,
@@ -245,7 +259,7 @@ const updateRequest = (
   account_id: key.AccountId,
   namespace_id: key.NamespaceId,
   key_name: key.KeyName,
-  value: params.Value,
+  value: utf8Bytes(params.Value),
   metadata: params.Metadata,
   expiration: params.Expiration,
   expiration_ttl: params.ExpirationTtl,
@@ -258,7 +272,7 @@ const keyRequest = (key: KVValueKey) => ({
 });
 
 const readParams = (output: GetValueOutput) => ({
-  Value: output.body,
+  Value: utf8Text(output.body),
   Expiration: output.expiration,
 });
 
