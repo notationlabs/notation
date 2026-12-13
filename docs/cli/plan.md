@@ -116,12 +116,12 @@ A resource can also have drift in such a field while its other changes are unkno
     EventBusName changed outside notation, may force replacement
 ```
 
-If an earlier deploy stopped during a create, the resource may or may not exist. When the code has changed a replacement-forcing field since then, deploy replaces the resource if it finds it:
+If an earlier deploy stopped during a create, the resource may or may not exist. When a replacement-forcing field may have changed since then, deploy replaces the resource only if it finds it and the field differs from what it finds. A value that is unknown before apply can turn out the same, and then deploy keeps the resource:
 
 ```text [pretty]
 -/+ replace aws/eventBridge/rule orders-rule (delete, then create)
     Name may force replacement
-    recovers a create that an earlier deploy did not finish, and replaces the resource if that create made it
+    recovers a create that an earlier deploy did not finish. If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds
 ```
 
 ## Replacement previews

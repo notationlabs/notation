@@ -232,7 +232,7 @@ function printPlanSummary(
     }
     if (node.mayTakeOver) {
       logger.info(
-        `    recovers a create that an earlier deploy did not finish${node.decision === "replace" ? ", and replaces the resource if that create made it" : ""}`,
+        `    recovers a create that an earlier deploy did not finish${node.decision === "replace" ? ". If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds" : ""}`,
       );
     }
     if (node.replacedDependency) {

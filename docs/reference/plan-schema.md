@@ -85,7 +85,7 @@ Every `PlanNode` carries one of ten `PlanDecision` values:
 | `delete-retired` | Superseded instance retired by an earlier `create-first` replacement awaiting deletion |
 | `noop` | Desired parameters and remote state match |
 
-When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. Deploy then replaces the resource if that create made it, and only creates the new one if it did not. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, `"drift-update"`, and `"keep-orphan"`, indicating that the existing resource instance and its credentials remain in place.
+When a resource has an unfinished `"creating"` record, the node sets `mayTakeOver: true`. The decision is `create`, or `replace` with `known: false` in `replaceFields` if a replacement-forcing parameter has changed since the unfinished create. If that create made the resource, deploy replaces it only when those fields differ from what it finds, and keeps it otherwise. If the create did not make it, deploy only creates the new one. `keepsResource(decision)` (`@notation/reconciler`) returns `true` for `"noop"`, `"update"`, `"drift-update"`, and `"keep-orphan"`, indicating that the existing resource instance and its credentials remain in place.
 
 ## Plan node fields
 
