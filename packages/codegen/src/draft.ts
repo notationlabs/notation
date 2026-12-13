@@ -2,6 +2,7 @@ import {
   BlueprintEmitter,
   FieldIndex,
   callRefName,
+  ignoredOnUpdateBy,
   describeCondition,
   errorId,
   isMapped,
@@ -1468,7 +1469,7 @@ function requestEntries(
       }
       if (!fromKey && param.immutable) {
         throw new Error(
-          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly would`,
+          `${call.name} sends ${top}, which the update can't send, since the param is immutable. The blueprint doesn't record that ${call.name} leaves ${top} unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ${call.name} would`,
         );
       }
     }
@@ -1521,15 +1522,19 @@ function unmappedSends(operation: DraftOperation): Omission[] {
 
 /**
  * Whether a request of the call can leave out the field without changing it:
- * the call accepts a request without it, and the field is createOnly, so no
- * call changes it. A field without that record may be cleared by a call that
- * sends the whole resource, such as EventBridge's PutRule, when the request
- * leaves it out. An `updatedBy` that doesn't name the call isn't that record,
- * as the blueprint format doesn't say that the list names every call that
- * changes the field.
+ * the call accepts a request without it, and the blueprint records that the
+ * call keeps the field. The field is createOnly, so no call changes it, or
+ * its ignoredOnUpdateBy names the call, which ignores the field on an
+ * existing resource. Without that record, a call that sends the whole
+ * resource may clear a field that the request leaves out. An `updatedBy`
+ * that doesn't name the call isn't that record, as the blueprint format
+ * doesn't say that the list names every call that changes the field.
  */
 function unchangedBy(field: Field, call: Call): boolean {
-  return !isRequiredBy(field, call.name) && field.createOnly === true;
+  if (isRequiredBy(field, call.name)) return false;
+  return (
+    field.createOnly === true || ignoredOnUpdateBy(field).includes(call.name)
+  );
 }
 
 // The fields that a call sends inside a param's object go in one object, such

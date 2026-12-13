@@ -748,6 +748,42 @@ describe("an update call that sends an immutable param", () => {
     );
   });
 
+  // As aws/eventbridge/rule 0.4.0 records it, in blueprint format 2.1.0.
+  const ignoredBy = (calls: string[]) => {
+    const blueprint = withUpdatedBy(undefined);
+    Object.assign(
+      blueprint.fields.find((field) => field.name === "Tags")!,
+      {
+        ignoredOnUpdateBy: { calls, proof: { tests: [] } },
+      },
+    );
+    return blueprint;
+  };
+
+  it("leaves the param out, with a TODO, when the call ignores it on an existing resource", () => {
+    const { code, omitted } = draft(ignoredBy(["PutRule"]), options());
+
+    expect(code).toContain("Tags: params.Tags,");
+    expect(code.match(/const updateRequest = [^;]*;/)![0]).not.toContain(
+      "Tags",
+    );
+    expect(code).toMatch(
+      /TODO: PutRule sends it, and the update leaves it out, since PutRule doesn't\s+\/\/\s+change it\./,
+    );
+    expect(omitted).toContainEqual({
+      operation: "update",
+      call: "PutRule",
+      path: "Tags",
+      reason: "since the param is immutable, and PutRule doesn't change it",
+    });
+  });
+
+  it("is refused when the param is ignored by another call than the update's", () => {
+    expect(() => draft(ignoredBy(["TagResource"]), options())).toThrow(
+      "The blueprint doesn't record that PutRule leaves Tags unchanged",
+    );
+  });
+
   it("leaves the param out, with a TODO, when no call changes it", () => {
     const blueprint = withUpdatedBy(undefined);
     blueprint.fields.find((field) => field.name === "Tags")!.createOnly = true;
