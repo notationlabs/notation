@@ -1,5 +1,41 @@
 # @notation/resource
 
+## 0.33.0
+
+### Minor Changes
+
+- 40af5eb: Deploy now creates, updates and replaces resources as a graph. Resources that don't depend on each other change at the same time, up to a limit of 10 by default, which `--concurrency` on `notation deploy` and `notation destroy` sets. A resource that fails no longer stops the deploy: only the resources that need it are left as they are, and deploy then reports every failed and skipped resource together. Events from different resources can interleave.
+
+  **If you write your own resource types:** deploy and destroy used to run one operation at a time, and no longer do. Only a dependency puts two resources in order. If several of your resources change one object at the provider by reading it and writing it back, such as entries in one list, they can now overwrite each other without an error. Make those operations wait for each other, as "Operations that run at once" in the docs on resources shows, or until then deploy with `--concurrency 1`.
+
+  A dependency cycle is applied once: the placeholder is created or replaced without the contributions of the other members, the other members are applied, and the placeholder is then updated with the contributions. Deploy and plan now refuse, before any change, the cycles that this can't apply: members whose types block each other's delete, a placeholder whose type blocks the delete of a member it takes a contribution from, and a member that reads an output of the placeholder that an update can change. Before, such a cycle could fail partway through a deploy.
+
+  When a resource needs a credential that deploy must rotate, the resources that take the same credential still run one at a time, and those that took the old value are updated right after the rotation, now alongside the resources that follow. Resources that take credentials of two producers that share a resource also run one at a time. When one resource needs new values of several credentials, deploy rotates them all before it updates the resources that took the old values, and updates each of those once, with every new value it takes, before it rotates another credential. If a resource that takes a credential fails, deploy no longer rotates that credential for a later resource, since the rotation would revoke the value that the failed resource still uses: the later resource is left as it is and reported. A deploy that was redelivered after a resource received a credential, and before deploy recorded it, now updates that resource in the same deploy rather than the next.
+
+  A resource that moves away, in code, from a resource that the same deploy replaces delete-first is still updated before the delete, as before, and so is a resource that blocks the delete only through other resources that block it. In rare states this order conflicts with the order of the code, and deploy then deletes and creates again the fewest of these resources that resolve the conflict. If it cannot find them after trying 1,000 orders, it fails the replace with an error that says so, and deploys the rest. The placeholder of a cycle that moves away from such a resource gets its update with the contributions before the delete, so the cloud no longer refuses the delete because the placeholder still uses the resource. When the replaced resource joins the placeholder's cycle in the same version of the code, the delete cannot wait for that update. If the placeholder is not replaced too, deploy then fails the replace before it deletes anything, with an error that names the resources and says how to get out of the state, and plan refuses it. A delete-first replace that has to delete records which block each other's deletes in a loop now fails with an error that names them, and plan refuses it before any change. This can happen when a retired instance that an earlier deploy did not delete uses a record that uses its replacement. Before, such a deploy failed partway through. Deploy fails only that resource and the resources that need it, and only if it decides that replace, so the deploy after a failed deploy is not held up by a replace that it does not make. A resource that takes a new dependency waits for a resource that still uses it, directly or through other resources, and blocks its delete, when the new dependency leads back to that resource, so that a failure of that resource does not leave the two in a loop that no later deploy can delete.
+
+  The step keys of deploy have changed, so don't resume a deploy that was interrupted before the upgrade. Start a new one.
+
+- 40af5eb: A computed output in a resource schema can now be marked `immutable: true`, which declares that only a replace changes it. `resource["~state"].outputRef(key)` can read such an output, and also a computed `primaryKey`, which counts as immutable without the flag. Before, `~state` could read only params.
+
+  The types cannot check this claim, so deploy checks it after each update. When an update changes an immutable computed output or a computed `primaryKey`, deploy records the new value and then fails with an error that names the output.
+
+  These AWS outputs are now immutable: `LambdaFunction.FunctionArn`, `Queue.QueueArn`, `LambdaIamRole.Arn` and `RoleId`, `EventBus.Arn`, `DefaultEventBus.Arn`, `EventBridgeRule.Arn`, `LambdaEventSourceMapping.EventSourceMappingArn` and `Api.ExecuteApiSourceArn`.
+
+### Patch Changes
+
+- 40af5eb: Plan and deploy now fail when a credential is placed in a param that only a replace changes: one that is `immutable`, `primaryKey` or `secondaryKey`, or any param of a resource without `update`. This covers config and contributions. Before, each new version of the credential replaced the resource that took it, also one that held data, and a rotation for any other consumer of the credential made a new version. With `rejectReplace` on the param, the replace failed after the rotation had revoked the resource's value. An existing config of this kind now fails at plan with an error such as `worker cannot take the credential Value of token in name: name is a param that only a replace changes, and each new value of the credential would replace worker. Take the credential in a param that an update can change.` Move the credential to a param that an update can change.
+- 40af5eb: Fixed a `~state` ref failing when its target has an output named `$unread`. Deploy took that output for a failed read.
+
+  In `@notation/resource`, an entry of `RecordedOutputs`, which `getParams` and `planParams` take as `recordedOutputs`, is now `{ outputs }` for a target with outputs, in place of the outputs themselves.
+
+- 40af5eb: Fixed deploy and destroy losing track of a resource after a create or update that did not finish cleanly.
+
+  - If the outcome of an update is not known, state now records the dependencies and fields that it may have changed. A later deploy or destroy does not delete a dependency that the resource may still use, and the next deploy sends those fields again, even if the code has gone back to the old values.
+  - If the code changes before an unfinished create is recovered, deploy now looks for the resource under the params that the create sent.
+  - If a create or update succeeds and the read after it fails, state now records the change. The next deploy finishes the read without repeating the change. Until then, resources that read its outputs are not deployed with old or missing values.
+  - @notation/utils@0.33.0
+
 ## 0.32.1
 
 ### Patch Changes

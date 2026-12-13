@@ -1,5 +1,20 @@
 # @notation/cloudflare
 
+## 0.33.0
+
+### Patch Changes
+
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+  - @notation/resource@0.33.0
+  - @notation/core@0.33.0
+  - @notation/std@0.33.0
+  - @notation/build@0.33.0
+  - @notation/utils@0.33.0
+
 ## 0.32.1
 
 ### Patch Changes

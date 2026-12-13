@@ -1,5 +1,26 @@
 # @notation/state
 
+## 0.33.0
+
+### Patch Changes
+
+- 40af5eb: Fixed deploy creating a resource a second time after it was stopped while it read the new resource. This affected resources whose ID the provider assigns and that deploy cannot look up, such as a Cloudflare `AccountToken`. The first resource stayed in the provider, and state had no record of it.
+
+  Deploy now records the ID as soon as the provider returns it, before it reads the resource. The next deploy finishes the read, and destroy deletes the resource by its ID. Every create of a resource that deploy can read makes one more write to the local state store. If deploy stops after the provider made the resource and before the ID is recorded, it still cannot find that resource.
+
+- 40af5eb: Fixed deploy and destroy losing track of a resource after a create or update that did not finish cleanly.
+
+  - If the outcome of an update is not known, state now records the dependencies and fields that it may have changed. A later deploy or destroy does not delete a dependency that the resource may still use, and the next deploy sends those fields again, even if the code has gone back to the old values.
+  - If the code changes before an unfinished create is recovered, deploy now looks for the resource under the params that the create sent.
+  - If a create or update succeeds and the read after it fails, state now records the change. The next deploy finishes the read without repeating the change. Until then, resources that read its outputs are not deployed with old or missing values.
+
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+- Updated dependencies [40af5eb]
+  - @notation/resource@0.33.0
+
 ## 0.32.1
 
 ### Patch Changes
