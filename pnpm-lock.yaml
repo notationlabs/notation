@@ -253,23 +253,23 @@ importers:
         specifier: ^3.1164.0
         version: 3.1164.0
       '@notation/blueprints-aws-apigatewayv2':
-        specifier: ^0.2.1
-        version: 0.2.1
-      '@notation/blueprints-aws-cloudwatch-logs':
-        specifier: ^0.2.1
-        version: 0.2.1
-      '@notation/blueprints-aws-eventbridge':
-        specifier: ^0.2.0
-        version: 0.2.0
-      '@notation/blueprints-aws-iam':
-        specifier: ^0.1.1
-        version: 0.1.1
-      '@notation/blueprints-aws-lambda':
         specifier: ^0.3.0
         version: 0.3.0
+      '@notation/blueprints-aws-cloudwatch-logs':
+        specifier: ^0.3.0
+        version: 0.3.0
+      '@notation/blueprints-aws-eventbridge':
+        specifier: ^0.3.0
+        version: 0.3.0
+      '@notation/blueprints-aws-iam':
+        specifier: ^0.2.0
+        version: 0.2.0
+      '@notation/blueprints-aws-lambda':
+        specifier: ^0.4.0
+        version: 0.4.0
       '@notation/blueprints-aws-sqs':
-        specifier: ^0.2.1
-        version: 0.2.1
+        specifier: ^0.3.0
+        version: 0.3.0
       '@notation/blueprints-core':
         specifier: ^0.2.0
         version: 0.2.0
@@ -369,8 +369,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.6.0
-        version: 0.6.0
+        specifier: ^0.7.0
+        version: 0.7.0
       '@notation/blueprints-core':
         specifier: ^0.2.0
         version: 0.2.0
@@ -1825,26 +1825,26 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@notation/blueprints-aws-apigatewayv2@0.2.1':
-    resolution: {integrity: sha512-aX27Y1CibREj1nCljKCLJ+3TkQW/dH2MaosH9ZooS15/NL/zfj2xbEz2bKlrE+mnGYkTHKy6HBCrc2l/2cksfQ==}
+  '@notation/blueprints-aws-apigatewayv2@0.3.0':
+    resolution: {integrity: sha512-vIkcAl13r3twn/eAPgAiRNs2OWl5v2OIEuHkOcAziNp97k8vYB0AgBEOwfXejXRouXi9y4f0qLwOeK75yJcugA==}
 
-  '@notation/blueprints-aws-cloudwatch-logs@0.2.1':
-    resolution: {integrity: sha512-DMC1o8c8Ijlg86mQAPTFRK42qP25q/yBpV6+9q/g7gbaMxIjuT+v8YPyWb+dAFMCTSWT1wBzLXZboof22WZiMA==}
+  '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
+    resolution: {integrity: sha512-ntcZNf2RFJRJGCoFv4eCibVVekRpC9dA7Sv+qSUmA2siYevvnGlwhGum9/q42rv99FOPnzxkcVYivKM5CLUt+Q==}
 
-  '@notation/blueprints-aws-eventbridge@0.2.0':
-    resolution: {integrity: sha512-Prv29Vntd4/RwWSitmzklHyTcIP557tciI5UC7QHsn4QhYheEhSiFxAFf4mdPg6oxg7TspEm7zKuMZyl1ZxrPA==}
+  '@notation/blueprints-aws-eventbridge@0.3.0':
+    resolution: {integrity: sha512-u3OTlaY5f4QVPBr2khF17mgGbHfscRdKD85DpMAJIbzdcM1W2M72LVoL8ssywAjfI1TDSjddHFsJwbpQCtVniw==}
 
-  '@notation/blueprints-aws-iam@0.1.1':
-    resolution: {integrity: sha512-FBuyuXYfYzSBQFpi8xOY43yD1u9hjW6F84jSUlapBqlKthczz57XDUm/5MFxwH48g/ksUNdBCxHSTgzI6Ux/7A==}
+  '@notation/blueprints-aws-iam@0.2.0':
+    resolution: {integrity: sha512-HwrHtoht3ND47QKKdYfBOT0gQ8t0yWZi5qUS6Ya+7QYd1UbQlFQ0t7FBJidiknzwU/2WLvqdRiETTKTcP7s1LQ==}
 
-  '@notation/blueprints-aws-lambda@0.3.0':
-    resolution: {integrity: sha512-Q4Ll1xAkyOXCjfuERYzhZoKCmFs7BkmpcKBLuZKPLxt4i9ppvA8WDRMxk19SaIoPhokGl6oRtXsu5EeDjDqRwQ==}
+  '@notation/blueprints-aws-lambda@0.4.0':
+    resolution: {integrity: sha512-y3BaFxfJCTzybicUWxtdO0HsCqWOV9Ngi86PAsetnF4gNIP6zDzWKnZrT2mS8UU2WdbKFse7N6wkLuROEHqDFw==}
 
-  '@notation/blueprints-aws-sqs@0.2.1':
-    resolution: {integrity: sha512-CnnklGrJ5or6LcOp8TYF3Iy4dC5hzOWfpuGzGeZOEWMBZvEA3xgFPRNVD945ecXjsPMaZak6Vu1gv4yyC2dDnw==}
+  '@notation/blueprints-aws-sqs@0.3.0':
+    resolution: {integrity: sha512-TWUVtJ9n8iOt2JBdojhlCtNGV+HGyPnW9JoUdDdGz/fTPUoTeJoRjYsRxBhMoomSmitJyZC85wjJ9BWBezHjXw==}
 
-  '@notation/blueprints-cloudflare@0.6.0':
-    resolution: {integrity: sha512-8aSdYp0ai7QLKsA3OaS1M8VxTc0m2u4VxKPKuNgTjlmnvEfrD7kKmPISjeGbC109H5xqZrQlaRCgPTiizkWKhg==}
+  '@notation/blueprints-cloudflare@0.7.0':
+    resolution: {integrity: sha512-kjVKZKVR9kB7qkNKhPG5EW81GEzSONSCl8XzrsJxSkQtF5Cf/+melLBYis7hl2afm2rQRBdwkhs8f/1UsfdIJg==}
 
   '@notation/blueprints-core@0.2.0':
     resolution: {integrity: sha512-W0aJ9xax8r6wfAVmVB93/wCagDxvK/pW4Q+/z8qpGe5AOkl3qOhhmweaYDyfxnG4wMA6spgn6jUVKNrq1neZBQ==}
@@ -6373,37 +6373,37 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@notation/blueprints-aws-apigatewayv2@0.2.1':
+  '@notation/blueprints-aws-apigatewayv2@0.3.0':
     dependencies:
       '@aws-sdk/client-apigatewayv2': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-cloudwatch-logs@0.2.1':
+  '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
     dependencies:
       '@aws-sdk/client-cloudwatch-logs': 3.1164.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-eventbridge@0.2.0':
+  '@notation/blueprints-aws-eventbridge@0.3.0':
     dependencies:
       '@aws-sdk/client-eventbridge': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-iam@0.1.1':
+  '@notation/blueprints-aws-iam@0.2.0':
     dependencies:
       '@aws-sdk/client-iam': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-lambda@0.3.0':
+  '@notation/blueprints-aws-lambda@0.4.0':
     dependencies:
       '@aws-sdk/client-lambda': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-sqs@0.2.1':
+  '@notation/blueprints-aws-sqs@0.3.0':
     dependencies:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-cloudflare@0.6.0':
+  '@notation/blueprints-cloudflare@0.7.0':
     dependencies:
       '@notation/blueprints-core': 0.2.0
 

@@ -59,6 +59,7 @@ const apiSchema = api.defineSchema({
     propertyType: "computed",
     presence: "required",
     value: v.string(),
+    immutable: true,
   },
   // Built from the API ID, so that a Lambda permission can place it whole as
   // its SourceArn. GetApi does not return it.
