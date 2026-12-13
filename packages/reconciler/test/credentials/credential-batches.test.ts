@@ -21,7 +21,8 @@
  * The tests assert outcomes, not the shape of the graph. The few assertions
  * about order are marked `ORDER:`.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApplyGraph } from "../../src/apply-graph";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";
 import {
@@ -34,6 +35,33 @@ import {
   type TypeInfo,
 } from "../helpers/fake-cloud";
 import { createRuntime } from "../helpers/in-memory-runtime";
+
+// While `chain.on` is set, plan and deploy build the graph of v0.34.0, in
+// which every consumer takes a turn of its own: each producer counts as one
+// with several credentials, whose consumers cannot share a batch. Each graph
+// is kept, so that a test can check which shape a delivery ran.
+const chain = vi.hoisted(() => ({ on: false, graphs: [] as ApplyGraph[] }));
+vi.mock("../../src/apply-graph", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/apply-graph")>();
+  return {
+    ...actual,
+    buildApplyGraph: (opts: Parameters<typeof actual.buildApplyGraph>[0]) => {
+      const graph = actual.buildApplyGraph(
+        chain.on
+          ? {
+              ...opts,
+              credentials: opts.credentials?.map((entry) => ({
+                ...entry,
+                single: false,
+              })),
+            }
+          : opts,
+      );
+      chain.graphs.push(graph);
+      return graph;
+    },
+  };
+});
 
 const types: Record<string, TypeInfo> = {
   Token: { blocks: [], producer: true },
@@ -591,6 +619,55 @@ async function crashOnce(
   all.push(...second.calls);
   return { h, crashed, error: second.error, all };
 }
+
+describe("an execution that started before batches", () => {
+  // The first delivery runs the chain, as v0.34.0 did, and the process stops
+  // after the first rotation. The same execution is then delivered again on
+  // this build, which runs the batches: its `obtain` node has other step
+  // keys, so it rotates again, and the refresh nodes update the consumers.
+  it("converges when delivered again with batches after a stop after the first rotation, without creating a resource twice", async () => {
+    const scenario = fan(5, {
+      forced: ["c1", "c2", "c4"],
+      freeLabelled: false,
+    });
+    let armed = false;
+    const h = await start(scenario, {
+      crashAfterStep: {
+        test: (key: string) => armed && /:rotate$/.test(key),
+      } as unknown as RegExp,
+    });
+    const early = (graphs: ApplyGraph[]) =>
+      graphs
+        .flatMap(({ nodes }) => nodes)
+        .filter(({ kind }) => kind === "early");
+
+    chain.on = true;
+    chain.graphs.length = 0;
+    armed = true;
+    const first = await deployNext(h, "next");
+    armed = false;
+    chain.on = false;
+    expect(String(first.error?.message)).toContain("simulated process crash");
+    expect(first.calls.filter((call) => call.startsWith("rotate"))).toEqual([
+      "rotate t",
+    ]);
+    expect(early(chain.graphs)).toEqual([]);
+
+    await h.runtime.abandon("next");
+    chain.graphs.length = 0;
+    const second = await deployNext(h, "next");
+
+    expect(early(chain.graphs).length).toBeGreaterThan(0);
+    expect(second.error).toBeUndefined();
+    checkOutcome(h, second.error);
+    for (const id of scenario.forced) {
+      expect(countOf([...first.calls, ...second.calls], `create ${id}`)).toBe(
+        1,
+      );
+    }
+    await finish(h);
+  });
+});
 
 describe.each(crashScenarios)(
   "a process that stops while consumers are in flight: $name",
