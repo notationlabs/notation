@@ -259,6 +259,116 @@ describe("diffParams", () => {
   });
 });
 
+describe("a Date", () => {
+  const datedSchema: Schema = {
+    key: {
+      propertyType: "param",
+      presence: "required",
+      value: string(),
+      primaryKey: true,
+    },
+    at: {
+      propertyType: "param",
+      presence: "optional",
+      value: object<Date>(),
+      immutable: true,
+    },
+    doc: { propertyType: "param", presence: "optional", value: object() },
+    since: {
+      propertyType: "param",
+      presence: "optional",
+      value: object<Date>(),
+      default: new Date(0),
+    },
+  };
+  const diffDated = (
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ) =>
+    diffParams(
+      datedSchema,
+      { key: "k", ...before },
+      { key: "k", ...after },
+      { canUpdate: true },
+    );
+
+  test("equal to another Date of the same instant is unchanged", () => {
+    expect(diffDated({ at: new Date(5) }, { at: new Date(5) })).toEqual({
+      patch: {},
+      changed: [],
+      replaceFields: [],
+      diff: { added: {}, deleted: {}, updated: {} },
+    });
+    expect(changedKeys({ at: new Date(5) }, { at: new Date(5) })).toEqual([]);
+  });
+
+  test("a millisecond apart is a change, shown as ISO timestamps", () => {
+    const result = diffDated({ at: new Date(5) }, { at: new Date(6) });
+    expect(result.patch).toEqual({ at: new Date(6) });
+    expect(result.patch.at).toBeInstanceOf(Date);
+    expect(result.replaceFields).toEqual([{ name: "at", known: true }]);
+    expect(result.diff).toEqual({
+      added: {},
+      deleted: {},
+      updated: { at: "1970-01-01T00:00:00.006Z" },
+    });
+  });
+
+  test("differs from an object, a string, a number and an array, both ways", () => {
+    const date = new Date(0);
+    for (const other of [{}, { x: 1 }, date.toISOString(), 0, [], null]) {
+      expect(changedKeys({ at: date }, { at: other })).toEqual(["at"]);
+      expect(changedKeys({ at: other }, { at: date })).toEqual(["at"]);
+      expect(diffDated({ at: date }, { at: other }).changed).toEqual(["at"]);
+      expect(diffDated({ at: other }, { at: date }).changed).toEqual(["at"]);
+    }
+  });
+
+  test("shows the object that replaced it", () => {
+    expect(diffDated({ at: new Date(0) }, { at: {} }).diff).toEqual({
+      added: {},
+      deleted: {},
+      updated: { at: {} },
+    });
+  });
+
+  test("is compared by instant inside arrays and records", () => {
+    const doc = (ms: number) => ({ list: [{ at: new Date(ms) }], n: 1 });
+    expect(diffDated({ doc: doc(1) }, { doc: doc(1) }).changed).toEqual([]);
+    const result = diffDated({ doc: doc(1) }, { doc: doc(2) });
+    expect(result.changed).toEqual(["doc"]);
+    expect(result.patch).toEqual({ doc: doc(2) });
+    expect(result.diff.updated).toEqual({
+      doc: { list: { 0: { at: "1970-01-01T00:00:00.002Z" } } },
+    });
+    expect(
+      diffDated({ doc: { at: new Date(1) } }, { doc: { at: {} } }).changed,
+    ).toEqual(["doc"]);
+  });
+
+  test("added or removed is a change, and undefined counts as absent", () => {
+    expect(diffDated({}, { at: new Date(0) }).changed).toEqual(["at"]);
+    expect(diffDated({ at: new Date(0) }, {}).changed).toEqual(["at"]);
+    expect(diffDated({}, { at: undefined }).changed).toEqual([]);
+    expect(diffDated({}, { at: new Date(0) }).diff.added).toEqual({
+      at: "1970-01-01T00:00:00.000Z",
+    });
+  });
+
+  test("compares an unset param as its default Date", () => {
+    expect(diffDated({}, { since: new Date(0) }).changed).toEqual([]);
+    expect(diffDated({ since: new Date(1) }, {}).changed).toEqual(["since"]);
+  });
+
+  test("invalid on both sides is unchanged, and differs from a valid Date", () => {
+    const invalid = () => new Date(Number.NaN);
+    expect(diffDated({ at: invalid() }, { at: invalid() }).changed).toEqual([]);
+    const result = diffDated({ at: new Date(0) }, { at: invalid() });
+    expect(result.changed).toEqual(["at"]);
+    expect(result.diff.updated).toEqual({ at: "Invalid Date" });
+  });
+});
+
 describe("withDefaults", () => {
   const withDefault: Schema = {
     retention: {

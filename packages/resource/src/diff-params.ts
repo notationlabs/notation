@@ -163,14 +163,26 @@ export function diffParams(
 }
 
 /**
- * Copies `previous` with `null` at each path where one side holds an array and
- * the other holds an object that is not an array. `deep-object-diff` compares
- * both by their keys, so it finds no change between `{}` and `[]`, or between
- * `{ "0": "x" }` and `["x"]`. Against `null` it reports the desired value as
- * updated at that path, with nothing added or deleted beneath it.
+ * Copies `previous` with `null` at each path where the two sides hold objects
+ * of different kinds: an array and an object that is not an array, or a Date
+ * and an object that is not a Date. `deep-object-diff` compares objects by
+ * their keys, and a Date has none, so it finds no change between `{}` and
+ * `[]`, between `{ "0": "x" }` and `["x"]`, or from a Date to `{}`. Against
+ * `null` it reports the desired value as updated at that path, with nothing
+ * added or deleted beneath it.
+ *
+ * At a path where both sides hold a Date, the copy holds the desired Date if
+ * the two have the same instant, so that `deep-object-diff` finds them equal,
+ * and the previous Date if not. Two invalid Dates count as equal.
  */
 function nullKindChanges(previous: unknown, desired: unknown): unknown {
   if (!isObject(previous) || !isObject(desired)) return previous;
+  if (previous instanceof Date || desired instanceof Date) {
+    if (!(previous instanceof Date && desired instanceof Date)) return null;
+    return Object.is(previous.getTime(), desired.getTime())
+      ? desired
+      : previous;
+  }
   if (Array.isArray(previous) !== Array.isArray(desired)) return null;
   const copy: Record<string, unknown> = Array.isArray(previous)
     ? ([...previous] as unknown as Record<string, unknown>)
@@ -234,8 +246,12 @@ function toDisplayDiff(diffResult: {
   };
 }
 
+/** Shows a Date as its ISO timestamp, or as "Invalid Date". */
 function toJsonSafe(value: unknown): unknown {
   if (value === undefined) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? String(value) : value.toISOString();
+  }
   if (Array.isArray(value)) return value.map(toJsonSafe);
   if (value !== null && typeof value === "object") {
     const safe: Record<string, unknown> = {};
