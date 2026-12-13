@@ -369,6 +369,111 @@ describe("a Date", () => {
   });
 });
 
+describe("a Map, a Set and an Error", () => {
+  const valueSchema: Schema = {
+    key: {
+      propertyType: "param",
+      presence: "required",
+      value: string(),
+      primaryKey: true,
+    },
+    value: {
+      propertyType: "param",
+      presence: "optional",
+      value: object(),
+      immutable: true,
+    },
+  };
+  const diffValue = (before: unknown, after: unknown) =>
+    diffParams(
+      valueSchema,
+      { key: "k", value: before },
+      { key: "k", value: after },
+      { canUpdate: true },
+    );
+
+  test("are unchanged when copies hold the same members, in any order", () => {
+    const same: [unknown, unknown][] = [
+      [
+        new Map<string, unknown>([
+          ["a", 1],
+          ["b", { at: new Date(1) }],
+        ]),
+        new Map<string, unknown>([
+          ["b", { at: new Date(1) }],
+          ["a", 1],
+        ]),
+      ],
+      [new Map([[{ id: 1 }, "x"]]), new Map([[{ id: 1 }, "x"]])],
+      [new Set([1, 2]), new Set([2, 1])],
+      [
+        new Set([{ id: 1 }, [new Date(2)]]),
+        new Set([[new Date(2)], { id: 1 }]),
+      ],
+      [new Error("gone"), new Error("gone")],
+      [{ list: [new Set(["x"])] }, { list: [new Set(["x"])] }],
+    ];
+    for (const [before, after] of same) {
+      expect(diffValue(before, after).changed).toEqual([]);
+      expect(changedKeys({ value: before }, { value: after })).toEqual([]);
+    }
+  });
+
+  test("change when a member, a value or the message differs", () => {
+    const changed: [unknown, unknown][] = [
+      [new Map([["a", 1]]), new Map([["a", 2]])],
+      [new Map([["a", 1]]), new Map([["b", 1]])],
+      [
+        new Map([["a", 1]]),
+        new Map([
+          ["a", 1],
+          ["b", 2],
+        ]),
+      ],
+      [new Map([["a", new Date(1)]]), new Map([["a", new Date(2)]])],
+      [new Set([1, 1 + 1]), new Set([1, 3])],
+      [new Set([{ id: 1 }, { id: 1 }]), new Set([{ id: 1 }, { id: 2 }])],
+      [new Error("gone"), new Error("lost")],
+      [new Error("gone"), new TypeError("gone")],
+      [{ list: [new Set(["x"])] }, { list: [new Set(["y"])] }],
+    ];
+    for (const [before, after] of changed) {
+      expect(diffValue(before, after)).toMatchObject({
+        changed: ["value"],
+        replaceFields: [{ name: "value", known: true }],
+      });
+      expect(changedKeys({ value: before }, { value: after })).toEqual([
+        "value",
+      ]);
+    }
+  });
+
+  test("differ from other kinds, both ways", () => {
+    const values = [new Map(), new Set(), new Error("e"), {}, [], new Date(0)];
+    for (const a of values) {
+      for (const b of values) {
+        if (a === b) continue;
+        expect(changedKeys({ value: a }, { value: b })).toEqual(["value"]);
+      }
+    }
+  });
+
+  test("show their members in the display diff, and keep their kind in the patch", () => {
+    const after = new Map([["a", new Date(2)]]);
+    const result = diffValue(new Map([["a", new Date(1)]]), after);
+    expect(result.patch.value).toBe(after);
+    expect(result.diff.updated).toEqual({
+      value: [["a", "1970-01-01T00:00:00.002Z"]],
+    });
+    expect(diffValue(new Set([1]), new Set([2])).diff.updated).toEqual({
+      value: [2],
+    });
+    expect(
+      diffValue(new Error("gone"), new Error("lost")).diff.updated,
+    ).toEqual({ value: "Error: lost" });
+  });
+});
+
 describe("withDefaults", () => {
   const withDefault: Schema = {
     retention: {
