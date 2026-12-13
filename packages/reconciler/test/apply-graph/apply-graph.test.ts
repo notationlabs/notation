@@ -2492,9 +2492,14 @@ describe("buildApplyGraph", () => {
       ]);
 
       expect(ids(graph, "early").sort()).toEqual(["early:a", "early:b"]);
+      // Each `obtain` node is named after the first consumer of the batch
+      // that takes its producer's credential.
+      expect(ids(graph, "obtain")).toEqual(
+        expect.arrayContaining(["obtain:p:a", "obtain:q:b"]),
+      );
       expect(waitsFor(graph, "obtain:p:a", "early:b")).toBe(false);
-      expect(waitsFor(graph, "obtain:q:a", "early:a")).toBe(false);
-      expect(waitsFor(graph, "apply:a", "obtain:q:a")).toBe(false);
+      expect(waitsFor(graph, "obtain:q:b", "early:a")).toBe(false);
+      expect(waitsFor(graph, "apply:a", "obtain:q:b")).toBe(false);
       expect(waitsFor(graph, "decide:c", "apply:a")).toBe(true);
     });
 

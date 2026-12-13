@@ -552,6 +552,10 @@ class PairSearch {
     };
     if (components.some(joinedAll)) {
       const [only] = groups;
+      // A guard, which no test reaches: a single group that was ordered with
+      // the cascades in `unorderable` as they are now has the graph of step
+      // 1, which then has no loop. If it was reached, joining would search
+      // the same group again, so the search stops instead.
       if (groups.length === 1 && only!.leftOut === this.unorderable.size) {
         return false;
       }
@@ -1575,7 +1579,12 @@ function addCredentialNodes(
               .map(({ end }) => after(end, "ordering")),
             ...refreshes.map((id) => after(id, "ordering")),
           ],
-          { consumer, ...(full ? { full } : {}) },
+          // Named after the first consumer of the batch that takes the
+          // producer's credential.
+          {
+            consumer: own[0]!.consumer,
+            ...(own[0]!.full ? { full: true } : {}),
+          },
         );
         obtainOf.set(producer, node.id);
       }
