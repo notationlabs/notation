@@ -6,6 +6,8 @@ Stateful deployments use the records below to recover after a crash, a lost resp
 
 [Stateless deployments](./durable-execution.md#stateless-deployment-execution) have no journal to replay. After an interruption each driver reads the provider again to decide whether it needs to write.
 
+Each driver decides what it can verify. For example, a KV namespace create with an unknown outcome stops the run. The next run looks up the title again and refuses to choose between duplicate matches. See [Cloudflare stateless resources](./cloudflare-internals.md#stateless-resources).
+
 ## Creating Records
 
 Before invoking `resource.create`, `createResourceOperation` (`packages/reconciler/src/operations/operation.create.ts`) persists an intermediate `"creating"` state record. Subsequent runs use it to detect started attempts and reuse generated physical names.

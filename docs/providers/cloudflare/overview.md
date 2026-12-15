@@ -107,15 +107,22 @@ notation deploy
 
 ### Subpath exports
 
-`@notation/cloudflare` has no root `.` export and exposes three subpaths:
+`@notation/cloudflare` has no root `.` export and exposes four subpaths:
 
 | Export | Description |
 | :--- | :--- |
 | `@notation/cloudflare/workers` | Worker and Durable Object declarations, binding helpers, and handler types |
 | `@notation/cloudflare/kv` | Schema-validated JSON documents for Workers KV |
 | `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across six service namespaces |
+| `@notation/cloudflare/stateless` | Stateless KV resources for stateless deployments |
 
 Infra-only constructs (`worker()`, `WorkerGroup`, `addBindings()`) throw if called inside Worker runtime code.
+
+### Stateless deployments
+
+Use `@notation/cloudflare/stateless` for stateless deployments (see [State](../../core/state.md#stateless-deployments)). The subpath exports `kv.KVNamespace` and `kv.KVValue` for [Stateless KV](./kv.md#stateless-kv).
+
+Stateless Cloudflare deployments take no deployment lock and leave live resources in Cloudflare when you remove them from code. Run one deployment at a time against the same resources, include the stage in explicit names when stages share an account, and delete retired resources directly in Cloudflare.
 
 ### Low-level resource namespaces
 

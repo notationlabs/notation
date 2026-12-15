@@ -131,7 +131,7 @@ export const textEncoding: KVEncoding<string> = {
 
 // With the default of 30 attempts, a write waits up to about 60 seconds, the
 // time that Cloudflare gives for a write to reach every location.
-const WRITE_CHECK_INTERVAL_MS = 2_000;
+export const WRITE_CHECK_INTERVAL_MS = 2_000;
 
 const KEY_NOT_FOUND = "10009";
 const NAMESPACE_NOT_FOUND = "10013";
@@ -152,7 +152,7 @@ const putRequest = (key: KVKey, text: string) => ({
 });
 
 /** Thrown while the KV calls answer that the namespace doesn't exist. */
-class NamespaceNotFound extends Error {}
+export class NamespaceNotFound extends Error {}
 
 /**
  * Returns the text of the key, or `undefined` when the namespace has no such
@@ -182,7 +182,7 @@ async function getText(
  * Returns whether the namespace has the key. Throws `NamespaceNotFound` when
  * the KV calls don't find the namespace.
  */
-async function keyExists(key: KVKey): Promise<boolean> {
+export async function keyExists(key: KVKey): Promise<boolean> {
   // The key list shows a write or a delete at once, while a read can return
   // an older answer for about a minute. A read that found no key is also
   // cached, and would hide this create's own write from `confirmWrite` for up
