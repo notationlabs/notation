@@ -377,6 +377,91 @@ Stateless Workers enforce limits on ownership, concurrency, credentials, and cle
 - **Secret revisions** – Pass a stateless credential reference to `Secrets`. With `sources.Env`, set `version` to reuse the deployed secret without reading the environment variable. Change `version` and supply the new value to rotate it. Alternatively, `track` reads the value on each deploy to detect changes. With neither option, every deploy writes the secret. Notation records hashes of the secret names and revisions in `workers/message` (1000 bytes total), never the values themselves.
 - **Manual cleanup** – Removing `WorkerScript` or `WorkerSubdomain` from code leaves the Worker and its `workers.dev` route live in Cloudflare. Delete retired Workers directly in Cloudflare.
 
+## State coordinator
+
+Use `stateCoordinator()` from `@notation/cloudflare/stateless` to bootstrap a Cloudflare Durable Object state server without a state store, then point stateful Notation projects at that coordinator with `state: { url }` (see [Remote state](../../core/state.md#remote-state)).
+
+Declare the coordinator in a stateless bootstrap project alongside a prebuilt `workerd` bundle that exports `State` and delegates requests to `runtimeFetch`:
+
+::code-group
+
+```ts [infra/main.ts]
+import { stateCoordinator } from "@notation/cloudflare/stateless";
+import { sources } from "@notation/std/stateless";
+
+const token = new sources.Env("token", {
+  config: { key: "STATE_TOKEN", version: "r1" },
+});
+
+export const coordinator = stateCoordinator("state", {
+  name: "shop-state",
+  owner: "shop",
+  bundle: "code/index.mjs",
+  token: token.credentials.value,
+});
+```
+
+```js [src/coordinator.mjs]
+import { RuntimeObject, runtimeFetch } from "@notation/durable/cloudflare";
+
+export class State extends RuntimeObject() {}
+
+const serve = runtimeFetch({
+  namespace: (env) => env.STATE_DO,
+  token: (env) => env.STATE_TOKEN,
+});
+
+export default {
+  fetch(request, env) {
+    return serve(request, env);
+  },
+};
+```
+
+```ts [notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "state-bootstrap",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: false,
+});
+```
+
+::
+
+Bundle `src/coordinator.mjs` into `code/index.mjs` as a single ESM module with `cloudflare:*` kept external (for example, with `esbuild --bundle --format=esm --platform=node --external:cloudflare:*`), then deploy with `STATE_TOKEN` exported in the environment.
+
+`stateCoordinator(id, options)` composes a file, script, and subdomain and returns the `WorkerSubdomain` so you can read `coordinator.outputRef("Url")`:
+
+| Resource | Configuration |
+| :--- | :--- |
+| `fs.File` | Reads `options.bundle` from disk and computes its SHA-256 |
+| `workers.WorkerScript` | Sets `CompatibilityDate: "2026-10-12"`, `CompatibilityFlags: ["nodejs_compat"]`, `DurableObjectNamespaces: [{ id: "state", className: "State" }]`, `STATE_DO`, `VERSION`, and `STATE_TOKEN` |
+| `workers.WorkerSubdomain` | Enables `workers.dev` with `PreviewsEnabled: false` |
+
+The composed resources use IDs `<id>:code`, `<id>`, and `<id>:route`. `STATE_DO` binds the `State` Durable Object namespace, `VERSION` binds `version_metadata`, and `STATE_TOKEN` binds `options.token`.
+
+Point stateful Notation projects at the deployed origin and export the same token in `NOTATION_STATE_TOKEN`:
+
+```ts [app/notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "shop",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: { url: "https://shop-state.<your-subdomain>.workers.dev" },
+});
+```
+
+Operating a `stateCoordinator` follows the stateless Worker rules, with additional constraints for upgrades, token rotation, and cleanup:
+
+- **Code upgrades inherit `STATE_TOKEN`** – Keep the token's `version` unchanged to deploy a new bundle without supplying `STATE_TOKEN` again. Notation compares the `State` namespace ID before and after the update and reports an error if it changes. It has no saved ID to compare across separate runs.
+- **Rotating `STATE_TOKEN`** – `STATE_TOKEN` grants access to every deployment stored on that coordinator. Bump `version` (for example, `"r1"` to `"r2"`), set the new `STATE_TOKEN`, and deploy while no stateful deployments are running so active clients do not need to reconnect mid-run. If you need dual-slot overlap during rotation, compose `workers.WorkerScript` and `workers.WorkerSubdomain` directly with `STATE_TOKEN` and `STATE_TOKEN_NEXT` secrets and check both slots in your Worker handler.
+- **Single writer and manual cleanup** – Run one coordinator deploy at a time. Removing `stateCoordinator()` from code leaves the Worker and its Durable Object storage in place; delete the Worker directly in Cloudflare only after no projects use it.
+
 ## Reference
 
 ### `$worker` declaration
@@ -427,12 +512,13 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 
 ### Stateless Workers reference
 
-`@notation/cloudflare/stateless` exports `workers.WorkerScript` and `workers.WorkerSubdomain`:
+`@notation/cloudflare/stateless` exports `workers.WorkerScript`, `workers.WorkerSubdomain`, and `stateCoordinator`:
 
 | Export | Options |
 | :--- | :--- |
 | `workers.WorkerScript` | Requires `name`, `owner`, `dependencies: { code }`, and `config` |
 | `workers.WorkerSubdomain` | Requires `dependencies: { script }` and optional `config: { PreviewsEnabled?: boolean }` |
+| `stateCoordinator` | Accepts `id` and `{ name, owner, bundle, token }` where `token` is a `CredentialRef<string>` |
 
 `name` accepts 1–63 lowercase letters, digits, or hyphens with no leading or trailing hyphen, `owner` must be non-empty, and `dependencies.code` must be a stateless `fs.File`. `WorkerScript` accepts `CompatibilityDate`, `CompatibilityFlags`, `Bindings`, `DurableObjectNamespaces`, `Secrets`, `Observability`, `Logpush`, and `TailConsumers` in `config`. `PreviewsEnabled` defaults to `true` on both stateless and stateful `WorkerSubdomain`. `Bindings` on `WorkerScript` supports `version_metadata`, `plain_text`, `durable_object_namespace`, `service`, `secrets_store_secret`, `kv_namespace`, `r2_bucket`, `json`, and `worker_loader`.
 

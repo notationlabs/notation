@@ -52,7 +52,7 @@ Key requirements for remote state:
 
 ## Stateless deployments
 
-Set `state: false` in the project configuration:
+Use `state: false` to deploy the [Cloudflare state coordinator](../providers/cloudflare/workers.md#state-coordinator) before you have a remote store. Keep this configuration in a separate project from the applications that use the coordinator.
 
 ```ts [notation.config.ts]
 import { defineConfig } from "@notation/core/config";
