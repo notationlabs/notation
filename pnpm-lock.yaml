@@ -372,8 +372,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.7.0
-        version: 0.7.0
+        specifier: ^0.8.0
+        version: 0.8.0
       '@notation/blueprints-core':
         specifier: ^0.2.0
         version: 0.2.0
@@ -421,8 +421,8 @@ importers:
   packages/codegen:
     dependencies:
       '@notation/blueprints-schema':
-        specifier: ^2.1.0
-        version: 2.1.0
+        specifier: ^2.2.0
+        version: 2.2.0
     devDependencies:
       '@types/node':
         specifier: ^22.20.5
@@ -1861,8 +1861,8 @@ packages:
   '@notation/blueprints-aws-sqs@0.3.0':
     resolution: {integrity: sha512-TWUVtJ9n8iOt2JBdojhlCtNGV+HGyPnW9JoUdDdGz/fTPUoTeJoRjYsRxBhMoomSmitJyZC85wjJ9BWBezHjXw==}
 
-  '@notation/blueprints-cloudflare@0.7.0':
-    resolution: {integrity: sha512-kjVKZKVR9kB7qkNKhPG5EW81GEzSONSCl8XzrsJxSkQtF5Cf/+melLBYis7hl2afm2rQRBdwkhs8f/1UsfdIJg==}
+  '@notation/blueprints-cloudflare@0.8.0':
+    resolution: {integrity: sha512-DJ98h7dANIaa5Aic8H9zK5I60/gEX8Xm/wL1hslK+3M/7seKDYg3fW9WvpCtuzntAaH6D7rlzAhHk6jdSreEAw==}
 
   '@notation/blueprints-core@0.2.0':
     resolution: {integrity: sha512-W0aJ9xax8r6wfAVmVB93/wCagDxvK/pW4Q+/z8qpGe5AOkl3qOhhmweaYDyfxnG4wMA6spgn6jUVKNrq1neZBQ==}
@@ -1870,8 +1870,8 @@ packages:
   '@notation/blueprints-schema@1.7.0':
     resolution: {integrity: sha512-WWTVBRDXN/fAk2jmBJ6hG2fdfMAXrkFMuGZ41WiEMGGMJjFRLAyTfEe6xB2LDeE2NWAKc45+pqhLmXbtqFBhJQ==}
 
-  '@notation/blueprints-schema@2.1.0':
-    resolution: {integrity: sha512-nUVOfT0Oa+v7lyltdYkseJvHi/9V8/OHusAe7hJfA4p6cMAMFBSc33yVAf/7NVHn9nwyK5JpdFbtbLRbKSt4Kg==}
+  '@notation/blueprints-schema@2.2.0':
+    resolution: {integrity: sha512-LMCola0jRnMQ6EqmrOYYW4sV7+kjPTGQCQ3bn7+btEKpD6UjvioI43Qra7mnJlVzAjvYfMjgOd1qf/VxnCqBhw==}
 
   '@notation/docs@git+ssh://git@github.com/djgrant/docs.git#946af3ccfd527c6b83e2299c187169feabca07ef&path:/packages/docs':
     resolution: {commit: 946af3ccfd527c6b83e2299c187169feabca07ef, path: /packages/docs, repo: git@github.com:djgrant/docs.git, type: git}
@@ -6421,7 +6421,7 @@ snapshots:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-cloudflare@0.7.0':
+  '@notation/blueprints-cloudflare@0.8.0':
     dependencies:
       '@notation/blueprints-core': 0.2.0
 
@@ -6434,7 +6434,7 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
-  '@notation/blueprints-schema@2.1.0':
+  '@notation/blueprints-schema@2.2.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
