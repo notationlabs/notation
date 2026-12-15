@@ -282,3 +282,67 @@ export class OrderWebhookGroup extends ResourceGroup<{ accountId: string; url: s
 ```
 
 Every resource or child group added through `this.add(...)` or `this.addOnce(...)` can belong to only one group, and group `id` values must be unique within each group `type`.
+
+## Stateless drivers
+
+To support stateless deployments, wrap an existing resource class with `stateless(Source, definition)` from `@notation/resource` and export it from a `/stateless` package subpath.
+
+A stateless driver cannot rely on stored IDs or diffs, so it reads live state from the provider, writes only when the live resource is absent or differs, and waits for confirmation before returning outputs to downstream dependents:
+
+```ts [src/webhook-endpoint.stateless.ts]
+import { ResourceOperationPendingError, stateless, validateParams } from "@notation/resource";
+import { WebhookEndpoint } from "./webhook-endpoint";
+
+export const StatelessWebhookEndpoint = stateless(WebhookEndpoint, {
+  named: true,
+  config: ["accountId", "url"], // ← only fields this driver can observe at the provider
+  async deploy(resource, context, { name, owner }) {
+    const params = { ...(await resource.getParams()), name };
+    await validateParams(resource, params, "deploy");
+
+    const read = async () => {
+      const live = await webhookClient.findByName(params.accountId, name);
+      if (live && live.owner !== owner) {
+        throw new Error(`Endpoint ${name} is owned by ${live.owner}, not ${owner}`);
+      }
+      return live;
+    };
+
+    const existing = await context.until(read);
+    if (existing?.url === params.url) {
+      return { ...params, endpointId: existing.endpointId, status: existing.status };
+    }
+
+    if (existing) {
+      const key = { accountId: params.accountId, endpointId: existing.endpointId };
+      await context.change("update", (operationContext) =>
+        resource.update(key, params, params, { ...key, ...existing }, operationContext),
+      );
+    } else {
+      await context.change("create", () =>
+        webhookClient.createEndpoint({ ...params, owner }),
+      );
+    }
+
+    return context.until(async () => {
+      const live = await read();
+
+      if (!live || live.url !== params.url) {
+        throw new ResourceOperationPendingError(`Waiting for ${name}`, { retryAfterMs: 1000 });
+      }
+
+      return { ...params, endpointId: live.endpointId, status: live.status };
+    });
+  },
+});
+```
+
+Follow these rules when writing a stateless driver:
+
+- **Narrow `config` to observable fields** – List only keys whose live values your driver reads and compares. TypeScript requires every mandatory key of `Source["config"]` to remain in the list, and rejects any unlisted key at both compile time and runtime.
+- **Guard explicit names with `named: true`** – Set `named: true` when callers must supply `{ name, owner }` instead of a state-tracked physical name. Check `owner` before modifying an existing remote object so a typo does not overwrite an unrelated resource.
+- **Reuse the resource's operations** – `WebhookEndpoint` supplies `update` to `defineOperations()`, so the driver can call `resource.update()` directly. If you omit a handler, TypeScript requires a check before calling it.
+- **Route mutations and polling through `context`** – Call `context.change("create" | "update", write)` so `deployStateless` emits decision events and retries `ResourceOperationPendingError` with `callbackContext`. Call `context.until(read, confirmed, retryAfterMs)` before returning outputs so downstream resources never read stale provider state.
+- **Load secrets with `context.credential(marker)`** – Credential references are accepted only on schema fields marked `sensitive: true`. Validate the marker with `isCredentialMarker(value)` and call `await context.credential(value)` only when the driver actually needs to write the secret, because `deployStateless` caches each source's loaded value once per deployment.
+
+See [Stateless resources](../reference/resource-sdk.md#stateless-resources) for the full `stateless()` and `StatelessDeployContext` type signatures.

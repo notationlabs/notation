@@ -155,6 +155,8 @@ export type FileSchema = {
 
 `filePath` is `primaryKey: true`. `deriveParams` computes `sourceSha256` (hex SHA-256 of the file at `filePath`), while `read` computes base64 `fileSha256` and throws `ResourceNotFoundError` when the file is missing (`ENOENT`). `create`, `update`, and `delete` are no-ops.
 
+For stateless deployments, `@notation/std/stateless` exports `fs.File` (`config: { filePath }`). It reads and hashes `filePath` on each stateless deploy and returns `{ filePath, fileSha256 }`, throwing `Missing file: <filePath>` if the file cannot be read.
+
 ### `std.fs.Zip`
 
 `std.fs.Zip` (`type: "std/fs/Zip"`, `provider: "@notation/std/resources"`) packages `config.sourceFilePath` into a reproducible single-entry archive at `${sourceFilePath}.zip`:

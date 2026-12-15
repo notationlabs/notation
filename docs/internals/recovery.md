@@ -1,6 +1,10 @@
 # Recovery
 
-The reconciler prevents orphaned cloud resources, duplicated creates, and broken dependency chains across process crashes, ambiguous responses, interrupted replacements, and teardowns.
+Stateful deployments use the records below to recover after a crash, a lost response, or an interrupted replacement or teardown.
+
+## Stateless retries
+
+[Stateless deployments](./durable-execution.md#stateless-deployment-execution) have no journal to replay. After an interruption each driver reads the provider again to decide whether it needs to write.
 
 ## Creating Records
 

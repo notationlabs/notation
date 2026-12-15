@@ -39,6 +39,9 @@ export async function planApp({
   emit = createLoggerReconcilerSubscriber(),
   overrides,
 }: PlanAppOptions): Promise<Plan> {
+  if (deployment.state === false) {
+    throw new Error("Plan is unavailable with state: false.");
+  }
   const nameScope = { app: deployment.app, stage: deployment.stage };
   const graph = await getResourceGraph(deployment.entryPoint, nameScope);
   return withRuntime(

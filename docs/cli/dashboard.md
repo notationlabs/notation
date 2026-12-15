@@ -49,6 +49,8 @@ Set `NOTATION_DATABASE_PATH` to inspect another database file:
 NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation dashboard --stage prod
 ```
 
+When `state: false` is set, `notation dashboard` exits with an error because stateless deployments keep no state store.
+
 ## Live updates
 
 Because `notation dashboard` reads the same local SQLite database written by [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), and [`notation watch`](./watch.md), you can run it alongside an active deployment session:

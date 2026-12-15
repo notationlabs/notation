@@ -147,6 +147,16 @@ Because the version hashes only `source.id`, `name`, `toComparableParams`, and `
 
 `decideSource` returns `"create"` when no non-`"creating"` record exists, `"update"` when `diffParams` or `isDeepStrictEqual` detects output or marker differences, and `"noop"` otherwise.
 
+## Stateless Credential Resolution
+
+`deployStateless` (`packages/reconciler/src/stateless.ts`) does not use `held`, `unobtainable`, `mintNeededCredentials`, `revealCredentials`, or `prefetchSources`. Instead, it resolves credential sources directly through a local `values = new Map<string, unknown>()` scoped to one deployment run:
+
+1. **Declaration-time guard** – `stateless()` (`packages/resource/src/stateless.ts`) walks every non-`sensitive` config field with `forEachOutputRef` and rejects any `CredentialRef`, so plaintext credentials only flow into `sensitive: true` fields.
+2. **Source read** – For each `deploy === "source"` node in topological order, `deployStateless` calls `readSource` with `state = undefined` and stores `decideSource(resource, undefined, params, result).output` on `resource`. The output carries only `revision` and the `$credential` marker, never plaintext.
+3. **On-demand loading** – When a stateless driver calls `context.credential(marker)`, `deployStateless` confirms `marker.$credential.resource` is in `resource.getDependencies()`, is a credential source, and has `getCredentialVersion(source, name) === version`. On a cache miss in `values`, it calls `source.loadCredential`, scrubs returned strings with `recordSecretStrings`, validates under `"load"`, and caches the value by `version` so multiple consumers trigger at most one load per deployment.
+
+`sources.Env` (`packages/std/src/resources/sources/env.ts`) also accepts an explicit `version` param (non-empty, non-whitespace, mutually exclusive with `track`). When `version` is set, `read` returns `{ revision: params.version }` without reading `process.env[params.key]`, so a stateless or stateful deploy only reads the environment variable if a consumer actually needs to write that revision.
+
 ## Value Fingerprinting
 
 Credential sources such as `sources.Env`, `sources.Dotenv`, and `InfisicalSecret` use `trackRevision` (`packages/std/src/track.ts`) to hash secret values into deterministic `revision` strings without storing plaintext. Every digest is salted with `JSON.stringify([scope.app, scope.stage, scope.id])` so identical secrets across apps, stages, or resource IDs yield distinct revisions:

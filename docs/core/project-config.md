@@ -22,8 +22,9 @@ export default defineConfig({
 | `entry` | Relative path to your root infrastructure module |
 | `defaultStage` | Target stage used when `--stage` is omitted |
 | `files` | Custom globs overriding `infra/`, `runtime/`, and `shared/` |
+| `state` | Omit for local SQLite or use `false` for stateless deploys |
 
-`app` and `entry` are required; `defaultStage` and `files` are optional. `defineConfig` is also re-exported from `@notation/core`.
+`app` and `entry` are required; `defaultStage`, `files`, and `state` are optional. `defineConfig` is also re-exported from `@notation/core`.
 
 ## Naming constraints
 
@@ -94,6 +95,23 @@ export default defineConfig({
 ```
 
 Omitted keys keep their default globs, setting a key to `[]` disables that module kind, and overlapping globs fail the build so every file has at most one role.
+
+## State storage
+
+Omit `state` to use the local SQLite database at `.notation/workflows.db`. Set `state: false` for stateless deployments:
+
+```ts [Stateless]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "bootstrap",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: false, // resources must come from /stateless subpaths
+});
+```
+
+Stateless deployments take no lock and leave removed resources running at the provider. Because `--stage` does not change explicit resource names, include `stage` from `deployment()` in those names when stages share an account (see [State](./state.md#stateless-deployments)).
 
 ## Multiple configs
 

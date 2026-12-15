@@ -63,8 +63,10 @@ const NoUpdate = resource({ type: "test/cycles/no-update", provider: "test" })
     delete: async () => undefined,
   });
 
-const worker = (id: string, Class = Worker): BaseResource =>
-  new Class(id, { config: { name: id } as any });
+const worker = (
+  id: string,
+  Class: typeof Worker | typeof NoUpdate = Worker,
+): BaseResource => new Class(id, { config: { name: id } as any });
 
 const bind = (from: BaseResource, to: BaseResource) =>
   from.contribute({ bindings: [to.outputRef("name")] } as any);
