@@ -16,7 +16,7 @@ flowchart TD
   STD["@notation/std"] --> CORE
   STD --> RES
   STD --> UTILS["@notation/utils"]
-  CORE --> DURABLE["@notation/durable (0.9.0)"]
+  CORE --> DURABLE["@notation/durable (0.11.0)"]
   CORE --> RECON["@notation/reconciler"]
   CORE --> RES
   CORE --> STATE["@notation/state"]
@@ -47,7 +47,7 @@ Packages layer upward from shared primitives to execution, compilation, and tool
 | `@notation/dashboard` | Fastify and React UI streaming `StateBackend.values()` over SSE |
 | `@notation/cli` | `notation` CLI binary built on Commander, Rolldown, and Chokidar |
 
-`@notation/durable` is pinned at `0.9.0` and used by `@notation/reconciler` and `@notation/core`. `@notation/reconciler` implements `createPlan` (see [Planner](./planner.md)) and exports `@notation/reconciler/durable` workflow generators (`durable.deploy`, `durable.destroy`). Provider packages (`@notation/aws`, `@notation/cloudflare`, `@notation/infisical`) sit above `@notation/resource` and `@notation/std`, with `@notation/aws` and `@notation/cloudflare` also depending on `@notation/core` and `@notation/build`.
+`@notation/durable` is pinned at `0.11.0` and used by `@notation/reconciler` and `@notation/core`. `@notation/reconciler` implements `createPlan` (see [Planner](./planner.md)), `deployStateless`, and `@notation/reconciler/durable` workflow generators (`durable.deploy`, `durable.destroy`). Provider packages (`@notation/aws`, `@notation/cloudflare`, `@notation/infisical`) sit above `@notation/resource` and `@notation/std`, with `@notation/aws` and `@notation/cloudflare` also depending on `@notation/core` and `@notation/build`.
 
 ## Compile-to-reconcile data flow
 
@@ -62,14 +62,14 @@ Every `plan`, `deploy`, and `destroy` invocation transforms source modules on di
 
 ### Graph collection
 
-`planApp`, `deployApp`, and `destroyApp` in `@notation/core` call `getResourceGraph(entryPoint, scope, opts)` (`packages/core/src/orchestrator/graph.ts`):
+`planApp`, `deployApp`, `deployStatelessApp`, `destroyApp`, and `generateGraph` call `getResourceGraph(entryPoint, scope, opts)` (`packages/core/src/orchestrator/graph.ts`):
 
 ```ts [packages/core/src/orchestrator/graph.ts]
 return collectResourceGraph(
   async () => {
     await import(`${outFilePath}?${Date.now()}`);
   },
-  { scope, declarationChecks: opts.declarationChecks },
+  { ...opts, scope },
 );
 ```
 
@@ -77,15 +77,15 @@ Importing the compiled infra bundle with a cache-busting timestamp executes top-
 
 1. **Synchronous module evaluation** – Resources register into `collection.graph`. Wiring helpers such as `$lambda` and `$worker` register callbacks via `onEvaluationEnd`.
 2. **End-of-evaluation queue** – Once `evaluate()` resolves, `collectResourceGraph` sets `collection.evaluationEnded = true` and drains `collection.endOfEvaluation` FIFO. Callbacks added during draining run at the tail.
-3. **Validation drain** – `collectResourceGraph` awaits `Promise.all(collection.pendingValidations)` and sets `collection.closed = true`. Further contributions are blocked, and `{ resourceGroups, resources }` is returned.
+3. **Validation drain and mode check** – `collectResourceGraph` awaits `Promise.all(collection.pendingValidations)`, checks that every collected resource matches `opts.mode ?? "stateful"` via `statelessDriver(resource)`, sets `collection.closed = true`, and returns `{ resourceGroups, resources }`.
 
-`destroyApp` passes `{ declarationChecks: false }` so config validation issues on live declarations do not block teardown.
+`destroyApp` passes `{ declarationChecks: false }` so config validation issues on live declarations do not block teardown. `deployStatelessApp` passes `{ mode: "stateless" }`, and `generateGraph` (`notation viz`) passes `mode: state === false ? "stateless" : "stateful"`.
 
 ### Provider loading
 
 `NodeDurableRuntime` (`packages/core/src/provisioner/durable-runtime.ts`) opens SQLite (`NOTATION_DATABASE_PATH` or `filePaths.database()`) with `createSqliteDb` and `SqliteRuntime`. It exposes a `DurableStateBackend` scoped to `deploymentId` (`<app>--<stage>`).
 
-Before planning or reconciling, `loadPlanProviderRegistry` and `loadStateProviderRegistry` (`packages/core/src/provisioner/resource-registry.ts`) compare `StateNode` records against `graph.resources`. When an orphan or retired record's `type` is absent from code, the provisioner dynamically imports `<node.provider>/resources` to recover its `ResourceClass` for deletion.
+Before planning or reconciling stateful deployments, `loadPlanProviderRegistry` and `loadStateProviderRegistry` (`packages/core/src/provisioner/resource-registry.ts`) compare `StateNode` records against `graph.resources`. When an orphan or retired record's `type` is absent from code, the provisioner dynamically imports `<node.provider>/resources` to recover its `ResourceClass` for deletion.
 
 ### Durable reconciliation
 
@@ -95,6 +95,10 @@ Planning runs `createPlan` directly inside `withRuntime`. In contrast, `deployAp
 2. **Pre-hold validation (`notation:validate`)** – `durable.deploy` checks `--replace` and `--credential` hashes. It validates statically known params before acquiring any lock.
 3. **Deployment hold (`withDeploymentHold`)** – Acquires the per-deployment lease, checks it before each step inside the hold, and re-checks overrides (`notation:overrides`). Snapshots recorded outputs (`notation:recorded-outputs`) so `StateRef` lookups see a consistent baseline, then calls each source class's `prefetch` in the `notation:prefetch` step. The step runs in each delivery until it has once succeeded. A delivery that replays it calls `prefetch` at the first `read` or `loadCredential` that runs.
 4. **Apply graph** – `orderDeployUnits(resources)` groups strongly connected components into units, and `buildApplyGraph` gives each resource `decide`, `replace-delete` and `apply` nodes, which a `step.dag` runs up to the concurrency limit (default 10). A failure blocks only the resources that depend on the one that failed. The cleanup graph, which deletes orphans and retired instances, runs after every node has succeeded. See [Durable Execution](./durable-execution.md#apply-graph).
+
+### Stateless reconciliation
+
+When `deployment.state === false`, the CLI routes `deploy` to `deployStatelessApp` (`packages/core/src/provisioner/workflows/workflow.deploy.ts`) instead of opening `NodeDurableRuntime` or creating an execution ID. `deployStatelessApp` collects the graph in `"stateless"` mode and calls `deployStateless` (`packages/reconciler/src/stateless.ts`), which verifies all dependencies belong to the same graph, rejects cycles, and runs each stateless driver sequentially in topological order against live provider reads and writes. `deployApp`, `destroyApp`, and `planApp` throw if `deployment.state === false`. See [Stateless Deployment Execution](./durable-execution.md#stateless-deployment-execution).
 
 ## Single-copy invariants
 

@@ -362,7 +362,7 @@ Call `.requireDependencies<Dependencies>()` on a `ResourceClass` returned by `.d
 ```ts [@notation/resource]
 requireDependencies: <
   Dependencies extends Record<string, BaseResource | void>,
->() => ResourceDependenciesBuilder<T, IntrinsicParams, Dependencies>;
+>() => ResourceDependenciesBuilder<T, IntrinsicParams, Dependencies, Operations>;
 ```
 
 ### Dependency `deriveParams`
@@ -379,7 +379,9 @@ deriveParams: <DepAwareParams extends Partial<T["params"]>>(
 ) => ResourceClass<
   T,
   Dependencies,
-  ConfigParams<T, keyof IntrinsicParams | keyof DepAwareParams>
+  ConfigParams<T, keyof IntrinsicParams | keyof DepAwareParams>,
+  {},
+  Operations
 >;
 ```
 
@@ -406,6 +408,8 @@ Use `ResolvedDependency<MyResourceInstance>` when typing standalone helper funct
 ## Lifecycle operations
 
 `.defineOperations(opts)` implements required and optional lifecycle handlers along with change guards. Several handlers accept an optional `ResourceOperationContext` (`Readonly<DurableObject>`), which receives `callbackContext` from a previous `ResourceOperationPendingError`.
+
+TypeScript infers which of `find`, `read`, and `update` the options supply. Those methods remain callable after `.requireDependencies().deriveParams()` and inside `stateless()` drivers. If the options type leaves a method optional, the instance does too.
 
 Handlers of different resources run at the same time, unless one resource depends on the other. A handler that reads an object which other resources also write, and then writes it back, must wait for their handlers itself (see [Operations that run at once](../authoring/resources.md#operations-that-run-at-once)).
 
@@ -645,3 +649,89 @@ export class ContributionConflictError extends Error {
   );
 }
 ```
+
+## Stateless resources
+
+Wrap an existing `ResourceClass` or `CredentialSourceClass` with `stateless(Source, definition)` from `@notation/resource` to build a resource for stateless deployments. See [Stateless drivers](../authoring/resources.md#stateless-drivers) for a worked example.
+
+### `stateless`
+
+```ts [@notation/resource]
+export type StatelessDeployContext = {
+  credential(marker: CredentialMarker): Promise<unknown>;
+  until<T>(
+    read: () => Promise<T>,
+    confirmed?: (result: T) => boolean,
+    retryAfterMs?: number,
+  ): Promise<T>;
+  change<T>(
+    kind: "create" | "update",
+    write: (context?: ResourceOperationContext) => Promise<T>,
+  ): Promise<T>;
+};
+
+export type StatelessOptions<
+  R extends BaseResource,
+  K extends keyof R["config"],
+  Named extends boolean,
+> = OptionalIfAllPropertiesOptional<
+  "config",
+  Pick<R["config"], K> & { [P in Exclude<keyof R["config"], K>]?: never }
+> &
+  OptionalIfAllPropertiesOptional<
+    "dependencies",
+    {
+      [D in keyof R["dependencies"]]: StatelessResource<
+        Extract<R["dependencies"][D], BaseResource>
+      >;
+    }
+  > &
+  (Named extends true ? { name: string; owner: string } : {});
+
+export function stateless<
+  R extends BaseResource,
+  K extends keyof R["config"] & string,
+  Named extends boolean = false,
+>(
+  Source: new (id: string, options: any) => R,
+  definition: {
+    config: readonly K[] & ({} extends Omit<R["config"], K> ? unknown : never);
+    named?: Named;
+    deploy: [R] extends [BaseCredentialSource]
+      ? "source"
+      : (
+          resource: R,
+          context: StatelessDeployContext,
+          options: StatelessOptions<R, K, Named>,
+        ) => Promise<R["output"]>;
+  },
+): new (
+  id: string,
+  options: StatelessOptions<R, K, Named>,
+) => StatelessResource<R>;
+```
+
+Key behaviours of `stateless()` and `StatelessResource`:
+
+- **Restricted surface** – Instances expose only `id`, `output`, `outputRef`, and `credentials`, hiding stateful lifecycle methods and `~state`.
+- **Observable config only** – `config` must include every required key of `Source["config"]`. Unlisted keys are rejected at compile time and runtime with `Cannot observe <key> on <id>`.
+- **Explicit naming (`named: true`)** – Requires `{ name, owner }` on constructor options alongside `config` and `dependencies`. Any other top-level option throws `Unsupported stateless option`.
+- **Stateless dependencies** – Every entry in `dependencies` must be a `StatelessResource` instance; passing a stateful resource throws `Expected a stateless dependency`.
+- **Sensitive credentials only** – Passing a `CredentialRef` into a config field whose schema item does not set `sensitive: true` throws at declaration time.
+- **Credential sources (`deploy: "source"`)** – Wraps a `BaseCredentialSource` so `deployStateless` resolves its `revision` through `read` and loads its value once per deployment on demand via `context.credential(marker)`.
+
+### `StatelessDeployContext` methods
+
+Inside `deploy(resource, context, options)`, use `context` for provider polling, tracked mutations, and credential loading:
+
+| Method | Behaviour |
+| :--- | :--- |
+| `context.until(read, confirmed?, retryAfterMs?)` | Polls `read` with `ResourceOperationPendingError` retries until `confirmed` returns `true` or attempts run out |
+| `context.change(kind, write)` | Emits `reconciler.deploy.decision` and runs `write` with `ResourceOperationPendingError` retries and `callbackContext` |
+| `context.credential(marker)` | Verifies `marker` points to a dependency credential source, loads its value once per deployment, scrubs returned strings, validates the value, and returns it |
+
+`retryAfterMs` defaults to `1000`, and `kind` accepts `"create"` or `"update"`. If `deploy` finishes without calling `context.change()`, `deployStateless` emits a `"noop"` decision.
+
+### Graph collection mode
+
+`collectResourceGraph(fn, opts)` accepts `mode?: "stateful" | "stateless"` (default `"stateful"`). After evaluation finishes, it checks every collected resource with `statelessDriver(resource)` and throws if any resource does not match `mode`.

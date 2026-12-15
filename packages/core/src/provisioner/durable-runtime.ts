@@ -16,6 +16,7 @@ import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
 import {
   resolveDeploymentId,
+  type Deployment,
   type DeploymentIdentity,
 } from "src/config/deployment";
 import { ExecutionAdmissionError } from "@notation/durable";
@@ -25,7 +26,7 @@ function resolveDatabasePath(): string {
 }
 
 export type NodeDurableRuntimeOptions = {
-  deployment: DeploymentIdentity;
+  deployment: Pick<Deployment, "app" | "stage" | "state">;
   databasePath?: string;
   logger?: Logger;
   /**
@@ -64,6 +65,10 @@ export class NodeDurableRuntime {
   #running = false;
 
   constructor(opts: NodeDurableRuntimeOptions) {
+    if (opts.deployment.state === false) {
+      throw new Error("Cannot open a runtime with state: false");
+    }
+
     this.deployment = opts.deployment;
     this.deploymentId = resolveDeploymentId(opts.deployment);
     this.#logger = opts.logger ?? pino({ level: "silent" });

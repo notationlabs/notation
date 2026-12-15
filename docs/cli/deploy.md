@@ -175,6 +175,21 @@ Compare how the same deploy events appear in `pretty` mode and `json` mode:
 
 ::
 
+## Stateless deploys
+
+When `notation.config.ts` sets `state: false`, `notation deploy` compiles your project, evaluates the graph in `"stateless"` mode, and runs each stateless driver directly against live provider state:
+
+```sh [Terminal]
+notation deploy --stage prod
+```
+
+Stateless deploys differ from stateful deploys:
+
+- **No state store or execution ID** – `deploy` creates no `.notation/workflows.db`, leaves any existing database untouched, and takes no lock. Run one deploy at a time against the same resources.
+- **Removed resources stay live** – Removing a resource from code does not delete it at the provider.
+- **Unsupported flags** – `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency` exit with an error. `--no-compile`, `--stage`, `--config`, `--json`, and `--pretty` remain supported.
+- **Event stream** – In `--json` mode, each resource emits a `reconciler.deploy.decision` event (`"create"`, `"update"`, or `"noop"`).
+
 ## Exit codes
 
 `notation deploy` exits with `0` when convergence completes and `1` on compilation, validation, credential, hold, or provider errors.

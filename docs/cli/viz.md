@@ -95,6 +95,7 @@ flowchart TD
 | :--- | :--- |
 | Infrastructure build | Compiles the infrastructure bundle without building runtime handlers |
 | Declaration checks | Skips declaration validation so unfinished handlers do not block diagrams |
+| Graph mode | Uses `"stateless"` when `state: false` is set and `"stateful"` otherwise |
 | State and provider calls | Skips state access, drift detection, and cloud API calls |
 
 ## Programmatic graph generation
@@ -105,8 +106,12 @@ To emit raw Mermaid text (for example, to save `.mmd` files in CI), compile firs
 import { createMermaidFlowChart, getResourceGraph, loadProject, resolveDeployment } from "@notation/core";
 
 const project = await loadProject();
-const { entryPoint, app, stage } = resolveDeployment(project, { stage: "dev" });
-const graph = await getResourceGraph(entryPoint, { app, stage }, { declarationChecks: false });
+const { entryPoint, app, stage, state } = resolveDeployment(project, { stage: "dev" });
+const graph = await getResourceGraph(
+  entryPoint,
+  { app, stage },
+  { declarationChecks: false, mode: state === false ? "stateless" : "stateful" },
+);
 
 console.log(createMermaidFlowChart(graph.resourceGroups, graph.resources));
 ```

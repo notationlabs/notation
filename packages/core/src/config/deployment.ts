@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { configPath, fromProjectRoot } from "src/utils/paths";
-import { resolveModuleGlobs, type ModuleGlobs } from "./config";
+import {
+  resolveModuleGlobs,
+  type ModuleGlobs,
+  type NotationConfig,
+} from "./config";
 import { assertNameSafe, isNameSafe } from "./name-safe";
 import type { Project } from "./project";
 
@@ -20,7 +24,9 @@ export type Build = {
 };
 
 /** A deployment identity with what it deploys. */
-export type Deployment = DeploymentIdentity & Build;
+export type Deployment = DeploymentIdentity &
+  Build &
+  Pick<NotationConfig, "state">;
 
 /** The key of a deployment's state: `<app>:<stage>`. */
 export function resolveDeploymentId(identity: DeploymentIdentity): string {
@@ -96,5 +102,9 @@ export function resolveDeployment(
   opts: ResolveDeploymentOptions = {},
 ): Deployment {
   const identity = resolveDeploymentIdentity(project, opts);
-  return { ...identity, ...resolveBuild(project) };
+  return {
+    ...identity,
+    ...resolveBuild(project),
+    ...(project.config.state !== undefined && { state: project.config.state }),
+  };
 }

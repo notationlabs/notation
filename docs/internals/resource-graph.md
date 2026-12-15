@@ -16,6 +16,7 @@ export type ResourceGraph = {
 
 export type CollectOptions = {
   scope?: NameScope;
+  mode?: "stateful" | "stateless";
   declarationChecks?: boolean;
 };
 
@@ -45,9 +46,20 @@ while (collection.endOfEvaluation.length > 0) {
   await collection.endOfEvaluation.shift()!();
 }
 await Promise.all(collection.pendingValidations);
+const mode = opts.mode ?? "stateful";
+
+for (const resource of collection.graph.resources) {
+  const declared = statelessDriver(resource) ? "stateless" : "stateful";
+
+  if (declared !== mode) {
+    throw new Error(
+      `${resource.id} is ${declared}, but this deployment is ${mode}`,
+    );
+  }
+}
 ```
 
-Because the loop checks `endOfEvaluation.length > 0` on every iteration, a callback can call `onEvaluationEnd` to append follow-up work to the tail before contributions close.
+Because the loop checks `endOfEvaluation.length > 0` on every iteration, a callback can call `onEvaluationEnd` to append follow-up work to the tail before contributions close. Checking `mode` after `endOfEvaluation` drains catches stateful resources created lazily by deferred helpers (such as `$worker` or `onEvaluationEnd` callbacks) inside a stateless graph.
 
 ## Pending declaration validations
 
@@ -157,3 +169,27 @@ export function declaredIn<T>(
 ```
 
 `getDeclaredIn(value)` reads `value[declaredInKey]` to retrieve `DeclaredIn` (`path`, `binding`, and optional `exports` or `starExports` for runtime bundling). Separately, `Resource` attaches an enumerable `declaredAt` getter using `captureCallSiteLazily` from [Contributions](./contributions.md) so errors report `file:line` while object spreads preserve the property.
+
+## Stateless wrappers
+
+`stateless(Source, definition)` (`packages/resource/src/stateless.ts`) wraps an existing `ResourceClass` or `CredentialSourceClass` so stateless deployments reuse schema validation, dependency tracking, and output refs without exposing stateful lifecycle operations:
+
+```ts [packages/resource/src/stateless.ts]
+type StatelessDeploy<O> = (context: StatelessDeployContext) => Promise<O>;
+const drivers = new WeakMap<BaseResource, StatelessDeploy<{}> | "source">();
+
+export function statelessDriver(resource: BaseResource) {
+  return drivers.get(resource);
+}
+```
+
+Storing drivers in a module-private `WeakMap` keyed by the underlying `BaseResource` keeps `BaseResource` clean, prevents user code from forging or swapping a driver property, and lets `StatelessResource` hold the real resource in a private `#resource` field while exposing only `id`, `output`, `outputRef`, and `credentials`.
+
+The wrapper creates the underlying `Source` instance, which registers itself in `activeCollection`. Before attaching the driver, the wrapper checks four things:
+
+1. **Top-level options** – Rejects any key outside `config`, `dependencies`, and (when `definition.named` is `true`) `name` and `owner`.
+2. **Observable config fields** – Rejects any key in `options.config` that is not listed in `definition.config` (`Cannot observe <key> on <id>`), matching the compile-time narrowing on `StatelessOptions`.
+3. **Stateless dependencies** – Unwraps every entry in `options.dependencies` through `StatelessResource.unwrap()`, throwing `Expected a stateless dependency` if a caller passes a stateful resource.
+4. **Sensitive-only credentials** – Walks every non-`sensitive` field in `options.config` with `forEachOutputRef` and throws if it encounters a `CredentialRef`, because stateless drivers may compare, log, or return non-sensitive config fields.
+
+Because the single-copy check on `@notation/resource` keeps one `drivers` `WeakMap` per process, both `collectResourceGraph` and `deployStateless` read the exact driver map populated at construction time.
