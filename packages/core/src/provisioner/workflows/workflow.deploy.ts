@@ -1,5 +1,6 @@
 import {
   createLoggerReconcilerSubscriber,
+  deployStateless,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
@@ -25,6 +26,25 @@ export type DeployAppOptions = DeployRunOptions & {
   signal?: AbortSignal;
 };
 
+export async function deployStatelessApp({
+  deployment,
+  emit = createLoggerReconcilerSubscriber(),
+}: Pick<DeployAppOptions, "deployment" | "emit">) {
+  if (deployment.state !== false) {
+    throw new Error(
+      "Stateless deploy requires state: false in the project config.",
+    );
+  }
+
+  const { app, stage, entryPoint } = deployment;
+  const graph = await getResourceGraph(
+    entryPoint,
+    { app, stage },
+    { mode: "stateless" },
+  );
+  await deployStateless(graph.resources, { app, stage }, emit);
+}
+
 export async function deployApp({
   deployment,
   registry,
@@ -39,6 +59,9 @@ export async function deployApp({
   concurrency,
   overrides,
 }: DeployAppOptions): Promise<void> {
+  if (deployment.state === false) {
+    throw new Error("Use deployStatelessApp when state: false.");
+  }
   // Code that runs while infra is evaluated, such as `workerNames` in
   // @notation/cloudflare, reads the collection's scope, which must be the
   // scope deploy generates names in.

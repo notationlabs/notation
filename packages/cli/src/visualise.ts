@@ -22,7 +22,7 @@ export async function visualise(
  * so that `deployment()` returns them.
  */
 export async function generateGraph(
-  { entryPoint, app, stage }: Deployment,
+  { entryPoint, app, stage, state }: Deployment,
   logger: Logger = defaultLogger,
 ) {
   logger.info(`Generating graph for ${entryPoint}`);
@@ -30,7 +30,10 @@ export async function generateGraph(
   const graph = await getResourceGraph(
     entryPoint,
     { app, stage },
-    { declarationChecks: false },
+    {
+      declarationChecks: false,
+      mode: state === false ? "stateless" : "stateful",
+    },
   );
   const chart = createMermaidFlowChart(graph.resourceGroups, graph.resources);
   const chartUrl = createMermaidLiveUrl(chart);

@@ -21,6 +21,8 @@ The reconciler emits a discriminated union `ReconcilerEvent` (`packages/reconcil
 
 In durable workflows, `durableEmitter` (`packages/reconciler/src/durable/step.ts`) checkpoints each emission via `step.run(emitKey(event), () => emit(event))` (`emit:<event>:<operation>:<status>` for lifecycle events; `emit:<event>` otherwise). Emitters must still tolerate rare duplicates if a crash occurs after delivery and before the step writes its receipt.
 
+In stateless deployments (`deployStateless` in `packages/reconciler/src/stateless.ts`), events bypass `durableEmitter` and emit directly as `reconciler.deploy.decision` (`"create"`, `"update"`, or `"noop"`) without `reconciler.operation.lifecycle` events.
+
 ## NDJSON Wire Envelope
 
 `packages/reconciler/src/protocol.ts` wraps each `ReconcilerEvent` in a versioned NDJSON envelope (`EVENT_STREAM_VERSION = 1`):
@@ -88,7 +90,7 @@ In `"pretty"` mode, `createPrettyRenderer` wraps `createLoggerReconcilerSubscrib
 
 ## Mermaid Visualization
 
-`createMermaidFlowChart` (`packages/core/src/visualiser/chart.ts`) emits a `flowchart TD` graph for `notation viz`. Because resource and group IDs may contain spaces, braces (such as `/todos/{id}`), or markup characters, nodes and subgraphs use positional IDs (`r0`, `r1`, ... and `g0`, `g1`, ...) with display strings moved into quoted labels.
+`createMermaidFlowChart` (`packages/core/src/visualiser/chart.ts`) emits a `flowchart TD` graph for `notation viz`. `generateGraph` (`packages/cli/src/visualise.ts`) calls `getResourceGraph` with `declarationChecks: false` and `mode: state === false ? "stateless" : "stateful"` so stateless projects render without tripping the mode guard. Because resource and group IDs may contain spaces, braces (such as `/todos/{id}`), or markup characters, nodes and subgraphs use positional IDs (`r0`, `r1`, ... and `g0`, `g1`, ...) with display strings moved into quoted labels.
 
 The generator walks top-level `ResourceGroup` entries (`group.parent === null`) recursively to emit nested `subgraph` blocks, draws ungrouped resources, and appends `source --> target` edges. `label(text)` escapes `#` first (`#35;`) so entity prefixes are not double-escaped, followed by `"` (`#quot;`), `` ` `` (`#96;`), `<` (`#lt;`), and `>` (`#gt;`).
 

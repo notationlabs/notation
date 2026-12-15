@@ -1,6 +1,11 @@
 # State
 
-Notation stores deployed resource state alongside a durable workflow journal in SQLite. Keeping both in one local database lets an interrupted run be re-run from state, prevents overlapping writes from corrupting state, and keeps secrets off disk.
+By default, Notation stores deployed resource state alongside a durable workflow journal in a local SQLite database. Use `state: false` to deploy without a state store.
+
+| Mode | Behavior |
+| :--- | :--- |
+| Local SQLite | Default backend at `.notation/workflows.db`, supporting all commands |
+| Stateless | Uses live provider reads with no database, supporting `compile`, `deploy`, `watch`, and `viz` |
 
 ## Local database
 
@@ -14,9 +19,45 @@ NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation deploy --stage pr
 
 Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and gives each `deploy` and `destroy` run an execution ID, which names the run in the deployment hold (see [Recovery](./recovery.md)).
 
+## Stateless deployments
+
+Set `state: false` in the project configuration:
+
+```ts [notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "bootstrap",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: false,
+});
+```
+
+Import resources from `/stateless` subpaths, such as `@notation/std/stateless`:
+
+```ts [infra/main.ts]
+import { fs, sources } from "@notation/std/stateless";
+
+export const bundle = new fs.File("bundle", {
+  config: { filePath: "code/index.mjs" },
+});
+
+export const token = new sources.Env("token", {
+  config: { key: "STATE_TOKEN", version: "r1" },
+});
+```
+
+Because Notation reads live provider state directly and writes no database, stateless deployments carry strict limits:
+
+- **Single writer** – Notation takes no lock. Run one deployment at a time against the same resources.
+- **No orphan deletion or teardown** – Removing a resource from code leaves it in place at the provider. `notation plan`, `notation destroy`, and `notation dashboard` exit with an error, and existing `.notation/workflows.db` files are untouched.
+- **Explicit stage naming** – Changing `--stage` does not change explicit resource names. Call `deployment()` from `@notation/core` and include `stage` in resource names yourself when each stage needs separate resources.
+- **Graph restrictions** – Every resource in a stateless deployment must come from a `/stateless` subpath, and a stateful project rejects any stateless resource. Dependency cycles and dependencies declared outside the active graph fail before any provider call. Credential references are allowed only on `sensitive` fields.
+
 ## Tracked records
 
-Every deployed resource or credential source has a persisted record keyed by its logical `id`:
+SQLite keeps one record per deployed resource or credential source, keyed by its logical `id`:
 
 | Category | Stored data |
 | :--- | :--- |
@@ -41,4 +82,4 @@ Notation never writes plaintext secrets or minted credentials to state records o
 
 ## Programmatic runtime
 
-You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`) or run durable workflows programmatically in Node using `NodeDurableRuntime` and `createNotationRouter` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).
+You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`) or run stateless deployments programmatically with `deployStatelessApp` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).

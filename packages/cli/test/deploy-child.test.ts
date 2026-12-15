@@ -29,6 +29,16 @@ function fakeSpawn(lines: string[], exitCode: number) {
 const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
 describe("deployInChild", () => {
+  it("keeps provider reads enabled for stateless deploys", async () => {
+    const { spawn, calls } = fakeSpawn([], 0);
+    await deployInChild({
+      deployment: { app: "orders", stage: "dev", state: false },
+      logger: logger(),
+      spawn,
+    });
+    expect(calls[0]).not.toContain("--no-drift-detection");
+  });
+
   it("deploys the existing build in a child CLI process", async () => {
     const { spawn, calls } = fakeSpawn([], 0);
 

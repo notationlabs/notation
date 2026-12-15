@@ -1,6 +1,7 @@
 import type { BaseResource } from "./resource";
 import type { NameScope } from "./physical-name";
 import type { ResourceGroup } from "./resource-group";
+import { statelessDriver } from "./stateless";
 
 export type ResourceGraph = {
   resourceGroups: ResourceGroup[];
@@ -28,6 +29,7 @@ export type ResourceCollection = {
 
 export type CollectOptions = {
   scope?: NameScope;
+  mode?: "stateful" | "stateless";
   /**
    * Whether resources check their config when declared. Defaults to true.
    * Code that does not use config, such as destroy, turns the checks off so
@@ -95,6 +97,17 @@ export async function collectResourceGraph(
       await collection.endOfEvaluation.shift()!();
     }
     await Promise.all(collection.pendingValidations);
+    const mode = opts.mode ?? "stateful";
+
+    for (const resource of collection.graph.resources) {
+      const declared = statelessDriver(resource) ? "stateless" : "stateful";
+
+      if (declared !== mode) {
+        throw new Error(
+          `${resource.id} is ${declared}, but this deployment is ${mode}`,
+        );
+      }
+    }
     return collection.graph;
   } finally {
     collection.closed = true;

@@ -57,7 +57,7 @@ Both `watcher` and `bundleWatcher` invoke `debounceDeploy()`, which resets a `50
 
 `deployInChild` (`packages/cli/src/deploy-child.ts`) executes each deploy in a fresh Node child process (`process.execPath`). Importing rebuilt ESM bundles inside the long-lived `watch` process would leak every bundle revision in V8's module cache.
 
-Each run spawns the CLI entrypoint with fixed flags. The child generates its own execution ID, like any other deploy:
+Each run spawns the CLI entrypoint with fixed flags, omitting `--no-drift-detection` for stateless deployments because stateless deploys have no stored state and reject that flag. The child generates its own execution ID for stateful deployments, like any other deploy:
 
 ```ts [packages/cli/src/deploy-child.ts]
 const args = [
@@ -70,7 +70,7 @@ const args = [
   deployment.stage,
   "--json",
   "--no-compile",
-  "--no-drift-detection",
+  ...(deployment.state === false ? [] : ["--no-drift-detection"]),
 ];
 ```
 

@@ -50,21 +50,54 @@ Always reference credentials via `.credentials.<name>` and pass the reference wh
 
 ### Change tracking
 
-Because Notation never writes secret values to state, `sources.Env` and `sources.Dotenv` use the `track` option to decide whether downstream consumers need to update:
+Because Notation never writes secret values to state, `sources.Env` and `sources.Dotenv` decide whether downstream consumers need to update from `track` (or `version` on `sources.Env`):
 
 | Option | Behavior |
 | :--- | :--- |
 | `undefined` | Re-deploys consumers on every run |
-| `"hmac"` | Compares a keyed HMAC-SHA256 hash using `NOTATION_TRACK_KEY` |
-| `"scrypt"` | Compares a slow salted hash with no extra key |
+| `track: "hmac"` | Compares a keyed HMAC-SHA256 hash using `NOTATION_TRACK_KEY` |
+| `track: "scrypt"` | Compares a slow salted hash with no extra key |
+| `version: "<id>"` | Uses the declared string as `revision` without reading the variable |
 
-Use `"scrypt"` only for high-entropy generated secrets.
+Use `"scrypt"` only for high-entropy generated secrets. The `version` option is available on `sources.Env`.
 
 For `"hmac"`, set the same `NOTATION_TRACK_KEY` across every machine and CI runner:
 
 ```sh [Terminal]
 export NOTATION_TRACK_KEY="your-shared-track-key"
 ```
+
+When you rotate secrets by bumping an explicit revision – or in stateless deployments where you do not want every deploy to read the environment variable – pass `version` to `sources.Env`:
+
+```ts [infra/secrets.ts]
+import { sources } from "@notation/std/resources";
+
+export const jobToken = new sources.Env("job-token", {
+  config: {
+    key: "JOB_TOKEN",
+    version: "release-3", // read only when a consumer needs to write it
+  },
+});
+```
+
+`version` must be a non-empty, non-whitespace string and cannot be combined with `track`.
+
+### Stateless deployments
+
+In stateless deployments, import `sources.Env` from `@notation/std/stateless` (`key`, `version`, and `track` work the same way):
+
+```ts [infra/secrets.ts]
+import { sources } from "@notation/std/stateless";
+
+export const stateToken = new sources.Env("state-token", {
+  config: {
+    key: "STATE_TOKEN",
+    version: "r1",
+  },
+});
+```
+
+Each stateless credential source loads its secret value at most once per deployment across all consumers, scrubs loaded strings from errors, and can only be wired into `sensitive` fields.
 
 ## Minted credentials
 

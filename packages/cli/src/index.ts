@@ -90,6 +90,10 @@ program
   .description("Start Notation Dashboard")
   .action(async (options) => {
     const project = await load(options);
+
+    if (project.config.state === false) {
+      throw new Error("Dashboard is unavailable with state: false.");
+    }
     const deployment = resolveDeploymentIdentity(project, {
       stage: options.stage,
     });
@@ -133,6 +137,10 @@ program
   .addOption(concurrencyOption())
   .action(async (options) => {
     const project = await load(options);
+
+    if (project.config.state === false) {
+      throw new Error("Destroy is unavailable with state: false.");
+    }
     const deployment = resolveDeployment(project, { stage: options.stage });
     await destroy(deployment, {
       output: outputMode(options),
@@ -155,6 +163,10 @@ program
   .option(...credentialOption("[@hash]"))
   .action(async (options) => {
     const project = await load(options);
+
+    if (project.config.state === false) {
+      throw new Error("Plan is unavailable with state: false.");
+    }
     const deployment = resolveDeployment(project, { stage: options.stage });
     await plan(deployment, {
       output: outputMode(options),

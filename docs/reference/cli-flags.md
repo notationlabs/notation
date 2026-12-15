@@ -56,6 +56,15 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 
 `--credential` is repeatable on `deploy` (`<id>.<credential>@<hash>=<variable>`) and `plan` (`<id>.<credential>[@<hash>]=<variable>`), reading `process.env[variable]`. It rejects duplicate `<id>.<credential>` targets, missing resources, credential sources, credentials with `rotate`, uncreated or `"creating"` records, and resources named by `--replace`.
 
+## State mode behavior
+
+Project `state` configuration changes command and flag availability:
+
+| Mode | Command and flag rules |
+| :--- | :--- |
+| Local SQLite | All commands and flags available when `state` is omitted |
+| Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
+
 ## Target string syntax
 
 Override flags parse resource identifiers, instance hashes, and environment variable names using deterministic delimiters.

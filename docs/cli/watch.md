@@ -64,7 +64,7 @@ Each rebuild runs a fresh deploy with a new execution ID and differs from [`nota
 | Aspect | Behavior |
 | :--- | :--- |
 | Compilation | Reuses the `dist/` build maintained by `watch` without rebuilding |
-| Drift detection | Skips live `read` checks to keep local redeploys fast |
+| Drift detection | Skips live `read` checks for stateful projects to keep local redeploys fast, and keeps provider reads enabled for stateless deployments |
 | Output formatting | Streams `pretty` events to the terminal with non-interactive `stdin` |
 | Signal handling | Forwards `SIGINT` and `SIGTERM` to an active deploy, and exits once the deploy has exited |
 

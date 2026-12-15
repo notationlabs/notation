@@ -13,6 +13,8 @@ Run `notation plan` in your project root to preview `defaultStage`, or pass `--s
 
 During a run, `plan` compiles your project into `dist/`, evaluates the resource graph, and runs provider `read` calls for drift detection and credential sources. Unlike [`notation deploy`](./deploy.md), `plan` always compiles and checks drift.
 
+When `state: false` is set, `notation plan` exits with an error because stateless projects keep no stored state.
+
 ## Options
 
 `notation plan` accepts project, output, and override flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
