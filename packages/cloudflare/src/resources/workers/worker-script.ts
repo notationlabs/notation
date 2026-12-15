@@ -8,7 +8,6 @@ import type {
   CreateVersionOutput,
   GetVersionOutput,
   GetWorkerOutput,
-  ListDeploymentsOutput,
   ListDurableObjectNamespacesOutput,
 } from "@notation/blueprints-cloudflare/workers";
 import { fromProjectRoot } from "@notation/core/paths";
@@ -37,6 +36,11 @@ import {
   type TailConsumer,
 } from "src/api/workers";
 import { matchesWorkerNames, workerNameRule } from "src/id";
+import {
+  latestDeployment,
+  versionForUpdate,
+  type Deployment,
+} from "src/resources/workers/worker-script.shared";
 
 export type { DurableObjectExport, TailConsumer };
 
@@ -359,6 +363,48 @@ const workerRequest = (key: WorkerScriptSchema["Key"]) => ({
   worker_id: key.ScriptName,
 });
 
+export async function readWorker(key: WorkerScriptSchema["Key"]) {
+  try {
+    return await workers.getWorker(workerRequest(key));
+  } catch (error) {
+    const known = matchError(error, workers.getWorker);
+
+    if (known?.kind === "not found") return undefined;
+    throw mapToStandardError(error, { known });
+  }
+}
+
+export function createWorker(params: WorkerScriptParams, tags?: string[]) {
+  return workers.createWorker({
+    account_id: params.AccountId,
+    name: params.ScriptName,
+    ...workerSettings(params),
+    ...(tags && { tags }),
+  });
+}
+
+export function publishWorkerVersion(
+  version: CreateVersionInput,
+  required: string[] = [],
+) {
+  for (const name of required) {
+    const bindings = version.bindings?.filter((b) => b.name === name) ?? [];
+    const [binding] = bindings;
+
+    if (
+      bindings.length !== 1 ||
+      !(
+        (binding.type === "secret_text" && binding.text) ||
+        (binding.type === "inherit" && binding.version_id)
+      )
+    ) {
+      throw new Error(`Missing or unpinned secret: ${name}`);
+    }
+  }
+
+  return workers.createVersion(version);
+}
+
 const alreadyExists = (params: WorkerScriptParams) =>
   `A Worker named ${params.ScriptName} already exists in the Cloudflare account ${params.AccountId}, and this deployment did not create it. Deploy doesn't take over a Worker that it didn't create, as that would replace its code and settings. Give the Worker another id, or delete the existing Worker and deploy again.`;
 
@@ -389,15 +435,12 @@ export const WorkerScript = workerScriptSchema
       if (found.transfers.length > 0) {
         throw new Error(newHostError(params, found.transfers));
       }
-      const version = await versionRequest(params, [], {
+
+      const version = await versionRequest(params, {
         secrets: secretBindings(params.Secrets),
       });
       try {
-        await workers.createWorker({
-          account_id: params.AccountId,
-          name: params.ScriptName,
-          ...workerSettings(params),
-        });
+        await createWorker(params);
       } catch (error) {
         const known = matchError(error, workers.createWorker);
         // Throws a plain error so that deploy doesn't take the Worker over.
@@ -409,7 +452,7 @@ export const WorkerScript = workerScriptSchema
       }
       let deployed: CreateVersionOutput;
       try {
-        deployed = await workers.createVersion(version);
+        deployed = await publishWorkerVersion(version);
       } catch (error) {
         throw mapToCreatedError(error);
       }
@@ -422,19 +465,9 @@ export const WorkerScript = workerScriptSchema
     // the secrets from the version that serves its traffic.
     read: async (key, context, params) => {
       const lag = lagOf(context);
-      let worker: GetWorkerOutput;
-      try {
-        worker = await workers.getWorker(workerRequest(key));
-      } catch (error) {
-        const known = matchError(error, workers.getWorker);
-        // Only a not found of the Worker means that it is gone. A 10071 of
-        // the deployed version is read again for up to 20 seconds, because
-        // Cloudflare lags behind the version's create.
-        if (known?.kind === "not found") {
-          throw new ResourceNotFoundError("Worker was not found");
-        }
-        throw mapToStandardError(error, { known });
-      }
+      const worker = await readWorker(key);
+
+      if (!worker) throw new ResourceNotFoundError("Worker was not found");
       let deployment: Deployment | undefined;
       try {
         deployment = await latestDeployment(key);
@@ -483,24 +516,18 @@ export const WorkerScript = workerScriptSchema
       } catch (error) {
         throw mapToStandardError(error);
       }
-      assertNoRollout(params, deployment);
+
+      const versionId = versionForUpdate(params, deployment);
       const previous = state.DurableObjectNamespaces ?? [];
       const found = await findTransfers(params, previous);
       const secrets = await secretsOfUpdate(
         key,
         params,
-        deployment,
+        versionId,
         lagOf(context),
       );
-      const version = await versionRequest(params, previous, { secrets });
-      try {
-        await workers.editWorker({
-          ...workerRequest(key),
-          ...workerSettings(params),
-        });
-      } catch (error) {
-        throw mapToStandardError(error);
-      }
+      const version = await versionRequest(params, { previous, secrets });
+      await editWorkerSettings(key, params);
       if (found.transfers.length > 0) {
         await transferNamespaces(
           params,
@@ -511,7 +538,7 @@ export const WorkerScript = workerScriptSchema
       }
       let deployed: CreateVersionOutput;
       try {
-        deployed = await workers.createVersion(version);
+        deployed = await publishWorkerVersion(version);
       } catch (error) {
         throw mapToStandardError(error);
       }
@@ -556,20 +583,6 @@ export function sortedFlags(flags: string[]): string[] {
   return [...new Set(flags)].sort();
 }
 
-type Deployment = ListDeploymentsOutput["result"]["deployments"][number];
-
-/** Returns the deployment that serves the Worker's traffic, if it has one. */
-async function latestDeployment(
-  key: WorkerScriptSchema["Key"],
-): Promise<Deployment | undefined> {
-  const { result } = await workers.listDeployments({
-    account_id: key.AccountId,
-    script_name: key.ScriptName,
-  });
-  // The list is newest first, and the newest deployment is the latest.
-  return result.deployments[0];
-}
-
 /**
  * Returns the id of the version that serves the most of the deployment's
  * traffic. In a gradual rollout, which an update refuses, that is one of two
@@ -581,27 +594,6 @@ function deployedVersionId(
   const versions = [...(deployment?.versions ?? [])];
   versions.sort((a, b) => b.percentage - a.percentage);
   return versions[0]?.version_id;
-}
-
-/**
- * Throws when the Worker is in a gradual rollout, because a deployed version
- * takes all of the traffic and so ends the rollout. A version at 0% doesn't
- * count, as it serves no traffic.
- */
-function assertNoRollout(
-  params: WorkerScriptParams,
-  deployment: Deployment | undefined,
-): void {
-  const serving = (deployment?.versions ?? []).filter(
-    (version) => version.percentage > 0,
-  );
-  if (serving.length < 2) return;
-  const split = serving
-    .map((version) => `${version.percentage}% on version ${version.version_id}`)
-    .join(", ");
-  throw new Error(
-    `The Worker ${params.ScriptName} is in a gradual rollout: ${split}. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
-  );
 }
 
 // Straight after a version is created, Cloudflare's reads can lag behind it.
@@ -674,19 +666,24 @@ function nextTry(
  * that the version doesn't exist. This then throws a pending error, so that
  * deploy reads again, for up to 20 seconds.
  */
-async function getDeployedVersion(
+export async function getDeployedVersion(
   key: WorkerScriptSchema["Key"],
   versionId: string,
   lag: Lag,
+  include?: "modules",
 ): Promise<GetVersionOutput> {
   try {
     return await workers.getVersion({
       ...workerRequest(key),
       version_id: versionId,
+      ...(include && { include }),
     });
   } catch (error) {
     const known = matchError(error, workers.getVersion);
-    const next = known?.code === "10071" ? nextTry(lag) : undefined;
+    const next =
+      known?.code === "10071" || (include && known?.code === "10007")
+        ? nextTry(lag)
+        : undefined;
     if (!next) throw mapToStandardError(error, { known });
     throw new ResourceOperationPendingError(
       `The deployed version ${versionId} of the Worker ${key.ScriptName} isn't found yet`,
@@ -825,7 +822,7 @@ type VersionBinding = NonNullable<CreateVersionInput["bindings"]>[number];
  * A `secret_text` binding for each secret that has a value. In the params of
  * an update, a secret whose credential has the version in state has none.
  */
-function secretBindings(
+export function secretBindings(
   secrets: Record<string, string | undefined> = {},
 ): VersionBinding[] {
   return Object.entries(secrets).flatMap(([name, text]) =>
@@ -844,14 +841,13 @@ function secretBindings(
 async function secretsOfUpdate(
   key: WorkerScriptSchema["Key"],
   params: WorkerScriptParams,
-  deployment: Deployment | undefined,
+  versionId: string | undefined,
   lag: Lag,
 ): Promise<VersionBinding[]> {
   const secrets: Record<string, string | undefined> = params.Secrets ?? {};
   const kept = Object.keys(secrets).filter(
     (name) => secrets[name] === undefined,
   );
-  const versionId = deployedVersionId(deployment);
   if (kept.length === 0 || versionId === undefined) {
     return secretBindings(secrets);
   }
@@ -882,15 +878,31 @@ const workerSettings = (params: WorkerScriptParams) => ({
   })),
 });
 
+export async function editWorkerSettings(
+  key: WorkerScriptSchema["Key"],
+  params: WorkerScriptParams,
+) {
+  try {
+    await workers.editWorker({
+      ...workerRequest(key),
+      ...workerSettings(params),
+    });
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+}
+
 /**
  * Returns the request that deploys a version of the Worker, with the bindings
  * of `params` and `secrets`. `previous` is the namespaces in state, which
  * the `exports` map renames or deletes.
  */
-async function versionRequest(
+export async function versionRequest(
   params: WorkerScriptParams,
-  previous: HostedNamespace[],
-  { secrets }: { secrets: VersionBinding[] },
+  {
+    previous = [],
+    secrets,
+  }: { previous?: HostedNamespace[]; secrets: VersionBinding[] },
 ): Promise<CreateVersionInput> {
   const code = await readCode(params.CodeFilePath, params.CodeSha256);
   const hosted = params.DurableObjectNamespaces ?? [];
@@ -926,7 +938,7 @@ async function versionRequest(
  * The log settings of the Worker, for each one that `params` sets. The tail
  * consumers are those of `params` when Cloudflare has the same services.
  */
-function readLogSettings(
+export function readLogSettings(
   worker: GetWorkerOutput,
   params: Partial<WorkerScriptParams> | undefined,
 ): Pick<WorkerScriptParams, "Observability" | "Logpush" | "TailConsumers"> {

@@ -659,7 +659,7 @@ function registerWorker(
       // Not called during the Worker's own build: `group` isn't set until
       // the build returns, so the group would be built twice.
       resolve: () => entry.build().subdomain,
-    });
+    }) as OutputRef<string>;
   });
   // The ref's type is inferred from the script's `outputRef`, which gives the
   // union of every param's type.

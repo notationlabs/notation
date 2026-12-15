@@ -81,7 +81,7 @@ function rateLimitError(
 
 // The body is the answer as Cloudflare sent it. It is usually an envelope with
 // `errors`, but it isn't typed, so each level is checked before it is read.
-function errorsOf(body: unknown): CloudflareErrorItem[] {
+export function errorsOf(body: unknown): CloudflareErrorItem[] {
   if (typeof body !== "object" || body === null) return [];
   const { errors } = body as { errors?: unknown };
   if (!Array.isArray(errors)) return [];
