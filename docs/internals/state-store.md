@@ -1,10 +1,22 @@
 # State Store
 
-Notation persists workflow journals, resource state records, and deployment holds in a single SQLite database managed by `@notation/durable`. Every resource mutation runs inside a durable workflow step so the applied-step ledger and state record commit atomically.
+Stateful deployments store workflow journals, resource records, and deployment holds in local SQLite by default. With `state: { url }`, the same workflows run locally and access a remote Durable coordinator over WebSocket. With `state: false`, [stateless deployments](./durable-execution.md#stateless-deployment-execution) skip this store entirely.
 
-## Database Configuration
+## Local and Remote Backends
 
-`NodeDurableRuntime` (`packages/core/src/provisioner/durable-runtime.ts`) resolves the database path from `process.env.NOTATION_DATABASE_PATH`, falling back to `filePaths.database()` (`.notation/workflows.db` under the project root). `projectRoot()` walks upward until it finds `notation.config.ts` or stops at `package.json`, unless overridden by `--config <path>` via `setConfigFile()`.
+`NodeDurableRuntime.open(opts, signal?)` (`packages/core/src/provisioner/durable-runtime.ts`) selects the backend from `opts.deployment.state`:
+
+| State config | Backend and lifecycle |
+| :--- | :--- |
+| `undefined` | Opens local SQLite via `createSqliteDb` and `SqliteRuntime`, closing SQLite on `close()` |
+| `{ url: string }` | Connects asynchronously over WebSocket via `connectRemoteRuntime` from `@notation/durable/remote`, closing the remote runtime on `close()` |
+| `false` | Opens no runtime and throws `Cannot open a runtime with state: false` |
+
+Calling `new NodeDurableRuntime(opts)` directly without a `RemoteStoreRuntime` throws whenever `opts.deployment.state !== undefined`, ensuring a remote or stateless project never silently falls back to local SQLite.
+
+### Local SQLite
+
+When `deployment.state` is omitted, `NodeDurableRuntime` resolves the database path from `process.env.NOTATION_DATABASE_PATH`, falling back to `filePaths.database()` (`.notation/workflows.db` under the project root). `projectRoot()` walks upward until it finds `notation.config.ts` or stops at `package.json`, unless overridden by `--config <path>` via `setConfigFile()`.
 
 When opening the database with `node:sqlite` (`DatabaseSync`), `createSqliteDb` from `@notation/durable/sqlite/node` creates parent directories and sets SQLite concurrency pragmas:
 
@@ -14,6 +26,17 @@ PRAGMA busy_timeout = 5000;
 ```
 
 Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for tests.
+
+### Remote State Runtime
+
+When `deployment.state` is `{ url }`, `NodeDurableRuntime.open(opts, signal)` enforces four preconditions before opening a WebSocket:
+
+1. Rejects immediately if `signal?.aborted` is true or if `opts.databasePath !== undefined`.
+2. Reads `process.env.NOTATION_STATE_TOKEN`, throwing if unset or whitespace-only, and immediately registers it with `recordSecretValue(token)` so connection errors cannot leak the token.
+3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
+4. Retries `connectRemoteRuntime({ url, token })` up to four attempts (`attempt = 0..3`) with exponential backoff (`1000 * 2 ** attempt` ms, abortable via `signal`). A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
+
+`NodeDurableRuntime` stores either the SQLite handle or the `RemoteStoreRuntime` in `#connection`, exposes `this.clock = this.#runtime.clock` (so hold leases read store time rather than assuming the host clock matches a remote server), and closes `#connection` on `close()`.
 
 ## Store Tables
 
@@ -160,11 +183,11 @@ Every write to the record is conditional, so two runs never both take the hold:
 | Writer | Write |
 | :--- | :--- |
 | `acquireDeploymentHold` (workflow) | `updateFrom` under `notation:hold:acquire:<n>`, when `holder` is `null` or its `expiresAt` has passed |
-| `keepDeploymentHold` (host process) | `updateFrom` every 15 s that extends `expiresAt` to 60 s from now, only while `holder.executionId` is this execution |
+| `keepDeploymentHold` (host process) | `updateFrom` every 15 s that extends `expiresAt` to `clock() + 60_000`, only while `holder.executionId` is this execution |
 | `withDeploymentHold` (workflow) | `update` under `notation:hold:release` that sets `holder` to `null` if it names this execution, on completion or a terminal error |
 | `lease.release()` (host process) | `updateFrom` that sets `holder` to `null` if it names this execution, on `SIGINT` or `SIGTERM` |
 
-`keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
+`keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. `runHoldingDeployment` passes `clock: runtime.clock` to `keepDeploymentHold` so lease expiry uses the store's clock; with a remote coordinator, a host whose local clock trails the remote store by more than the 60 s lease duration would otherwise write already-expired leases. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
 
 ## State Backends
 
@@ -206,7 +229,7 @@ Initialization and every `get()` or `values()` call deep-clone state via `struct
 
 ## Runtime Admission
 
-`NodeDurableRuntime` (`packages/core/src/provisioner/durable-runtime.ts`) coordinates SQLite setup, execution admission, and isolated dispatch for a single workflow run.
+`NodeDurableRuntime` (`packages/core/src/provisioner/durable-runtime.ts`) coordinates local SQLite or remote store setup, execution admission, and isolated dispatch for a single workflow run.
 
 Before starting `ExecutionDispatcher`, `run(router, opts)` calls `#admit(opts)` to register `{ executionId, workflowId, params: { ...params, deploymentId: this.deploymentId } }`:
 
@@ -218,4 +241,4 @@ Before starting `ExecutionDispatcher`, `run(router, opts)` calls `#admit(opts)` 
 
 An execution runs only once, so a run never resumes one. A caller that hits the conflict runs the workflow again with a new execution ID, which plans from persisted state.
 
-After admission succeeds, `NodeDurableRuntime` starts `ExecutionDispatcher` with `concurrency: 1` and `filter: { executionIds: [opts.executionId] }`. Filtering claims strictly to `[opts.executionId]` ensures a process never picks up an unrelated execution in `.notation/workflows.db`.
+After admission succeeds, `NodeDurableRuntime` starts `ExecutionDispatcher` with `concurrency: 1` and `filter: { executionIds: [opts.executionId] }`. Filtering claims strictly to `[opts.executionId]` ensures a process never picks up an unrelated execution in `.notation/workflows.db` or the remote coordinator store.

@@ -63,6 +63,7 @@ Project `state` configuration changes command and flag availability:
 | Mode | Command and flag rules |
 | :--- | :--- |
 | Local SQLite | All commands and flags available when `state` is omitted |
+| Remote state | All commands available when `state: { url }` is set, requiring `NOTATION_STATE_TOKEN` in the environment |
 | Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 
 ## Target string syntax

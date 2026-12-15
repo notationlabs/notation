@@ -1,6 +1,9 @@
 import { keepDeploymentHold } from "@notation/reconciler/durable";
-import type { DeploymentIdentity } from "src/config/deployment";
-import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
+import {
+  withRuntime,
+  type NodeDurableRuntime,
+  type NodeDurableRuntimeOptions,
+} from "../durable-runtime";
 import {
   createNotationRouter,
   type DeployRunOptions,
@@ -20,11 +23,11 @@ export type RunHoldingDeploymentOptions = Omit<
         /** The runtime to run in. It stays open when the run settles. */
         runtime: NodeDurableRuntime;
         /** Checked against the deployment of `runtime`, if set. */
-        deployment?: DeploymentIdentity;
+        deployment?: NodeDurableRuntimeOptions["deployment"];
       }
     | {
         /** The deployment to open a runtime for. */
-        deployment: DeploymentIdentity;
+        deployment: NodeDurableRuntimeOptions["deployment"];
         /** The database of the runtime that is opened for `deployment`. */
         databasePath?: string;
       }
@@ -59,8 +62,10 @@ export async function runHoldingDeployment(
   // the settlement of the run that follows it is ignored.
   return new Promise<unknown>((resolve, reject) => {
     const running = withRuntime(opts, async (runtime) => {
+      signal?.throwIfAborted();
       const lease = keepDeploymentHold({
         storeClient: runtime.storeClient,
+        clock: runtime.clock,
         deploymentId: runtime.deploymentId,
         executionId,
       });

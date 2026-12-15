@@ -14,7 +14,7 @@ export type ModuleFiles = {
 };
 
 export type NotationConfig = {
-  state?: false;
+  state?: false | { url: string };
   app: string;
   entry: string;
   defaultStage?: string;
@@ -41,7 +41,7 @@ export function defineConfig<
 | `entry` | Infrastructure entry file path relative to the config directory |
 | `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
-| `state` | Omit for local SQLite or use `false` for stateless deploys |
+| `state` | Omit for local SQLite, `{ url }` for remote state, or `false` for stateless deploys |
 
 `app` and `entry` are required; `defaultStage`, `files`, and `state` are optional.
 
@@ -52,7 +52,7 @@ When loading `notation.config.ts`, `parseConfig(value, fileName)` enforces the s
 - **Object shape** – The default export must be a plain object, and any key outside `app`, `entry`, `defaultStage`, `files`, and `state` throws an error.
 - **Required fields** – `app` must satisfy name-safety rules, and `entry` must be a non-empty string whose resolved path exists on disk for commands that evaluate infrastructure.
 - **Optional fields** – If defined, `defaultStage` must satisfy name-safety rules and `files` must be an object containing only `infra`, `runtime`, or `shared` keys.
-- **State field** – `state` must be omitted or `false`.
+- **State field** – `state` must be omitted, `false`, or `{ url }` with no extra keys. `state.url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`) and no path, credentials, or query string.
 
 ## Name safety
 
