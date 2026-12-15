@@ -4,7 +4,7 @@ Stateful deployments use the records below to recover after a crash, a lost resp
 
 ## Stateless retries
 
-[Stateless deployments](./durable-execution.md#stateless-deployment-execution) have no journal to replay. After an interruption each driver reads the provider again to decide whether it needs to write.
+[Stateless deployments](./durable-execution.md#stateless-deployment-execution) have no journal to replay. If Cloudflare accepts a Worker upload but the response gets lost, the running driver can still look for the unique tag it put on that upload. If the process exits, the next run no longer knows that tag. It reads the serving version and compares it with the desired configuration again.
 
 Each driver decides what it can verify. For example, a KV namespace create with an unknown outcome stops the run. The next run looks up the title again and refuses to choose between duplicate matches. See [Cloudflare stateless resources](./cloudflare-internals.md#stateless-resources).
 

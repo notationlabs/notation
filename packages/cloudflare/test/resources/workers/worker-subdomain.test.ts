@@ -49,6 +49,29 @@ describe("WorkerSubdomain", () => {
     });
   });
 
+  it("can disable preview URLs and detects a change to that setting", async () => {
+    mockFetch((call) =>
+      call.url.endsWith("/workers/subdomain")
+        ? ok({ subdomain: "team" })
+        : ok(worker(true)),
+    );
+    const params = { ...key, PreviewsEnabled: false };
+    await subdomain.create(params);
+    expect(JSON.parse(calls[0].body as string).subdomain.previews_enabled).toBe(
+      false,
+    );
+    const live = await subdomain.read!(key, undefined, params);
+    expect(live).toMatchObject({ PreviewsEnabled: true });
+    await subdomain.update!(key, params, params, {
+      ...key,
+      Url: "https://app--dev--api.team.workers.dev",
+      PreviewsEnabled: true,
+    });
+    expect(
+      JSON.parse(calls.at(-1)!.body as string).subdomain.previews_enabled,
+    ).toBe(false);
+  });
+
   it("turns workers.dev off on delete, and leaves preview URLs as they are", async () => {
     mockFetch(() => ok(worker(false)));
 
