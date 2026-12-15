@@ -222,6 +222,52 @@ export const orderRoutes = new kv.KVValue("orders:routes", {
 });
 ```
 
+## Stateless KV
+
+Deploy KV namespaces and raw UTF-8 keys without a state store by importing `kv` from `@notation/cloudflare/stateless` in stateless deployments (see [State](../../core/state.md#stateless-deployments)).
+
+Declare a stage-scoped `KVNamespace` and a `KVValue` that depends on it:
+
+::code-group
+
+```ts [infra/main.ts]
+import { deployment } from "@notation/core";
+import { kv } from "@notation/cloudflare/stateless";
+
+const { app, stage } = deployment();
+
+const namespace = new kv.KVNamespace("config", {
+  config: { Title: `${app}-${stage}-config` }, // ← include stage when sharing an account
+});
+
+new kv.KVValue("theme", {
+  config: { Key: "theme", Value: "light" },
+  dependencies: { namespace }, // ← must be a stateless KVNamespace
+});
+```
+
+```ts [notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "shop-bootstrap",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: false,
+});
+```
+
+::
+
+`kv.KVNamespace` accepts only `Title` in `config` (`Jurisdiction` is not supported in stateless mode). On deploy, Notation scans every page of the account's namespace list for an exact `Title` match, creates the namespace if absent, and polls until Cloudflare returns that namespace ID and title. `kv.KVValue` checks the namespace's key list before reading the key to avoid cached misses during propagation, writes only when the live value differs, and polls until Cloudflare returns the written value.
+
+Stateless KV carries strict operational limits:
+
+- **Ownership and adoption** – KV namespaces have no owner tags, so `kv.KVNamespace` adopts any existing namespace in the account with the exact `Title` (including namespaces created outside Notation), and `kv.KVValue` overwrites an existing key when its value differs. If more than one namespace matches `Title`, deploy fails with `Ambiguous title`. Changing `Title` adopts or creates a namespace with the new title and leaves the previous namespace behind.
+- **Single writer** – Stateless deployments take no lock. Run one deployment at a time against the same namespace and keys. Because `--stage` does not rewrite explicit titles, include `stage` from `deployment()` in `Title` when multiple stages share an account.
+- **No secret values** – Stateless `KVNamespace` and `KVValue` reject `CredentialRef` inputs because KV parameters are non-sensitive.
+- **Manual cleanup** – Removing `KVNamespace` or `KVValue` from code leaves the live namespace and keys in Cloudflare. Delete retired KV resources directly in Cloudflare.
+
 ## Eventual consistency
 
 Cloudflare Workers KV propagates writes asynchronously across edge locations:
@@ -332,10 +378,11 @@ Create checks the namespace's key list, which shows writes and deletes at once, 
 
 ### Package exports
 
-KV APIs span three `@notation/cloudflare` entrypoints:
+KV APIs span four `@notation/cloudflare` entrypoints:
 
 | Subpath | Exports |
 | :--- | :--- |
 | `@notation/cloudflare/kv` | `kvJson`, `KVJsonGroup`, `Json`, `JsonPartial`, `KVJsonConfig` |
 | `@notation/cloudflare/workers` | `readKVJson`, `KVJsonError` |
 | `@notation/cloudflare/resources` | `kv.KVNamespace`, `kv.KVValue`, `kv.KVJsonValue` |
+| `@notation/cloudflare/stateless` | `kv.KVNamespace`, `kv.KVValue` |
