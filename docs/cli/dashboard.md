@@ -43,17 +43,24 @@ If neither `--stage` nor `defaultStage` is set, the command exits with an error.
 
 By default, the dashboard reads state from `.notation/workflows.db` relative to the config directory.
 
-Set `NOTATION_DATABASE_PATH` to inspect another database file:
+Set `NOTATION_DATABASE_PATH` to inspect another local SQLite file:
 
 ```sh [Terminal]
 NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation dashboard --stage prod
+```
+
+When `notation.config.ts` sets `state: { url }`, `dashboard` connects to the remote coordinator through `NodeDurableRuntime.open()` using `NOTATION_STATE_TOKEN` and closes the connection when the server stops:
+
+```sh [Terminal]
+export NOTATION_STATE_TOKEN="your-coordinator-token"
+notation dashboard --stage prod
 ```
 
 When `state: false` is set, `notation dashboard` exits with an error because stateless deployments keep no state store.
 
 ## Live updates
 
-Because `notation dashboard` reads the same local SQLite database written by [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), and [`notation watch`](./watch.md), you can run it alongside an active deployment session:
+Because `notation dashboard` reads the same local SQLite database or remote state store written by [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), and [`notation watch`](./watch.md), you can run it alongside an active deployment session:
 
 ::code-group
 

@@ -13,7 +13,7 @@ Run `notation plan` in your project root to preview `defaultStage`, or pass `--s
 
 During a run, `plan` compiles your project into `dist/`, evaluates the resource graph, and runs provider `read` calls for drift detection and credential sources. Unlike [`notation deploy`](./deploy.md), `plan` always compiles and checks drift.
 
-When `state: false` is set, `notation plan` exits with an error because stateless projects keep no stored state.
+When `notation.config.ts` sets `state: { url }`, export `NOTATION_STATE_TOKEN` in the environment so `plan` can connect to the remote coordinator. When `state: false` is set, `notation plan` exits with an error because stateless projects keep no stored state.
 
 ## Options
 

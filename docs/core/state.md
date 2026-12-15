@@ -1,11 +1,12 @@
 # State
 
-By default, Notation stores deployed resource state alongside a durable workflow journal in a local SQLite database. Use `state: false` to deploy without a state store.
+By default, Notation stores deployed resource state alongside a durable workflow journal in a local SQLite database. You can also connect deployments to a remote state coordinator with `state: { url }`, or run without a state store using `state: false` for bootstrap infrastructure.
 
 | Mode | Behaviour |
 | :--- | :--- |
 | Local SQLite | Default backend at `.notation/workflows.db`, supporting all commands |
-| Stateless | Uses live provider reads with no database, supporting `compile`, `deploy`, `watch`, and `viz` |
+| Remote state | Connects to a remote Durable coordinator over WebSocket using `state: { url }` and `NOTATION_STATE_TOKEN`, supporting all commands |
+| Stateless | Uses live provider reads with no database via `state: false`, supporting `compile`, `deploy`, `watch`, and `viz` |
 
 ## Local database
 
@@ -18,6 +19,36 @@ NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation deploy --stage pr
 ```
 
 Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and gives each `deploy` and `destroy` run an execution ID, which names the run in the deployment hold (see [Recovery](./recovery.md)).
+
+## Remote state
+
+Set `state: { url }` in `notation.config.ts` to store resource records, workflow journals, and deployment holds in a remote coordinator instead of a local SQLite file:
+
+```ts [notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "orders-app",
+  entry: "infra/orders.ts",
+  defaultStage: "prod",
+  state: { url: "https://state.example.com" },
+});
+```
+
+Export `NOTATION_STATE_TOKEN` in the environment before running `plan`, `deploy`, `destroy`, `watch`, or `dashboard`:
+
+```sh [Terminal]
+export NOTATION_STATE_TOKEN="your-coordinator-token"
+notation deploy --stage prod
+```
+
+Key requirements for remote state:
+
+- **HTTPS origin only** – `state.url` must be an HTTPS origin with no path, credentials, or query string. Notation connects to `<url>/<encodeURIComponent(app:stage)>`.
+- **No fallback to SQLite** – Commands fail if `NOTATION_STATE_TOKEN` is missing or empty, or if a caller passes `databasePath` programmatically alongside remote state.
+- **Coordinator-wide token** – `NOTATION_STATE_TOKEN` grants access to every deployment hosted on that coordinator and is scrubbed from error output. Rotate the token while no deployments are running so active clients do not need to reconnect mid-run.
+- **Remote clock for holds** – Deployment hold leases use the remote store's clock rather than the local machine clock, so a skewed host clock does not expire a hold early.
+- **Initial connection** – Notation tries to connect up to four times, waiting 1, 2, then 4 seconds between attempts. Cancelling a deployment interrupts the wait. If a connection finishes opening after cancellation, Notation closes it.
 
 ## Stateless deployments
 
@@ -57,7 +88,7 @@ Because Notation reads live provider state directly and writes no database, stat
 
 ## Tracked records
 
-SQLite keeps one record per deployed resource or credential source, keyed by its logical `id`:
+Local and remote stores keep one record per deployed resource or credential source, keyed by its logical `id`:
 
 | Category | Stored data |
 | :--- | :--- |
@@ -82,4 +113,4 @@ Notation never writes plaintext secrets or minted credentials to state records o
 
 ## Programmatic runtime
 
-You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`) or run stateless deployments programmatically with `deployStatelessApp` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).
+You can inspect read-only state via `StateBackend` (`DurableStateBackend` and `MemoryStateBackend`), open a local or remote runtime with `NodeDurableRuntime.open()`, or run stateless deployments programmatically with `deployStatelessApp` (see the [Embedded Runtime Reference](../reference/embedded-runtime.md)).

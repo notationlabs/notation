@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   ExecutionDispatcher,
   WorkflowCancelledError,
@@ -9,7 +10,12 @@ import {
   type WorkflowRouter,
 } from "@notation/durable/runtime";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
+import {
+  connectRemoteRuntime,
+  type RemoteStoreRuntime,
+} from "@notation/durable/remote";
 import { DurableStateBackend } from "@notation/reconciler/durable";
+import { recordSecretValue } from "@notation/utils";
 import type { DurableValue } from "@notation/resource";
 import type { StoreClient } from "@notation/durable/runtime";
 import pino, { type Logger } from "pino";
@@ -58,26 +64,83 @@ export class NodeDurableRuntime {
    * that runs the deploy or destroy workflow itself.
    */
   readonly storeClient: StoreClient;
-  readonly #database: ReturnType<typeof createSqliteDb>;
-  readonly #runtime: SqliteRuntime;
+  readonly clock: () => number;
+  readonly #connection: ReturnType<typeof createSqliteDb> | RemoteStoreRuntime;
+  readonly #runtime: SqliteRuntime | RemoteStoreRuntime;
   readonly #logger: Logger;
   readonly #leaseDuration: number | undefined;
   #running = false;
 
-  constructor(opts: NodeDurableRuntimeOptions) {
-    if (opts.deployment.state === false) {
+  static async open(opts: NodeDurableRuntimeOptions, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const { state } = opts.deployment;
+
+    if (state === false) {
       throw new Error("Cannot open a runtime with state: false");
     }
 
+    if (!state) return new NodeDurableRuntime(opts);
+
+    if (opts.databasePath !== undefined) {
+      throw new Error("Cannot use databasePath with remote state");
+    }
+
+    const token = process.env.NOTATION_STATE_TOKEN;
+
+    if (!token?.trim()) {
+      throw new Error("Set NOTATION_STATE_TOKEN to connect to remote state");
+    }
+
+    recordSecretValue(token);
+    const id = resolveDeploymentId(opts.deployment);
+    const url = new URL(encodeURIComponent(id), state.url).href;
+
+    // A newly deployed Worker can serve HTTP before it accepts WebSockets.
+    // Durable handles reconnects only after the first handshake succeeds.
+    for (let attempt = 0; ; attempt++) {
+      let remote: RemoteStoreRuntime;
+
+      try {
+        remote = await connectRemoteRuntime({ url, token });
+      } catch (error) {
+        if (attempt === 3) throw error;
+
+        await sleep(1000 * 2 ** attempt, undefined, { signal });
+        continue;
+      }
+
+      if (signal?.aborted) {
+        remote.close();
+        throw signal.reason;
+      }
+
+      return new NodeDurableRuntime(opts, remote);
+    }
+  }
+
+  constructor(opts: NodeDurableRuntimeOptions, remote?: RemoteStoreRuntime) {
     this.deployment = opts.deployment;
     this.deploymentId = resolveDeploymentId(opts.deployment);
     this.#logger = opts.logger ?? pino({ level: "silent" });
     this.#leaseDuration = opts.leaseDuration;
-    this.#database = createSqliteDb({
-      path: opts.databasePath ?? resolveDatabasePath(),
-    });
-    this.#runtime = new SqliteRuntime(this.#database);
+
+    if (remote) {
+      this.#connection = this.#runtime = remote;
+    } else {
+      if (opts.deployment.state !== undefined) {
+        throw new Error(
+          "Use NodeDurableRuntime.open() when deployment.state is set",
+        );
+      }
+
+      const database = createSqliteDb({
+        path: opts.databasePath ?? resolveDatabasePath(),
+      });
+      this.#connection = database;
+      this.#runtime = new SqliteRuntime(database);
+    }
     this.storeClient = this.#runtime.stores;
+    this.clock = this.#runtime.clock;
     this.state = new DurableStateBackend(
       this.#runtime.stores,
       this.deploymentId,
@@ -182,7 +245,8 @@ export class NodeDurableRuntime {
         "Cannot close NodeDurableRuntime while a workflow is running",
       );
     }
-    this.#database.close();
+
+    this.#connection.close();
   }
 }
 
@@ -193,7 +257,8 @@ export class NodeDurableRuntime {
  */
 export async function withRuntime<T>(
   opts: {
-    deployment?: DeploymentIdentity;
+    deployment?: NodeDurableRuntimeOptions["deployment"];
+    signal?: AbortSignal;
     runtime?: NodeDurableRuntime;
     databasePath?: string;
   },
@@ -218,10 +283,13 @@ export async function withRuntime<T>(
   }
   const runtime =
     opts.runtime ??
-    new NodeDurableRuntime({
-      deployment: opts.deployment!,
-      databasePath: opts.databasePath,
-    });
+    (await NodeDurableRuntime.open(
+      {
+        deployment: opts.deployment!,
+        databasePath: opts.databasePath,
+      },
+      opts.signal,
+    ));
   try {
     return await fn(runtime);
   } finally {

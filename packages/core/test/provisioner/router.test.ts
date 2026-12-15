@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   DurableStateBackend,
+  deploymentHoldStore,
   keepDeploymentHold,
   type DeploymentHoldLease,
 } from "@notation/reconciler/durable";
 import { resource } from "@notation/resource";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import { createNotationRouter } from "src/provisioner/router";
 import { runHoldingDeployment } from "src/provisioner/workflows/hold-deployment";
@@ -41,6 +42,42 @@ afterEach(async () => {
 });
 
 describe("createNotationRouter", () => {
+  it("keeps the deployment hold valid when the host clock trails the store by 70 seconds", async () => {
+    const storeNow = () => Date.now() + 70_000;
+    const clock = vi.spyOn(runtime, "clock").mockImplementation(storeNow);
+    const hold = runtime.storeClient.store(
+      deploymentHoldStore,
+      runtime.deploymentId,
+    );
+    let active = false;
+    const Check = resource({ type: "test/router/check", provider: "test" })
+      .defineSchema({})
+      .defineOperations({
+        create: async () => {
+          const {
+            state: { holder },
+          } = await hold.get();
+          active =
+            !!holder &&
+            typeof holder !== "string" &&
+            holder.expiresAt > storeNow();
+        },
+        delete: async () => undefined,
+      });
+
+    try {
+      await runHoldingDeployment({
+        runtime,
+        resources: [new Check("check")],
+        workflowId: "deploy",
+        executionId: "slow-host",
+      });
+      expect(active).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("deploys and destroys with state from the host and options from the params", async () => {
     await runHoldingDeployment({
       runtime,
