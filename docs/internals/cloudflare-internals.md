@@ -271,7 +271,7 @@ When Cloudflare answers the create, deploy records the `TokenId` before it reads
 
 ## Stateless resources
 
-`@notation/cloudflare/stateless` (`packages/cloudflare/src/stateless/index.ts`) exports `kv` (`StatelessKVNamespace`, `StatelessKVValue`) and `workers` (`StatelessWorkerScript`, `StatelessWorkerSubdomain`). Each stateless resource wraps its stateful class via `stateless()` from `@notation/resource`, which whitelists observable `config` fields, rejects `CredentialRef` values on non-sensitive fields, and rejects stateful dependencies (`StatelessResource.unwrap`).
+`@notation/cloudflare/stateless` (`packages/cloudflare/src/stateless/index.ts`) exports `kv` (`StatelessKVNamespace`, `StatelessKVValue`), `workers` (`StatelessWorkerScript`, `StatelessWorkerSubdomain`), and `stateCoordinator`. Each stateless resource wraps its stateful class via `stateless()` from `@notation/resource`, which whitelists observable `config` fields, rejects `CredentialRef` values on non-sensitive fields, and rejects stateful dependencies (`StatelessResource.unwrap`).
 
 During `deployStateless`, each driver receives a `StatelessDeployContext` (`until`, `change`, `credential`). Because stateless deploys keep no local or remote database, every driver reconciles strictly from live Cloudflare reads, takes no deployment lock, and performs no orphan deletions.
 
@@ -329,3 +329,15 @@ Network drops, timeouts, and 5xx errors after Cloudflare executes a write surfac
 
 - `StatelessWorkerScript` puts a fresh UUID in `annotations["workers/tag"]` before uploading. Normally it waits for the version ID from the response to serve traffic. If the response is lost, it has no ID, so it waits for a serving version with the same UUID instead. It then checks the code, bindings, secret revisions and, on upgrade, the namespace IDs it read before publishing.
 - `StatelessWorkerSubdomain` skips the write if the route is enabled and its preview setting matches. If `resource.create` throws `ResourceCreationUnknownError`, the driver polls `readSubdomain` for those same two conditions. If they never match, the pending error retains the original failure as its cause.
+
+### State coordinator
+
+`stateCoordinator` (`packages/cloudflare/src/stateless/state-coordinator.ts`) composes a file, script, and subdomain to host a remote `@notation/durable` state server on Cloudflare Workers:
+
+1. `fs.File(`${id}:code`)` hashes and tracks the prebuilt `options.bundle` file.
+2. `workers.WorkerScript(id)` deploys the bundle with `name`, `owner`, `CompatibilityDate: "2026-10-12"`, `CompatibilityFlags: ["nodejs_compat"]`, `DurableObjectNamespaces: [{ id: "state", className: "State" }]`, `Bindings` (`STATE_DO` Durable Object namespace and `VERSION` `version_metadata`), and `Secrets: { STATE_TOKEN: options.token }`.
+3. `workers.WorkerSubdomain(`${id}:route`)` enables `workers.dev` with `PreviewsEnabled: false` and is returned so callers can reference `outputRef("Url")`.
+
+Disabling `PreviewsEnabled` keeps version-prefixed preview URLs off the state coordinator endpoint and allows script names up to 63 characters. Binding `VERSION` (`version_metadata`) lets the coordinator expose its deployed version ID (for example, via `/health` in `packages/cloudflare/test/stateless/runtime.mjs`) so callers and tests can verify when an upgrade or token rotation has taken effect.
+
+During bundle upgrades with an unchanged `token` `version`, `StatelessWorkerScript` inherits `STATE_TOKEN` from the serving version without loading the token from the environment and asserts that the `State` Durable Object `namespace_id` did not change. Rotating `STATE_TOKEN` bumps `version` to publish a new secret on the same Durable Object namespace; zero-downtime dual-slot rotation (`STATE_TOKEN` and `STATE_TOKEN_NEXT`, exercised in `packages/cloudflare/test/stateless/runtime.test.ts`) is achieved by composing `workers.WorkerScript` and `workers.WorkerSubdomain` directly with both secret bindings.

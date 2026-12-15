@@ -56,7 +56,7 @@ export type Project = {
    */
   notation(
     command: "deploy" | "destroy" | string[],
-    options?: { input?: string },
+    options?: { input?: string; env?: Record<string, string>; config?: string },
   ): Promise<string>;
   /** The names of the account's Workers that deploy created. */
   workerNames(): Promise<string[]>;
@@ -110,9 +110,13 @@ export function useProject({
             cli,
             ...args,
             "--config",
-            path.join(project.root, "notation.config.ts"),
+            path.join(project.root, options?.config ?? "notation.config.ts"),
           ],
-          { cwd: project.root, env: process.env, maxBuffer: 16 * 1024 * 1024 },
+          {
+            cwd: project.root,
+            env: { ...process.env, ...options?.env },
+            maxBuffer: 16 * 1024 * 1024,
+          },
         );
         run.child.stdin?.end(options?.input ?? "");
         return (await run).stdout;
@@ -527,6 +531,27 @@ export async function containerApplicationsWithPrefix(
   return (response.result ?? []).filter((application) =>
     application.name.startsWith(prefix),
   );
+}
+
+export async function namespaceIdOf(
+  script: string,
+  className: string,
+): Promise<string | undefined> {
+  for (let page = 1; ; page++) {
+    const response = await api<{ id: string; script: string; class: string }[]>(
+      "GET",
+      `/workers/durable_objects/namespaces?page=${page}&per_page=1000`,
+    );
+
+    if (!response.success || !response.result?.length) return undefined;
+
+    const found = response.result.find(
+      (namespace) =>
+        namespace.script === script && namespace.class === className,
+    );
+
+    if (found) return found.id;
+  }
 }
 
 /** The IDs of the Worker's versions, the latest first. */
