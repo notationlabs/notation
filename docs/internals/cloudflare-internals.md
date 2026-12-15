@@ -183,15 +183,16 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 ### Write confirmation polling
 
-`kvOperations` coordinates eventual consistency across `create` and `update`:
+`kvOperations` (`packages/cloudflare/src/resources/kv/kv-operations.ts`) uses the Blueprints `KV` client (`packages/cloudflare/src/api/kv.ts`) to coordinate eventual consistency across `create` and `update`:
 
-| Phase                    | Behavior                                                                          |
-| :----------------------- | :-------------------------------------------------------------------------------- |
-| Pre-write check          | Calls `getKVValue` when `!context?.Written` before writing via `cloudflareCreate` |
-| Propagation retry        | Retries code `10013` as `ResourceOperationPendingError`                           |
-| Read-after-write polling | Reads back `getKVValue` until `stored === text`                                   |
+| Phase | Behavior |
+| :--- | :--- |
+| Pre-write check | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
+| Write | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim |
+| Propagation retry | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
+| Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text` |
 
-The pre-write check avoids overwriting an existing key, and `putKVValue` sends a `Blob` part in `FormData` so `\n` is not normalized to `\r\n`. Both propagation retries (`NAMESPACE_NOT_FOUND = 10013`) and `confirmWrite` (`WRITE_CHECK_INTERVAL_MS = 2_000`, spanning ~60 seconds across the engine's 30-attempt default) set `retryAfterMs: 2_000` and preserve `callbackContext: { Written: true }` so retries skip `PUT`.
+The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudflare's key list reflects writes and deletes immediately, whereas a value read that misses a key is cached for up to ~60 seconds and would hide the subsequent write from `confirmWrite`. On `create`, `putValue` errors map through `mapToStandardCreateError` and `confirmWrite` errors map through `mapToCreatedError`; on `update`, both map through `mapToStandardError`. Both `NamespaceNotFound` (`10013`, observed for up to ~20 seconds on newly created namespaces) and `confirmWrite` set `retryAfterMs: WRITE_CHECK_INTERVAL_MS` (`2_000` ms, spanning ~60 seconds across the engine's 30-attempt default) and preserve `callbackContext: { Written: true }` once `putValue` succeeds so retries skip the write.
 
 ### JSON validation
 
@@ -201,7 +202,7 @@ The pre-write check avoids overwriting an existing key, and `putKVValue` sends a
 
 ### Namespace protection
 
-`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) checks `findNamespaceByTitle` before creating and translates `TITLE_TAKEN = 10014` on rename. It omits `Jurisdiction` from `read` so immutable field differences never trigger replacement, and sets `rejectChange: refuseReplace(...)`.
+`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) resolves namespaces by title through `findByTitle`, which paginates `kv.listNamespaces` (`per_page: 1000`, `order: "id"`, `direction: "asc"`). `findByTitle` scans every page rather than stopping at the first match and throws `Ambiguous title: <title>` if more than one namespace shares `Title`. `create` checks `findByTitle` first (mapped via `mapToStandardError`) and converts `already exists` (`10014`) from `kv.createNamespace` and `kv.updateNamespace` into a plain `Error` so stateful deploy never adopts an unmanaged namespace. `read` omits `Jurisdiction` so immutable field differences never trigger replacement, and `rejectChange` uses `refuseReplace(...)`.
 
 ## R2
 
@@ -277,3 +278,25 @@ When Cloudflare answers the create, deploy records the `TokenId` before it reads
 `AccountToken.rotate.Value` calls `tokens.rollAccountToken` (`PUT .../tokens/<id>/value`). `read` returns `{}` for an absent `Condition` so externally removed IP filters show as drift. `update` sends the name and every other param, with `{}` for `condition` and `null` for `expires_on` and `not_before` to clear removed settings.
 
 `create` throws before calling Cloudflare for an `ExpiresOn` that has passed, since Cloudflare creates such a token already expired and then answers 404 to its read, and for a policy that maps a resource to an empty map, which Cloudflare answers with a 500 that doesn't say what to change. A 403 with code 9109 on any token call is rethrown with the permission that deploy's token needs, and the Cloudflare error as its `cause`.
+
+## Stateless resources
+
+`@notation/cloudflare/stateless` (`packages/cloudflare/src/stateless/index.ts`) exports `kv` (`StatelessKVNamespace`, `StatelessKVValue`). Each stateless resource wraps its stateful class via `stateless()` from `@notation/resource`, which whitelists observable `config` fields, rejects `CredentialRef` values on non-sensitive fields, and rejects stateful dependencies (`StatelessResource.unwrap`).
+
+During `deployStateless`, each driver receives a `StatelessDeployContext` (`until`, `change`, `credential`). Because stateless deploys keep no local or remote database, every driver reconciles strictly from live Cloudflare reads, takes no deployment lock, and performs no orphan deletions.
+
+### Stateless KV recovery
+
+`KVNamespace` defines `find` and `read` directly. `KVValue` gets `read` and `update` from `kvOperations`. The resource builder preserves these methods in the instance type, so removing one breaks the corresponding driver at compile time.
+
+`StatelessKVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.stateless.ts`) accepts only `Title` and reconciles by exact title lookup:
+
+- **Lookup and verification** – `read()` calls `resource.find(params)` (`findByTitle`, scanning every page and failing with `Ambiguous title` on duplicates), then calls `resource.read(key)` and checks `live.Title === Title` (throwing `Lookup mismatch: Title` if the namespace was renamed concurrently).
+- **Create and propagation** – When no matching namespace exists, `deploy` creates it inside `context.change("create", ...)` and polls `read(created.NamespaceId)` via `context.until`, throwing `ResourceOperationPendingError` (`retryAfterMs: 1000`) until Cloudflare lists and returns that ID. If `find` returns a different `NamespaceId` than `created.NamespaceId`, `deploy` aborts instead of adopting the wrong namespace.
+- **Ambiguous creates** – If `create` throws `ResourceCreationUnknownError`, the run stops without retrying the write; the next deploy finds and adopts the namespace by `Title`.
+
+`StatelessKVValue` (`packages/cloudflare/src/resources/kv/kv-value.stateless.ts`) avoids negative-read caching and waits out new-namespace lag:
+
+- **List-before-read** – `read()` calls `keyExists(key)` (`kv.listKeys`) before calling `resource.read(key)`. Skipping `getValue` for absent keys avoids priming Cloudflare's negative-read cache, which would otherwise hide the subsequent `PUT` for up to ~60 seconds.
+- **Pending retries** – `NamespaceNotFound` (`10013`) and `ResourceNotFoundError` during `read()` throw `ResourceOperationPendingError` (`retryAfterMs: WRITE_CHECK_INTERVAL_MS = 2_000`) so a newly created namespace or propagating key can settle.
+- **Idempotent write and confirmation** – When `live?.Value === params.Value`, `deploy` returns without writing. Otherwise it runs `create` or `update` and polls `read()` every `2_000` ms until `result?.Value === params.Value`.

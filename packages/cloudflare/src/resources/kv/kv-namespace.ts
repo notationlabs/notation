@@ -82,6 +82,7 @@ const LIST_PAGE_SIZE = 1000;
 
 /** Returns `undefined` if the account has no namespace with the title. */
 async function findByTitle(account: string, title: string) {
+  let match: { id: string } | undefined;
   for (let page = 1; ; page++) {
     let namespaces;
     try {
@@ -95,9 +96,16 @@ async function findByTitle(account: string, title: string) {
     } catch (error) {
       throw mapToStandardError(error);
     }
-    const found = namespaces.find((namespace) => namespace.title === title);
-    if (found) return found;
-    if (namespaces.length < LIST_PAGE_SIZE) return undefined;
+
+    for (const namespace of namespaces) {
+      if (namespace.title !== title) continue;
+
+      if (match) throw new Error(`Ambiguous title: ${title}`);
+
+      match = namespace;
+    }
+
+    if (namespaces.length < LIST_PAGE_SIZE) return match;
   }
 }
 

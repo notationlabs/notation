@@ -4,6 +4,7 @@ export default defineConfig({
   entry: [
     "src/kv/index.ts",
     "src/resources/index.ts",
+    "src/stateless/index.ts",
     "src/workers/index.ts",
     "src/workers/runtime.ts",
   ],

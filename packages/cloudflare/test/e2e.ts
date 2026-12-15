@@ -83,6 +83,7 @@ export type Project = {
  */
 export function useProject({
   stage = "e2e",
+  state = true,
   // Also checks the account tokens and Secrets Store secrets that start with
   // `runPrefix`. Listing them needs the token permissions that only the
   // token tests need.
@@ -149,7 +150,7 @@ export function useProject({
     symlinkSync(packageDir, link, "dir");
     project.write(
       "notation.config.ts",
-      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts" };`,
+      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts"${state ? "" : ", state: false"} };`,
     );
     project.write("infra/main.ts", `export {};`);
     project.subdomain = await accountSubdomain();
@@ -166,7 +167,8 @@ export function useProject({
         failures.push((error as Error).message);
       }
     };
-    if (project.root) {
+
+    if (project.root && state) {
       await attempt(async () => {
         await project.notation("destroy");
       });
