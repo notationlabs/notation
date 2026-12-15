@@ -119,7 +119,7 @@ export function resolveResourceClass(
 
 ## Durable runtime
 
-`NodeDurableRuntime` (`@notation/core`) manages a SQLite-backed durable execution engine scoped to one `<app>:<stage>` deployment:
+`NodeDurableRuntime` (`@notation/core`) manages a SQLite-backed or remote durable execution engine scoped to one `<app>:<stage>` deployment:
 
 ```ts [TypeScript]
 export type NodeDurableRuntimeOptions = {
@@ -140,6 +140,12 @@ export class NodeDurableRuntime {
   readonly deploymentId: string;
   readonly state: DurableStateBackend;
   readonly storeClient: StoreClient;
+  readonly clock: () => number;
+
+  static open(
+    opts: NodeDurableRuntimeOptions,
+    signal?: AbortSignal,
+  ): Promise<NodeDurableRuntime>;
 
   constructor(opts: NodeDurableRuntimeOptions);
 
@@ -151,21 +157,25 @@ export class NodeDurableRuntime {
 
 Key runtime behaviours:
 
+- **Opening local or remote state** – Use `NodeDurableRuntime.open(opts, signal)` whenever `deployment.state` may be configured. Calling `new NodeDurableRuntime(opts)` directly throws if `deployment.state` is set, preventing accidental fallback to local SQLite.
+- **Remote connections** – When `deployment.state` is `{ url }`, `open()` rejects `databasePath`, requires a non-empty `process.env.NOTATION_STATE_TOKEN`, scrubs that token with `recordSecretValue`, and connects through `@notation/durable/remote` to `${url}/${encodeURIComponent(deploymentId)}`. It retries initial handshake failures up to four attempts with exponential backoff (`1s`, `2s`, `4s`) and aborts promptly when `signal` fires. Passing `state: false` throws.
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
+- **Store clock** – `clock` exposes the active backend's clock (`SqliteRuntime.clock` or `RemoteStoreRuntime.clock`) so `keepDeploymentHold` measures lease expiry in store time.
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.
 - **Admission checks** – Before dispatching, `run()` admits `executionId` with `{ ...params, deploymentId }`. An ID that already names an execution, whatever its workflow, deployment or status, throws `ExecutionAdmissionError` with code `EXECUTION_ID_CONFLICT`. Each run needs a new execution ID.
-- **Store client** – `storeClient` is the `StoreClient` of the runtime's database. A host that builds the router itself, without `runHoldingDeployment`, passes it to `keepDeploymentHold` (see [Deployment holds](#deployment-holds)).
+- **Store client** – `storeClient` is the `StoreClient` of the runtime's local database or remote connection. A host that builds the router itself, without `runHoldingDeployment`, passes `storeClient` and `clock` to `keepDeploymentHold` (see [Deployment holds](#deployment-holds)).
 - **Delivery lease** – `leaseDuration` configures the dispatcher's lease on one delivery, in milliseconds. It is separate from the deployment hold's lease.
-- **Closing** – `close()` closes the SQLite connection and throws if a workflow is currently running.
+- **Closing** – `close()` closes the SQLite database or remote WebSocket connection and throws if a workflow is currently running.
 
 ### `withRuntime`
 
-`withRuntime` (`@notation/core`) scopes a `NodeDurableRuntime` around an async callback and closes it automatically when it created the runtime:
+`withRuntime` (`@notation/core`) opens a `NodeDurableRuntime` via `NodeDurableRuntime.open()`, runs an async callback, and closes the runtime when it opened it:
 
 ```ts [TypeScript]
 export async function withRuntime<T>(
   opts: {
-    deployment?: DeploymentIdentity;
+    deployment?: NodeDurableRuntimeOptions["deployment"];
+    signal?: AbortSignal;
     runtime?: NodeDurableRuntime;
     databasePath?: string;
   },
@@ -217,8 +227,8 @@ export type RunHoldingDeploymentOptions = Omit<
   executionId: string;
   signal?: AbortSignal;
 } & (
-    | { runtime: NodeDurableRuntime; deployment?: DeploymentIdentity }
-    | { deployment: DeploymentIdentity; databasePath?: string }
+    | { runtime: NodeDurableRuntime; deployment?: NodeDurableRuntimeOptions["deployment"] }
+    | { deployment: NodeDurableRuntimeOptions["deployment"]; databasePath?: string }
   ) &
   (
     | { workflowId: "deploy"; params?: DeployRunOptions }
@@ -255,12 +265,12 @@ try {
 }
 ```
 
-- **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`.
+- **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`, and `keepDeploymentHold` receives `runtime.clock`.
 - **Params** – `runHoldingDeployment` saves `params` as they are. An option that is not set runs with its default value, and to save the defaults too, pass the params through `resolveDeployRunOptions` or `resolveRunOptions` first, as `deployApp` and `destroyApp` do.
 - **Result** – The promise resolves with the result of `NodeDurableRuntime.run`, and rejects if the execution fails.
 - **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, or when it would take the hold, because its lease is released. A supplied runtime stays busy until the execution has failed. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.
 
-A host that builds the router itself calls `keepDeploymentHold` before `runtime.run`, passes the lease to `createNotationRouter`, and calls `lease.stop()` in a `finally`.
+A host that builds the router itself calls `keepDeploymentHold` before `runtime.run`, passes `clock: runtime.clock` and the lease to `createNotationRouter`, and calls `lease.stop()` in a `finally`.
 
 ## Stateless deployments
 

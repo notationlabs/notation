@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as durable from "@notation/reconciler/durable";
+import * as remote from "@notation/durable/remote";
+import { scrubSecretValues } from "@notation/utils";
 import { ResourceOperationPendingError, resource } from "@notation/resource";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
 import { createWorkflowRouter, workflow } from "@notation/durable";
@@ -11,9 +13,68 @@ import {
   withRuntime,
 } from "src/provisioner/durable-runtime";
 
+vi.mock("@notation/durable/remote", { spy: true });
+
 const testDeployment = (stage: string) => ({ app: "test", stage });
 
 describe("NodeDurableRuntime", () => {
+  it("does not fall back to SQLite when remote state is misconfigured", async () => {
+    const deployment = {
+      ...testDeployment("prod"),
+      state: { url: "https://state.example.com" },
+    };
+    vi.stubEnv("NOTATION_STATE_TOKEN", undefined);
+
+    try {
+      expect(() => new NodeDurableRuntime({ deployment })).toThrow(
+        "NodeDurableRuntime.open",
+      );
+      await expect(
+        NodeDurableRuntime.open({
+          deployment: { ...deployment, state: false },
+        }),
+      ).rejects.toThrow("state: false");
+      await expect(withRuntime({ deployment }, async () => {})).rejects.toThrow(
+        "NOTATION_STATE_TOKEN",
+      );
+      await expect(
+        withRuntime({ deployment, databasePath: ":memory:" }, async () => {}),
+      ).rejects.toThrow("databasePath");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("stops retrying a remote connection on abort", async () => {
+    const deployment = {
+      ...testDeployment("prod"),
+      state: { url: "https://state.example.com" },
+    };
+    const controller = new AbortController();
+    const connect = vi
+      .spyOn(remote, "connectRemoteRuntime")
+      .mockRejectedValue(new Error("offline"));
+    vi.stubEnv("NOTATION_STATE_TOKEN", "test-coordinator-token");
+
+    try {
+      const pending = withRuntime(
+        { deployment, signal: controller.signal },
+        async () => {},
+      );
+      await Promise.resolve();
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(connect).toHaveBeenCalledExactlyOnceWith({
+        url: "https://state.example.com/test%3Aprod",
+        token: "test-coordinator-token",
+      });
+      expect(scrubSecretValues("test-coordinator-token")).toBe("<hidden>");
+    } finally {
+      connect.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("stays resident across a provider delay and resumes the execution", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-runtime-"));
     const runtime = new NodeDurableRuntime({
