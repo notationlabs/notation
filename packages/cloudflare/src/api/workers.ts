@@ -12,6 +12,10 @@ export const workers = new Workers({ token: apiToken });
 
 export const bindingSchema = v.variant("type", [
   v.object({
+    type: v.literal("version_metadata"),
+    name: v.string(),
+  }),
+  v.object({
     type: v.literal("plain_text"),
     name: v.string(),
     text: v.string(),
