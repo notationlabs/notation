@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { stateOrigin, type ManagedStateStore } from "@notation/core/config";
-import type { CredentialRef } from "@notation/resource";
+import { isCredentialRef, StatelessSecret } from "@notation/resource";
+import { randomKey } from "@notation/std/generators";
 import { accountId } from "src/api/client";
 import { assertWorkerId } from "src/id";
 import { getDeployedVersion } from "src/resources/workers/worker-script";
@@ -21,10 +22,18 @@ export function stateStore({
 }: {
   name: string;
   url?: string;
-  token?: CredentialRef<string>;
+  token: ManagedStateStore["token"];
 }): ManagedStateStore {
   assertWorkerId("stateStore", name);
   const pinned = url === undefined ? undefined : stateOrigin(url);
+
+  if (token instanceof StatelessSecret) {
+    token.contribute({ initialValue: randomKey({ bytes: 32 }) });
+  } else if (!isCredentialRef(token)) {
+    throw new Error(
+      "stateStore requires a token credential reference or a writable secret",
+    );
+  }
 
   function validateOrigin(origin: string) {
     if (pinned !== undefined && pinned !== origin) {
@@ -51,7 +60,8 @@ export function stateStore({
           throw new Error(`State Worker ${name} has no deployment`);
         }
 
-        return undefined;
+        // Cloudflare can list the Worker before its first deployment appears.
+        return "unpublished";
       }
 
       const version = await getDeployedVersion(key, id, {

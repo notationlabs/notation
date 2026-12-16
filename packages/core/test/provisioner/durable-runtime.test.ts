@@ -4,7 +4,12 @@ import path from "node:path";
 import * as durable from "@notation/reconciler/durable";
 import * as remote from "@notation/durable/remote";
 import { scrubSecretValues } from "@notation/utils";
-import { ResourceOperationPendingError, resource } from "@notation/resource";
+import {
+  ResourceOperationPendingError,
+  StatelessSecret,
+  resource,
+} from "@notation/resource";
+import { readOnlyToken, tokenSource } from "test/state-token";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
 import { createWorkflowRouter, workflow } from "@notation/durable";
 import { describe, expect, it, vi } from "vitest";
@@ -21,9 +26,9 @@ describe("NodeDurableRuntime", () => {
   it("does not fall back to SQLite when remote state is misconfigured", async () => {
     const deployment = {
       ...testDeployment("prod"),
-      state: { url: "https://state.example.com" },
+      state: { url: "https://state.example.com", token: readOnlyToken(" ") },
     };
-    vi.stubEnv("NOTATION_STATE_TOKEN", undefined);
+    vi.stubEnv("NOTATION_STATE_TOKEN", "unused-token");
 
     try {
       expect(() => new NodeDurableRuntime({ deployment })).toThrow(
@@ -35,7 +40,7 @@ describe("NodeDurableRuntime", () => {
         }),
       ).rejects.toThrow("state: false");
       await expect(withRuntime({ deployment }, async () => {})).rejects.toThrow(
-        "NOTATION_STATE_TOKEN",
+        "The state token must be a non-empty string",
       );
       await expect(
         withRuntime({ deployment, databasePath: ":memory:" }, async () => {}),
@@ -45,24 +50,55 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("stops retrying a remote connection on abort", async () => {
+  it("does not write a token when opening or deploying an existing store", async () => {
+    const Token = tokenSource("");
+    const write = vi.fn(async () => {});
+    const token = new StatelessSecret(new Token("state-token"), {
+      config: { initialValue: () => "unused" },
+      claim: vi.fn(),
+      write,
+    });
+    const url = "https://state.example.com";
+    const store = {
+      name: "store",
+      url,
+      token,
+      check: async () => ({ url, enabled: true }),
+      provision: vi.fn(),
+    };
+    const deployment = { ...testDeployment("prod"), state: store };
+    await expect(NodeDurableRuntime.open({ deployment })).rejects.toThrow(
+      "non-empty string",
+    );
+    await expect(
+      NodeDurableRuntime.deployStore(deployment, store, "deploy"),
+    ).rejects.toThrow("non-empty string");
+    expect(write).not.toHaveBeenCalled();
+    expect(store.provision).not.toHaveBeenCalled();
+  });
+
+  it("uses the read-only token and stops retrying a remote connection on abort", async () => {
     const deployment = {
       ...testDeployment("prod"),
-      state: { url: "https://state.example.com" },
+      state: {
+        url: "https://state.example.com",
+        token: readOnlyToken("test-coordinator-token"),
+      },
     };
     const controller = new AbortController();
     const connect = vi
       .spyOn(remote, "connectRemoteRuntime")
-      .mockRejectedValue(new Error("offline"));
-    vi.stubEnv("NOTATION_STATE_TOKEN", "test-coordinator-token");
+      .mockImplementation(async () => {
+        controller.abort();
+        throw new Error("offline");
+      });
+    vi.stubEnv("NOTATION_STATE_TOKEN", "unused-token");
 
     try {
       const pending = withRuntime(
         { deployment, signal: controller.signal },
         async () => {},
       );
-      await Promise.resolve();
-      controller.abort();
       await expect(pending).rejects.toMatchObject({ name: "AbortError" });
       expect(connect).toHaveBeenCalledExactlyOnceWith({
         url: "https://state.example.com/test%3Aprod",

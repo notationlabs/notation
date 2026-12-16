@@ -68,7 +68,12 @@ describeE2e("Stateless Durable coordinator", () => {
     const config = "shop/notation.config.ts";
     project.write(
       config,
-      `export default {app:"${app}", defaultStage:"prod", entry:"infra/main.ts", state:{url:"${url}"}};`,
+      `import { sources } from "@notation/std/stateless";
+      const token = new sources.Env("state", { config: { key: "NOTATION_STATE_TOKEN" } });
+      export default {
+        app: "${app}", defaultStage: "prod", entry: "infra/main.ts",
+        state: { url: "${url}", token: token.credentials.value },
+      };`,
     );
 
     function cache(title: string) {

@@ -629,7 +629,7 @@ When `deployment.state === false`, `deployStatelessApp` (`packages/core/src/prov
 Before making any provider call, `deployStateless` validates the entire graph:
 
 1. **Driver check** – Maps every resource through `statelessDriver(resource)` (`packages/resource/src/stateless.ts`) and throws `${resource.id} is stateful` if any resource lacks a stateless driver.
-2. **Closed-graph check** – Verifies every dependency returned by `resource.getDependencies()` is present in `new Set(resources)` by object identity (not just ID string), preventing a resource from reading outputs of a same-ID instance declared in another collection.
+2. **Closed-graph check** – Checks dependencies by object identity, not ID string. Each dependency must belong to the graph or be a credential source already prepared by the same `statelessRun`, such as the [managed store token](./state-store.md#managed-store-lifecycle).
 3. **Acyclic ordering** – Runs `buildDepthLevels` (`packages/reconciler/src/dependency-graph.ts`) and throws `ResourceCycleError` if `unordered.length > 0`. Stateless mode has no stored state to anchor a placeholder cycle, so every cycle is rejected before any read or write runs.
 
 ### Execution Loop
@@ -637,6 +637,7 @@ Before making any provider call, `deployStateless` validates the entire graph:
 `deployStateless` creates an in-process `StepRunner` (`createStepRunner()`), generates a single `executionId = randomUUID()`, and allocates a per-deploy credential cache `values = new Map<string, unknown>()`. It then iterates `levels.flat()` sequentially:
 
 - **Credential sources (`deploy === "source"`)** – Verifies `isCredentialSource(resource)`, validates params (`"deploy"`), calls `readSource(resource, params, { ...scope, executionId, id }, undefined)` with `undefined` prior state (no `prefetch`), writes `decideSource(resource, undefined, params, result).output` to `resource.setOutput(...)`, and emits `reconciler.deploy.decision` with `"noop"`.
+- **[Writable credentials](./secrets-engine.md#writable-credentials) (`{ write }`)** – Calls `write(context)` before preparing the source. A write reports `"create"` or `"update"` through `context.change`. Otherwise the run reports `"noop"`.
 - **Resource drivers (`deploy(resource, context, options)`)** – Invokes the driver with a `StatelessDeployContext` whose three methods reuse the reconciler's existing retry and secret helpers without writing durable state:
 
 | Method | Implementation |

@@ -29,9 +29,7 @@ describe("setConfigApp", () => {
     const updated = setConfigApp(config, "my-app");
 
     expect(updated).toContain('app: "my-app"');
-    expect(updated).toContain(
-      'cloudflare.stateStore({ name: "my-app-state" })',
-    );
+    expect(updated).toContain('name: "my-app-state"');
     expect(updated).not.toContain("notation-starter");
   });
 

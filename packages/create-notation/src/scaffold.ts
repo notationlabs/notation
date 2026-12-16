@@ -53,7 +53,7 @@ export async function scaffoldApp(appName: string) {
   console.log(`Installing dependencies with ${packageManager}...`);
 
   execSync(
-    `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core`,
+    `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core @notation/std`,
     {
       cwd: appDir,
       stdio: "inherit",
@@ -65,7 +65,7 @@ export async function scaffoldApp(appName: string) {
     "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for the state store.",
   );
   console.log(
-    "To save the state token in .env, run git init in the project before deploying.\n",
+    "The first deploy saves the state token in .env. Run git init first if you're outside a Git repository.\n",
   );
   console.log(`➜ cd ${appName}`);
   console.log(`➜ ${getPmRunCommand(packageManager)} viz`);

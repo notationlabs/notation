@@ -379,7 +379,7 @@ Stateless Workers enforce limits on ownership, concurrency, credentials, and cle
 
 ## State coordinator
 
-For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url }`.
+For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url, token }`.
 
 Declare the coordinator in a stateless bootstrap project alongside a prebuilt `workerd` bundle that exports `State` and delegates requests to `runtimeFetch`:
 
@@ -447,12 +447,20 @@ Point stateful Notation projects at the deployed origin and export the same toke
 
 ```ts [app/notation.config.ts]
 import { defineConfig } from "@notation/core/config";
+import { sources } from "@notation/std/stateless";
+
+const token = new sources.Env("state-token", {
+  config: { key: "NOTATION_STATE_TOKEN" },
+});
 
 export default defineConfig({
   app: "shop",
   entry: "infra/main.ts",
   defaultStage: "prod",
-  state: { url: "https://shop-state.<your-subdomain>.workers.dev" },
+  state: {
+    url: "https://shop-state.example.workers.dev",
+    token: token.credentials.value,
+  },
 });
 ```
 

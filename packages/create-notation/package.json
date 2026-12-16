@@ -18,6 +18,7 @@
     "@notation/aws": "workspace:*",
     "@notation/cloudflare": "workspace:*",
     "@notation/core": "workspace:*",
+    "@notation/std": "workspace:*",
     "@types/fs-extra": "^11.0.4",
     "@types/which-pm-runs": "^1.0.2"
   }

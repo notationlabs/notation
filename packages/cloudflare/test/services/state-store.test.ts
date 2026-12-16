@@ -2,31 +2,68 @@ import { readFileSync } from "node:fs";
 import { stateStore } from "@notation/cloudflare/services";
 import { NodeDurableRuntime } from "@notation/core";
 import { statelessRun } from "@notation/reconciler";
-import { deployLookup, resolveOutputRefs } from "@notation/resource";
-import { sources } from "@notation/std/stateless";
-import { expect, it, vi } from "vitest";
+import {
+  declareDetached,
+  deployLookup,
+  isCredentialSource,
+  resolveOutputRefs,
+} from "@notation/resource";
+import { secrets, sources } from "@notation/std/stateless";
+import { assert, expect, it, vi } from "vitest";
 import { calls } from "../mock-api";
 import { deploy } from "../stateless/deploy";
 import { fakeWorkers, name, origin, writes } from "../stateless/worker-cloud";
 
 const app = "shop";
 
+function candidate() {
+  return new sources.Env("token", { config: { key: "CANDIDATE" } });
+}
+
+function configuredStore(url?: string) {
+  return stateStore({
+    name,
+    url,
+    token: declareDetached(candidate).credentials.value,
+  });
+}
+
 function install(
-  candidate: string,
+  value: string,
   action: "create" | "upgrade" | "repair" = "create",
   url?: string,
 ) {
-  vi.stubEnv("CANDIDATE", candidate);
+  vi.stubEnv("CANDIDATE", value);
   return deploy(() => {
-    const token = new sources.Env("token", { config: { key: "CANDIDATE" } })
-      .credentials.value;
+    const token = candidate().credentials.value;
     return stateStore({ name, url, token }).provision({ app, token, action });
   });
 }
 
+it("requires an explicit token and refuses competing initializers", () => {
+  // @ts-expect-error A managed store cannot infer where to save a token.
+  expect(() => stateStore({ name })).toThrow(/requires a token/);
+
+  const initialValue = vi.fn(() => "unused");
+  const token = declareDetached(() => {
+    const token = new secrets.Dotenv("token", {
+      config: { path: ".env", key: "STORE", initialValue },
+    });
+
+    expect(() => stateStore({ name, token })).toThrow(
+      /already has a credential producer/,
+    );
+    return token;
+  });
+  expect(() =>
+    stateStore({ name, token: token.credentials.value }),
+  ).not.toThrow();
+  expect(initialValue).not.toHaveBeenCalled();
+});
+
 it("checks and deploys the packaged runtime and inherits its token across upgrades", async () => {
   const cloud = fakeWorkers();
-  const store = stateStore({ name });
+  const store = configuredStore();
   expect(await store.check({ app })).toBeUndefined();
   expect(writes()).toEqual([]);
   const { url } = await install(cloud.install.candidate);
@@ -74,7 +111,7 @@ it("refuses to replace an existing token when its revision cannot be confirmed",
 it("does not claim an empty app Worker as an interrupted state store", async () => {
   const cloud = fakeWorkers();
   cloud.worker = { name, tags: ["notation:owner:shop"] };
-  await expect(stateStore({ name }).check({ app })).rejects.toThrow(
+  await expect(configuredStore().check({ app })).rejects.toThrow(
     "no deployment",
   );
   await expect(install(cloud.install.candidate)).rejects.toThrow(
@@ -89,10 +126,10 @@ it("resumes an interrupted creation only after the Worker stays empty", async ()
   await expect(install(cloud.install.candidate)).rejects.toThrow();
   cloud.interrupt = "";
   calls.length = 0;
-  expect(await stateStore({ name }).check({ app })).toBeUndefined();
-  await expect(
-    stateStore({ name, url: origin }).check({ app }),
-  ).rejects.toThrow("no deployment");
+  expect(await configuredStore().check({ app })).toBe("unpublished");
+  await expect(configuredStore(origin).check({ app })).rejects.toThrow(
+    "no deployment",
+  );
   vi.useFakeTimers();
   vi.setTimerTickMode("nextTimerAsync");
   const start = Date.now();
@@ -102,28 +139,52 @@ it("resumes an interrupted creation only after the Worker stays empty", async ()
   expect(cloud.versions).toHaveLength(1);
 });
 
+it("never generates a replacement while the first deployment is invisible", async () => {
+  const cloud = fakeWorkers();
+  cloud.interrupt = "version";
+  await expect(install(cloud.install.candidate)).rejects.toThrow();
+  cloud.interrupt = "";
+  cloud.lag.deployments = 1;
+  calls.length = 0;
+
+  const token = new secrets.Dotenv("token", {
+    config: { path: ".env", key: "STORE" },
+  });
+  const store = stateStore({ name, token });
+  await expect(
+    NodeDurableRuntime.deployStore(
+      { app, stage: "prod" },
+      store,
+      "state deploy",
+    ),
+  ).rejects.toThrow(/STORE is not set/);
+  expect(writes()).toEqual([]);
+  expect(await store.check({ app })).toEqual({ url: origin, enabled: false });
+});
+
 it("repairs only the route after an interrupted publication", async () => {
   const cloud = fakeWorkers();
   cloud.interrupt = "version";
   await expect(install(cloud.install.candidate)).rejects.toThrow();
   cloud.interrupt = "";
   calls.length = 0;
-  const store = stateStore({ name });
+  const token = declareDetached(candidate).credentials.value;
+  assert(isCredentialSource(token.resource));
+  const read = vi.spyOn(token.resource, "readSource");
+  const store = stateStore({ name, token });
   expect(await store.check({ app })).toEqual({ url: origin, enabled: false });
   const scope = { app, stage: "prod" };
-  const source = vi.fn();
   await expect(
-    NodeDurableRuntime.deployStore(scope, store, "deploy", source),
+    NodeDurableRuntime.deployStore(scope, store, "deploy"),
   ).rejects.toThrow("notation state deploy");
   await expect(
     NodeDurableRuntime.deployStore(
       scope,
-      stateStore({ name, url: origin }),
+      stateStore({ name, url: origin, token }),
       "state deploy",
-      source,
     ),
   ).rejects.toThrow("pinned state store is disabled");
-  expect(source).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
   await expect(install(cloud.install.candidate)).rejects.toThrow(
     "already has a deployment",
   );
@@ -154,7 +215,7 @@ it("retries throttled deployment reads and delayed versions without writing", as
   cloud.lag.version = 1;
   vi.useFakeTimers();
   vi.setTimerTickMode("nextTimerAsync");
-  const store = stateStore({ name });
+  const store = configuredStore();
   const run = statelessRun({ app, stage: "prod" });
   expect(await run.read(name, () => store.check({ app }))).toEqual({
     url: origin,
@@ -168,7 +229,7 @@ it("does not treat a different owner, missing bindings or an enabled Worker with
   const cloud = fakeWorkers();
   await install(cloud.install.candidate);
   calls.length = 0;
-  const store = stateStore({ name });
+  const store = configuredStore();
   await expect(store.check({ app: "other" })).rejects.toThrow("Unowned Worker");
   cloud.versions[0].bindings = [];
   await expect(store.check({ app })).rejects.toThrow("Invalid state bindings");
