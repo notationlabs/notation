@@ -6,8 +6,8 @@ import { deployLookup, resolveOutputRefs } from "@notation/resource";
 import { sources } from "@notation/std/stateless";
 import { expect, it, vi } from "vitest";
 import { calls } from "../mock-api";
-import { deploy } from "./deploy";
-import { fakeWorkers, name, origin, writes } from "./worker-cloud";
+import { deploy } from "../stateless/deploy";
+import { fakeWorkers, name, origin, writes } from "../stateless/worker-cloud";
 
 const app = "shop";
 
