@@ -57,14 +57,14 @@ Rapid edits are debounced into a single deploy. Edits saved during an active dep
 
 `watch` loads configuration once at startup and does not hot-reload config changes. If the config file changes, `watch` prints `<configFile> changed. Restart watch to use the new config.`, finishes any active deploy, and exits with code `1`.
 
-## Watch deploy behavior
+## Watch deploy behaviour
 
 Each rebuild runs a fresh deploy with a new execution ID and differs from [`notation deploy`](./deploy.md) in four ways:
 
-| Aspect | Behavior |
+| Aspect | Behaviour |
 | :--- | :--- |
 | Compilation | Reuses the `dist/` build maintained by `watch` without rebuilding |
-| Drift detection | Skips live `read` checks to keep local redeploys fast |
+| Drift detection | Skips live `read` checks for stateful projects to keep local redeploys fast, and keeps provider reads enabled for stateless deployments |
 | Output formatting | Streams `pretty` events to the terminal with non-interactive `stdin` |
 | Signal handling | Forwards `SIGINT` and `SIGTERM` to an active deploy, and exits once the deploy has exited |
 

@@ -257,8 +257,8 @@ After the graph, `throwIfFailed` reports the outcomes. If a single delete failed
 
 `packages/reconciler/src/durable/stores.ts` defines two Valibot-backed stores prefixed with `notation/` so they never collide with application stores on a shared `StoreClient`:
 
-- **`notation/resource-state`** – `resourceStateStore`, initialized to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
-- **`notation/deployment-hold`** – `deploymentHoldStore`, initialized to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
+- **`notation/resource-state`** – `resourceStateStore`, initialised to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
+- **`notation/deployment-hold`** – `deploymentHoldStore`, initialised to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
 
 ### Conditional State Sessions
 
@@ -299,7 +299,7 @@ Deploy accepts these limits. It fails with an error, or refuses before any chang
 
 ### Regression Histories
 
-Each history is a minimized sequence of code, failures and deploys whose outcome deploy keeps. The random tests find such sequences by seed. These keep them by name, with the outcome at each step, so that a change that alters one fails a named test. The tests in `histories.test.ts` also repeat the deploy, which must change nothing, and destroy, which must leave nothing.
+Each history is a minimised sequence of code, failures and deploys whose outcome deploy keeps. The random tests find such sequences by seed. These keep them by name, with the outcome at each step, so that a change that alters one fails a named test. The tests in `histories.test.ts` also repeat the deploy, which must change nothing, and destroy, which must leave nothing.
 
 | History | Outcome that deploy keeps | Test |
 | :--- | :--- | :--- |
@@ -545,7 +545,7 @@ Providers pass opaque progress cursors or polling tokens in `ResourceOperationPe
 
 ## Deployment Hold
 
-`packages/reconciler/src/durable/deployment-hold.ts` serializes workflows targeting the same `deploymentId` using `deploymentHoldStore`. The hold is a lease: the record names the holding execution and the time its lease ends.
+`packages/reconciler/src/durable/deployment-hold.ts` serialises workflows targeting the same `deploymentId` using `deploymentHoldStore`. The hold is a lease: the record names the holding execution and the time its lease ends.
 
 ```ts [packages/reconciler/src/durable/stores.ts]
 holder: v.nullable(
@@ -619,3 +619,30 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 - **Process stops** – A crashed process never reaches the release step. Its renewals stop, and the lease expires within 60 seconds.
 
 On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which calls `lease.release()`. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The CLI exits after the release, so the execution stays unfinished in `.notation/workflows.db`. In a long-lived host the runtime goes on running the execution until it fails with `DeploymentHoldLostError`, at its next `assertHeld()` or, if it was still waiting for the hold, at its next `notation:hold:now:<n>` step, and a runtime that the host supplied stays busy until then.
+
+## Stateless Deployment Execution
+
+When `deployment.state === false`, `deployStatelessApp` (`packages/core/src/provisioner/workflows/workflow.deploy.ts`) bypasses `NodeDurableRuntime`, deployment holds, and the durable apply graph, calling `deployStateless(resources, scope, emit?)` (`packages/reconciler/src/stateless.ts`) directly.
+
+### Pre-flight Validation and Ordering
+
+Before making any provider call, `deployStateless` validates the entire graph:
+
+1. **Driver check** – Maps every resource through `statelessDriver(resource)` (`packages/resource/src/stateless.ts`) and throws `${resource.id} is stateful` if any resource lacks a stateless driver.
+2. **Closed-graph check** – Verifies every dependency returned by `resource.getDependencies()` is present in `new Set(resources)` by object identity (not just ID string), preventing a resource from reading outputs of a same-ID instance declared in another collection.
+3. **Acyclic ordering** – Runs `buildDepthLevels` (`packages/reconciler/src/dependency-graph.ts`) and throws `ResourceCycleError` if `unordered.length > 0`. Stateless mode has no stored state to anchor a placeholder cycle, so every cycle is rejected before any read or write runs.
+
+### Execution Loop
+
+`deployStateless` creates an in-process `StepRunner` (`createStepRunner()`), generates a single `executionId = randomUUID()`, and allocates a per-deploy credential cache `values = new Map<string, unknown>()`. It then iterates `levels.flat()` sequentially:
+
+- **Credential sources (`deploy === "source"`)** – Verifies `isCredentialSource(resource)`, validates params (`"deploy"`), calls `readSource(resource, params, { ...scope, executionId, id }, undefined)` with `undefined` prior state (no `prefetch`), writes `decideSource(resource, undefined, params, result).output` to `resource.setOutput(...)`, and emits `reconciler.deploy.decision` with `"noop"`.
+- **Resource drivers (`deploy(resource, context, options)`)** – Invokes the driver with a `StatelessDeployContext` whose three methods reuse the reconciler's existing retry and secret helpers without writing durable state:
+
+| Method | Implementation |
+| :--- | :--- |
+| `context.until(read, confirmed?, retryAfterMs = 1000)` | Runs `read` inside `runOperation(retryPending(step, id, ...))` and throws `ResourceOperationPendingError` with `retryAfterMs` whenever `confirmed` returns `false` |
+| `context.change(kind, write)` | Emits `reconciler.deploy.decision`, runs `write` inside `runOperation(runPendingOperation(step, id, ...))` with `callbackContext` preserved, and marks `changed = true` |
+| `context.credential(marker)` | Verifies `marker.$credential.resource` is a dependency matching `getCredentialVersion(source, name)`, loads via `source.loadCredential` once per `version`, scrubs strings with `recordSecretStrings`, validates under `"load"`, and caches the value in `values` |
+
+Polling via `context.until` uses the standard `maxOperationAttempts` retry budget, and `context.change` emits `"create"` or `"update"`. After `deploy` resolves, `deployStateless` writes the returned object to `resource.setOutput(output)` for downstream dependents and emits `decision: "noop"` if `context.change` was never called. Removed resources are never tracked or deleted, and interrupting the process relies on each stateless driver's live-read idempotency on the next run.

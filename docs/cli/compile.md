@@ -84,7 +84,7 @@ The first pass bundles `entry` and declaration modules into ESM under `dist/`, s
 
 The second pass emits one standalone ESM bundle for each declaration with a runtime entry, stripping deploy-only options. Entryless declarations such as `$durableObject` are bundled into the Worker that binds them.
 
-## Generated artifacts
+## Generated artefacts
 
 For an `entry` of `infra/orders.ts` with `runtime/orders.ts` (AWS) or `runtime/api.ts` (Cloudflare), `notation compile` writes the following outputs under `dist/`:
 
@@ -112,9 +112,9 @@ To reuse the `dist/` build emitted by `notation compile` in a separate deploy st
 @pm.dlx("notation deploy --stage prod --no-compile")
 ```
 
-Compilation behavior differs across deploy and preview commands:
+Compilation behaviour differs across deploy and preview commands:
 
-| Command | Behavior |
+| Command | Behaviour |
 | :--- | :--- |
 | `notation deploy --no-compile` | Deploys directly from `dist/` without rebuilding |
 | `notation plan` | Always compiles before evaluating changes and has no `--no-compile` flag |

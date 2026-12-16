@@ -49,6 +49,8 @@ Set `NOTATION_DATABASE_PATH` to inspect another database file:
 NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation dashboard --stage prod
 ```
 
+When `state: false` is set, `notation dashboard` exits with an error because stateless deployments keep no state store.
+
 ## Live updates
 
 Because `notation dashboard` reads the same local SQLite database written by [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), and [`notation watch`](./watch.md), you can run it alongside an active deployment session:
@@ -69,9 +71,9 @@ The dashboard opens state read-only, so it never acquires a hold or blocks concu
 
 ## Resource tree
 
-The left sidebar organizes every recorded resource in the stage by its `group` ancestry:
+The left sidebar organises every recorded resource in the stage by its `group` ancestry:
 
-| Element | Behavior |
+| Element | Behaviour |
 | :--- | :--- |
 | Nested groups | Renders [resource groups](../core/resources.md) as `<group.type> <group.id>` headings |
 | Group sorting | Orders groups alphabetically at each nesting level by `type` and `id` |

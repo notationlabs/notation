@@ -114,7 +114,7 @@ Optional fields are omitted from JSON output unless applicable to the node:
 Field rules and defaults:
 
 - **`id`** – Shares the owning resource's ID for `delete-retired` nodes.
-- **`diff`** – Normalizes `undefined` leaf values to `null`; present on `update`, `replace`, `drift-update`, `drift-replace`, and credential source `update`, and omitted on cascade-only `replace`.
+- **`diff`** – Normalises `undefined` leaf values to `null`; present on `update`, `replace`, `drift-update`, `drift-replace`, and credential source `update`, and omitted on cascade-only `replace`.
 - **`replaceFields`** – Omitted on cascade-only replacements. Parameter-triggered entries carry `{ name, known }`, and `--replace` entries carry `{ requested: true, known: true }`.
 - **`replaceOrder`** – Defaults to `"create-first"` when the resource has a `physicalName` param or `replaceCreatesFirst: true`, and `"delete-first"` otherwise or when forced by `replacedDependency`.
 - **`retiredAt` and `retiredIndex`** – Present only on `delete-retired` nodes.

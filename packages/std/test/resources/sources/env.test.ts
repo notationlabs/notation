@@ -8,7 +8,10 @@ import { trackRevision, type Track } from "src/track";
 
 const scope = { app: "shop", stage: "prod" };
 
-async function declare(id: string, config: { key: string; track?: Track }) {
+async function declare(
+  id: string,
+  config: { key: string; track?: Track; version?: string },
+) {
   const graph = await collectResourceGraph(() => {
     new Env(id, { config });
   });
@@ -36,6 +39,19 @@ afterEach(() => {
 });
 
 describe("Env", () => {
+  it("uses an explicit version without reading the value, and rejects conflicting tracking", async () => {
+    vi.stubEnv("JOB_TOKEN", undefined);
+    const params = { key: "JOB_TOKEN", version: "release-3" };
+    const source = await declare("job", params);
+    const { context } = readContext("job");
+    await expect(source.readSource(params, context)).resolves.toEqual({
+      revision: "release-3",
+    });
+    await expect(
+      source.readSource({ ...params, track: "hmac" }, context),
+    ).rejects.toThrow("either version or track");
+  });
+
   it("has the execution ID as its revision without track, and does not read the variable", async () => {
     vi.stubEnv("STRIPE_KEY", undefined);
     const source = await declare("stripe-key", { key: "STRIPE_KEY" });

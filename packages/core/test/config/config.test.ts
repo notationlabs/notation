@@ -67,8 +67,19 @@ describe("parseConfig", () => {
     expect(parseConfig(config)).toBe(config);
   });
 
+  it("accepts explicit stateless deployments", () => {
+    const config = defineConfig({
+      app: "orders",
+      entry: "infra/main.ts",
+      state: false,
+    });
+    expect(parseConfig(config).state).toBe(false);
+  });
+
   it.each([
     [undefined, "the default export must be an object"],
+    [{ ...valid, state: "false" }, "set state to false"],
+    [{ ...valid, state: true }, "set state to false"],
     [{ ...valid, app: undefined }, "app undefined is not name-safe"],
     [{ ...valid, app: "Orders_App" }, 'app "Orders_App" is not name-safe'],
     [{ app: "orders-app" }, "entry must be a path to an entry file"],
@@ -77,7 +88,7 @@ describe("parseConfig", () => {
     [{ ...valid, defaultStage: "Dev" }, 'defaultStage "Dev" is not name-safe'],
     [
       { ...valid, stage: "dev" },
-      'unknown key "stage". Known keys: app, entry, defaultStage, files',
+      'unknown key "stage". Known keys: app, entry, defaultStage, files, state',
     ],
     [{ ...valid, name: "x", entries: {} }, 'unknown keys "name", "entries"'],
     [

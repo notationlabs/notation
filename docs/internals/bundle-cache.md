@@ -1,6 +1,6 @@
 # Bundle Cache
 
-The `Bundle` resource (`build/bundle/Bundle`) compiles standalone Node or Cloudflare Worker artifacts with Rolldown during planning and deployment. It caches build inputs on disk and deduplicates in-flight builds in memory so unchanged bundles skip recompilation. This subsystem spans `packages/build/src/resources/bundle.ts` and `packages/build/src/bundle/{compile,cache,inputs}.ts`.
+The `Bundle` resource (`build/bundle/Bundle`) compiles standalone Node or Cloudflare Worker artefacts with Rolldown during planning and deployment. It caches build inputs on disk and deduplicates in-flight builds in memory so unchanged bundles skip recompilation. This subsystem spans `packages/build/src/resources/bundle.ts` and `packages/build/src/bundle/{compile,cache,inputs}.ts`.
 
 ## The Bundle resource
 
@@ -18,7 +18,7 @@ When `bundle(options)` runs during infra evaluation, it validates inputs synchro
 | `entry` | Resolved synchronously via `readEntry` from `modules[entry]` or disk |
 | `exports` | Populated synchronously via `readEntryExports` |
 
-For disk entries, `readEntry` resolves `path.resolve(projectRoot(), entry)` and normalizes the relative path while preserving symlinks unless the path lies only under `realRoot(root)`. `readEntryExports(file, source, platform)` records `{ names, stars }` and runs `workerd.checkExports` at evaluation time.
+For disk entries, `readEntry` resolves `path.resolve(projectRoot(), entry)` and normalises the relative path while preserving symlinks unless the path lies only under `realRoot(root)`. `readEntryExports(file, source, platform)` records `{ names, stars }` and runs `workerd.checkExports` at evaluation time.
 
 ### Schema parameters
 
@@ -27,12 +27,12 @@ For disk entries, `readEntry` resolves `path.resolve(projectRoot(), entry)` and 
 | Field | Purpose |
 | :--- | :--- |
 | `Id` | Primary key mapping outputs to `dist/.bundles/<id>/` |
-| `FilePath` | Secondary key holding the root-relative artifact path |
-| `Entry` | Normalized entry specifier or path |
+| `FilePath` | Secondary key holding the root-relative artefact path |
+| `Entry` | Normalised entry specifier or path |
 | `Platform` | Target runtime platform, `"node"` or `"workerd"` |
-| `FileSha256` | Base64 SHA-256 digest of the final artifact |
-| `filePath` | Computed output exposing the artifact path |
-| `fileSha256` | Computed output exposing the artifact digest |
+| `FileSha256` | Base64 SHA-256 digest of the final artefact |
+| `filePath` | Computed output exposing the artefact path |
+| `fileSha256` | Computed output exposing the artefact digest |
 
 `FilePath` resolves to `dist/.bundles/<id>/index.zip` on `"node"` or `dist/.bundles/<id>/index.mjs` on `"workerd"`. The computed `filePath` and `fileSha256` outputs match the `std.fs.File` contract.
 
@@ -81,7 +81,7 @@ Pinning `level: 9` and `mtime: "0/0/00 00:00 PM"` (matching `std.fs.Zip`) guaran
 
 | Input | Source |
 | :--- | :--- |
-| `entry` | Normalized entry specifier or path |
+| `entry` | Normalised entry specifier or path |
 | `platform` | Target platform name |
 | `modules` | Virtual module map sorted lexicographically by specifier |
 | `input` | Resolved Rolldown input options from `functionBuildOptions` |
@@ -90,7 +90,7 @@ Pinning `level: 9` and `mtime: "0/0/00 00:00 PM"` (matching `std.fs.Zip`) guaran
 | `build` | Version from `@notation/build` `package.json` |
 | `rolldown` | Rolldown `VERSION` string |
 
-When serializing `input` and `output`, `bundleKey` encodes `RegExp` values with `.toString()` and plugin or hook functions as `` `function ${item.name}` ``.
+When serialising `input` and `output`, `bundleKey` encodes `RegExp` values with `.toString()` and plugin or hook functions as `` `function ${item.name}` ``.
 
 ## Transitive input collection
 
@@ -102,7 +102,7 @@ Virtual module IDs (`id.startsWith("\0")`) and non-absolute specifiers are skipp
 
 1. **The module file itself**.
 2. **Nearest `package.json`** – Walking upward from `path.dirname(id)` via `nearestFile`.
-3. **Nearest `tsconfig.json` and transitive graph (`addTsconfig`)** – Parses each `tsconfig.json` as a parenthesized JavaScript expression with `parseSync` (tolerating JSONC comments and trailing commas) and recursively follows:
+3. **Nearest `tsconfig.json` and transitive graph (`addTsconfig`)** – Parses each `tsconfig.json` as a parenthesised JavaScript expression with `parseSync` (tolerating JSONC comments and trailing commas) and recursively follows:
    - **`extends`** (string or array of strings), resolved relative to the config directory or via `createRequire` with `.json` and `/tsconfig.json` fallbacks.
    - **`references`** (`path` objects), resolving directories to `<dir>/tsconfig.json`.
 
@@ -159,7 +159,7 @@ The `mtimeSlackMs = 1000` margin accounts for 1-second filesystem timestamp gran
 
 1. `inputs.json` exists, parses cleanly, and matches `inputs.key === key`.
 2. `sameFiles(inputs.files, root)` confirms every recorded file on disk still matches its hex SHA-256 hash.
-3. The artifact at `path.resolve(projectRoot(), filePath)` exists on disk and hashes to `inputs.fileSha256`.
+3. The artefact at `path.resolve(projectRoot(), filePath)` exists on disk and hashes to `inputs.fileSha256`.
 
 ### Watch input discovery
 

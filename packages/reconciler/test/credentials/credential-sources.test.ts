@@ -1,8 +1,11 @@
 import * as v from "valibot";
 import {
+  collectResourceGraph,
   credentialMarker,
   credentialSourceResource,
+  isCredentialMarker,
   resource,
+  stateless,
   type BaseCredentialSource,
   type BaseResource,
   type CredentialSourceReadContext,
@@ -13,6 +16,7 @@ import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { decideSource } from "../../src/sources";
+import { deployStateless } from "../../src/stateless";
 import { createRuntime } from "../helpers/in-memory-runtime";
 
 /** The values outside notation, with every version of each key. */
@@ -179,6 +183,58 @@ function declare(
 beforeEach(() => {
   clearHeldCredentials();
   clearSecretValues();
+});
+
+it("loads a stateless source once per deployment for all its consumers", async () => {
+  const outside = createOutside();
+  const { Stored, Secret } = defineResources(outside);
+  const Source = stateless(Stored, { config: ["key"], deploy: "source" });
+  const received: unknown[] = [];
+  const Consumer = stateless(Secret, {
+    config: ["name", "Value"],
+    async deploy(resource, context) {
+      const params = await resource.getParams();
+      const marker: unknown = params.Value;
+
+      if (!isCredentialMarker(marker)) {
+        throw new Error("Expected a credential reference");
+      }
+
+      received.push(await context.credential(marker));
+      return params;
+    },
+  });
+
+  for (const value of ["first-value", "second-value"]) {
+    set(outside, "KEY", value);
+    const { resources } = await collectResourceGraph(
+      () => {
+        const source = new Source("source", { config: { key: "KEY" } });
+
+        for (const name of ["a", "b"]) {
+          new Consumer(name, {
+            config: { name, Value: source.credentials.value },
+          });
+        }
+      },
+      { mode: "stateless" },
+    );
+    await deployStateless(resources.reverse(), { app: "test", stage: "dev" });
+    expect(JSON.stringify(resources.map((r) => r.output))).not.toContain(value);
+  }
+
+  expect(received).toEqual([
+    "first-value",
+    "first-value",
+    "second-value",
+    "second-value",
+  ]);
+  expect(outside.calls).toEqual([
+    "read KEY",
+    "load KEY@1",
+    "read KEY",
+    "load KEY@2",
+  ]);
 });
 
 describe("a source", () => {

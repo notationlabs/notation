@@ -241,7 +241,7 @@ On scheduled functions (`schema: null`) or functions without an `event`, `decode
 
 Return an object literal with static keys (no spreads or computed keys) from `env: () => ({ ... })`, then call `fn.env()` inside your handler to read cached strings from `process.env`. `fn.env()` throws if any bound variable is missing or if called outside the runtime build.
 
-When unit testing handlers that call `fn.env()`, pass `--conditions=notation-runtime` to your test runner. Notation also rejects deployments whose serialized environment variables exceed AWS Lambda's `4,096`-byte limit.
+When unit testing handlers that call `fn.env()`, pass `--conditions=notation-runtime` to your test runner. Notation also rejects deployments whose serialised environment variables exceed AWS Lambda's `4,096`-byte limit.
 
 ## IAM policies
 
@@ -398,7 +398,7 @@ Pass `null` to `apiGateway.schema(null)` to reject request bodies, and pass a `S
 
 Calling `await fn.decode(item)` validates incoming payloads against the declared schema and returns a shallow copy with parsed fields:
 
-| Source | Behavior |
+| Source | Behaviour |
 | :--- | :--- |
 | API Gateway | Decodes optional base64 JSON `body` and validates JWT `claims` when configured |
 | SQS | Parses `record.body` as JSON on one `SQSRecord` and returns `{ ...record, body }` |

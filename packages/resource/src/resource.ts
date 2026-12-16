@@ -1222,6 +1222,7 @@ export type ResourceDependenciesBuilder<
   T extends ResourceTypes,
   IntrinsicParams extends Partial<T["params"]>,
   Dependencies extends Record<string, BaseResource | void>,
+  Operations = {},
 > = {
   deriveParams: <DepAwareParams extends Partial<T["params"]>>(
     deriveParams: (opts: {
@@ -1232,7 +1233,9 @@ export type ResourceDependenciesBuilder<
   ) => ResourceClass<
     T,
     Dependencies,
-    ConfigParams<T, keyof IntrinsicParams | keyof DepAwareParams>
+    ConfigParams<T, keyof IntrinsicParams | keyof DepAwareParams>,
+    {},
+    Operations
   >;
 };
 
@@ -1241,8 +1244,9 @@ export type ResourceClass<
   D extends Record<string, BaseResource | void> = {},
   C extends Record<string, any> = T["params"],
   IntrinsicParams extends Partial<T["params"]> = {},
+  Operations = {},
 > = {
-  new (id: string, ...args: ResourceArgs<C, D>): Resource<T, D, C>;
+  new (id: string, ...args: ResourceArgs<C, D>): Resource<T, D, C> & Operations;
   readonly type: ResourceType;
   /** See `DefineResourceMeta.blocksDeleteOf`. */
   readonly blocksDeleteOf: readonly ResourceType[];
@@ -1251,17 +1255,38 @@ export type ResourceClass<
   readonly rejectChange?: RejectChange<T["params"]>;
   requireDependencies: <
     Dependencies extends Record<string, BaseResource | void>,
-  >() => ResourceDependenciesBuilder<T, IntrinsicParams, Dependencies>;
+  >() => ResourceDependenciesBuilder<
+    T,
+    IntrinsicParams,
+    Dependencies,
+    Operations
+  >;
 };
 
+type OptionalOperation = "find" | "read" | "update";
+type Implemented<Options> = {
+  [K in OptionalOperation]: [Options] extends [Record<K, {}>] ? K : never;
+}[OptionalOperation];
+
+type CheckedOperations<Expected, Actual> = Expected &
+  Actual &
+  Record<Exclude<keyof Actual, keyof Expected>, never>;
+
 export type ResourceSchemaBuilder<T extends ResourceTypes> = {
-  defineOperations: <IntrinsicParams extends Partial<T["params"]> = {}>(
-    opts: ResourceOperationsOptions<T, IntrinsicParams>,
+  defineOperations: <
+    IntrinsicParams extends Partial<T["params"]> = {},
+    Options = {},
+  >(
+    opts: CheckedOperations<
+      ResourceOperationsOptions<T, IntrinsicParams>,
+      Options
+    >,
   ) => ResourceClass<
     T,
     {},
     ConfigParams<T, keyof IntrinsicParams>,
-    IntrinsicParams
+    IntrinsicParams,
+    Record<Implemented<Options>, {}>
   >;
 };
 
@@ -1298,13 +1323,20 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
       // structurally verifying the deferred conditionals inside it costs
       // ~350ms of check time in every program that includes this file.
       const builder = {
-        defineOperations<IntrinsicParams extends Partial<T["params"]> = {}>(
-          opts: ResourceOperationsOptions<T, IntrinsicParams>,
+        defineOperations<
+          IntrinsicParams extends Partial<T["params"]> = {},
+          Options = {},
+        >(
+          opts: CheckedOperations<
+            ResourceOperationsOptions<T, IntrinsicParams>,
+            Options
+          >,
         ): ResourceClass<
           T,
           {},
           ConfigParams<T, keyof IntrinsicParams>,
-          IntrinsicParams
+          IntrinsicParams,
+          Record<Implemented<Options>, {}>
         > {
           class SimpleResource<
             D extends Record<string, BaseResource | void> = {},

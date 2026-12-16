@@ -1,6 +1,6 @@
 import {
   configPath,
-  type DeploymentIdentity,
+  type Deployment,
   type ReconcilerEventEmitter,
 } from "@notation/core";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -9,7 +9,7 @@ import type { Logger } from "./logger";
 import { createPrettyRenderer } from "./output";
 
 export type DeployChildOptions = {
-  deployment: DeploymentIdentity;
+  deployment: Pick<Deployment, "app" | "stage" | "state">;
   logger: Logger;
   spawn?: typeof nodeSpawn;
   proc?: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid">;
@@ -47,7 +47,7 @@ export function deployInChild({
     deployment.stage,
     "--json",
     "--no-compile",
-    "--no-drift-detection",
+    ...(deployment.state === false ? [] : ["--no-drift-detection"]),
   ];
 
   return new Promise((resolve, reject) => {

@@ -1,6 +1,6 @@
 # Credential Sources
 
-Author custom credential source plugins with `@notation/resource` to pull secrets from external vaults, files, or internal stores without storing plaintext in state. Modeling secret changes through an opaque `revision` string lets Notation detect rotations across machines, keep unchanged consumers untouched, and hold secret bytes strictly in process memory.
+Author custom credential source plugins with `@notation/resource` to pull secrets from external vaults, files, or internal stores without storing plaintext in state. Modelling secret changes through an opaque `revision` string lets Notation detect rotations across machines, keep unchanged consumers untouched, and hold secret bytes strictly in process memory.
 
 Install `@notation/resource` alongside a [Standard Schema V1](https://standardschema.dev) validator such as Valibot:
 
@@ -175,3 +175,24 @@ Pinning only the version number allows a deleted-and-recreated secret (whose ver
 ## Secret scrubbing
 
 Notation registers every string returned by `loadCredential` and scrubs step errors before printing or persisting them. Whenever `read` inspects plaintext in memory – before hashing or returning – call `recordSecretValue(secret)` from `@notation/core` immediately so thrown errors never leak secret bytes.
+
+## Stateless sources
+
+To make a credential source usable in stateless deployments, wrap it with `stateless(Source, { config, deploy: "source" })` from `@notation/resource` and export it from a `/stateless` subpath:
+
+```ts [src/local-token.stateless.ts]
+import { stateless } from "@notation/resource";
+import { LocalToken } from "./local-token";
+
+export const StatelessLocalToken = stateless(LocalToken, {
+  config: ["path", "track"],
+  deploy: "source",
+});
+```
+
+During `deployStateless`:
+
+- `read` runs with `context.state` set to `undefined` to compute `revision`.
+- `loadCredential` runs at most once per deployment – only when a downstream stateless driver calls `context.credential(marker)` – and every returned string is scrubbed automatically.
+
+If a source supports an explicit `version` parameter (like `sources.Env` in `@notation/std/stateless`), returning `params.version` directly from `read` lets stateless consumers compare revisions without reading the secret value unless a write is required.

@@ -123,7 +123,7 @@ export function resolveResourceClass(
 
 ```ts [TypeScript]
 export type NodeDurableRuntimeOptions = {
-  deployment: DeploymentIdentity;
+  deployment: Pick<Deployment, "app" | "stage" | "state">;
   databasePath?: string;
   logger?: Logger;
   leaseDuration?: number;
@@ -149,7 +149,7 @@ export class NodeDurableRuntime {
 }
 ```
 
-Key runtime behaviors:
+Key runtime behaviours:
 
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.
@@ -261,6 +261,27 @@ try {
 - **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, or when it would take the hold, because its lease is released. A supplied runtime stays busy until the execution has failed. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.
 
 A host that builds the router itself calls `keepDeploymentHold` before `runtime.run`, passes the lease to `createNotationRouter`, and calls `lease.stop()` in a `finally`.
+
+## Stateless deployments
+
+Programmatic callers can run stateless deployments without opening a `NodeDurableRuntime`:
+
+```ts [@notation/core & @notation/reconciler]
+export function deployStatelessApp(opts: {
+  deployment: Deployment;
+  emit?: ReconcilerEventEmitter;
+}): Promise<void>;
+
+export function deployStateless(
+  resources: BaseResource[],
+  scope: NameScope,
+  emit?: ReconcilerEventEmitter,
+): Promise<void>;
+```
+
+- `deployStatelessApp` requires `deployment.state === false`, collects the graph with `getResourceGraph(entryPoint, { app, stage }, { mode: "stateless" })`, and delegates to `deployStateless`.
+- `deployApp`, `destroyApp`, and `planApp` throw if `deployment.state === false`.
+- `deployStateless` checks that every resource has a stateless driver, rejects external dependencies and cycles (`ResourceCycleError`), deploys resources sequentially in topological order, loads each credential source at most once per call, and emits `reconciler.deploy.decision` events (`"create"`, `"update"`, or `"noop"`).
 
 ## Deployment holds
 

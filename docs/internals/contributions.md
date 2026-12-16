@@ -59,7 +59,7 @@ To compare and sort contributions before outputs are known, `toCanonicalOutputRe
 | `OutputRef` | `` `<output ${resourceId}.${path.join(".")}>` `` |
 | `CredentialRef` | `` `<output ${resourceId}.${path.join(".")}>` `` |
 | `StateRef` | `` `<output ${resourceId}.${path.join(".")}>` `` |
-| `text` | Joins literal segments with canonicalized child tokens |
+| `text` | Joins literal segments with canonicalised child tokens |
 | `all` | `` `<all of ${refs...}>` `` |
 | `map` | `` `<map of ${input} at ${site}>` `` |
 
@@ -67,7 +67,7 @@ Because `text` and `all` omit call-site metadata, moving their calls across file
 
 ## Canonical contribution sorting
 
-`sortContributions(items, valueOf)` produces an order independent of module evaluation order by encoding each item's canonicalized value with `sortedJson.encode`:
+`sortContributions(items, valueOf)` produces an order independent of module evaluation order by encoding each item's canonicalised value with `sortedJson.encode`:
 
 ```ts [packages/utils/src/sorted-json.ts]
 export const sortedJson = {
