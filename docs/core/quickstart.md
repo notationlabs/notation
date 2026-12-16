@@ -45,11 +45,17 @@ The starter names the state store after your app. You can deploy with the genera
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "notation-starter",
   entry: "infra/api.ts",
-  state: cloudflare.stateStore({ name: "notation-starter-state" }),
+  state: cloudflare.stateStore({
+    name: "notation-starter-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
 });
 ```
@@ -125,9 +131,9 @@ During the infrastructure build, Notation strips handler logic from `runtime/tod
 ./node_modules/.bin/notation state deploy
 ```
 
-When prompted, generate a [state token](./state.md#state-token) and save it in `.env`. Notation uses this token to connect to the store. It uses your Cloudflare API token to create the Worker.
+Confirm the store deployment if prompted. For a new store, Notation generates a [state token](./state.md#state-token) if `NOTATION_STATE_TOKEN` is missing from `.env` and saves it there. Notation uses this token to connect to the store and your Cloudflare API token to create the Worker.
 
-Check that `notation.config.ts` now includes the Worker's `url`. If the CLI prints the URL instead, add it to `cloudflare.stateStore({ name, url })` yourself. Commit the config and keep `.env` private.
+Check that `notation.config.ts` now includes the Worker's `url`. If the CLI prints the URL instead, add `url` alongside `name` and `token`. Commit the config, keep `.env` private and back up the token securely.
 
 ## Preview changes
 

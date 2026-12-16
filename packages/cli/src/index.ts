@@ -9,7 +9,7 @@ import { defaultLogger } from "./logger";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
-import { defaultStateToken, deployStateStore, hasLocalToken } from "./state";
+import { deployStateStore } from "./state";
 import { startDashboardServer } from "@notation/dashboard";
 import {
   NodeDurableRuntime,
@@ -261,20 +261,7 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
 
 async function load(options: { config?: string }) {
   if (options.config !== undefined) setConfigFile(options.config);
-  const project = await loadProject();
-  const { state } = project.config;
-
-  if (
-    typeof state === "object" &&
-    "provision" in state &&
-    state.url &&
-    !state.token &&
-    (await hasLocalToken())
-  ) {
-    project.config.state = { ...state, token: defaultStateToken() };
-  }
-
-  return project;
+  return loadProject();
 }
 
 process.exitCode = await runWithErrorHandling(
