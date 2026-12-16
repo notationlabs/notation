@@ -1,5 +1,21 @@
 # @notation/infisical
 
+## 0.36.0
+
+### Minor Changes
+
+- 97b31eb: Pass `secrets.Dotenv`, `secrets.ApiCredential` or `secrets.Secret` from the respective `/stateless` exports of `@notation/std`, `@notation/1password` or `@notation/infisical` to `stateStore` as `token`. The Cloudflare service contributes a generator through `StatelessSecret.contribute({ initialValue })`. Notation generates and saves a token only when both the store and the credential are missing. Pass a source's `.credentials.value` instead for read-only access.
+
+  In a stateless app, use `initialValue` to initialise a missing credential from a generator or another credential. `secrets.Dotenv` also accepts `value` to follow changes to a source on each deploy. Stateless deployments now fetch fields from the same 1Password item together.
+
+### Patch Changes
+
+- Updated dependencies [97b31eb]
+- Updated dependencies [97b31eb]
+  - @notation/resource@0.36.0
+  - @notation/std@0.36.0
+  - @notation/utils@0.36.0
+
 ## 0.35.0
 
 ### Patch Changes
