@@ -3,7 +3,7 @@ import { assertNameSafe, type NameSafe } from "./name-safe";
 export const configFileName = "notation.config.ts";
 
 export type NotationConfig = {
-  state?: false;
+  state?: false | { url: string };
   /** Names the app. Part of the deployment ID and of every AWS name. */
   app: string;
   /** The entry file, relative to the directory of the config. */
@@ -39,7 +39,10 @@ export const defaultModuleGlobs: Required<ModuleGlobs> = {
 
 export type NotationConfigInput<App extends string, Stage extends string> = {
   /**
-   * Omit for local SQLite.
+   * Omit for local SQLite. For remote state, set `url` to the coordinator's
+   * HTTPS origin and supply `NOTATION_STATE_TOKEN` in the environment.
+   * The token grants access to every deployment on that coordinator. Rotate
+   * it while no deployments are running, as clients may need to reconnect.
    *
    * Set to false to deploy resources from `/stateless` without a state store.
    * Run only one deployment at a time against the same resources. Notation
@@ -107,9 +110,32 @@ export function parseConfig(
     assertNameSafe(defaultStage, `${prefix} defaultStage`);
 
   if (files !== undefined) parseFiles(files, fail);
+
   const { state } = value;
+
   if (state !== undefined && state !== false) {
-    fail("set state to false, or omit it for local state");
+    if (
+      !isRecord(state) ||
+      typeof state.url !== "string" ||
+      Object.keys(state).length !== 1
+    ) {
+      return fail(
+        "set state to false, specify { url } for remote state, or omit it for local state",
+      );
+    }
+
+    const url = URL.parse(state.url);
+
+    if (
+      !url ||
+      url.protocol !== "https:" ||
+      (state.url.toLowerCase() !== url.origin &&
+        state.url.toLowerCase() !== `${url.origin}/`)
+    ) {
+      fail(
+        "state.url must be an HTTPS origin without a path, credentials or query string",
+      );
+    }
   }
 
   return value as NotationConfig;

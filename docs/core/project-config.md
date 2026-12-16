@@ -22,7 +22,7 @@ export default defineConfig({
 | `entry` | Relative path to your root infrastructure module |
 | `defaultStage` | Target stage used when `--stage` is omitted |
 | `files` | Custom globs overriding `infra/`, `runtime/`, and `shared/` |
-| `state` | Omit for local SQLite or use `false` for stateless deploys |
+| `state` | Omit for local SQLite, `{ url }` for remote state, or `false` for stateless deploys |
 
 `app` and `entry` are required; `defaultStage`, `files`, and `state` are optional. `defineConfig` is also re-exported from `@notation/core`.
 
@@ -98,7 +98,20 @@ Omitted keys keep their default globs, setting a key to `[]` disables that modul
 
 ## State storage
 
-Omit `state` to use the local SQLite database at `.notation/workflows.db`. Set `state: false` for stateless deployments:
+Omit `state` to use the local SQLite database at `.notation/workflows.db`. Set `state` to connect to a remote coordinator or to opt into stateless deployments:
+
+::code-group
+
+```ts [Remote state]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "orders-app",
+  entry: "infra/orders.ts",
+  defaultStage: "prod",
+  state: { url: "https://state.example.com" }, // requires NOTATION_STATE_TOKEN
+});
+```
 
 ```ts [Stateless]
 import { defineConfig } from "@notation/core/config";
@@ -111,7 +124,9 @@ export default defineConfig({
 });
 ```
 
-Stateless deployments take no lock and leave removed resources running at the provider. Because `--stage` does not change explicit resource names, include `stage` from `deployment()` in those names when stages share an account (see [State](./state.md#stateless-deployments)).
+::
+
+`state.url` must be an HTTPS origin with no path, credentials, or query string. Stateless deployments take no lock and leave removed resources running at the provider. Because `--stage` does not change explicit resource names, include `stage` from `deployment()` in those names when stages share an account (see [State](./state.md)).
 
 ## Multiple configs
 

@@ -98,7 +98,7 @@ The generator walks top-level `ResourceGroup` entries (`group.parent === null`) 
 
 ## Dashboard SSE Server
 
-`createDashboardServer` (`packages/dashboard/server/server.ts`) serves the built dashboard frontend via `@fastify/static` on `/` (default port `6682`) and streams live state on `GET /state`.
+`createDashboardServer` (`packages/dashboard/server/server.ts`) serves the built dashboard frontend via `@fastify/static` on `/` (default port `6682`) and streams live state on `GET /state`. The CLI `dashboard` command (`packages/cli/src/index.ts`) rejects `state: false`, opens `NodeDurableRuntime.open({ deployment: { ...deployment, state: project.config.state } })` so the dashboard works with both local SQLite and remote state (`state: { url }`), and closes the runtime when `server.server` emits `"close"` or startup throws.
 
 For each SSE client, the route calls `reply.hijack()` and writes `Content-Type: text/event-stream`, `Cache-Control: no-cache`, and `Connection: keep-alive` on `reply.raw`. On initial connection and every `pollInterval` milliseconds (`500` ms default, with `timer.unref()`), `sendState` runs four steps:
 
