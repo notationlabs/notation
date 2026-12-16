@@ -1,8 +1,9 @@
-import { defineConfig, sqlite } from "@notation/core/config";
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "notation-starter",
   entry: "infra/api.ts",
-  state: sqlite(),
+  state: cloudflare.stateStore({ name: "notation-starter-state" }),
   defaultStage: "dev",
 });
