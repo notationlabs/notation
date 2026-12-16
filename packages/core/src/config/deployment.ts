@@ -26,7 +26,7 @@ export type Build = {
 /** A deployment identity with what it deploys. */
 export type Deployment = DeploymentIdentity &
   Build &
-  Pick<NotationConfig, "state">;
+  Partial<Pick<NotationConfig, "state">>;
 
 /** The key of a deployment's state: `<app>:<stage>`. */
 export function resolveDeploymentId(identity: DeploymentIdentity): string {
@@ -105,6 +105,6 @@ export function resolveDeployment(
   return {
     ...identity,
     ...resolveBuild(project),
-    ...(project.config.state !== undefined && { state: project.config.state }),
+    state: project.config.state,
   };
 }

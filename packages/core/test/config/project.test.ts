@@ -40,11 +40,12 @@ function writeConfig(source: string) {
 }
 
 const ordersConfig = `
-import { defineConfig } from "@notation/core/config";
+import { defineConfig, sqlite } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/api.ts",
+  state: sqlite(),
   defaultStage: "dev",
 });
 `;
@@ -57,6 +58,7 @@ describe("loadProject", () => {
       config: {
         app: "orders-app",
         entry: "infra/api.ts",
+        state: "sqlite",
         defaultStage: "dev",
       },
     });
@@ -80,7 +82,7 @@ describe("loadProject", () => {
     );
     await writeConfig(`
       import { app } from "./app-name";
-      export default { app, entry: "infra/api.ts" };
+      export default { app, entry: "infra/api.ts", state: "sqlite" };
     `);
 
     await expect(loadProject()).resolves.toMatchObject({
@@ -124,7 +126,7 @@ describe("loadProject", () => {
   });
 
   it("deletes its bundle when the config fails to load", async () => {
-    await writeConfig(`export default { app: "Orders_App" };`);
+    await writeConfig(`export default { app: "Orders_App", state: "sqlite" };`);
 
     await expect(loadProject()).rejects.toThrow();
     await expect(
@@ -140,7 +142,7 @@ describe("loadProject", () => {
 
   it("checks names at runtime", async () => {
     await writeConfig(`
-      export default { app: "Orders_App", entry: "infra/api.ts" };
+      export default { app: "Orders_App", entry: "infra/api.ts", state: "sqlite" };
     `);
 
     await expect(loadProject()).rejects.toThrow(
@@ -163,6 +165,7 @@ describe("resolving a loaded project", () => {
       app: "orders-app",
       stage: "prod",
       entryPoint: path.join(root, "infra/api.ts"),
+      state: "sqlite",
       files: {},
     });
   });
@@ -189,7 +192,7 @@ describe("a config given by path", () => {
   it("names the file in errors", async () => {
     await writeFile(
       path.join(root, "jobs.config.ts"),
-      `export default { app: "jobs-app" };`,
+      `export default { app: "jobs-app", state: "sqlite" };`,
     );
     setConfigFile("jobs.config.ts");
 
