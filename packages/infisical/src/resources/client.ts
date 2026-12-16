@@ -29,6 +29,23 @@ export async function getSecret(
   address: SecretAddress,
   options: { expandSecretReferences: boolean; version?: number },
 ): Promise<FetchedSecret> {
+  const secret = await findSecret(address, options);
+
+  if (!secret) {
+    const subject =
+      options.version === undefined
+        ? `\`${address.key}\``
+        : `Version ${options.version} of \`${address.key}\``;
+    throw new Error(`${subject} isn't in ${where(address)}.`);
+  }
+
+  return secret;
+}
+
+export async function findSecret(
+  address: SecretAddress,
+  options: { expandSecretReferences: boolean; version?: number },
+): Promise<FetchedSecret | undefined> {
   const site = siteUrl();
   const token = await cachedAccessToken(site);
   const url = apiUrl(
@@ -56,14 +73,13 @@ export async function getSecret(
       token,
     }));
   } catch (error) {
-    if (error instanceof InfisicalApiError && error.status === 404) {
-      const subject =
-        options.version === undefined
-          ? `\`${address.key}\``
-          : `Version ${options.version} of \`${address.key}\``;
-      throw new Error(`${subject} isn't in ${where(address)}.`, {
-        cause: error,
-      });
+    if (
+      error instanceof InfisicalApiError &&
+      error.status === 404 &&
+      (error.detail === "Secret not found" ||
+        error.detail === `Secret with name '${address.key}' not found`)
+    ) {
+      return undefined;
     }
     throw error;
   }
@@ -75,6 +91,41 @@ export async function getSecret(
   return secret;
 }
 
-function normalisePath(path: string): string {
+export async function createSecret(address: SecretAddress, value: string) {
+  const site = siteUrl();
+  const token = await cachedAccessToken(site);
+  const url = apiUrl(
+    site,
+    `/api/v4/secrets/${encodeURIComponent(address.key)}`,
+  );
+  const result = await request<
+    { approval: unknown } | { secret: FetchedSecret }
+  >("POST", url, {
+    token,
+    body: {
+      projectId: address.projectId,
+      environment: address.environment,
+      secretPath: normalisePath(address.path),
+      type: "shared",
+      secretValue: value,
+    },
+  });
+
+  if ("approval" in result) {
+    throw new Error(
+      `Approve the creation of ${address.key} in ${where(address)} before deploying again.`,
+    );
+  }
+
+  const saved = await getSecret(address, { expandSecretReferences: true });
+
+  if (saved.id !== result.secret.id || saved.secretValue !== value) {
+    throw new Error(
+      `Could not verify ${address.key} in ${where(address)} after creation.`,
+    );
+  }
+}
+
+export function normalisePath(path: string): string {
   return `/${path.replace(/^\/+|\/+$/g, "")}`;
 }

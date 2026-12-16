@@ -5,9 +5,13 @@ const REQUEST_TIMEOUT_MS = 30_000;
 export class InfisicalApiError extends Error {
   readonly status: number;
 
-  constructor(request: string, status: number, message: string | undefined) {
+  constructor(
+    request: string,
+    status: number,
+    readonly detail: string | undefined,
+  ) {
     super(
-      `Infisical API ${request} failed with status ${status}${message ? `: ${message}` : ""}`,
+      `Infisical API ${request} failed with status ${status}${detail ? `: ${detail}` : ""}`,
     );
     this.name = "InfisicalApiError";
     this.status = status;

@@ -12,8 +12,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as v from "valibot";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
-import { createPlan } from "@notation/reconciler";
+import { createPlan, statelessRun } from "@notation/reconciler";
 import {
+  collectResourceGraph,
   isResourceClass,
   resource,
   type BaseCredentialSource,
@@ -28,6 +29,7 @@ import {
   OnePasswordSecret,
 } from "src/resources";
 import { opItemGet } from "src/op";
+import { secrets, sources } from "src/stateless";
 
 type Call = {
   args: string[];
@@ -279,6 +281,131 @@ async function deploy(resources: BaseResource[], executionId: string) {
     params: { driftDetection: false },
   });
 }
+
+describe("stateless API credentials", () => {
+  const location = { vault: "Prod", title: "Shop state" };
+  const reference = "op://Prod/Shop state/credential";
+
+  it("reads all fields of an item once per stateless run", async () => {
+    for (const version of [1, 2]) {
+      await setItems(appItems(version, `key-${version}`));
+      const run = statelessRun(scope);
+      const refs = ["api key", "webhook secret"].map(
+        (field) =>
+          new sources.Field(field.replace(" ", "-"), {
+            config: { reference: `op://Prod/Stripe/${field}` },
+          }).credentials.value,
+      );
+
+      await run.deploy(refs.map((ref) => ref.resource));
+      expect(await Promise.all(refs.map(run.credential))).toEqual([
+        `key-${version}`,
+        "whsec_12345678",
+      ]);
+      expect(await calls()).toHaveLength(version);
+    }
+  });
+
+  it("does not prefetch a seed when the destination already exists", async () => {
+    await setItems({
+      "Prod/Shop state": {
+        item: item(location.title, {}, [
+          { label: "credential", value: SENTINEL },
+        ]),
+      },
+    });
+    const { resources } = await collectResourceGraph(
+      () => {
+        const seed = new sources.Field("seed", {
+          config: { reference: "op://Prod/Removed/credential" },
+        });
+        new secrets.ApiCredential("token", {
+          config: { ...location, initialValue: seed.credentials.value },
+        });
+      },
+      { mode: "stateless" },
+    );
+
+    await statelessRun(scope).deploy(resources);
+    expect((await calls()).some((call) => call.args.includes("Removed"))).toBe(
+      false,
+    );
+  });
+
+  async function deploy(generate: () => string) {
+    const { resources } = await collectResourceGraph(
+      () => {
+        const token = new secrets.ApiCredential("token", { config: location });
+        token.contribute({ initialValue: generate });
+      },
+      { mode: "stateless" },
+    );
+    const events: unknown[] = [];
+    await statelessRun(scope).deploy(resources, (event) => {
+      events.push(event);
+    });
+    expect(JSON.stringify([events, resources[0]?.output])).not.toContain(
+      SENTINEL,
+    );
+  }
+
+  it("creates over stdin, reuses the item and reads it from a new run", async () => {
+    const generate = vi.fn(() => SENTINEL);
+    await deploy(generate);
+    await deploy(generate);
+    const field = new sources.Field("existing", { config: { reference } });
+    expect(await statelessRun(scope).credential(field.credentials.value)).toBe(
+      SENTINEL,
+    );
+    expect(generate).toHaveBeenCalledTimes(1);
+    const made = await calls();
+    expect(made.filter((call) => call.args[1] === "create")).toMatchObject([
+      { stdinIsPipe: true },
+    ]);
+    expect(JSON.stringify(made)).not.toContain(SENTINEL);
+  });
+
+  it.each([
+    { stderr: "authorization timeout" },
+    { stderr: "More than one item matches" },
+    { stderr: `"Prod" isn't a vault` },
+    { item: item("Shop state", {}, []) },
+    { item: item("Shop state", { state: "ARCHIVED" }, []) },
+  ])("never initializes on a failed or ambiguous read: %j", async (answer) => {
+    await setItems({ "Prod/Shop state": answer });
+    const generate = vi.fn(() => SENTINEL);
+    await expect(deploy(generate)).rejects.toThrow();
+    expect(generate).not.toHaveBeenCalled();
+    expect((await calls()).map((call) => call.args[1])).toEqual(["get"]);
+  });
+
+  it("discards create diagnostics and does not retry the write", async () => {
+    await setItems({ "Prod/-": { stderr: SENTINEL, stdout: SENTINEL } });
+    await expect(deploy(() => SENTINEL)).rejects.toThrow(
+      /^Could not confirm creation\. Check the item in 1Password before retrying\.$/,
+    );
+    expect((await calls()).map((call) => call.args[1])).toEqual([
+      "get",
+      "create",
+    ]);
+  });
+
+  it("rejects duplicate writers before contacting the vault", async () => {
+    await expect(
+      collectResourceGraph(
+        () => {
+          for (const id of ["first", "second"]) {
+            new secrets.ApiCredential(id, {
+              config: { ...location, initialValue: () => SENTINEL },
+            });
+          }
+        },
+        { mode: "stateless" },
+      ),
+    ).rejects.toThrow(/Multiple writers/);
+    expect(await calls()).toEqual([]);
+  });
+});
 
 describe("OnePasswordSecret", () => {
   it("is exported with @notation/1password/resources as its provider", () => {
