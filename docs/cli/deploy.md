@@ -25,7 +25,9 @@ Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
 ✓ create create-order aws/lambda/LambdaFunction
 ```
 
-Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The hold is a lease that the deploy process renews while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)). When `notation.config.ts` configures remote state (`state: { url }`), export `NOTATION_STATE_TOKEN` in the environment before running `deploy`.
+If a [managed store](../core/state.md#managed-cloudflare-store) has no pinned URL, `deploy` looks it up by name and creates it only if missing. Run only one such deploy at a time. `deploy` never upgrades the store. Use `notation state deploy` for upgrades.
+
+Before modifying stateful app resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The deploy process renews the lease while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
 
 ## Options
 

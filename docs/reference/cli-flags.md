@@ -13,6 +13,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `nota
 | `notation deploy` | Compiles, acquires the deployment hold, and converges resources |
 | `notation destroy` | Compiles and deletes persisted resources in reverse dependency order |
 | `notation plan` | Compiles and previews pending changes with drift detection |
+| `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#managed-cloudflare-store) without deploying the app |
 | `notation viz` | Evaluates the resource graph and prints a Mermaid Live Editor URL |
 | `notation watch` | Watches project files and redeploys via child `deploy` runs |
 
@@ -27,11 +28,11 @@ Shared flags behave identically across every command that accepts them:
 | `--json` | Forces machine-readable JSON output on `stdout` |
 | `--pretty` | Forces human-readable terminal formatting |
 
-`--config` works on all seven commands. Without it, Notation searches upward from `process.cwd()` for `notation.config.ts`, stopping at the first directory containing `package.json`, and resolves `entry`, `dist/`, and `.notation/workflows.db` relative to the config directory.
+`--config` works on all commands. Without it, Notation searches upward from `process.cwd()` for `notation.config.ts`, stopping at the first directory containing `package.json`, and resolves `entry`, `dist/`, and the local SQLite path relative to the config directory.
 
-`--stage` works on `dashboard`, `deploy`, `destroy`, `plan`, `viz`, and `watch`. It defaults to `defaultStage` in `notation.config.ts`, failing if neither is set, and requires `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or double `-`.
+`--stage` works on every command except `compile`. It defaults to `defaultStage` in `notation.config.ts`, failing if neither is set, and requires `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or double `-`.
 
-`--json` and `--pretty` work on `deploy`, `plan`, and `destroy` and conflict with each other. `--json` routes diagnostics to `stderr`.
+`--json` and `--pretty` work on `deploy`, `state deploy`, `plan`, and `destroy` and conflict with each other. `--json` routes diagnostics to `stderr`.
 
 ## Per-command flags
 
@@ -62,8 +63,9 @@ Project `state` configuration changes command and flag availability:
 
 | Mode | Command and flag rules |
 | :--- | :--- |
-| Local SQLite | All commands and flags available when `state` is omitted |
-| Remote state | All commands available when `state: { url }` is set, requiring `NOTATION_STATE_TOKEN` in the environment |
+| Local SQLite | `state: sqlite()` supports all app commands |
+| Unmanaged remote | `{ url, token? }` supports all app commands using a [state token](../core/state.md#state-token) |
+| Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `watch`, `plan`, `destroy`, and `dashboard` need the URL already pinned |
 | Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 
 ## Target string syntax
@@ -108,7 +110,7 @@ Splitting at the last `=` yields `<variable>`, splitting at the last `@` after t
 
 ## Output mode selection
 
-When neither `--json` nor `--pretty` is passed, `deploy`, `plan`, and `destroy` select an output mode from `process.stdout.isTTY` and `process.env.CI`:
+When neither `--json` nor `--pretty` is passed, `deploy`, `state deploy`, `plan`, and `destroy` select an output mode from `process.stdout.isTTY` and `process.env.CI`:
 
 | Condition | Selected mode |
 | :--- | :--- |
@@ -128,6 +130,7 @@ Notation isolates machine-readable output from diagnostics across `stdout` and `
 | Pretty mode | Banners, compiler logs, summaries, and `info` go to `stdout`; warnings and errors go to `stderr` |
 | JSON deploy and destroy | `"version": 1` NDJSON events go to `stdout`; all other writes redirect to `stderr` |
 | JSON plan | Single formatted `Plan` JSON goes to `stdout`; compiler logs and progress route to `stderr` |
+| JSON state deploy | One `{ "url": "https://…" }` object goes to `stdout` |
 
 ## Exit codes
 
