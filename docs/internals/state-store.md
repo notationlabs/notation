@@ -1,6 +1,19 @@
 # State Store
 
-Stateful deployments store workflow journals, resource records, and deployment holds in local SQLite by default. With `state: { url }`, the same workflows run locally and access a remote Durable coordinator over WebSocket. With `state: false`, [stateless deployments](./durable-execution.md#stateless-deployment-execution) skip this store entirely.
+Workflows always execute locally. Project config must select local SQLite, a managed or unmanaged remote store, or `false` for [stateless deployments](./durable-execution.md#stateless-deployment-execution).
+
+## Managed store lifecycle
+
+`loadProject()` serialises config imports inside a stateless graph collector. Only credential sources can register directly in that graph. An explicit `state.token` must reference one of them. Service resources belong to a separate graph, not to config or the stateful application.
+
+`notation state deploy` and `notation deploy` without a managed store URL use `NodeDurableRuntime.deployStore()`:
+
+1. `check({ app })` looks up the store and reports whether the endpoint is enabled. The reconciler retries pending reads. If the URL is pinned, the store must exist at that origin and be enabled.
+2. `statelessRun` resolves the config credential once. For an enabled store, the CLI authenticates first. Ordinary `deploy` reuses that connection and skips the service graph.
+3. `provision({ app, token, action })` declares the [Cloudflare coordinator](./cloudflare-internals.md#state-coordinator) and returns the route's `url` as an `OutputRef<string>`. The service graph can depend on the prepared credential without registering its ID again. Only `state deploy` can upgrade an existing store or repair an unpinned, disabled route. Repair checks the existing Worker and enables the route without uploading code.
+4. The CLI rejects a changed origin and retries the initial connection after provisioning for up to 90 seconds. It saves the verified URL in config when possible. App deployment reuses the open runtime; `state deploy` closes it and reports the URL.
+
+Serialise store deployments externally. The stateless run takes no deployment lock. Pinned app commands skip provisioning. App teardown never sees the service graph.
 
 ## Local and Remote Backends
 
@@ -8,15 +21,15 @@ Stateful deployments store workflow journals, resource records, and deployment h
 
 | State config | Backend and lifecycle |
 | :--- | :--- |
-| `undefined` | Opens local SQLite via `createSqliteDb` and `SqliteRuntime`, closing SQLite on `close()` |
-| `{ url: string }` | Connects asynchronously over WebSocket via `connectRemoteRuntime` from `@notation/durable/remote`, closing the remote runtime on `close()` |
+| `"sqlite"` | Opens local SQLite via `createSqliteDb` and `SqliteRuntime`, closing SQLite on `close()` |
+| Managed or unmanaged store with `url` | Connects over WebSocket via `connectRemoteRuntime` from `@notation/durable/remote`, closing the remote runtime on `close()` |
 | `false` | Opens no runtime and throws `Cannot open a runtime with state: false` |
 
-Calling `new NodeDurableRuntime(opts)` directly without a `RemoteStoreRuntime` throws whenever `opts.deployment.state !== undefined`, ensuring a remote or stateless project never silently falls back to local SQLite.
+The direct constructor accepts only local state. Embedded callers can omit `deployment.state` for SQLite compatibility; `parseConfig()` rejects omissions in project config. `open()` rejects unpinned stores rather than provisioning them.
 
 ### Local SQLite
 
-When `deployment.state` is omitted, `NodeDurableRuntime` resolves the database path from `process.env.NOTATION_DATABASE_PATH`, falling back to `filePaths.database()` (`.notation/workflows.db` under the project root). `projectRoot()` walks upward until it finds `notation.config.ts` or stops at `package.json`, unless overridden by `--config <path>` via `setConfigFile()`.
+For `state: sqlite()`, `NodeDurableRuntime` uses `opts.databasePath`, then `process.env.NOTATION_DATABASE_PATH`, then `filePaths.database()` (`.notation/workflows.db` under the project root). `projectRoot()` walks upward until it finds `notation.config.ts` or stops at `package.json`, unless overridden by `--config <path>` via `setConfigFile()`.
 
 When opening the database with `node:sqlite` (`DatabaseSync`), `createSqliteDb` from `@notation/durable/sqlite/node` creates parent directories and sets SQLite concurrency pragmas:
 
@@ -29,12 +42,12 @@ Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for t
 
 ### Remote State Runtime
 
-When `deployment.state` is `{ url }`, `NodeDurableRuntime.open(opts, signal)` enforces four preconditions before opening a WebSocket:
+For either remote mode, `NodeDurableRuntime.open(opts, signal)` connects as follows:
 
 1. Rejects immediately if `signal?.aborted` is true or if `opts.databasePath !== undefined`.
-2. Reads `process.env.NOTATION_STATE_TOKEN`, throwing if unset or whitespace-only, and immediately registers it with `recordSecretValue(token)` so connection errors cannot leak the token.
+2. Resolves `state.token` via `statelessRun().credential()` or reads `process.env.NOTATION_STATE_TOKEN`. Only the CLI's managed default supplies an `Env` or `.env` `Dotenv` reference. The runtime rejects blank tokens and registers the value with `recordSecretValue` before connecting.
 3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
-4. Retries `connectRemoteRuntime({ url, token })` up to four attempts (`attempt = 0..3`) with exponential backoff (`1000 * 2 ** attempt` ms, abortable via `signal`). A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
+4. Retries `connectRemoteRuntime({ url, token })` with exponential backoff. The retry budget is seven seconds for `open()` and 90 seconds after provisioning. A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
 
 `NodeDurableRuntime` stores either the SQLite handle or the `RemoteStoreRuntime` in `#connection`, exposes `this.clock = this.#runtime.clock` (so hold leases read store time rather than assuming the host clock matches a remote server), and closes `#connection` on `close()`.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  api,
+  namespaceIdOf,
   describeE2e,
   namespacesWithPrefix,
   poll,
@@ -319,21 +319,3 @@ describeE2e("$durableObject with a container", () => {
     }, 600_000);
   });
 });
-
-async function namespaceIdOf(
-  script: string,
-  className: string,
-): Promise<string | undefined> {
-  for (let page = 1; ; page++) {
-    const response = await api<{ id: string; script: string; class: string }[]>(
-      "GET",
-      `/workers/durable_objects/namespaces?page=${page}&per_page=1000`,
-    );
-    if (!response.success || !response.result?.length) return undefined;
-    const found = response.result.find(
-      (namespace) =>
-        namespace.script === script && namespace.class === className,
-    );
-    if (found) return found.id;
-  }
-}

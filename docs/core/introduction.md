@@ -46,11 +46,13 @@ export const CreateOrder = v.object({
 ```
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/api.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
@@ -105,7 +107,9 @@ Running `notation compile`, `plan`, `deploy`, or `watch` executes two passes so 
 
 ## Safe deployments
 
-`notation plan` compares your resource graph against state and live cloud APIs to surface drift before making changes. `notation deploy` applies creates, updates, replacements, and deletions in dependency order while holding an exclusive per-stage lock in `.notation/workflows.db` (or a configured remote state coordinator).
+On the first `notation deploy`, Notation creates the [managed state store](./state.md#managed-cloudflare-store) on Cloudflare before deploying the app to AWS. It records the resources it creates so your teammates and CI can update the same deployment.
+
+`notation plan` compares your declarations with those records and the live resources. `notation deploy` locks the stage while it applies changes in dependency order.
 
 If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off (see [Recovery](./recovery.md)).
 

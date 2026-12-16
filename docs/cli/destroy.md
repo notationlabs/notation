@@ -41,7 +41,7 @@ Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 
 Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and bypasses resource loss-protection checks (`rejectChange` and `rejectReplace`).
 
-When `notation.config.ts` sets `state: { url }`, export `NOTATION_STATE_TOKEN` before running `destroy`. When `state: false` is set, `notation destroy` exits with an error because teardown requires stored resource IDs.
+`destroy` uses the store URL in `notation.config.ts` and your [state token](../core/state.md#state-token) to look up the stage's resource IDs. **Destroying an app never deletes its state store.** There is no `notation state destroy` command. `destroy` rejects `state: false` because stateless deployments don't record resource IDs.
 
 ## Options
 
@@ -96,9 +96,9 @@ Most resources execute their provider delete APIs directly, with these exception
 
 | Resource type | Behaviour |
 | :--- | :--- |
-| `aws/eventBridge/DefaultEventBus` | Clears only local state and leaves the default bus intact |
-| `cloudflare/secrets-store/SecretsStore` | Clears only local state while deleting individual `SecretsStoreSecret` records remotely |
-| `cloudflare/containers/ContainerImage` | Clears only local state and keeps pushed registry tags intact |
+| `aws/eventBridge/DefaultEventBus` | Removes the state record and leaves the default bus intact |
+| `cloudflare/secrets-store/SecretsStore` | Removes the store's state record and deletes individual `SecretsStoreSecret` resources in Cloudflare |
+| `cloudflare/containers/ContainerImage` | Removes the state record and keeps pushed registry tags intact |
 | `cloudflare/workers/WorkerScript` | Fails deletion if external Workers or Pages projects still bind to it |
 | `cloudflare/r2/R2Bucket` | Fails deletion if objects remain in the bucket |
 

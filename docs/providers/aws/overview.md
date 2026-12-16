@@ -4,10 +4,10 @@
 
 ## Installation
 
-Install `@notation/core`, `@notation/aws`, and `valibot` (or any Standard Schema validator) into your project:
+Install the AWS provider, the Cloudflare provider for the [managed state store](../../core/state.md#managed-cloudflare-store), and `valibot` (or any Standard Schema validator):
 
 ```sh [Terminal]
-@pm.add("@notation/core", "@notation/aws", "valibot")
+@pm.add("@notation/core", "@notation/aws", "@notation/cloudflare", "valibot")
 ```
 
 If you are setting up a project without `create-notation`, also install `@notation/cli` and `@types/node` so the CLI commands and Node Lambda types are available.
@@ -15,14 +15,18 @@ If you are setting up a project without `create-notation`, also install `@notati
 Configure the project name, infrastructure entry point, and default stage in `notation.config.ts` (see [Project Config](../../core/project-config.md)):
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-service",
   entry: "infra/api.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
+
+Set [Cloudflare credentials](../cloudflare/overview.md#credentials) to create the store on the first deploy. Once you commit the store URL, teammates and CI need only the [state token](../../core/state.md#state-token) and AWS credentials to deploy this app.
 
 ## AWS credentials
 

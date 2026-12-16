@@ -17,6 +17,10 @@
       "types": "./dist/stateless/index.d.ts",
       "default": "./dist/stateless/index.js"
     },
+    "./services": {
+      "types": "./dist/services/index.d.ts",
+      "default": "./dist/services/index.js"
+    },
     "./kv": {
       "types": "./dist/kv/index.d.ts",
       "default": "./dist/kv/index.js"
@@ -48,6 +52,8 @@
     "@notation/cli": "workspace:*",
     "@notation/durable": "0.11.0",
     "@notation/reconciler": "workspace:*",
-    "@notation/test-utils": "workspace:*"
+    "@notation/test-utils": "workspace:*",
+    "esbuild": "0.25.12",
+    "miniflare": "5.20261012.0-beta"
   }
 }

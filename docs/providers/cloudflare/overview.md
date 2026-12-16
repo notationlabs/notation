@@ -84,11 +84,13 @@ export const ordersCache = new kv.KVNamespace("kv:orders", {
 ```
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/storage.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
@@ -107,20 +109,25 @@ notation deploy
 
 ### Subpath exports
 
-`@notation/cloudflare` has no root `.` export and exposes four subpaths:
+`@notation/cloudflare` has no root `.` export. Import from these subpaths:
 
 | Export | Description |
 | :--- | :--- |
 | `@notation/cloudflare/workers` | Worker and Durable Object declarations, binding helpers, and handler types |
 | `@notation/cloudflare/kv` | Schema-validated JSON documents for Workers KV |
 | `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across six service namespaces |
-| `@notation/cloudflare/stateless` | Stateless KV and Worker resources for stateless deployments |
+| `@notation/cloudflare/services` | Managed `stateStore` for project config |
+| `@notation/cloudflare/stateless` | Stateless KV, Worker, and `stateCoordinator` resources for stateless deployments |
 
 Infra-only constructs (`worker()`, `WorkerGroup`, `addBindings()`) throw if called inside Worker runtime code.
 
+### Managed state
+
+The first deploy creates `orders-state` separately from the application Worker. Commit the [store URL](../../core/state.md#managed-cloudflare-store) in `notation.config.ts` and share the [state token](../../core/state.md#state-token) privately with teammates and CI.
+
 ### Stateless deployments
 
-Use `@notation/cloudflare/stateless` for stateless deployments (see [State](../../core/state.md#stateless-deployments)). The subpath exports `kv.KVNamespace` and `kv.KVValue` for [Stateless KV](./kv.md#stateless-kv), plus `workers.WorkerScript` and `workers.WorkerSubdomain` for [Stateless Workers](./workers.md#stateless-workers).
+Use `@notation/cloudflare/stateless` for stateless deployments (see [State](../../core/state.md#stateless-deployments)). The subpath exports [Stateless KV](./kv.md#stateless-kv), [Stateless Workers](./workers.md#stateless-workers), and [State coordinator](./workers.md#state-coordinator).
 
 Stateless Cloudflare deployments take no deployment lock and leave live resources in Cloudflare when you remove them from code. Run one deployment at a time against the same resources, include the stage in explicit names when stages share an account, and delete retired resources directly in Cloudflare.
 
