@@ -51,7 +51,9 @@ Set `state` to the coordinator's `url` and a `token` credential reference. Notat
 
 ### State token
 
-**Every remote store requires an explicit `token`.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file. To share access without copying `.env` between machines, [store the token in 1Password](../providers/1password/sources.md#state-tokens).
+**Every remote store requires an explicit `token`.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
+
+To share access without copying `.env` between machines, store the token in a shared secrets manager and configure Notation to read it there. For example, see [State tokens in 1Password](../providers/1password/sources.md#state-tokens).
 
 For a **new managed store**, `stateStore` supplies the generator. Leave `initialValue` and `value` unset on `secrets.Dotenv`. If the key is missing, Notation saves 32 random bytes as a hex string before provisioning. It reuses an existing non-empty value, including on retries.
 
