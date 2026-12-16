@@ -15,11 +15,12 @@ If you are setting up a project without `create-notation`, also install `@notati
 Configure the project name, infrastructure entry point, and default stage in `notation.config.ts` (see [Project Config](../../core/project-config.md)):
 
 ```ts [notation.config.ts]
-import { defineConfig } from "@notation/core/config";
+import { defineConfig, sqlite } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-service",
   entry: "infra/api.ts",
+  state: sqlite(),
   defaultStage: "dev",
 });
 ```

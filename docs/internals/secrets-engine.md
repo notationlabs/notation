@@ -1,6 +1,6 @@
 # Secrets Engine
 
-Notation keeps plaintext credential values strictly in process memory while storing opaque markers in SQLite state and workflow journals. Registered secret strings are stripped from error messages before any failure is recorded or emitted.
+Notation stores opaque credential markers rather than plaintext values in local or remote state and workflow journals. Registered secret strings are stripped from error messages before any failure is recorded or emitted.
 
 ## Credential Markers
 
@@ -149,7 +149,9 @@ Because the version hashes only `source.id`, `name`, `toComparableParams`, and `
 
 ## Stateless Credential Resolution
 
-`deployStateless` (`packages/reconciler/src/stateless.ts`) does not use `held`, `unobtainable`, `mintNeededCredentials`, `revealCredentials`, or `prefetchSources`. Instead, it resolves credential sources directly through a local `values = new Map<string, unknown>()` scoped to one deployment run:
+`statelessRun(scope)` (`packages/reconciler/src/stateless.ts`) shares prepared sources and a credential cache between `credential(ref)` and `deploy(resources)`. The [managed store](./state-store.md#managed-store-lifecycle) uses both so the token verified before deployment is the one available during provisioning. `credential(ref)` requires a standalone stateless source with no dependencies.
+
+`deployStateless` starts a fresh run for each stateless app deployment:
 
 1. **Declaration-time guard** – `stateless()` (`packages/resource/src/stateless.ts`) walks every non-`sensitive` config field with `forEachOutputRef` and rejects any `CredentialRef`, so plaintext credentials only flow into `sensitive: true` fields.
 2. **Source read** – For each `deploy === "source"` node in topological order, `deployStateless` calls `readSource` with `state = undefined` and stores `decideSource(resource, undefined, params, result).output` on `resource`. The output carries only `revision` and the `$credential` marker, never plaintext.
