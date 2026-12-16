@@ -286,6 +286,52 @@ describe("stateless API credentials", () => {
   const location = { vault: "Prod", title: "Shop state" };
   const reference = "op://Prod/Shop state/credential";
 
+  it("reads all fields of an item once per stateless run", async () => {
+    for (const version of [1, 2]) {
+      await setItems(appItems(version, `key-${version}`));
+      const run = statelessRun(scope);
+      const refs = ["api key", "webhook secret"].map(
+        (field) =>
+          new sources.Field(field.replace(" ", "-"), {
+            config: { reference: `op://Prod/Stripe/${field}` },
+          }).credentials.value,
+      );
+
+      await run.deploy(refs.map((ref) => ref.resource));
+      expect(await Promise.all(refs.map(run.credential))).toEqual([
+        `key-${version}`,
+        "whsec_12345678",
+      ]);
+      expect(await calls()).toHaveLength(version);
+    }
+  });
+
+  it("does not prefetch a seed when the destination already exists", async () => {
+    await setItems({
+      "Prod/Shop state": {
+        item: item(location.title, {}, [
+          { label: "credential", value: SENTINEL },
+        ]),
+      },
+    });
+    const { resources } = await collectResourceGraph(
+      () => {
+        const seed = new sources.Field("seed", {
+          config: { reference: "op://Prod/Removed/credential" },
+        });
+        new secrets.ApiCredential("token", {
+          config: { ...location, initialValue: seed.credentials.value },
+        });
+      },
+      { mode: "stateless" },
+    );
+
+    await statelessRun(scope).deploy(resources);
+    expect((await calls()).some((call) => call.args.includes("Removed"))).toBe(
+      false,
+    );
+  });
+
   async function deploy(generate: () => string) {
     const { resources } = await collectResourceGraph(
       () => {
