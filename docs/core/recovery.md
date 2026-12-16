@@ -1,6 +1,6 @@
 # Recovery
 
-When a deploy or destroy stops partway, you run the same command again. Notation keeps resource state and the deployment hold in `.notation/workflows.db` (or the remote coordinator configured in `state: { url }`), so the new run skips the resources that finished, takes over a create that was cut off, and waits for the old run's hold to expire if the old run crashed. This page also covers forced replacements and credentials that Notation can't obtain again.
+When a stateful deploy or destroy stops partway, run the same command again. Notation keeps resource records and the deployment hold in the [configured store](./state.md), so the new run skips finished resources, takes over interrupted creates, and waits for a crashed run's hold to expire. This page also covers forced replacements and credentials that Notation can't obtain again.
 
 ## Re-running an interrupted run
 

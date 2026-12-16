@@ -84,7 +84,7 @@ export const jobToken = new sources.Env("job-token", {
 
 ### Stateless deployments
 
-In stateless deployments, import `sources.Env` from `@notation/std/stateless` (`key`, `version`, and `track` work the same way):
+Import `sources.Env` or `sources.Dotenv` from `@notation/std/stateless` for stateless resources or a [state token](./state.md#state-token) in project config. For example, to read an environment variable in a stateless deployment:
 
 ```ts [infra/secrets.ts]
 import { sources } from "@notation/std/stateless";

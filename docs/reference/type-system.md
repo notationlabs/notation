@@ -132,7 +132,7 @@ Object properties become optional at every depth, while array element types rema
 
 ## Durability constraints
 
-Because Notation persists resource parameters, read results, and state in SQLite across durable execution checkpoints, schema types enforce durability at compile time:
+Because Notation persists resource parameters, read results, and state across durable execution checkpoints, schema types enforce durability at compile time:
 
 ```ts [@notation/resource]
 export type DurableValue =

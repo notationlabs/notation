@@ -84,11 +84,12 @@ export const ordersCache = new kv.KVNamespace("kv:orders", {
 ```
 
 ```ts [notation.config.ts]
-import { defineConfig } from "@notation/core/config";
+import { defineConfig, sqlite } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/storage.ts",
+  state: sqlite(),
   defaultStage: "dev",
 });
 ```
@@ -107,16 +108,21 @@ notation deploy
 
 ### Subpath exports
 
-`@notation/cloudflare` has no root `.` export and exposes four subpaths:
+`@notation/cloudflare` has no root `.` export. Import from these subpaths:
 
 | Export | Description |
 | :--- | :--- |
 | `@notation/cloudflare/workers` | Worker and Durable Object declarations, binding helpers, and handler types |
 | `@notation/cloudflare/kv` | Schema-validated JSON documents for Workers KV |
 | `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across six service namespaces |
+| `@notation/cloudflare/services` | Managed `stateStore` for project config |
 | `@notation/cloudflare/stateless` | Stateless KV, Worker, and `stateCoordinator` resources for stateless deployments |
 
 Infra-only constructs (`worker()`, `WorkerGroup`, `addBindings()`) throw if called inside Worker runtime code.
+
+### Managed state
+
+To share state across machines, use `cloudflare.stateStore({ name })` from `@notation/cloudflare/services` in place of `sqlite()`. See [Managed Cloudflare store](../../core/state.md#managed-cloudflare-store).
 
 ### Stateless deployments
 
