@@ -84,12 +84,13 @@ export const ordersCache = new kv.KVNamespace("kv:orders", {
 ```
 
 ```ts [notation.config.ts]
-import { defineConfig, sqlite } from "@notation/core/config";
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/storage.ts",
-  state: sqlite(),
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
@@ -122,7 +123,7 @@ Infra-only constructs (`worker()`, `WorkerGroup`, `addBindings()`) throw if call
 
 ### Managed state
 
-To share state across machines, use `cloudflare.stateStore({ name })` from `@notation/cloudflare/services` in place of `sqlite()`. See [Managed Cloudflare store](../../core/state.md#managed-cloudflare-store).
+The first deploy creates `orders-state` separately from the application Worker. Commit the [store URL](../../core/state.md#managed-cloudflare-store) in `notation.config.ts` and share the [state token](../../core/state.md#state-token) privately with teammates and CI.
 
 ### Stateless deployments
 
