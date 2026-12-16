@@ -99,6 +99,48 @@ export const stateToken = new sources.Env("state-token", {
 
 Each stateless credential source loads its secret value at most once per deployment across all consumers, scrubs loaded strings from errors, and can only be wired into `sensitive` fields.
 
+### Writable credentials
+
+Use `sources.Dotenv` to read a file. Use `secrets.Dotenv` in a stateless deployment to create a missing key or keep it in sync with another credential. For example, generate a webhook key only if it doesn't exist:
+
+```ts [infra/secrets.ts]
+import { randomKey } from "@notation/std/generators";
+import { secrets } from "@notation/std/stateless";
+
+export const webhook = new secrets.Dotenv("webhook", {
+  config: {
+    path: ".env.local",
+    key: "WEBHOOK_KEY",
+    initialValue: randomKey({ bytes: 32 }),
+  },
+});
+```
+
+`randomKey` returns a generator, not the key. It accepts a whole number of bytes (at least 16) and generates a hex string. Pass `webhook.credentials.value` to a sensitive field. Reading the credential alone never writes the file.
+
+| Config | On deploy |
+| :--- | :--- |
+| `initialValue` | Call a generator or copy a credential reference only if the key is absent. Keep an existing value and reject an empty one. |
+| `value` | Copy a credential reference on each deploy, writing only if the value differs. |
+| Neither | A service such as [managed state](./state.md#state-token) must supply an initializer before deployment. For read-only access, use `sources.Dotenv`. |
+
+To follow changes to an environment variable, use `value` instead of `initialValue`:
+
+```ts [infra/secrets.ts]
+import { secrets, sources } from "@notation/std/stateless";
+
+const input = new sources.Env("input", { config: { key: "WEBHOOK_KEY" } });
+export const webhook = new secrets.Dotenv("webhook", {
+  config: {
+    path: ".env.local",
+    key: "WEBHOOK_KEY",
+    value: input.credentials.value,
+  },
+});
+```
+
+Keep the destination file untracked and ignored by Git. Paths resolve from the project root. Use a regular file without links and a non-empty, single-line value. Declare at most one writer per file and key. Notation doesn't export the value to the process environment.
+
 ## Minted credentials
 
 Resources that generate credentials on creation – such as `AccountToken` in [Cloudflare Secrets](../providers/cloudflare/secrets.md) – expose them through `.credentials.<name>` just like external sources:

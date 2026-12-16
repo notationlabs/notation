@@ -9,8 +9,14 @@ import {
   type BaseResource,
   type CredentialRef,
   type NameScope,
+  type StatelessDeployContext,
 } from "@notation/resource";
-import { getCredentialVersion, recordSecretStrings } from "./credentials";
+import { scrubError } from "@notation/utils";
+import {
+  getCredentialVersion,
+  getCredentialVersions,
+  recordSecretStrings,
+} from "./credentials";
 import { decideSource, readSource, sourceState } from "./sources";
 import { ResourceCycleError } from "./cycles";
 import { buildDepthLevels } from "./dependency-graph";
@@ -80,10 +86,19 @@ export function statelessRun(scope: NameScope) {
 
     if (
       !isCredentialSource(source) ||
-      statelessDriver(source) !== "source" ||
-      source.getDependencies().length
+      (!prepared.has(source) && source.getDependencies().length)
     ) {
       throw new Error("Expected a standalone stateless credential source");
+    }
+
+    return loadRef(ref);
+  }
+
+  async function loadRef(ref: CredentialRef<unknown>) {
+    const source = ref.resource;
+
+    if (!isCredentialSource(source) || !statelessDriver(source)) {
+      throw new Error("Expected a stateless credential source");
     }
 
     await prepare(source);
@@ -101,22 +116,35 @@ export function statelessRun(scope: NameScope) {
     resources: BaseResource[],
     emit?: ReconcilerEventEmitter,
   ) {
+    const writerInputs = new Set<BaseResource>();
     const nodes = resources.map((resource) => {
       const deploy = statelessDriver(resource);
 
       if (!deploy) throw new Error(`${resource.id} is stateful`);
 
-      return { resource, deploy };
+      const input =
+        typeof deploy === "object" ? deploy.input?.resource : undefined;
+
+      if (input) writerInputs.add(input);
+
+      return { resource, deploy, input };
     });
     const present = new Set(resources);
     const { levels, unordered } = buildDepthLevels(
       nodes,
       ({ resource }) => resource.id,
-      ({ resource }) => {
-        return resource.getDependencies().flatMap((dep) => {
-          if (isCredentialSource(dep) && prepared.has(dep)) return [];
+      ({ resource, input }) => {
+        const dependencies = resource.getDependencies();
 
+        // Ordinary consumers need the source's revision before resolving params.
+        for (const dep of dependencies) writerInputs.delete(dep);
+
+        if (input) dependencies.push(input);
+
+        return dependencies.flatMap((dep) => {
           if (!present.has(dep)) {
+            if (isCredentialSource(dep) && prepared.has(dep)) return [];
+
             throw new Error(
               `${resource.id} depends on ${dep.id}, which was declared outside this deployment`,
             );
@@ -150,12 +178,12 @@ export function statelessRun(scope: NameScope) {
           throw new Error(`${id} is not a credential source`);
         }
 
-        await prepare(resource);
+        if (!writerInputs.has(resource)) await prepare(resource);
         await report("noop");
         continue;
       }
 
-      const output = await deploy({
+      const context: StatelessDeployContext = {
         async credential({
           $credential: { resource: sourceId, name, version },
         }) {
@@ -199,8 +227,35 @@ export function statelessRun(scope: NameScope) {
           changed = true;
           return result!;
         },
-      });
-      resource.setOutput(output);
+      };
+
+      if (typeof deploy === "function") {
+        resource.setOutput(await deploy(context));
+      } else {
+        if (!isCredentialSource(resource)) {
+          throw new Error(`${id} is not a credential source`);
+        }
+
+        try {
+          await deploy.write(context, async () => {
+            if (!deploy.input) {
+              throw new Error(`Missing credential input for ${id}`);
+            }
+
+            // The deployment graph has already run the input's dependencies.
+            return loadRef(deploy.input);
+          });
+        } catch (error) {
+          throw scrubError(error);
+        }
+
+        if (changed && prepared.delete(resource)) {
+          const versions = getCredentialVersions(resource);
+          for (const version of Object.values(versions)) values.delete(version);
+        }
+
+        await prepare(resource);
+      }
 
       if (!changed) await report("noop");
     }

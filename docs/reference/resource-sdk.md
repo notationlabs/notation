@@ -720,6 +720,12 @@ Key behaviors of `stateless()` and `StatelessResource`:
 - **Sensitive credentials only** – Passing a `CredentialRef` into a config field whose schema item does not set `sensitive: true` throws at declaration time.
 - **Credential sources (`deploy: "source"`)** – Wraps a `BaseCredentialSource` so `deployStateless` resolves its `revision` through `read` and loads its value once per deployment on demand via `context.credential(marker)`.
 
+### `StatelessSecret`
+
+For a [writable credential](../core/secrets.md#writable-credentials), extend `StatelessSecret<R>` from `@notation/resource`. The source `R` must expose `credentials.value` as a `CredentialRef<string>`. Call `super(source, { config, claim, write })`. Pass the `SecretInput` fields in `config`. Use `claim()` to reject duplicate writers for the same destination. In `write(context, loadInput)`, check the destination before calling `await loadInput()` so an existing key doesn't require its bootstrap credential.
+
+A service can call `secret.contribute({ initialValue: randomKey({ bytes: 32 }) })` during the same resource collection. If you construct the secret outside a collection, contribute outside a collection before deploying it. Deployment requires exactly one producer, whether configured directly or contributed. Reading `secret.credentials.value` never invokes the writer. See [Writable credentials](../internals/secrets-engine.md#writable-credentials) for the `secrets.Dotenv` implementation.
+
 ### `StatelessDeployContext` methods
 
 Inside `deploy(resource, context, options)`, use `context` for provider polling, tracked mutations, and credential loading:
