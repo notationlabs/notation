@@ -151,7 +151,6 @@ export class NodeDurableRuntime {
     deployment: DeploymentIdentity,
     store: ManagedStateStore,
     command: "deploy" | "state deploy",
-    defaultToken: (existing: boolean) => Promise<CredentialRef<string>>,
   ): Promise<{ url: string; runtime: NodeDurableRuntime }>;
 
   constructor(opts: NodeDurableRuntimeOptions);
@@ -166,7 +165,7 @@ Key runtime behaviors:
 
 - **Local state** – Both the constructor and `open()` accept `state: sqlite()`. Only embedded callers can omit `deployment.state`; project config requires it. Neither opens a runtime for `state: false`.
 - **Managed stores** – Pass `"deploy"` to find or create the [service](../internals/state-store.md#managed-store-lifecycle). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
-- **Remote connections** – `open()` requires a URL and rejects `databasePath`. It resolves `state.token` or reads `process.env.NOTATION_STATE_TOKEN` (the managed `.env` fallback belongs to the CLI). It scrubs the token and connects to `${url}/${encodeURIComponent(deploymentId)}`. The initial handshake gets up to four attempts with abortable backoff (`1s`, `2s`, `4s`).
+- **Remote connections** – `open()` requires a URL and rejects `databasePath`. It reads the configured `state.token` without running a writer. Only `deployStore()` can initialize a writable token, and only for a new store. `open()` scrubs the token and connects to `${url}/${encodeURIComponent(deploymentId)}`. The initial handshake gets up to four attempts with abortable backoff (`1s`, `2s`, `4s`).
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Store clock** – `clock` exposes the active backend's clock (`SqliteRuntime.clock` or `RemoteStoreRuntime.clock`) so `keepDeploymentHold` measures lease expiry in store time.
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.

@@ -1,5 +1,6 @@
 import {
   isCredentialRef,
+  StatelessSecret,
   type CredentialRef,
   type OutputRef,
 } from "@notation/resource";
@@ -14,10 +15,10 @@ export function sqlite(): "sqlite" {
 export type ManagedStateStore = {
   name: string;
   url?: string;
-  token?: CredentialRef<string>;
+  token: CredentialRef<string> | StatelessSecret;
   check(scope: {
     app: string;
-  }): Promise<{ url: string; enabled: boolean } | undefined>;
+  }): Promise<{ url: string; enabled: boolean } | "unpublished" | undefined>;
   provision(options: {
     app: string;
     token: CredentialRef<string>;
@@ -28,7 +29,11 @@ export type ManagedStateStore = {
 };
 
 export type RemoteStateStore =
-  { url: string; token?: CredentialRef<string> } | ManagedStateStore;
+  { url: string; token: CredentialRef<string> } | ManagedStateStore;
+
+export function stateTokenRef({ token }: RemoteStateStore) {
+  return isCredentialRef(token) ? token : token.credentials.value;
+}
 
 export type NotationConfig = {
   state: false | "sqlite" | RemoteStateStore;
@@ -68,7 +73,7 @@ export const defaultModuleGlobs: Required<ModuleGlobs> = {
 export type NotationConfigInput<App extends string, Stage extends string> = {
   /**
    * Choose sqlite() for local state, a managed service, or an HTTPS origin
-   * with a stateless token source (defaults to NOTATION_STATE_TOKEN).
+   * with an explicit stateless token source.
    * The token grants access to every deployment on that coordinator. Rotate
    * it while no deployments are running, as clients may need to reconnect.
    *
@@ -154,18 +159,24 @@ export function parseConfig(
       !isRecord(state) ||
       (!managed &&
         (typeof state.url !== "string" ||
-          Object.keys(state).some(
-            (key) => key !== "url" && key !== "token",
-          ))) ||
-      (state.token !== undefined && !isCredentialRef(state.token))
+          Object.keys(state).some((key) => key !== "url" && key !== "token")))
     ) {
       return fail(
-        "set state to false, specify { url } for remote state, use a state store service, or choose sqlite() for local state. A token must be a credential reference.",
+        "set state to false, specify { url, token } for remote state, use a state store service, or choose sqlite() for local state.",
       );
     }
 
     if (state.url !== undefined) {
       stateOrigin(state.url, prefix);
+    }
+
+    const { token } = state;
+    const writable = managed && token instanceof StatelessSecret;
+
+    if (!isCredentialRef(token) && !writable) {
+      return fail(
+        "state.token requires a credential reference or a writable secret for a managed store",
+      );
     }
   }
 

@@ -4,8 +4,8 @@ Use a managed Cloudflare store so your teammates and CI can update the same reso
 
 | Mode | Behavior |
 | :--- | :--- |
-| `cloudflare.stateStore({ name })` | Let Notation create and manage the store for your app |
-| `{ url }` | Connect to a store you manage separately |
+| `cloudflare.stateStore({ name, token })` | Let Notation create and manage the store for your app |
+| `{ url, token }` | Connect to a store you manage separately |
 | `sqlite()` | Keep an isolated database for local tests |
 | `false` | Deploy from live provider reads without storing state |
 
@@ -15,17 +15,23 @@ Use a managed Cloudflare store so your teammates and CI can update the same reso
 
 A **service** is a composition of resources that satisfies a contract. For example, `cloudflare.stateStore` combines a Worker, a Durable Object and a `workers.dev` route to satisfy Notation's state store contract. You configure the service separately from the resources in `infra/`, so it can start before the app has any state.
 
-Choose a Worker name in your [Cloudflare account](../providers/cloudflare/overview.md). Use 1–63 lowercase letters, digits or hyphens, with no leading or trailing hyphen:
+Choose a Worker name in your [Cloudflare account](../providers/cloudflare/overview.md). Use 1–63 lowercase letters, digits or hyphens, with no leading or trailing hyphen. To let Notation generate the token, add `.env` to `.gitignore`, leave it untracked and pass a [writable credential](./secrets.md#writable-credentials) directly to `stateStore`:
 
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
   defaultStage: "prod",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
 });
 ```
 
@@ -41,43 +47,38 @@ Changing `state` does not migrate your deployment history. If you switch from SQ
 
 ### Unmanaged store
 
-Set `state: { url: "https://state.example.com" }` to connect to an existing coordinator. Notation never provisions or upgrades it. Both forms of remote state require an HTTPS origin without a path, credentials, query or fragment. The client adds the encoded deployment ID and connects over WebSocket.
+Set `state` to the coordinator's `url` and a `token` credential reference. Notation never provisions or upgrades this store. Both forms of remote state require an HTTPS origin without a path, credentials, query or fragment. The client adds the encoded deployment ID and connects over WebSocket.
 
 ### State token
 
-Without an explicit `token`, the CLI reads `NOTATION_STATE_TOKEN` from the environment. **Only managed stores** fall back to the project's `.env` if the variable is unset. For a new store, interactive pretty mode outside CI can generate a token and save it in a Git-ignored, untracked `.env`, or copy it to the clipboard and stop. For CI or an existing store, supply the token yourself.
+**Every remote store requires an explicit `token`.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
 
-To choose a different source for either remote mode, declare a stateless credential source in the config and pass its reference, not the secret string:
+For a **new managed store**, `stateStore` supplies the generator. Leave `initialValue` and `value` unset on `secrets.Dotenv`. If the key is missing, Notation saves 32 random bytes as a hex string before provisioning. It reuses an existing non-empty value, including on retries.
+
+For an **existing store**, Notation never generates a replacement. Restore the original token to the configured source on each machine, including CI. Back it up securely because it grants access to **every deployment on the coordinator**. Changing the client token does not rotate the Worker's secret.
+
+To supply a token yourself, pass `.credentials.value` instead of a writable secret. For example, read an environment variable in CI:
 
 ```ts [notation.config.ts]
-import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 import { sources } from "@notation/std/stateless";
 
-const token = new sources.Dotenv("state-token", {
-  config: { path: ".env.local", key: "ORDERS_STATE_TOKEN" },
+const token = new sources.Env("state-token", {
+  config: { key: "NOTATION_STATE_TOKEN" },
 });
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
   defaultStage: "prod",
-  state: cloudflare.stateStore({
-    name: "orders-state",
+  state: {
+    url: "https://state.example.com",
     token: token.credentials.value,
-  }),
+  },
 });
 ```
 
-For an environment-only source, replace the `token` declaration:
-
-```ts [notation.config.ts]
-const token = new sources.Env("state-token", {
-  config: { key: "ORDERS_STATE_TOKEN", version: "r1" },
-});
-```
-
-For an unmanaged store use `state: { url: "https://state.example.com", token: token.credentials.value }`. There is no top-level `secrets` field. Back up the token securely: it grants access to **every deployment on the coordinator**. Changing the client token does not rotate the Worker's secret.
+For a managed store, keep `cloudflare.stateStore` and its `name` and any pinned `url`. Set `token: token.credentials.value` there instead. A reference always requires an existing value, even during store creation.
 
 ## Local database
 

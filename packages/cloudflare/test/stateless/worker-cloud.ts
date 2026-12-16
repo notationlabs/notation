@@ -116,6 +116,10 @@ export function fakeWorkers() {
             .map((v) => ({ id: v.id })),
         );
       case "POST /workers":
+        if (cloud.failure === "reject worker") {
+          return fail(403, 10000, "Denied");
+        }
+
         if (cloud.worker) {
           return fail(
             409,

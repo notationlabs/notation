@@ -124,7 +124,7 @@ notation deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protecti
 
 ## Credential handling
 
-`notation deploy` never prompts for app credential values or writes them to state. During initial store setup, the CLI can prompt you to generate and save a separate [state token](../core/state.md#state-token).
+`notation deploy` never prompts for app credential values or writes them to state. When creating a managed store, Notation can initialize a missing [state token](../core/state.md#state-token) in the writable secret configured for that store.
 
 Depending on the producer resource, credentials resolve in one of three ways:
 

@@ -8,6 +8,8 @@ import {
   DurableStateBackend,
   resourceStateStore,
 } from "@notation/reconciler/durable";
+import { declareDetached } from "@notation/resource";
+import { sources } from "@notation/std/stateless";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { expect, it, vi } from "vitest";
 
@@ -108,7 +110,10 @@ it("preserves remote state across workerd restarts and token rotation", async ()
     await serve("v3", staged, undefined, async (url) => {
       expect(await health(url, current)).toEqual([401, "v3", ""]);
       await expect(connect(url, current)).rejects.toThrow();
-      vi.stubEnv("NOTATION_STATE_TOKEN", staged);
+      const token = declareDetached(
+        () => new sources.Env("state", { config: { key: "TEST_STORE_TOKEN" } }),
+      );
+      vi.stubEnv("TEST_STORE_TOKEN", staged);
 
       try {
         await withRuntime(
@@ -116,7 +121,7 @@ it("preserves remote state across workerd restarts and token rotation", async ()
             deployment: {
               app: "shop",
               stage: "prod",
-              state: { url: url.origin },
+              state: { url: url.origin, token: token.credentials.value },
             },
           },
           async (runtime) => {

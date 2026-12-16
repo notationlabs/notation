@@ -4,12 +4,12 @@ Workflows always execute locally. Project config must select local SQLite, a man
 
 ## Managed store lifecycle
 
-`loadProject()` serializes config imports inside a stateless graph collector. Only credential sources can register directly in that graph. An explicit `state.token` must reference one of them. Service resources belong to a separate graph, not to config or the stateful application.
+`loadProject()` serializes config imports inside a stateless graph collector. Only credential sources can register directly in that graph. Both remote modes require `state.token`. `stateTokenRef(state)` returns the supplied reference or the writable secret's `credentials.value`. `loadProject()` checks that the referenced resource belongs to the config graph. Service resources belong to a separate graph, not to config or the stateful application.
 
 `notation state deploy` and `notation deploy` without a managed store URL use `NodeDurableRuntime.deployStore()`:
 
-1. `check({ app })` looks up the store and reports whether the endpoint is enabled. The reconciler retries pending reads. If the URL is pinned, the store must exist at that origin and be enabled.
-2. `statelessRun` resolves the config credential once. For an enabled store, the CLI authenticates first. Ordinary `deploy` reuses that connection and skips the service graph.
+1. `check({ app })` returns `undefined` for a missing store, `"unpublished"` for an owned Worker with no visible deployment, or the URL and endpoint status. Cloudflare can take several seconds to list a publication. An unpublished Worker can resume creation with the saved token, but cannot generate a replacement. If the URL is pinned, the store must exist at that origin and be enabled.
+2. Only if `check` found no store and `token` is a writable secret, `deployStore` runs `run.deploy([ref.resource])` to [initialize the token](./secrets-engine.md#writable-credentials). It then calls `run.credential(ref)` in all cases. An existing store requires the original token, even for a repair. For an enabled store, the CLI authenticates first. Ordinary `deploy` reuses that connection and skips the service graph.
 3. `provision({ app, token, action })` declares the [Cloudflare coordinator](./cloudflare-internals.md#state-coordinator) and returns the route's `url` as an `OutputRef<string>`. The service graph can depend on the prepared credential without registering its ID again. Only `state deploy` can upgrade an existing store or repair an unpinned, disabled route. Repair checks the existing Worker and enables the route without uploading code.
 4. The CLI rejects a changed origin and retries the initial connection after provisioning for up to 90 seconds. It saves the verified URL in config when possible. App deployment reuses the open runtime; `state deploy` closes it and reports the URL.
 
@@ -45,7 +45,7 @@ Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for t
 For either remote mode, `NodeDurableRuntime.open(opts, signal)` connects as follows:
 
 1. Rejects immediately if `signal?.aborted` is true or if `opts.databasePath !== undefined`.
-2. Resolves `state.token` via `statelessRun().credential()` or reads `process.env.NOTATION_STATE_TOKEN`. Only the CLI's managed default supplies an `Env` or `.env` `Dotenv` reference. The runtime rejects blank tokens and registers the value with `recordSecretValue` before connecting.
+2. Resolves `stateTokenRef(state)` via `statelessRun({ app, stage }).credential()` without deploying the source or consulting a fallback. The runtime rejects blank tokens and registers the value with `recordSecretValue` before connecting.
 3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
 4. Retries `connectRemoteRuntime({ url, token })` with exponential backoff. The retry budget is seven seconds for `open()` and 90 seconds after provisioning. A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
 

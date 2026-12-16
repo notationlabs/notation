@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { expect, it } from "vitest";
 import { calls } from "../mock-api";
@@ -26,17 +26,27 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
   const pkg = join(import.meta.dirname, "../..");
   const cli = join(pkg, "node_modules/@notation/cli/dist/index.js");
   const config = join(root, "notation.config.ts");
-  const token = cloud.install.candidate;
-  const code = `import { defineConfig } from "@notation/core/config";
+  const file = join(root, ".env");
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  writeFileSync(join(root, ".gitignore"), ".env\n");
+
+  const configWith = (
+    source: string,
+  ) => `import { defineConfig } from "@notation/core/config";
     import { stateStore } from "@notation/cloudflare/services";
+    import { secrets, sources } from "@notation/std/stateless";
+    const token = ${source};
     export default defineConfig({ app: "shop", defaultStage: "prod", entry: "infra/main.ts",
-      state: stateStore({ name: "${name}" }) });`;
+      state: stateStore({ token, name: "${name}" }) });`;
+  const code = configWith(
+    'new secrets.Dotenv("state", { config: { path: ".env", key: "NOTATION_STATE_TOKEN" } })',
+  );
+  const custom = configWith(
+    'new sources.Dotenv("state", { config: { path: ".private", key: "STORE" } }).credentials.value',
+  );
   const pin = (source: string) =>
     source.replace(`name: "${name}"`, `name: "${name}", url: "${origin}"`);
-  const custom = `
-    import { sources } from "@notation/std/stateless";
-    const token = new sources.Dotenv("state", { config: { path: ".private", key: "STORE" } });
-    ${code.replace("stateStore({", "stateStore({ token: token.credentials.value,")}`;
+
   mkdirSync(join(root, "node_modules/@notation"), { recursive: true });
   for (const dep of ["core", "cloudflare", "std"]) {
     symlinkSync(
@@ -143,14 +153,28 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
       /Refusing to replace/,
     );
     expect(writes()).toEqual([]);
+    expect(existsSync(file)).toBe(false);
     writeFileSync(config, custom);
     writeFileSync(join(root, ".env"), "NOTATION_STATE_TOKEN=wrong-default");
     await expect(run(["deploy"], true)).rejects.toThrow(/STORE is not set/);
     expect(writes()).toEqual([]);
     expect(readFileSync(config, "utf8")).toBe(custom);
     writeFileSync(config, code);
-    writeFileSync(join(root, ".env"), `NOTATION_STATE_TOKEN=${token}`);
+    rmSync(file);
+
+    cloud.failure = "reject worker";
+    await expect(run(["deploy"], true)).rejects.toThrow(/Denied/);
+    expect(readFileSync(config, "utf8")).toBe(code);
+    const saved = readFileSync(file, "utf8");
+    const token = parseEnv(saved).NOTATION_STATE_TOKEN;
+
+    if (!token || !/^[0-9a-f]{64}$/.test(token)) {
+      throw new Error("Expected a generated 32-byte state token");
+    }
+
+    cloud.failure = "";
     const first = await run(["deploy"], true);
+    expect(readFileSync(file, "utf8") === saved).toBe(true);
     expect(first.stdout + first.stderr).not.toContain(token);
     expect(await cloud.accepts(token)).toBe(true);
     expect(readFileSync(config, "utf8")).toBe(pin(code));
@@ -159,6 +183,20 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(JSON.parse(plan.stdout).nodes).toMatchObject([
       { id: "manifest", decision: "noop" },
     ]);
+    expect(calls).toHaveLength(0);
+
+    rmSync(file);
+    await expect(run(["deploy"])).rejects.toThrow(
+      /NOTATION_STATE_TOKEN is not set/,
+    );
+    writeFileSync(config, code);
+    await expect(run(["state", "deploy"], true)).rejects.toThrow(
+      /NOTATION_STATE_TOKEN is not set/,
+    );
+    expect(existsSync(file)).toBe(false);
+    expect(writes()).toEqual([]);
+    calls.length = 0;
+    writeFileSync(file, saved, { mode: 0o600 });
     writeFileSync(config, pin(custom));
     writeFileSync(join(root, ".private"), `STORE=${token}`);
     await run(["deploy"]);
