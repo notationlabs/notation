@@ -13,7 +13,7 @@ The package uses the engine's `prefetch` operation for credential sources. Read 
 
 ## Running `op`
 
-All calls to `op` go through `opItemGet(item, vault)` in `src/op.ts`. Each call fetches one item:
+All calls go through `runOp` in `src/op.ts`. `opItemGet(item, vault)` fetches an item:
 
 ```sh
 op item get <item> --vault=<vault> --format json
@@ -23,9 +23,9 @@ op item get <item> --vault=<vault> --format json
 
 The function runs `op` in this way:
 
-- **No shell.** It uses `spawn` with an array of arguments, so no argument is ever parsed as shell syntax. It uses `spawn` rather than `execFile` because `execFile` ignores `stdio`, and always gives the child process a pipe on stdin.
+- **Direct reads.** It uses `spawn` with an array of arguments for `op item get`.
 - **No values in arguments.** The arguments hold only the item and the vault. Other users of the machine can see them in the process list.
-- **stdin is ignored.** `spawn` gets `stdio: ["ignore", "pipe", "pipe"]`.
+- **Reads ignore stdin.** `spawn` gets `stdio: ["ignore", "pipe", "pipe"]`.
 - **The environment is passed through unchanged.** `op` decides between the desktop app, `OP_SERVICE_ACCOUNT_TOKEN`, and `OP_CONNECT_HOST` with `OP_CONNECT_TOKEN`. The package adds no other way to sign in, and does not fall back from one way to another.
 - **`PATH` only on Windows.** Windows looks up a program name without a path in the current folder before `PATH`. The current folder is the user's repository, so an `op.exe` in it must not run. On Windows, `src/op.ts` searches the absolute folders in `PATH` for `op.exe` itself, and runs that file.
 - **No check before the real call.** A check such as `op whoami` would be one more call that can show a prompt. When the real call fails with `ENOENT`, the error is "The 1Password CLI, op, is required, and it isn't on PATH. Install it: https://developer.1password.com/docs/cli/get-started/".
@@ -37,6 +37,14 @@ The package checks no `op` version. It is tested with `op` 2.32.0.
 `op read` returns the value of a field, but not the item's version, and the revision needs the version. Running `op read` and `op item get` for one source would be two calls that can see two states of the item. So the package runs `op item get` alone, and finds the field in the item itself.
 
 The package also never runs `op item list`. `op item get` resolves names, and reports a name that matches two items with the IDs of both.
+
+## Stateless credentials
+
+`sources.Field` wraps `OnePasswordSecret` for use in config. `secrets.ApiCredential` uses the same reader with a fixed `credential` field. A read never invokes the writer. The stateless runtime reads the item again when loading a credential and checks its revision.
+
+The writer in `src/stateless/secrets.ts` calls `op item get` before resolving `initialValue`. Only an explicit missing-item response permits creation. A missing field, ambiguous title or authorization failure stops the deploy. The writer sends the API Credential template to `op item create -` on stdin. On Unix, `op` requires a pipe rather than Node's socket, so a fixed shell pipeline forwards the JSON. The shell receives the command arguments as positional parameters. The token never appears in the command or environment.
+
+The writer discards create diagnostics and reads the item back by title to verify the value. If a write fails, check the vault before retrying. A collection rejects duplicate writers for the same vault and title, but separate processes can create duplicate titles. Serialize the first deployment.
 
 ## Fetching items
 
