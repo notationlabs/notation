@@ -48,11 +48,17 @@ export const CreateOrder = v.object({
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/api.ts",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
 });
 ```

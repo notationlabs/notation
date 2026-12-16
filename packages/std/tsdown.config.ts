@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     "resources/index": "src/resources/index.ts",
     "stateless/index": "src/stateless/index.ts",
+    generators: "src/generators.ts",
     track: "src/track.ts",
   },
   format: "esm",

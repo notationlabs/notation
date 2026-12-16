@@ -1,8 +1,14 @@
 import type { BaseResource } from "./resource";
+import { getActiveResourceCollection } from "./resource-collection";
 import type { ResourceOperationContext } from "./resource-operation";
 import type { CredentialMarker } from "./credential";
 import type { BaseCredentialSource } from "./credential-source";
-import { forEachOutputRef, isCredentialRef } from "./output-ref";
+import {
+  forEachOutputRef,
+  isCredentialRef,
+  isPlainObject,
+  type CredentialRef,
+} from "./output-ref";
 import type { OptionalIfAllPropertiesOptional } from "./types";
 
 export type StatelessDeployContext = {
@@ -19,7 +25,17 @@ export type StatelessDeployContext = {
 };
 
 type StatelessDeploy<O> = (context: StatelessDeployContext) => Promise<O>;
-const drivers = new WeakMap<BaseResource, StatelessDeploy<{}> | "source">();
+type SourceWriter = {
+  input?: CredentialRef;
+  write(
+    context: StatelessDeployContext,
+    loadInput: () => Promise<unknown>,
+  ): Promise<void>;
+};
+const drivers = new WeakMap<
+  BaseResource,
+  StatelessDeploy<{}> | "source" | SourceWriter
+>();
 
 export function statelessDriver(resource: BaseResource) {
   return drivers.get(resource);
@@ -29,7 +45,10 @@ class StatelessResource<R extends BaseResource> {
   readonly #resource: R;
   readonly outputRef: R["outputRef"];
 
-  constructor(resource: R, driver: StatelessDeploy<R["output"]> | "source") {
+  constructor(
+    resource: R,
+    driver: StatelessDeploy<R["output"]> | "source" | SourceWriter,
+  ) {
     this.#resource = resource;
     this.outputRef = resource.outputRef.bind(resource);
     drivers.set(resource, driver);
@@ -51,6 +70,118 @@ class StatelessResource<R extends BaseResource> {
   }
   get output(): R["output"] {
     return this.#resource.output;
+  }
+}
+
+type Generator = () => string;
+export type SecretInput =
+  | { initialValue?: Generator | CredentialRef<string>; value?: never }
+  | { value: CredentialRef<string>; initialValue?: never };
+
+type StringSource = BaseCredentialSource & {
+  credentials: { value: CredentialRef<string> };
+};
+
+/** Writes during deployment only. Loading a credential never runs the writer. */
+export class StatelessSecret<
+  R extends StringSource = StringSource,
+> extends StatelessResource<R> {
+  readonly #collection = getActiveResourceCollection();
+  readonly #claim: () => void;
+  #input?: Generator | CredentialRef<string>;
+  #sealed = false;
+
+  constructor(
+    source: R,
+    {
+      config,
+      claim,
+      write,
+    }: {
+      config: SecretInput;
+      claim: () => void;
+      write: SourceWriter["write"];
+    },
+  ) {
+    const { value, initialValue } = config;
+    const input = value ?? initialValue;
+
+    if (
+      value !== undefined &&
+      (initialValue !== undefined || !isCredentialRef(value))
+    ) {
+      throw new Error(
+        `${source.id}: value requires a credential reference and excludes initialValue`,
+      );
+    }
+
+    if (
+      input !== undefined &&
+      typeof input !== "function" &&
+      !isCredentialRef(input)
+    ) {
+      throw new Error(
+        `${source.id}: initialValue requires a generator or credential reference`,
+      );
+    }
+
+    super(source, {
+      input: isCredentialRef(input) ? input : undefined,
+      write: async (context, loadInput) => {
+        this.#sealed = true;
+        const producer = this.#input;
+
+        if (!producer) {
+          throw new Error(
+            `${source.id} has no credential producer. Set initialValue or value, or contribute an initializer.`,
+          );
+        }
+
+        await write(
+          context,
+          typeof producer === "function" ? async () => producer() : loadInput,
+        );
+      },
+    });
+    this.#claim = claim;
+    this.#input = input;
+
+    if (input !== undefined) claim();
+  }
+
+  /** Supplies a generator to the writer without adding it to the source's params. */
+  contribute(input: { initialValue: Generator }) {
+    if (this.#sealed) {
+      throw new Error(
+        `Cannot contribute to ${this.id} after deployment has started`,
+      );
+    }
+
+    if (
+      this.#collection?.closed ||
+      this.#collection !== getActiveResourceCollection()
+    ) {
+      throw new Error(
+        `Cannot contribute to ${this.id} outside its resource collection`,
+      );
+    }
+
+    if (
+      !isPlainObject(input) ||
+      Object.keys(input).some((key) => key !== "initialValue") ||
+      typeof input.initialValue !== "function"
+    ) {
+      throw new Error(
+        `${this.id}: contribute accepts only an initialValue generator`,
+      );
+    }
+
+    if (this.#input !== undefined) {
+      throw new Error(`${this.id} already has a credential producer`);
+    }
+
+    this.#claim();
+    this.#input = input.initialValue;
   }
 }
 

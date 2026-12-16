@@ -20,12 +20,16 @@ import {
   collectResourceGraph,
   deployLookup,
   resolveOutputRefs,
-  type CredentialRef,
+  isCredentialRef,
   type DurableValue,
   type OutputRef,
 } from "@notation/resource";
 import { statelessRun } from "@notation/reconciler";
-import { stateOrigin, type ManagedStateStore } from "src/config/config";
+import {
+  stateOrigin,
+  stateTokenRef,
+  type ManagedStateStore,
+} from "src/config/config";
 import type { StoreClient } from "@notation/durable/runtime";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
@@ -111,13 +115,9 @@ export class NodeDurableRuntime {
     }
 
     const { app, stage } = opts.deployment;
-    const token = state.token
-      ? stateToken(await statelessRun({ app, stage }).credential(state.token))
-      : process.env.NOTATION_STATE_TOKEN;
-
-    if (!token?.trim()) {
-      throw new Error("Set NOTATION_STATE_TOKEN to connect to remote state");
-    }
+    const token = stateToken(
+      await statelessRun({ app, stage }).credential(stateTokenRef(state)),
+    );
 
     return this.connect(opts, state.url, token, { signal });
   }
@@ -126,11 +126,11 @@ export class NodeDurableRuntime {
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,
     command: "deploy" | "state deploy",
-    defaultToken: (existing: boolean) => Promise<CredentialRef<string>>,
   ) {
     const scope = { app, stage };
     const run = statelessRun(scope);
-    const found = await run.read(store.name, () => store.check({ app }));
+    const status = await run.read(store.name, () => store.check({ app }));
+    const found = status === "unpublished" ? undefined : status;
     const current = found && stateOrigin(found.url);
 
     if (store.url && stateOrigin(store.url) !== current) {
@@ -153,7 +153,13 @@ export class NodeDurableRuntime {
       }
     }
 
-    const ref = store.token ?? (await defaultToken(current !== undefined));
+    const ref = stateTokenRef(store);
+
+    // A missing local token for an existing store means lost access.
+    if (status === undefined && !isCredentialRef(store.token)) {
+      await run.deploy([ref.resource]);
+    }
+
     const token = stateToken(await run.credential(ref));
     const opts = { deployment: scope };
 

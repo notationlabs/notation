@@ -22,7 +22,6 @@
     "@notation/build": "workspace:*",
     "@notation/core": "workspace:*",
     "@notation/dashboard": "workspace:*",
-    "@notation/std": "workspace:*",
     "chokidar": "^4.0.3",
     "commander": "^13.1.0",
     "rolldown": "^1.3.0"
@@ -30,6 +29,7 @@
   "devDependencies": {
     "@notation/aws": "workspace:*",
     "@notation/resource": "workspace:*",
+    "@notation/std": "workspace:*",
     "@types/which-pm-runs": "^1.0.2"
   }
 }

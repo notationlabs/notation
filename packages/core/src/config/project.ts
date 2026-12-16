@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import esbuild from "esbuild";
 import { collectResourceGraph, isCredentialSource } from "@notation/resource";
 import { configPath, filePaths } from "src/utils/paths";
-import { parseConfig, type NotationConfig } from "./config";
+import { parseConfig, stateTokenRef, type NotationConfig } from "./config";
 
 /**
  * A loaded project. The project root is not stored here: every path resolves
@@ -71,8 +71,7 @@ export async function loadProject(): Promise<Project> {
 
     if (
       typeof config.state === "object" &&
-      config.state.token &&
-      !graph.resources.includes(config.state.token.resource)
+      !graph.resources.includes(stateTokenRef(config.state).resource)
     ) {
       throw new Error("Declare the state token source in the config graph");
     }

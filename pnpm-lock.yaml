@@ -343,9 +343,6 @@ importers:
       '@notation/dashboard':
         specifier: workspace:*
         version: link:../dashboard
-      '@notation/std':
-        specifier: workspace:*
-        version: link:../std
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
@@ -362,6 +359,9 @@ importers:
       '@notation/resource':
         specifier: workspace:*
         version: link:../resource
+      '@notation/std':
+        specifier: workspace:*
+        version: link:../std
       '@types/which-pm-runs':
         specifier: ^1.0.2
         version: 1.0.2
@@ -495,6 +495,9 @@ importers:
       '@notation/core':
         specifier: workspace:*
         version: link:../core
+      '@notation/std':
+        specifier: workspace:*
+        version: link:../std
       '@types/fs-extra':
         specifier: ^11.0.4
         version: 11.0.4
