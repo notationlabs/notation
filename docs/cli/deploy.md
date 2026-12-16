@@ -10,7 +10,11 @@ Run `notation deploy` in your project root to deploy `defaultStage`, or pass `--
 notation deploy --stage prod
 ```
 
-At startup, `deploy` resolves `<app>:<stage>`, builds into `dist/`, and prints the execution ID before running provider operations:
+On the first deploy, Notation looks up the [state store](../core/state.md#managed-cloudflare-store) by name and creates it if missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts` so later deploys connect directly.
+
+To upgrade the store, run `notation state deploy`. Deploying the app never upgrades the store.
+
+For the app deployment, `deploy` resolves `<app>:<stage>`, builds into `dist/`, and prints the execution ID before changing app resources:
 
 ```text [Terminal]
 Compiling infrastructure /project/infra/api.ts
@@ -25,7 +29,7 @@ Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
 ✓ create create-order aws/lambda/LambdaFunction
 ```
 
-Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The hold is a lease that the deploy process renews while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)). When `notation.config.ts` configures remote state (`state: { url }`), export `NOTATION_STATE_TOKEN` in the environment before running `deploy`.
+Before modifying stateful app resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The deploy process renews the lease while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
 
 ## Options
 
@@ -120,7 +124,7 @@ notation deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protecti
 
 ## Credential handling
 
-`notation deploy` never prompts on `stdin` and never persists raw secret values to state. Raw values remain only in memory and are scrubbed from error messages.
+`notation deploy` never prompts for app credential values or writes them to state. During initial store setup, the CLI can prompt you to generate and save a separate [state token](../core/state.md#state-token).
 
 Depending on the producer resource, credentials resolve in one of three ways:
 

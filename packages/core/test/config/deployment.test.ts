@@ -33,7 +33,11 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const config: NotationConfig = { app: "orders-app", entry: "infra/api.ts" };
+const config: NotationConfig = {
+  app: "orders-app",
+  entry: "infra/api.ts",
+  state: "sqlite",
+};
 const project = { config };
 
 describe("resolveDeploymentId", () => {
@@ -56,6 +60,7 @@ describe("resolveDeployment", () => {
       app: "orders-app",
       stage: "prod",
       entryPoint: path.join(root, "infra/api.ts"),
+      state: "sqlite",
       files: {},
     });
   });
@@ -130,7 +135,9 @@ describe("a config given by path", () => {
     setConfigFile("jobs/jobs.config.ts");
     expect(projectRoot()).toBe(path.join(root, "jobs"));
     expect(
-      resolveEntryPoint({ config: { app: "jobs", entry: "infra/run.ts" } }),
+      resolveEntryPoint({
+        config: { app: "jobs", entry: "infra/run.ts", state: "sqlite" },
+      }),
     ).toBe(path.join(root, "jobs/infra/run.ts"));
   });
 

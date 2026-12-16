@@ -83,7 +83,7 @@ Importing the compiled infra bundle with a cache-busting timestamp executes top-
 
 ### Provider loading
 
-`NodeDurableRuntime.open()` (`packages/core/src/provisioner/durable-runtime.ts`) opens either local SQLite (`NOTATION_DATABASE_PATH` or `filePaths.database()` with `createSqliteDb` and `SqliteRuntime`) or a remote store connection (`connectRemoteRuntime` from `@notation/durable/remote` when `deployment.state` is `{ url }`). It exposes a `DurableStateBackend` scoped to `deploymentId` (`<app>:<stage>`) and `clock` from the active runtime. `open()` rejects `state: false` because stateless deploys never open a durable runtime.
+`NodeDurableRuntime.open()` opens local SQLite for `state: sqlite()` or connects to a configured remote origin. It exposes a `DurableStateBackend` scoped to `deploymentId` (`<app>:<stage>`) and the store's clock. The CLI [provisions an unpinned managed store](./state-store.md#managed-store-lifecycle) separately before app deployment. `state: false` bypasses the durable runtime.
 
 Before planning or reconciling stateful deployments, `loadPlanProviderRegistry` and `loadStateProviderRegistry` (`packages/core/src/provisioner/resource-registry.ts`) compare `StateNode` records against `graph.resources`. When an orphan or retired record's `type` is absent from code, the provisioner dynamically imports `<node.provider>/resources` to recover its `ResourceClass` for deletion.
 

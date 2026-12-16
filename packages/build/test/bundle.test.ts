@@ -73,7 +73,7 @@ beforeEach(() => {
   useRoot(makeRoot());
   write(
     "notation.config.ts",
-    `export default { app: "app", entry: "infra/main.ts" }`,
+    `export default { app: "app", entry: "infra/main.ts", state: "sqlite" }`,
   );
   write("package.json", JSON.stringify({ name: "app", type: "module" }));
   clearBuildCache();
@@ -319,7 +319,7 @@ describe("Bundle", () => {
 
   it("has the same hash when it is built from two directories", async () => {
     const files: Record<string, string> = {
-      "notation.config.ts": `export default { app: "app", entry: "infra/main.ts" }`,
+      "notation.config.ts": `export default { app: "app", entry: "infra/main.ts", state: "sqlite" }`,
       "package.json": JSON.stringify({ name: "app", type: "module" }),
       "tsconfig.json": JSON.stringify({
         compilerOptions: { paths: { "~/*": ["./src/*"] } },

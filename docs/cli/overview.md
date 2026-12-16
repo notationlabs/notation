@@ -24,9 +24,10 @@ Add scripts to `package.json` to invoke commands without installing the binary g
 }
 ```
 
-Run any command through your package manager once the script is configured:
+The first `notation deploy` sets up the [state store](../core/state.md#managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
 
 ```sh [Terminal]
+@pm.run("notation", "state deploy")
 @pm.run("notation", "plan --stage prod")
 ```
 
@@ -38,11 +39,12 @@ You can also invoke `./node_modules/.bin/notation` directly or run one-off comma
 
 ## Commands
 
-The `notation` binary exposes seven subcommands:
+The `notation` binary exposes these commands:
 
 | Command | Purpose |
 | :--- | :--- |
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and converges cloud resources for a stage |
+| [`notation state deploy`](../core/state.md#managed-cloudflare-store) | Provisions or upgrades a managed state store without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying infrastructure |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse dependency order |
 | [`notation watch`](./watch.md) | Watches project files and automatically rebuilds and redeploys changes |
@@ -50,7 +52,7 @@ The `notation` binary exposes seven subcommands:
 | [`notation dashboard`](./dashboard.md) | Starts a local web UI on port `6682` to inspect live stage state |
 | [`notation viz`](./viz.md) | Evaluates the infrastructure graph for a stage and prints a Mermaid Live Editor URL |
 
-When `notation.config.ts` sets `state: { url }`, export `NOTATION_STATE_TOKEN` before running commands that touch state (`deploy`, `plan`, `destroy`, `watch`, `dashboard`). When `state: false` is set, `compile`, `deploy`, `watch`, and `viz` work while `plan`, `destroy`, and `dashboard` exit with an error (see [State](../core/state.md)).
+Remote stores require a [state token](../core/state.md#state-token). With `state: false`, only `compile`, `deploy`, `watch`, and `viz` work.
 
 ## Shared flags
 
@@ -60,8 +62,8 @@ Most commands accept shared flags for project targeting and output formatting (s
 | :--- | :--- |
 | `--config <path>` | Loads a specific `notation.config.ts` and resolves paths from its directory |
 | `--stage <stage>` | Overrides `defaultStage` for any command other than `compile` |
-| `--json` | Forces JSON output on `deploy`, `plan`, and `destroy` |
-| `--pretty` | Forces readable terminal lines on `deploy`, `plan`, and `destroy` |
+| `--json` | Forces JSON output on `deploy`, `state deploy`, `plan`, and `destroy` |
+| `--pretty` | Forces readable terminal lines on `deploy`, `state deploy`, `plan`, and `destroy` |
 
 ### `--config`
 
@@ -89,7 +91,7 @@ If neither `--stage` nor `defaultStage` is set, the command exits with an error.
 
 ## Output formatting
 
-`deploy`, `plan`, and `destroy` format output for humans in interactive terminals and CI, and switch to JSON automatically when piped outside CI. Pass `--json` to force JSON output (`Plan` JSON for `plan`, NDJSON events for `deploy` and `destroy`) or `--pretty` to force readable lines when piping.
+`deploy`, `state deploy`, `plan`, and `destroy` format output for humans in interactive terminals and CI, and switch to JSON automatically when piped outside CI. Pass `--json` to force JSON output (`Plan` JSON for `plan`, `{ url }` for `state deploy`, NDJSON events for `deploy` and `destroy`) or `--pretty` to force readable lines when piping.
 
 Pipe `notation plan --json` directly into tools like `jq` because logs and diagnostics redirect to `stderr`:
 

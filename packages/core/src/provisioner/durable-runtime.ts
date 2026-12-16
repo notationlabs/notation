@@ -16,7 +16,16 @@ import {
 } from "@notation/durable/remote";
 import { DurableStateBackend } from "@notation/reconciler/durable";
 import { recordSecretValue } from "@notation/utils";
-import type { DurableValue } from "@notation/resource";
+import {
+  collectResourceGraph,
+  deployLookup,
+  resolveOutputRefs,
+  type CredentialRef,
+  type DurableValue,
+  type OutputRef,
+} from "@notation/resource";
+import { statelessRun } from "@notation/reconciler";
+import { stateOrigin, type ManagedStateStore } from "src/config/config";
 import type { StoreClient } from "@notation/durable/runtime";
 import pino, { type Logger } from "pino";
 import { filePaths } from "src/utils/paths";
@@ -29,6 +38,14 @@ import { ExecutionAdmissionError } from "@notation/durable";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
+}
+
+function stateToken(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error("The state token must be a non-empty string");
+  }
+
+  return value;
 }
 
 export type NodeDurableRuntimeOptions = {
@@ -79,33 +96,126 @@ export class NodeDurableRuntime {
       throw new Error("Cannot open a runtime with state: false");
     }
 
-    if (!state) return new NodeDurableRuntime(opts);
+    if (state === undefined || state === "sqlite") {
+      return new NodeDurableRuntime(opts);
+    }
+
+    if (!state.url) {
+      throw new Error(
+        "State store has no URL. Run notation state deploy first.",
+      );
+    }
 
     if (opts.databasePath !== undefined) {
       throw new Error("Cannot use databasePath with remote state");
     }
 
-    const token = process.env.NOTATION_STATE_TOKEN;
+    const { app, stage } = opts.deployment;
+    const token = state.token
+      ? stateToken(await statelessRun({ app, stage }).credential(state.token))
+      : process.env.NOTATION_STATE_TOKEN;
 
     if (!token?.trim()) {
       throw new Error("Set NOTATION_STATE_TOKEN to connect to remote state");
     }
 
+    return this.connect(opts, state.url, token, { signal });
+  }
+
+  static async deployStore(
+    { app, stage }: DeploymentIdentity,
+    store: ManagedStateStore,
+    command: "deploy" | "state deploy",
+    defaultToken: (existing: boolean) => Promise<CredentialRef<string>>,
+  ) {
+    const scope = { app, stage };
+    const run = statelessRun(scope);
+    const found = await run.read(store.name, () => store.check({ app }));
+    const current = found && stateOrigin(found.url);
+
+    if (store.url && stateOrigin(store.url) !== current) {
+      throw new Error(
+        "The configured state URL does not match a deployed store. Refusing to replace it.",
+      );
+    }
+
+    if (found && !found.enabled) {
+      if (store.url) {
+        throw new Error(
+          "The pinned state store is disabled. Restore its endpoint before deploying.",
+        );
+      }
+
+      if (command === "deploy") {
+        throw new Error(
+          "The state store endpoint is disabled. Run notation state deploy to enable it.",
+        );
+      }
+    }
+
+    const ref = store.token ?? (await defaultToken(current !== undefined));
+    const token = stateToken(await run.credential(ref));
+    const opts = { deployment: scope };
+
+    if (current && found?.enabled) {
+      const runtime = await this.connect(opts, current, token);
+
+      if (command === "deploy") return { url: current, runtime };
+
+      runtime.close();
+    }
+
+    const action = !found ? "create" : found.enabled ? "upgrade" : "repair";
+    let output: OutputRef<string> | undefined;
+    const graph = await collectResourceGraph(
+      () => {
+        output = store.provision({ app, token: ref, action }).url;
+      },
+      { mode: "stateless", scope },
+    );
+
+    if (!output || !graph.resources.includes(output.resource)) {
+      throw new Error("The state URL must be an output of the service graph");
+    }
+
+    await run.deploy(graph.resources);
+    const url = stateOrigin(resolveOutputRefs(output, deployLookup));
+
+    if (current && url !== current) {
+      throw new Error("The state store URL changed during deployment");
+    }
+
+    return {
+      url,
+      runtime: await this.connect(opts, url, token, { retryMs: 90_000 }),
+    };
+  }
+
+  private static async connect(
+    opts: NodeDurableRuntimeOptions,
+    origin: string,
+    token: string,
+    { signal, retryMs = 7000 }: { signal?: AbortSignal; retryMs?: number } = {},
+  ) {
     recordSecretValue(token);
     const id = resolveDeploymentId(opts.deployment);
-    const url = new URL(encodeURIComponent(id), state.url).href;
+    const url = new URL(encodeURIComponent(id), origin).href;
 
     // A newly deployed Worker can serve HTTP before it accepts WebSockets.
     // Durable handles reconnects only after the first handshake succeeds.
+    const deadline = Date.now() + retryMs;
     for (let attempt = 0; ; attempt++) {
       let remote: RemoteStoreRuntime;
 
       try {
         remote = await connectRemoteRuntime({ url, token });
       } catch (error) {
-        if (attempt === 3) throw error;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw error;
 
-        await sleep(1000 * 2 ** attempt, undefined, { signal });
+        await sleep(Math.min(remaining, 1000 * 2 ** attempt, 5000), undefined, {
+          signal,
+        });
         continue;
       }
 
@@ -127,7 +237,10 @@ export class NodeDurableRuntime {
     if (remote) {
       this.#connection = this.#runtime = remote;
     } else {
-      if (opts.deployment.state !== undefined) {
+      if (
+        opts.deployment.state !== undefined &&
+        opts.deployment.state !== "sqlite"
+      ) {
         throw new Error(
           "Use NodeDurableRuntime.open() when deployment.state is set",
         );

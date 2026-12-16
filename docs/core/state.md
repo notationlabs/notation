@@ -1,58 +1,93 @@
 # State
 
-By default, Notation stores deployed resource state alongside a durable workflow journal in a local SQLite database. You can also connect deployments to a remote state coordinator with `state: { url }`, or run without a state store using `state: false` for bootstrap infrastructure.
+Use a managed Cloudflare store so your teammates and CI can update the same resources. Notation records what it deployed and where each run stopped, separately for each `<app>:<stage>`. The machine running Notation still makes the cloud API calls.
 
 | Mode | Behaviour |
 | :--- | :--- |
-| Local SQLite | Default backend at `.notation/workflows.db`, supporting all commands |
-| Remote state | Connects to a remote Durable coordinator over WebSocket using `state: { url }` and `NOTATION_STATE_TOKEN`, supporting all commands |
-| Stateless | Uses live provider reads with no database via `state: false`, supporting `compile`, `deploy`, `watch`, and `viz` |
-
-## Local database
-
-By default, Notation writes workflow journals and resource records to `.notation/workflows.db` at the project root. Add `.notation/` to `.gitignore` so local state stays out of source control.
-
-Set `NOTATION_DATABASE_PATH` to point Notation at a different path, such as a persistent volume on a CI runner:
-
-```sh [Terminal]
-NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation deploy --stage prod
-```
-
-Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and gives each `deploy` and `destroy` run an execution ID, which names the run in the deployment hold (see [Recovery](./recovery.md)).
+| `cloudflare.stateStore({ name })` | Let Notation create and manage the store for your app |
+| `{ url }` | Connect to a store you manage separately |
+| `sqlite()` | Keep an isolated database for local tests |
+| `false` | Deploy from live provider reads without storing state |
 
 ## Remote state
 
-Set `state: { url }` in `notation.config.ts` to store resource records, workflow journals, and deployment holds in a remote coordinator instead of a local SQLite file:
+### Managed Cloudflare store
+
+A **service** is a composition of resources that satisfies a contract. For example, `cloudflare.stateStore` combines a Worker, a Durable Object and a `workers.dev` route to satisfy Notation's state store contract. You configure the service separately from the resources in `infra/`, so it can start before the app has any state.
+
+Choose a Worker name in your [Cloudflare account](../providers/cloudflare/overview.md). Use 1–63 lowercase letters, digits or hyphens, with no leading or trailing hyphen:
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
   defaultStage: "prod",
-  state: { url: "https://state.example.com" },
+  state: cloudflare.stateStore({ name: "orders-state" }),
 });
 ```
 
-Export `NOTATION_STATE_TOKEN` in the environment before running `plan`, `deploy`, `destroy`, `watch`, or `dashboard`:
+1. **First deploy:** Without a `url`, `notation deploy` looks up the Worker by name. It connects to an existing store or creates one if missing. To set up the store before `notation plan` or `notation watch`, run `notation state deploy` instead.
+2. **Pin the origin:** The CLI saves the verified `url` in a simple inline `stateStore` call like the one above. If it can't edit the config safely, it prints the line to add manually. Commit the URL, not the token. In an interactive terminal the CLI may offer to commit the config change for you.
+3. **Upgrade:** Only `notation state deploy` updates the Worker code. It deploys the runtime bundled with your installed version of `@notation/cloudflare`, so check the package version before running it. Once you pin the URL, app commands connect directly.
 
-```sh [Terminal]
-export NOTATION_STATE_TOKEN="your-coordinator-token"
-notation deploy --stage prod
+If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
+
+Changing `state` does not migrate your deployment history. If you switch from SQLite to a new remote store, Notation will treat your existing resources as new.
+
+**Run only one store deployment at a time.** Store provisioning is stateless and takes no lock. The Worker name is shared across stages. `notation destroy` removes tracked app resources, not the store. There is no `notation state destroy`; retire the Worker manually only after all clients have stopped using its data.
+
+### Unmanaged store
+
+Set `state: { url: "https://state.example.com" }` to connect to an existing coordinator. Notation never provisions or upgrades it. Both forms of remote state require an HTTPS origin without a path, credentials, query or fragment. The client adds the encoded deployment ID and connects over WebSocket.
+
+### State token
+
+Without an explicit `token`, the CLI reads `NOTATION_STATE_TOKEN` from the environment. **Only managed stores** fall back to the project's `.env` if the variable is unset. For a new store, interactive pretty mode outside CI can generate a token and save it in a Git-ignored, untracked `.env`, or copy it to the clipboard and stop. For CI or an existing store, supply the token yourself.
+
+To choose a different source for either remote mode, declare a stateless credential source in the config and pass its reference, not the secret string:
+
+```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
+import { sources } from "@notation/std/stateless";
+
+const token = new sources.Dotenv("state-token", {
+  config: { path: ".env.local", key: "ORDERS_STATE_TOKEN" },
+});
+
+export default defineConfig({
+  app: "orders-app",
+  entry: "infra/orders.ts",
+  defaultStage: "prod",
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: token.credentials.value,
+  }),
+});
 ```
 
-Key requirements for remote state:
+For an environment-only source, replace the `token` declaration:
 
-- **HTTPS origin only** – `state.url` must be an HTTPS origin with no path, credentials, or query string. Notation connects to `<url>/<encodeURIComponent(app:stage)>`.
-- **No fallback to SQLite** – Commands fail if `NOTATION_STATE_TOKEN` is missing or empty, or if a caller passes `databasePath` programmatically alongside remote state.
-- **Coordinator-wide token** – `NOTATION_STATE_TOKEN` grants access to every deployment hosted on that coordinator and is scrubbed from error output. Rotate the token while no deployments are running so active clients do not need to reconnect mid-run.
-- **Remote clock for holds** – Deployment hold leases use the remote store's clock rather than the local machine clock, so a skewed host clock does not expire a hold early.
-- **Initial connection** – Notation tries to connect up to four times, waiting 1, 2, then 4 seconds between attempts. Cancelling a deployment interrupts the wait. If a connection finishes opening after cancellation, Notation closes it.
+```ts [notation.config.ts]
+const token = new sources.Env("state-token", {
+  config: { key: "ORDERS_STATE_TOKEN", version: "r1" },
+});
+```
+
+For an unmanaged store use `state: { url: "https://state.example.com", token: token.credentials.value }`. There is no top-level `secrets` field. Back up the token securely: it grants access to **every deployment on the coordinator**. Changing the client token does not rotate the Worker's secret.
+
+## Local database
+
+For isolated tests, import `sqlite` from `@notation/core/config` and set `state: sqlite()` in your test config. Notation writes `.notation/workflows.db` at the project root. Add `.notation/` to `.gitignore`.
+
+Set `NOTATION_DATABASE_PATH` to use a separate database for a test run. Keep it until you've destroyed the test resources. Other machines can't update or remove those resources without access to the same database.
 
 ## Stateless deployments
 
-Set `state: false` in the project configuration:
+Use `state: false` for standalone bootstrap infrastructure, such as a [custom Cloudflare coordinator](../providers/cloudflare/workers.md#state-coordinator). A managed store needs no separate bootstrap project.
 
 ```ts [notation.config.ts]
 import { defineConfig } from "@notation/core/config";
@@ -104,7 +139,7 @@ The persisted `provider` package lets Notation load resource classes during orph
 
 Notation protects deployment state from concurrent modifications at two levels:
 
-- **Deployment holds** – Every `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>` before making provider calls, causing overlapping runs to warn and wait. The hold is a lease that the running process renews, so the hold of a crashed run expires within 60 seconds.
+- **Deployment holds** – Stateful `deploy` and `destroy` runs acquire an exclusive hold on `<app>:<stage>` before changing app resources, causing overlapping runs to warn and wait. The hold is a lease that the running process renews, so the hold of a crashed run expires within 60 seconds.
 - **Checkpointed mutations** – State updates execute inside durable workflow steps with optimistic concurrency checks so replayed steps never overwrite newer state.
 
 ## Secret markers

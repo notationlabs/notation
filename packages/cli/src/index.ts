@@ -9,6 +9,7 @@ import { defaultLogger } from "./logger";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
+import { defaultStateToken, deployStateStore, hasLocalToken } from "./state";
 import { startDashboardServer } from "@notation/dashboard";
 import {
   NodeDurableRuntime,
@@ -137,6 +138,39 @@ program
   });
 
 program
+  .command("state")
+  .description("Manage the project's state store")
+  .command("deploy")
+  .description("Provision or upgrade the managed state store")
+  .option(...configOption)
+  .option(...stageOption)
+  .option(...jsonOption)
+  .addOption(prettyOption())
+  .action(async (options) => {
+    const project = await load(options);
+    const store = project.config.state;
+
+    if (typeof store !== "object" || !("provision" in store)) {
+      throw new Error(
+        "Configure a managed state store to use notation state deploy.",
+      );
+    }
+
+    const deployment = resolveDeploymentIdentity(project, {
+      stage: options.stage,
+    });
+    const pretty = outputMode(options) === "pretty";
+    const { runtime, url } = await deployStateStore(
+      deployment,
+      store,
+      "state deploy",
+      pretty,
+    );
+    runtime.close();
+    console.log(pretty ? `State store: ${url}` : JSON.stringify({ url }));
+  });
+
+program
   .command("destroy")
   .option(...configOption)
   .option(...stageOption)
@@ -202,6 +236,13 @@ program
   .action(async (options) => {
     const project = await load(options);
     const deployment = resolveDeployment(project, { stage: options.stage });
+
+    if (typeof deployment.state === "object" && !deployment.state.url) {
+      throw new Error(
+        "State store has no URL. Run notation state deploy first.",
+      );
+    }
+
     await watch(deployment);
   });
 
@@ -218,9 +259,22 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
   return mode;
 }
 
-function load(options: { config?: string }) {
+async function load(options: { config?: string }) {
   if (options.config !== undefined) setConfigFile(options.config);
-  return loadProject();
+  const project = await loadProject();
+  const { state } = project.config;
+
+  if (
+    typeof state === "object" &&
+    "provision" in state &&
+    state.url &&
+    !state.token &&
+    (await hasLocalToken())
+  ) {
+    project.config.state = { ...state, token: defaultStateToken() };
+  }
+
+  return project;
 }
 
 process.exitCode = await runWithErrorHandling(

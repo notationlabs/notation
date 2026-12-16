@@ -343,6 +343,9 @@ importers:
       '@notation/dashboard':
         specifier: workspace:*
         version: link:../dashboard
+      '@notation/std':
+        specifier: workspace:*
+        version: link:../std
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
@@ -408,6 +411,12 @@ importers:
       '@notation/test-utils':
         specifier: workspace:*
         version: link:../test-utils
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      miniflare:
+        specifier: 5.20261012.0-beta
+        version: 5.20261012.0-beta(@types/node@22.20.5)
 
   packages/codegen:
     dependencies:
@@ -480,6 +489,9 @@ importers:
       '@notation/aws':
         specifier: workspace:*
         version: link:../aws
+      '@notation/cloudflare':
+        specifier: workspace:*
+        version: link:../cloudflare
       '@notation/core':
         specifier: workspace:*
         version: link:../core

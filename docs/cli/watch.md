@@ -2,6 +2,8 @@
 
 `notation watch` monitors your project during local development and automatically recompiles and redeploys changes to a target stage whenever source files are saved.
 
+`watch` connects to the [state store](../core/state.md#managed-cloudflare-store) at the URL in `notation.config.ts`. To start watching before your first app deploy, run `notation state deploy` once to create the store and save its URL.
+
 ## Usage
 
 Start watch mode for `defaultStage` from your project root:

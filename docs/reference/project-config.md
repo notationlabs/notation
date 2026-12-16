@@ -13,8 +13,12 @@ export type ModuleFiles = {
   [Kind in ModuleKind]?: string | string[];
 };
 
+export type RemoteStateStore =
+  | { url: string; token?: CredentialRef<string> }
+  | ManagedStateStore;
+
 export type NotationConfig = {
-  state?: false | { url: string };
+  state: false | "sqlite" | RemoteStateStore;
   app: string;
   entry: string;
   defaultStage?: string;
@@ -25,7 +29,7 @@ export function defineConfig<
   const App extends string,
   const Stage extends string = never,
 >(config: {
-  state?: NotationConfig["state"];
+  state: NotationConfig["state"];
   app: NameSafe<App>;
   entry: string;
   defaultStage?: NameSafe<Stage>;
@@ -41,9 +45,11 @@ export function defineConfig<
 | `entry` | Infrastructure entry file path relative to the config directory |
 | `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
-| `state` | Omit for local SQLite, `{ url }` for remote state, or `false` for stateless deploys |
+| `state` | A managed service, `{ url, token? }` for an existing store, `sqlite()` for local tests or `false` for stateless deployments |
 
-`app` and `entry` are required; `defaultStage`, `files`, and `state` are optional.
+`app`, `entry`, and `state` are required. Only `defaultStage` and `files` are optional.
+
+`cloudflare.stateStore({ name, url?, token? })` from `@notation/cloudflare/services` implements `ManagedStateStore`. It adds `check` and `provision` to the connection settings so the CLI can deploy the store. The unmanaged form takes only `url` and an optional `token`. See [Remote state](../core/state.md#remote-state).
 
 ### Runtime validation
 
@@ -52,7 +58,9 @@ When loading `notation.config.ts`, `parseConfig(value, fileName)` enforces the s
 - **Object shape** – The default export must be a plain object, and any key outside `app`, `entry`, `defaultStage`, `files`, and `state` throws an error.
 - **Required fields** – `app` must satisfy name-safety rules, and `entry` must be a non-empty string whose resolved path exists on disk for commands that evaluate infrastructure.
 - **Optional fields** – If defined, `defaultStage` must satisfy name-safety rules and `files` must be an object containing only `infra`, `runtime`, or `shared` keys.
-- **State field** – `state` must be omitted, `false`, or `{ url }` with no extra keys. `state.url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`) and no path, credentials, or query string.
+- **Remote state** – A supplied `url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`). `token` must be a credential reference, not a string.
+
+`loadProject()` allows only stateless credential sources as direct resource declarations in config. The [state token](../core/state.md#state-token) must reference a source declared there, not a resource from the app graph.
 
 ## Name safety
 
@@ -81,11 +89,13 @@ By default, Notation classifies script files (`.js`, `.jsx`, `.mjs`, `.cjs`, `.t
 Each key in `files` accepts a single glob string or an array of glob strings, and setting one key overrides only that kind while omitted keys keep their defaults:
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/main.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],

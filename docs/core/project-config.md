@@ -1,15 +1,17 @@
 # Project Config
 
-`notation.config.ts` defines your application's identity, infrastructure entry point, default stage, and module directories. Every CLI command reads it to isolate build outputs, local state, and cloud resource names across apps and environments.
+`notation.config.ts` tells Notation which app to deploy, where to find the infrastructure code and where to store deployment state.
 
 Export a default configuration using `defineConfig` from `@notation/core/config`:
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
@@ -22,9 +24,9 @@ export default defineConfig({
 | `entry` | Relative path to your root infrastructure module |
 | `defaultStage` | Target stage used when `--stage` is omitted |
 | `files` | Custom globs overriding `infra/`, `runtime/`, and `shared/` |
-| `state` | Omit for local SQLite, `{ url }` for remote state, or `false` for stateless deploys |
+| `state` | [State storage](#state-storage) for the app |
 
-`app` and `entry` are required; `defaultStage`, `files`, and `state` are optional. `defineConfig` is also re-exported from `@notation/core`.
+`app`, `entry`, and `state` are required; `defaultStage` and `files` are optional. `defineConfig` is also re-exported from `@notation/core`.
 
 ## Naming constraints
 
@@ -80,11 +82,13 @@ Calling `deployment()` outside infrastructure evaluation throws an error.
 By default, Notation looks for `infra/**`, `runtime/**`, and `shared/**` relative to `notation.config.ts`. Set `files` to map an existing `src/` layout or exclude test files:
 
 ```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/orders.ts",
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],
@@ -98,35 +102,9 @@ Omitted keys keep their default globs, setting a key to `[]` disables that modul
 
 ## State storage
 
-Omit `state` to use the local SQLite database at `.notation/workflows.db`. Set `state` to connect to a remote coordinator or to opt into stateless deployments:
+The first `notation deploy` creates the [managed Cloudflare store](./state.md#managed-cloudflare-store) named `orders-state`. Commit the `url` the CLI adds to your config. Teammates and CI use that URL and a [state token](./state.md#state-token) to access the same deployment history.
 
-::code-group
-
-```ts [Remote state]
-import { defineConfig } from "@notation/core/config";
-
-export default defineConfig({
-  app: "orders-app",
-  entry: "infra/orders.ts",
-  defaultStage: "prod",
-  state: { url: "https://state.example.com" }, // requires NOTATION_STATE_TOKEN
-});
-```
-
-```ts [Stateless]
-import { defineConfig } from "@notation/core/config";
-
-export default defineConfig({
-  app: "bootstrap",
-  entry: "infra/main.ts",
-  defaultStage: "prod",
-  state: false, // resources must come from /stateless subpaths
-});
-```
-
-::
-
-`state.url` must be an HTTPS origin with no path, credentials, or query string. Stateless deployments take no lock and leave removed resources running at the provider. Because `--stage` does not change explicit resource names, include `stage` from `deployment()` in those names when stages share an account (see [State](./state.md)).
+Use [SQLite for isolated tests](./state.md#local-database). If an existing project previously omitted `state`, set `state: sqlite()` to keep its history. Switching to a new store does not migrate existing records.
 
 ## Multiple configs
 
@@ -136,4 +114,4 @@ In monorepos or multi-service directories, pass `--config` to target a specific 
 notation deploy --config apps/orders/jobs.config.ts --stage staging
 ```
 
-Without `--config`, Notation walks upward from the working directory until it finds `notation.config.ts` or hits a `package.json`. The config file's directory becomes the project root for `entry`, `files`, `dist/`, and `.notation/workflows.db` (override state location with `NOTATION_DATABASE_PATH`).
+Without `--config`, Notation walks upward from the working directory until it finds `notation.config.ts` or hits a `package.json`. The config file's directory becomes the project root for `entry`, `files`, and `dist/`.
