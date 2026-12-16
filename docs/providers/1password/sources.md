@@ -47,6 +47,44 @@ export const handler: LambdaHandler<typeof checkout> = async () => {
 
 `.credentials.value` can also go into a Cloudflare [`$worker`](../cloudflare/workers.md) in `bindings`, or into a Cloudflare [`SecretsStoreSecret`](../cloudflare/secrets.md), in the same way as for [Infisical](../infisical/sources.md#cloudflare-secrets-store).
 
+## State tokens
+
+To share a Cloudflare state store across checkouts, choose a vault that everyone who deploys can read. The first person to deploy also needs permission to create items if the token doesn't exist.
+
+```ts [notation.config.ts]
+import { secrets } from "@notation/1password/stateless";
+import { stateStore } from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "checkout",
+  defaultStage: "prod",
+  entry: "infra/main.ts",
+  state: stateStore({
+    name: "checkout-state",
+    token: new secrets.ApiCredential("state-token", {
+      config: { vault: "Prod", title: "Checkout state" },
+    }),
+  }),
+});
+```
+
+When the store and item are both missing, Notation generates the token and saves it in the concealed `credential` field of a new API Credential item before creating the Worker. Commit the URL that Notation adds to the config. Other checkouts read the token directly from 1Password without a local `.env` file.
+
+**Run the first deploy from a single checkout.** 1Password allows duplicate titles. Notation never edits or deletes an existing item. If the store already exists and you lose access, restore the original token. Deploying again won't generate a replacement.
+
+To require an existing field even on the first deploy, pass a read-only reference to `stateStore` as `token`:
+
+```ts [notation.config.ts]
+import { sources } from "@notation/1password/stateless";
+
+const token = new sources.Field("state-token", {
+  config: { reference: "op://Prod/Checkout state/credential" },
+}).credentials.value;
+```
+
+In a stateless deployment outside `stateStore`, supply `initialValue` on `secrets.ApiCredential` yourself. It accepts a generator or credential reference. The writer doesn't support `value` or rotation.
+
 ## Secret references
 
 `reference` names one field of one item:

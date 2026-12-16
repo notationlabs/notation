@@ -18,6 +18,22 @@ const vault = (args.find((arg) => arg.startsWith("--vault=")) ?? "").slice(
   "--vault=".length,
 );
 const item = args[2];
+if (args[1] === "create" && !fixture.items[`${vault}/-`]) {
+  const template = JSON.parse(fs.readFileSync(0, "utf8"));
+  const field = template.fields[0];
+  if (
+    item !== "-" ||
+    template.category !== "API_CREDENTIAL" ||
+    field.id !== "credential" ||
+    field.type !== "CONCEALED"
+  ) {
+    process.exit(1);
+  }
+  const created = { item: { ...template, id: "created-id", version: 1 } };
+  fixture.items[`${vault}/${template.title}`] = created;
+  fs.writeFileSync(process.env.FAKE_OP_FIXTURE, JSON.stringify(fixture));
+  fixture.items[`${vault}/-`] = created;
+}
 const answer = fixture.all ??
   fixture.items[`${vault}/${item}`] ?? {
     stderr: `[ERROR] 2026/11/19 12:00:00 "${item}" isn't an item in the "${vault}" vault. Specify the item with its UUID, name, or domain.`,
