@@ -14,7 +14,7 @@ export type ModuleFiles = {
 };
 
 export type RemoteStateStore =
-  | { url: string; token?: CredentialRef<string> }
+  | { url: string; token: CredentialRef<string> }
   | ManagedStateStore;
 
 export type NotationConfig = {
@@ -45,11 +45,11 @@ export function defineConfig<
 | `entry` | Infrastructure entry file path relative to the config directory |
 | `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
-| `state` | A managed service, `{ url, token? }` for an existing store, `sqlite()` for local tests or `false` for stateless deployments |
+| `state` | A managed service, `{ url, token }` for an existing store, `sqlite()` for local tests or `false` for stateless deployments |
 
 `app`, `entry`, and `state` are required. Only `defaultStage` and `files` are optional.
 
-`cloudflare.stateStore({ name, url?, token? })` from `@notation/cloudflare/services` implements `ManagedStateStore`. It adds `check` and `provision` to the connection settings so the CLI can deploy the store. The unmanaged form takes only `url` and an optional `token`. See [Remote state](../core/state.md#remote-state).
+`cloudflare.stateStore({ name, token, url? })` from `@notation/cloudflare/services` implements `ManagedStateStore`. It adds `check` and `provision` so the CLI can deploy the store. Both remote modes accept a `CredentialRef<string>`. Only managed stores also accept a `StatelessSecret` such as `secrets.Dotenv`. Pass the resource to let the service supply a generator, or pass `token.credentials.value` for read-only access. See [Remote state](../core/state.md#remote-state).
 
 ### Runtime validation
 
@@ -58,7 +58,7 @@ When loading `notation.config.ts`, `parseConfig(value, fileName)` enforces the s
 - **Object shape** – The default export must be a plain object, and any key outside `app`, `entry`, `defaultStage`, `files`, and `state` throws an error.
 - **Required fields** – `app` must satisfy name-safety rules, and `entry` must be a non-empty string whose resolved path exists on disk for commands that evaluate infrastructure.
 - **Optional fields** – If defined, `defaultStage` must satisfy name-safety rules and `files` must be an object containing only `infra`, `runtime`, or `shared` keys.
-- **Remote state** – A supplied `url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`). `token` must be a credential reference, not a string.
+- **Remote state** – A supplied `url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`). Omitting `token` or passing a plaintext string fails validation.
 
 `loadProject()` allows only stateless credential sources as direct resource declarations in config. The [state token](../core/state.md#state-token) must reference a source declared there, not a resource from the app graph.
 
@@ -91,11 +91,17 @@ Each key in `files` accepts a single glob string or an array of glob strings, an
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/main.ts",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],

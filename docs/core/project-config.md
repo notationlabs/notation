@@ -7,11 +7,17 @@ Export a default configuration using `defineConfig` from `@notation/core/config`
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
 });
 ```
@@ -84,11 +90,17 @@ By default, Notation looks for `infra/**`, `runtime/**`, and `shared/**` relativ
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/orders.ts",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],

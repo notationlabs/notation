@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { readOnlyToken } from "test/state-token";
 import {
   defineConfig,
   parseConfig,
@@ -80,13 +81,32 @@ describe("parseConfig", () => {
     expect(parseConfig(config).state).toBe(false);
   });
 
-  it("accepts a remote store origin", () => {
-    const state = { url: "https://State.Example.com/" };
+  it("accepts a remote store origin with a read-only token", () => {
+    const state = {
+      url: "https://State.Example.com/",
+      token: readOnlyToken("test-token"),
+    };
     expect(
       parseConfig(
         defineConfig({ app: "orders", entry: "infra/main.ts", state }),
       ).state,
     ).toEqual(state);
+  });
+
+  it("requires an explicit token even with NOTATION_STATE_TOKEN set", () => {
+    vi.stubEnv("NOTATION_STATE_TOKEN", "unused-token");
+    try {
+      const state = { url: "https://state.example.com" };
+      expect(() => parseConfig({ ...valid, state })).toThrow("state.token");
+      expect(() =>
+        parseConfig({
+          ...valid,
+          state: { name: "store", check: vi.fn(), provision: vi.fn() },
+        }),
+      ).toThrow("state.token");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([
@@ -105,7 +125,7 @@ describe("parseConfig", () => {
         ...valid,
         state: { url: "https://state.example.com", token: "invalid" },
       },
-      "set state to false, specify { url }",
+      "state.token requires a credential reference",
     ],
     [{ ...valid, state: "false" }, "set state to false"],
     [{ ...valid, state: true }, "set state to false"],

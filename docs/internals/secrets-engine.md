@@ -149,15 +149,27 @@ Because the version hashes only `source.id`, `name`, `toComparableParams`, and `
 
 ## Stateless Credential Resolution
 
-`statelessRun(scope)` (`packages/reconciler/src/stateless.ts`) shares prepared sources and a credential cache between `credential(ref)` and `deploy(resources)`. The [managed store](./state-store.md#managed-store-lifecycle) uses both so the token verified before deployment is the one available during provisioning. `credential(ref)` requires a standalone stateless source with no dependencies.
+`statelessRun(scope)` (`packages/reconciler/src/stateless.ts`) shares prepared sources and a credential cache between `credential(ref)` and `deploy(resources)`. The [managed store](./state-store.md#managed-store-lifecycle) uses both so the token verified before deployment is the one available during provisioning. `credential(ref)` requires a standalone stateless source unless the run has already prepared it with its dependencies.
 
 `deployStateless` starts a fresh run for each stateless app deployment:
 
 1. **Declaration-time guard** – `stateless()` (`packages/resource/src/stateless.ts`) walks every non-`sensitive` config field with `forEachOutputRef` and rejects any `CredentialRef`, so plaintext credentials only flow into `sensitive: true` fields.
-2. **Source read** – For each `deploy === "source"` node in topological order, `deployStateless` calls `readSource` with `state = undefined` and stores `decideSource(resource, undefined, params, result).output` on `resource`. The output carries only `revision` and the `$credential` marker, never plaintext.
+2. **Source read** – `deployStateless` reads sources in dependency order, except when only writers use a source. In that case it waits until a writer requests the input. It calls `readSource` with `state = undefined` and stores `decideSource(resource, undefined, params, result).output` on `resource`. The output includes the revision and the `$credential` marker, never plaintext.
 3. **On-demand loading** – When a stateless driver calls `context.credential(marker)`, `deployStateless` confirms `marker.$credential.resource` is in `resource.getDependencies()`, is a credential source, and has `getCredentialVersion(source, name) === version`. On a cache miss in `values`, it calls `source.loadCredential`, scrubs returned strings with `recordSecretStrings`, validates under `"load"`, and caches the value by `version` so multiple consumers trigger at most one load per deployment.
 
 `sources.Env` (`packages/std/src/resources/sources/env.ts`) also accepts an explicit `version` param (non-empty, non-whitespace, mutually exclusive with `track`). When `version` is set, `read` returns `{ revision: params.version }` without reading `process.env[params.key]`, so a stateless or stateful deploy only reads the environment variable if a consumer actually needs to write that revision.
+
+### Writable credentials
+
+`StatelessSecret` (`packages/resource/src/stateless.ts`) registers a writer and its optional input separately from the source. `run.deploy` calls `write(context, loadInput)` before `prepare(source)`. After a change, it discards the cached credential and reads the new revision. `run.credential` reads the destination without invoking the writer or resolving its input.
+
+The Cloudflare service calls `token.contribute({ initialValue: randomKey({ bytes: 32 }) })`. `StatelessSecret` keeps the generator on the writer, outside the source params and outputs. Unlike ordinary parameter contributions, writer contributions never merge. A second producer fails during declaration, even if both generators look identical.
+
+`secrets.Dotenv` (`packages/std/src/stateless/secrets.ts`) claims the resolved path and key when the writer receives a producer, either in config or during the same collection. A credential reference in config orders the writer after its producer during deployment.
+
+For `initialValue`, `writeDotenv` (`packages/std/src/stateless/dotenv-file.ts`) reuses a nonblank value without taking a lock or loading the input. Otherwise it creates a sibling `.notation-lock` directory and checks that Git ignores the untracked destination before loading the input. For `value`, it skips an unchanged write. If the process dies during a write, confirm no writer is running before removing the lock directory and its staged credentials.
+
+The writer rejects links and checks that `parseEnv` reads back the intended value without changing other keys. Inside `context.change` it stages a mode `0600` file, rechecks the destination's identity and contents, then renames the staged file into place. It removes the lock in `finally`.
 
 ## Value Fingerprinting
 

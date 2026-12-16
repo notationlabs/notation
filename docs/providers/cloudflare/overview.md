@@ -4,10 +4,10 @@
 
 ## Installation
 
-Install `@notation/core`, `@notation/cloudflare`, and `valibot` into your project:
+Install the Cloudflare provider and `@notation/std` for the state token:
 
 ```sh [Terminal]
-@pm.add("@notation/core", "@notation/cloudflare", "valibot")
+@pm.add("@notation/core", "@notation/cloudflare", "@notation/std", "valibot")
 ```
 
 Add `@notation/cli` as a development dependency if your workspace does not include it yet (see [CLI Overview](../../cli/overview.md)):
@@ -86,11 +86,17 @@ export const ordersCache = new kv.KVNamespace("kv:orders", {
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
 import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/std/stateless";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/storage.ts",
-  state: cloudflare.stateStore({ name: "orders-state" }),
+  state: cloudflare.stateStore({
+    name: "orders-state",
+    token: new secrets.Dotenv("state-token", {
+      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
+    }),
+  }),
   defaultStage: "dev",
 });
 ```
