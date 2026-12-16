@@ -1,16 +1,17 @@
 # Project Config
 
-`notation.config.ts` defines your application's identity, infrastructure entry point, default stage, and module directories. Every CLI command reads it to isolate build outputs, local state, and cloud resource names across apps and environments.
+`notation.config.ts` tells Notation which app to deploy, where to find the infrastructure code and where to store deployment state.
 
 Export a default configuration using `defineConfig` from `@notation/core/config`:
 
 ```ts [notation.config.ts]
-import { defineConfig, sqlite } from "@notation/core/config";
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
-  state: sqlite(),
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
 });
 ```
@@ -81,12 +82,13 @@ Calling `deployment()` outside infrastructure evaluation throws an error.
 By default, Notation looks for `infra/**`, `runtime/**`, and `shared/**` relative to `notation.config.ts`. Set `files` to map an existing `src/` layout or exclude test files:
 
 ```ts [notation.config.ts]
-import { defineConfig, sqlite } from "@notation/core/config";
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/orders.ts",
-  state: sqlite(),
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],
@@ -100,11 +102,9 @@ Omitted keys keep their default globs, setting a key to `[]` disables that modul
 
 ## State storage
 
-If you previously omitted `state`, add `state: sqlite()` as above to keep using `.notation/workflows.db`. Otherwise choose one of these options:
+The first `notation deploy` creates the [managed Cloudflare store](./state.md#managed-cloudflare-store) named `orders-state`. Commit the `url` the CLI adds to your config. Teammates and CI use that URL and a [state token](./state.md#state-token) to access the same deployment history.
 
-- **Managed:** `cloudflare.stateStore({ name: "orders-state" })` from `@notation/cloudflare/services` provisions a [Cloudflare store](./state.md#managed-cloudflare-store). You can pin its `url` and supply a [token reference](./state.md#state-token).
-- **Unmanaged:** `{ url: "https://state.example.com" }` connects to an existing store and also accepts `token`.
-- **Stateless:** `false` requires [stateless resources](./state.md#stateless-deployments). Deployments take no lock and leave removed resources in place.
+Use [SQLite for isolated tests](./state.md#local-database). If an existing project previously omitted `state`, set `state: sqlite()` to keep its history. Switching to a new store does not migrate existing records.
 
 ## Multiple configs
 
@@ -114,4 +114,4 @@ In monorepos or multi-service directories, pass `--config` to target a specific 
 notation deploy --config apps/orders/jobs.config.ts --stage staging
 ```
 
-Without `--config`, Notation walks upward from the working directory until it finds `notation.config.ts` or hits a `package.json`. The config file's directory becomes the project root for `entry`, `files`, `dist/`, and `.notation/workflows.db` (override state location with `NOTATION_DATABASE_PATH`).
+Without `--config`, Notation walks upward from the working directory until it finds `notation.config.ts` or hits a `package.json`. The config file's directory becomes the project root for `entry`, `files`, and `dist/`.

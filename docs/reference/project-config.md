@@ -45,7 +45,7 @@ export function defineConfig<
 | `entry` | Infrastructure entry file path relative to the config directory |
 | `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
-| `state` | `sqlite()` (returns `"sqlite"`), `false`, a managed service or `{ url, token? }` |
+| `state` | A managed service, `{ url, token? }` for an existing store, `sqlite()` for local tests or `false` for stateless deployments |
 
 `app`, `entry`, and `state` are required. Only `defaultStage` and `files` are optional.
 
@@ -89,12 +89,13 @@ By default, Notation classifies script files (`.js`, `.jsx`, `.mjs`, `.cjs`, `.t
 Each key in `files` accepts a single glob string or an array of glob strings, and setting one key overrides only that kind while omitted keys keep their defaults:
 
 ```ts [notation.config.ts]
-import { defineConfig, sqlite } from "@notation/core/config";
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "orders-app",
   entry: "src/infra/main.ts",
-  state: sqlite(),
+  state: cloudflare.stateStore({ name: "orders-state" }),
   defaultStage: "dev",
   files: {
     infra: ["src/infra/**", "!src/infra/**/*.test.ts"],

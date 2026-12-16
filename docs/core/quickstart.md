@@ -1,16 +1,17 @@
 # Quickstart
 
-Scaffold, preview, deploy, inspect, and tear down an AWS HTTP API and Lambda function from one TypeScript project.
+Deploy an HTTP API and Lambda function to AWS. Notation keeps track of the resources it creates in a managed state store on Cloudflare, so you can deploy the same app from another machine.
 
 ## Prerequisites
 
-Configure these tools and AWS environment settings before running CLI commands:
+Set up both accounts before you start:
 
 | Prerequisite | Requirement |
 | :--- | :--- |
 | Node.js | Version `>=22.13` for `@notation/cli` |
 | AWS credentials | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_PROFILE` |
 | AWS region | `AWS_REGION` exported in your shell |
+| [Cloudflare credentials](../providers/cloudflare/overview.md#credentials) | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` |
 
 Export your target AWS region before running CLI commands:
 
@@ -28,17 +29,34 @@ Create a starter project in `./notation-starter`:
 @pm.dlx("create-notation")
 ```
 
-Move into the generated directory:
+Install the Cloudflare package for the state store and keep the state token out of Git:
 
 ```sh [Terminal]
 cd notation-starter
+@pm.add("@notation/cloudflare")
+git init
+echo '.env' >> .gitignore
 ```
 
 ## Project files
 
 The starter separates project config, infrastructure, and runtime handlers across `notation.config.ts`, `infra/api.ts`, and `runtime/todos.ts`.
 
-Inspect the generated files side by side:
+Replace the starter's `notation.config.ts` before your first deploy. The app runs on AWS. Only the state store runs on Cloudflare.
+
+```ts [notation.config.ts]
+import * as cloudflare from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "notation-starter",
+  entry: "infra/api.ts",
+  state: cloudflare.stateStore({ name: "notation-starter-state" }),
+  defaultStage: "dev",
+});
+```
+
+Inspect the generated application files:
 
 ::code-group
 
@@ -79,17 +97,6 @@ const todoRouter = router(todoApi);
 todoRouter.get("/todos", () => todos);
 ```
 
-```ts [notation.config.ts]
-import { defineConfig, sqlite } from "@notation/core/config";
-
-export default defineConfig({
-  app: "notation-starter",
-  entry: "infra/api.ts",
-  state: sqlite(),
-  defaultStage: "dev",
-});
-```
-
 ```json [package.json]
 {
   "private": true,
@@ -112,9 +119,21 @@ export default defineConfig({
 
 During the infrastructure build, Notation strips handler logic from `runtime/todos.ts` so `api.get("/todos")` runs only inside AWS Lambda.
 
+## Create the state store
+
+`notation deploy` can create the store on the first deploy. To preview the AWS changes first, deploy just the [state store](./state.md#managed-cloudflare-store):
+
+```sh [Terminal]
+./node_modules/.bin/notation state deploy
+```
+
+When prompted, generate a [state token](./state.md#state-token) and save it in `.env`. Notation uses this token to connect to the store. It uses your Cloudflare API token to create the Worker.
+
+Check that `notation.config.ts` now includes the Worker's `url`. If the CLI prints the URL instead, add it to `cloudflare.stateStore({ name, url })` yourself. Commit the config and keep `.env` private.
+
 ## Preview changes
 
-`notation plan` compiles both builds, checks local state for `notation-starter:dev`, and previews what will be created without touching AWS.
+`notation plan` reads the state for `notation-starter:dev` and previews the changes without modifying AWS resources.
 
 Run the local binary to inspect the deployment plan:
 
@@ -134,7 +153,7 @@ Deploy the `dev` stage:
 @pm.run("deploy")
 ```
 
-Notation prints `→ create` decisions and live lifecycle events (`…` and `✓`), then saves resource outputs locally.
+Notation prints `→ create` decisions and live lifecycle events (`…` and `✓`), then saves resource outputs in the store.
 
 ## Inspect the endpoint
 
@@ -178,19 +197,10 @@ Save the file, wait for the redeploy to complete, and re-run `curl` against `/to
 
 ## Tear down
 
-Destroying deletes every AWS resource for `notation-starter:dev` and clears its local state.
-
-Remove the `dev` deployment:
+Remove the AWS resources for `notation-starter:dev` and their state records:
 
 ```sh [Terminal]
 @pm.run("destroy")
 ```
 
-## Local state
-
-Notation writes build artifacts and state relative to `notation.config.ts`:
-
-- **`dist/`** – Compiled infrastructure and per-function runtime bundles.
-- **`.notation/workflows.db`** – Local workflow and resource state (override with `NOTATION_DATABASE_PATH`).
-
-Add both `dist/` and `.notation/` to `.gitignore` before committing.
+`destroy` leaves the state store running because other stages can share it. To finish cleaning up this tutorial, delete the `notation-starter-state` Worker in Cloudflare once no stage needs its data.

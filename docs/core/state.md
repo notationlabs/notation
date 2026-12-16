@@ -1,25 +1,13 @@
 # State
 
-Every `notation.config.ts` must choose `state`. The store keeps resource records, workflow journals, and deployment holds separate for each `<app>:<stage>`. **Execution stays local**: even with a remote store, the machine running Notation calls the cloud APIs.
+Use a managed Cloudflare store so your teammates and CI can update the same resources. Notation records what it deployed and where each run stopped, separately for each `<app>:<stage>`. The machine running Notation still makes the cloud API calls.
 
 | Mode | Behavior |
 | :--- | :--- |
-| `sqlite()` | Keep state on one machine or persistent volume |
-| `cloudflare.stateStore({ name })` | Let Notation provision a remote store for your app |
+| `cloudflare.stateStore({ name })` | Let Notation create and manage the store for your app |
 | `{ url }` | Connect to a store you manage separately |
+| `sqlite()` | Keep an isolated database for local tests |
 | `false` | Deploy from live provider reads without storing state |
-
-## Local database
-
-Import `sqlite` from `@notation/core/config` and set `state: sqlite()` to use `.notation/workflows.db` at the project root. Add `.notation/` to `.gitignore` so local state stays out of source control.
-
-Set `NOTATION_DATABASE_PATH` to point Notation at a different path, such as a persistent volume on a CI runner:
-
-```sh [Terminal]
-NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation deploy --stage prod
-```
-
-Inside the database, Notation isolates resource records by deployment (`<app>:<stage>`) and gives each `deploy` and `destroy` run an execution ID, which names the run in the deployment hold (see [Recovery](./recovery.md)).
 
 ## Remote state
 
@@ -90,6 +78,12 @@ const token = new sources.Env("state-token", {
 ```
 
 For an unmanaged store use `state: { url: "https://state.example.com", token: token.credentials.value }`. There is no top-level `secrets` field. Back up the token securely: it grants access to **every deployment on the coordinator**. Changing the client token does not rotate the Worker's secret.
+
+## Local database
+
+For isolated tests, import `sqlite` from `@notation/core/config` and set `state: sqlite()` in your test config. Notation writes `.notation/workflows.db` at the project root. Add `.notation/` to `.gitignore`.
+
+Set `NOTATION_DATABASE_PATH` to use a separate database for a test run. Keep it until you've destroyed the test resources. Other machines can't update or remove those resources without access to the same database.
 
 ## Stateless deployments
 
