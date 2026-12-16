@@ -21,7 +21,7 @@ export AWS_REGION=us-east-1
 
 ## Scaffold the project
 
-`create-notation` initializes a TypeScript project preconfigured with `notation.config.ts`, `@notation/cli`, `@notation/aws`, and `@notation/core`.
+`create-notation` installs the CLI, the AWS provider for the app and the Cloudflare provider for the state store.
 
 Create a starter project in `./notation-starter`:
 
@@ -29,20 +29,18 @@ Create a starter project in `./notation-starter`:
 @pm.dlx("create-notation")
 ```
 
-Install the Cloudflare package for the state store and keep the state token out of Git:
+Initialize Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
 
 ```sh [Terminal]
 cd notation-starter
-@pm.add("@notation/cloudflare")
 git init
-echo '.env' >> .gitignore
 ```
 
 ## Project files
 
 The starter separates project config, infrastructure, and runtime handlers across `notation.config.ts`, `infra/api.ts`, and `runtime/todos.ts`.
 
-Replace the starter's `notation.config.ts` before your first deploy. The app runs on AWS. Only the state store runs on Cloudflare.
+The starter names the state store after your app. You can deploy with the generated `notation.config.ts` as it is:
 
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";
