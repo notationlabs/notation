@@ -1,6 +1,10 @@
 # Recovery
 
-The reconciler prevents orphaned cloud resources, duplicated creates, and broken dependency chains across process crashes, ambiguous responses, interrupted replacements, and teardowns.
+Stateful deployments use the records below to recover after a crash, a lost response, or an interrupted replacement or teardown.
+
+## Stateless retries
+
+[Stateless deployments](./durable-execution.md#stateless-deployment-execution) have no journal to replay. After an interruption each driver reads the provider again to decide whether it needs to write.
 
 ## Creating Records
 
@@ -18,7 +22,7 @@ Before invoking `resource.create`, `createResourceOperation` (`packages/reconcil
 
 When `deleteResourceOperation` (`packages/reconciler/src/operations/operation.delete.ts`) deletes a `"creating"` record (`params.creatingParams` is set), `findCreatedResource` inspects the provider before calling `resource.delete`:
 
-| Condition | Behavior |
+| Condition | Behaviour |
 | :--- | :--- |
 | Missing find match | Skips remote delete with `reason: "not-created"` and removes record |
 | Undefined key field | Skips remote delete with `reason: "key-unknown"` and removes record |
@@ -44,7 +48,7 @@ Each create attempt inside `retryPending` runs through `@notation/durable`'s `st
 
 `getLookupFunction(resource, resourceParams, sent)` selects how `step.effect` probes the provider after an indeterminate attempt:
 
-| Capability | Behavior |
+| Capability | Behaviour |
 | :--- | :--- |
 | Find operation | Calls `findResourceKey` and settles or returns `not-found` |
 | Read without computed key | Calls `read` and treats `ResourceNotFoundError` as `not-found` |
@@ -150,7 +154,7 @@ The next deploy finishes the read with `finishRead` (`packages/reconciler/src/du
 
 Until a read succeeds, no resource can use the outputs:
 
-| Reader | Behavior |
+| Reader | Behaviour |
 | :--- | :--- |
 | Dependent in code | The resource itself fails in its decide node, so its dependents are blocked |
 | `~state` ref | The resource with the ref fails when its params are computed |

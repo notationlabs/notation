@@ -12,7 +12,7 @@
 
 ## Declaration Watcher Diffing
 
-Every successful infra build invokes `onDeclarationModules(found)` with the sorted [`DeclarationModule[]`](./module-analysis.md) list from `infraPlugin`. In watch mode, `compile` serializes watcher updates through a promise chain (`updating = updating.then(...)`) so overlapping rebuilds never race:
+Every successful infra build invokes `onDeclarationModules(found)` with the sorted [`DeclarationModule[]`](./module-analysis.md) list from `infraPlugin`. In watch mode, `compile` serialises watcher updates through a promise chain (`updating = updating.then(...)`) so overlapping rebuilds never race:
 
 ```ts [packages/cli/src/compile.ts]
 if (modules && sameModules(found, modules)) return;
@@ -41,7 +41,7 @@ modules = found;
 | `bundleWatcher` | [Bundle input manifests](./bundle-cache.md) from `bundleInputFiles()` excluding `node_modules` |
 | `configWatcher` | `configPath()` for edits to `notation.config.ts` |
 
-`watcher` uses `ignored: /(^|[\/\\])\../` and `persistent: true`. `bundleWatcher` starts empty with `ignoreInitial: true` and syncs via `watchBundleInputs()`, filtering out `node_modules` (`!/[\/\\]node_modules[\/\\]/`) so linked workspace packages stay watched and each deploy adds new inputs and unwatches removed ones. `configWatcher` uses `ignoreInitial: true` and honors `--config` when set.
+`watcher` uses `ignored: /(^|[\/\\])\../` and `persistent: true`. `bundleWatcher` starts empty with `ignoreInitial: true` and syncs via `watchBundleInputs()`, filtering out `node_modules` (`!/[\/\\]node_modules[\/\\]/`) so linked workspace packages stay watched and each deploy adds new inputs and unwatches removed ones. `configWatcher` uses `ignoreInitial: true` and honours `--config` when set.
 
 ## Deploy Coalescing
 
@@ -57,7 +57,7 @@ Both `watcher` and `bundleWatcher` invoke `debounceDeploy()`, which resets a `50
 
 `deployInChild` (`packages/cli/src/deploy-child.ts`) executes each deploy in a fresh Node child process (`process.execPath`). Importing rebuilt ESM bundles inside the long-lived `watch` process would leak every bundle revision in V8's module cache.
 
-Each run spawns the CLI entrypoint with fixed flags. The child generates its own execution ID, like any other deploy:
+Each run spawns the CLI entrypoint with fixed flags, omitting `--no-drift-detection` for stateless deployments because stateless deploys have no stored state and reject that flag. The child generates its own execution ID for stateful deployments, like any other deploy:
 
 ```ts [packages/cli/src/deploy-child.ts]
 const args = [
@@ -70,7 +70,7 @@ const args = [
   deployment.stage,
   "--json",
   "--no-compile",
-  "--no-drift-detection",
+  ...(deployment.state === false ? [] : ["--no-drift-detection"]),
 ];
 ```
 

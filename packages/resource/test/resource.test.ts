@@ -1,4 +1,4 @@
-import { describe, expect, it, test, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, test, vi } from "vitest";
 import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -6,9 +6,33 @@ import {
 } from "src";
 import {
   TestResource,
+  TestResourceSchema,
+  testOperations,
   testResourceConfig,
   testResourceOutput,
 } from "./resource.doubles";
+
+it("preserves only guaranteed operations through dependency derivation", () => {
+  const operations: Omit<typeof testOperations, "update"> & {
+    update?: typeof testOperations.update;
+  } = testOperations;
+  const Dependent = TestResourceSchema.defineOperations(operations)
+    .requireDependencies<{ parent: InstanceType<typeof TestResource> }>()
+    .deriveParams(({ deps }) => ({
+      requiredParam: deps.parent.output.requiredParam,
+    }));
+
+  type Instance = InstanceType<typeof Dependent>;
+  expectTypeOf<Instance["read"]>().toBeFunction();
+  expectTypeOf<Instance["update"]>().toBeNullable();
+  expectTypeOf<Instance["find"]>().toBeNullable();
+
+  TestResourceSchema.defineOperations({
+    ...testOperations,
+    // @ts-expect-error Unknown operation names must not be silently ignored.
+    udpate: testOperations.update,
+  });
+});
 
 describe("resource basics", () => {
   const TestResource = resource({

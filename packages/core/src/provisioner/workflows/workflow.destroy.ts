@@ -37,6 +37,11 @@ export async function destroyApp({
   maxOperationAttempts,
   concurrency,
 }: DestroyAppOptions) {
+  if (deployment.state === false) {
+    throw new Error(
+      "Destroy requires stored resource IDs and is unavailable with state: false.",
+    );
+  }
   const graph = await getResourceGraph(
     deployment.entryPoint,
     { app: deployment.app, stage: deployment.stage },

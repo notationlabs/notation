@@ -23,7 +23,7 @@ Output references exclude `StateRef` (`~state`) and `OwnPhysicalName` (`~physica
 
 `assertDependenciesPresent` inspects every resource's `getDependencies()` set and fails unless `present.has(dependency)` or `dependency.output != null`:
 
-| Case | Behavior |
+| Case | Behaviour |
 | :--- | :--- |
 | Empty optional slots | Adds no edge and passes |
 | External dependencies | Passes when `dependency.output != null` |
@@ -37,7 +37,7 @@ The reconciler orders resources in waves so dependencies converge first. Mutual 
 
 `buildDepthLevels` (`packages/reconciler/src/dependency-graph.ts`) runs Kahn's algorithm with deterministic tie-breaking:
 
-| Behavior | Description |
+| Behaviour | Description |
 | :--- | :--- |
 | Duplicate IDs | Throws `Duplicate resource id: <id>` when two items share an ID |
 | External edges | Ignores dependency IDs absent from `items` |

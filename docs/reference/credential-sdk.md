@@ -331,7 +331,7 @@ The formatted message includes `rotateManually` instructions (when defined) alon
 
 ## Secret redaction
 
-`Redacted<T>` from `@notation/core` wraps a secret value in memory so accidental serialization or logging never leaks plaintext bytes:
+`Redacted<T>` from `@notation/core` wraps a secret value in memory so accidental serialisation or logging never leaks plaintext bytes:
 
 ```ts [@notation/core]
 export const REDACTED_PLACEHOLDER = "Redacted(<hidden>)";

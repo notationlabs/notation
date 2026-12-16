@@ -228,7 +228,7 @@ Both `sqs.bind(queue, options)` and `eventSourceMapping({ source, target, ...opt
 
 Notation validates FIFO and dead-letter queue rules at declaration time:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | FIFO-only options | Setting `contentBasedDeduplication`, `deduplicationScope`, or `fifoThroughputLimit` without `fifo: true` throws |
 | High-throughput FIFO | Setting `fifoThroughputLimit: "perMessageGroupId"` without `deduplicationScope: "messageGroup"` throws |

@@ -14,6 +14,7 @@ export type ModuleFiles = {
 };
 
 export type NotationConfig = {
+  state?: false;
   app: string;
   entry: string;
   defaultStage?: string;
@@ -24,6 +25,7 @@ export function defineConfig<
   const App extends string,
   const Stage extends string = never,
 >(config: {
+  state?: NotationConfig["state"];
   app: NameSafe<App>;
   entry: string;
   defaultStage?: NameSafe<Stage>;
@@ -31,7 +33,7 @@ export function defineConfig<
 }): NotationConfig;
 ```
 
-`NotationConfig` accepts four configuration fields:
+`NotationConfig` accepts five configuration fields:
 
 | Field | Description |
 | :--- | :--- |
@@ -39,16 +41,18 @@ export function defineConfig<
 | `entry` | Infrastructure entry file path relative to the config directory |
 | `defaultStage` | Fallback stage when `--stage` is omitted |
 | `files` | Module classification globs for `infra`, `runtime`, and `shared` |
+| `state` | Omit for local SQLite or use `false` for stateless deploys |
 
-`app` and `entry` are required; `defaultStage` and `files` are optional.
+`app` and `entry` are required; `defaultStage`, `files`, and `state` are optional.
 
 ### Runtime validation
 
 When loading `notation.config.ts`, `parseConfig(value, fileName)` enforces the same contract at runtime:
 
-- **Object shape** – The default export must be a plain object, and any key outside `app`, `entry`, `defaultStage`, and `files` throws an error.
+- **Object shape** – The default export must be a plain object, and any key outside `app`, `entry`, `defaultStage`, `files`, and `state` throws an error.
 - **Required fields** – `app` must satisfy name-safety rules, and `entry` must be a non-empty string whose resolved path exists on disk for commands that evaluate infrastructure.
 - **Optional fields** – If defined, `defaultStage` must satisfy name-safety rules and `files` must be an object containing only `infra`, `runtime`, or `shared` keys.
+- **State field** – `state` must be omitted or `false`.
 
 ## Name safety
 
@@ -93,11 +97,11 @@ export default defineConfig({
 
 Setting a kind to `[]` disables automatic classification for that kind. Providing an empty string or an array containing only `!` exclusion globs fails config validation.
 
-### Pattern normalization
+### Pattern normalisation
 
-Before matching paths relative to the config directory using POSIX glob rules, Notation normalizes each glob pattern:
+Before matching paths relative to the config directory using POSIX glob rules, Notation normalises each glob pattern:
 
-| Pattern | Normalization |
+| Pattern | Normalisation |
 | :--- | :--- |
 | Leading `!` | Marks an exclusion that prevents matching files from receiving the kind |
 | Leading `./` | Stripped after checking for `!` |

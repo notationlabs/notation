@@ -117,7 +117,7 @@ Passing a `CredentialRef` or `StateRef` to `all()` throws immediately.
 
 Calling `ref.map(fn)` or `derived.map(fn)` transforms a single input into `Derived<U>`, subject to four synchronous purity rules:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Promises | Returning a promise or thenable throws |
 | Nested refs | Returning an `OutputRef` or `Derived` at any depth throws |
@@ -130,7 +130,7 @@ Thenables are detected via `typeof value.then === "function"`. To combine multip
 
 `resource["~state"].outputRef(key)` creates a `StateRef<T>` that reads an attribute from the state snapshot captured at the start of `plan` or `deploy`:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Dependency edge | Adds no dependency edge to the target resource |
 | Snapshot lookup | Reads the state snapshot captured when `plan` or `deploy` begins |
@@ -147,7 +147,7 @@ Reference tokens and `Derived` instances extend `Unstringable`, overriding `[Sym
 
 Resources with `collect` rules on schema parameters accept independent additions via `resource.contribute(values)` typed by `ContributionInput<T["collected"]>`. Contributions and `resource.dependOn(other)` follow four rules:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Open evaluation | Throws if called after evaluation ends or after params are read |
 | Collected keys | Rejects any key without a `collect` rule on its schema `param` |

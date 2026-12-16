@@ -41,6 +41,8 @@ Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 
 Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and bypasses resource loss-protection checks (`rejectChange` and `rejectReplace`).
 
+When `state: false` is set, `notation destroy` exits with an error because teardown requires stored resource IDs.
+
 ## Options
 
 `notation destroy` accepts project and output flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
@@ -88,11 +90,11 @@ Resources inside a dependency cycle tear down in reverse deploy order so cross-r
 
 If an orphaned resource's provider package or type cannot be loaded, `destroy` logs a warning and preserves that record and its dependencies. Credential source records are removed without warnings.
 
-## Provider delete behavior
+## Provider delete behaviour
 
 Most resources execute their provider delete APIs directly, with these exceptions:
 
-| Resource type | Behavior |
+| Resource type | Behaviour |
 | :--- | :--- |
 | `aws/eventBridge/DefaultEventBus` | Clears only local state and leaves the default bus intact |
 | `cloudflare/secrets-store/SecretsStore` | Clears only local state while deleting individual `SecretsStoreSecret` records remotely |

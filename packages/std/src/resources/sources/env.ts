@@ -4,7 +4,7 @@ import { loadLocalValue, localRevision, type Missing } from "./local-value";
 import { trackValidator, type Track } from "../../track";
 
 export type EnvSchema = {
-  Params: { key: string; track?: Track };
+  Params: { key: string; track?: Track; version?: string };
   Value: string;
 };
 
@@ -16,7 +16,7 @@ const missing = (key: string): Missing => ({
 });
 
 /**
- * The value of an environment variable. Without `track`, it has a new
+ * The value of an environment variable. Without `track` or `version`, it has a new
  * revision on every deploy, so every resource that takes it is written.
  */
 export const Env = credentialSourceResource<EnvSchema>({
@@ -26,6 +26,15 @@ export const Env = credentialSourceResource<EnvSchema>({
   .defineSchema({
     /** The name of the environment variable. */
     key: { propertyType: "param", presence: "required", value: v.string() },
+    version: {
+      propertyType: "param",
+      presence: "optional",
+      value: v.pipe(
+        v.string(),
+        v.nonEmpty(),
+        v.check((value) => !!value.trim()),
+      ),
+    },
     /**
      * Makes `revision` a hash of the value, so that a resource that takes
      * the value is written only when it changes. `"scrypt"` is for generated
@@ -44,14 +53,24 @@ export const Env = credentialSourceResource<EnvSchema>({
     value: { propertyType: "credential", value: v.string() },
   } as const)
   .defineOperations({
-    read: async (params, context) => ({
-      revision: await localRevision(
-        params.track,
-        read(params.key),
-        missing(params.key),
-        context,
-      ),
-    }),
+    read: async (params, context) => {
+      if (params.version !== undefined) {
+        if (params.track) {
+          throw new Error("Choose either version or track for Env");
+        }
+
+        return { revision: params.version };
+      }
+
+      return {
+        revision: await localRevision(
+          params.track,
+          read(params.key),
+          missing(params.key),
+          context,
+        ),
+      };
+    },
     loadCredential: async (state, context) =>
       loadLocalValue(
         state.track,

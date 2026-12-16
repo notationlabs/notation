@@ -1,5 +1,6 @@
 import {
   deployApp,
+  deployStatelessApp,
   formatOverrides,
   parseCredentialTarget,
   parseReplaceTarget,
@@ -38,12 +39,27 @@ export async function deploy(
   const logger = opts.logger ?? defaultLogger;
   const output = opts.output ?? "pretty";
   const emit = createEventRenderer(output, logger);
+
+  if (
+    deployment.state === false &&
+    (opts.overrides ||
+      opts.driftDetection === false ||
+      opts.concurrency !== undefined)
+  ) {
+    throw new Error(
+      "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --no-drift-detection or --concurrency.",
+    );
+  }
   assertHashesGiven(deployment, opts);
 
   if (opts.compile !== false) {
     await compile(deployment, { logger });
   }
   logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
+
+  if (deployment.state === false) {
+    return deployStatelessApp({ deployment, emit });
+  }
   const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);
 

@@ -10,7 +10,7 @@ Every project file receives a module kind from `files` in `notation.config.ts` (
 
 Infra modules run only in Node during `plan`, `deploy`, and `destroy`:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Runtime declarations | Infra modules can import declaration bindings from `runtime` modules |
 | Runtime helpers | Importing non-declaration values from `runtime` modules fails the build |
@@ -22,7 +22,7 @@ For example, an `infra` module can import `export const lambda = $lambda(...)` f
 
 Runtime modules participate in both builds:
 
-| Build | Behavior |
+| Build | Behaviour |
 | :--- | :--- |
 | Infra build | Keeps declarations and their dependencies while stubbing runtime-only options |
 | Runtime build | Keeps `runtime` and `shared` declaration options and bundles one ESM entry file |
@@ -44,7 +44,7 @@ Shared modules run unmodified in both the infra bundle and every runtime bundle 
 
 Project script files that match none of `infra`, `runtime`, or `shared` receive no module kind:
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Auto-discovery | Unmatched files are not scanned for runtime declaration roots |
 | Explicit imports | Either build can import an unmatched file as plain code |
@@ -60,13 +60,13 @@ Static AST analysis enforces strict placement rules on `@declaration` calls (`$l
 | :--- | :--- |
 | Module kind | Must reside in a `runtime` module, never `infra` or `shared` |
 | Cardinality | At most one declaration per `runtime` module |
-| Top-level binding | Must initialize a single-declarator top-level `const` |
+| Top-level binding | Must initialise a single-declarator top-level `const` |
 | Options shape | Must take one plain object literal argument |
 | Required entry | Module must export the entry name required by the declaration |
 | Entry class order | Class named in `entryOption` must be declared earlier and exported |
 | Reserved names | Module cannot declare `__notation_declaredIn` or `__notation_unnamed` |
 
-Calls inside a locally defined `@declaration` wrapper function do not count toward the one-per-module limit. The top-level `const` may be exported and wrapped in parentheses or TypeScript expressions such as `satisfies`. The options object cannot contain spread elements, computed property keys, or getters/setters. When a declaration sets `entry` (such as `handler` on `$lambda` or `default` on `$worker`), that export is required; when it sets `entryOption` (such as `entrypoint` on `$worker`), the value must be an identifier naming a `class` declared before the declaration in the same module and exported as `entry` – imported or re-exported classes are rejected.
+Calls inside a locally defined `@declaration` wrapper function do not count towards the one-per-module limit. The top-level `const` may be exported and wrapped in parentheses or TypeScript expressions such as `satisfies`. The options object cannot contain spread elements, computed property keys, or getters/setters. When a declaration sets `entry` (such as `handler` on `$lambda` or `default` on `$worker`), that export is required; when it sets `entryOption` (such as `entrypoint` on `$worker`), the value must be an identifier naming a `class` declared before the declaration in the same module and exported as `entry` – imported or re-exported classes are rejected.
 
 Place each declaration at the top level of its `runtime` module with a plain object literal:
 
@@ -79,7 +79,7 @@ export const lambda = $lambda({
 
 ## Runtime thunk constraints
 
-Declaration options that supply runtime configuration and references to `infra` resources must stay statically analyzable:
+Declaration options that supply runtime configuration and references to `infra` resources must stay statically analysable:
 
 | Constraint | Requirement |
 | :--- | :--- |
@@ -96,7 +96,7 @@ Declaration options that supply runtime configuration and references to `infra` 
 Runtime builds configure module resolution per target platform:
 
 - **`node` (`$lambda`)** – Resolves package exports with `conditionNames: ["notation-runtime", "node", "import", "default"]`.
-- **`workerd` (`$worker`, `$durableObject`)** – Resolves with `conditionNames: ["notation-runtime", "workerd", "worker", "browser", "import", "default"]` and `mainFields: ["browser", "module", "main"]`, marks `cloudflare:*` imports external, normalizes Node built-in imports (`fs` and `node:fs`) to external `node:<name>` modules, and replaces `process.env.NODE_ENV` (default `"production"`).
+- **`workerd` (`$worker`, `$durableObject`)** – Resolves with `conditionNames: ["notation-runtime", "workerd", "worker", "browser", "import", "default"]` and `mainFields: ["browser", "module", "main"]`, marks `cloudflare:*` imports external, normalises Node built-in imports (`fs` and `node:fs`) to external `node:<name>` modules, and replaces `process.env.NODE_ENV` (default `"production"`).
 
 Helpers that only function inside a runtime bundle (such as `lambda.env()`) rely on the `"notation-runtime"` export condition. Running unit tests against runtime modules outside `notation compile` requires passing `--conditions=notation-runtime` to the test runner.
 
@@ -104,7 +104,7 @@ Helpers that only function inside a runtime bundle (such as `lambda.env()`) rely
 
 Because `workerd` fails to start a Worker module that exports primitives or module namespace objects, Notation checks all non-default, non-declaration exports of a Worker module statically:
 
-- **Primitive `const` exports** – Rejects top-level `export const` declarations initialized to primitive literals (strings, numbers, booleans, `null`, excluding regex literals), template literals, unary or binary expressions, or `undefined`.
+- **Primitive `const` exports** – Rejects top-level `export const` declarations initialised to primitive literals (strings, numbers, booleans, `null`, excluding regex literals), template literals, unary or binary expressions, or `undefined`.
 - **Namespace re-exports** – Rejects `export * as ns from "..."`.
 
 Exporting functions, classes, plain objects, `let`/`var` bindings, or type-only exports passes the check. Move shared constants to `shared/` or pass them through `bindings()`.

@@ -3,6 +3,7 @@ import { assertNameSafe, type NameSafe } from "./name-safe";
 export const configFileName = "notation.config.ts";
 
 export type NotationConfig = {
+  state?: false;
   /** Names the app. Part of the deployment ID and of every AWS name. */
   app: string;
   /** The entry file, relative to the directory of the config. */
@@ -37,6 +38,16 @@ export const defaultModuleGlobs: Required<ModuleGlobs> = {
 };
 
 export type NotationConfigInput<App extends string, Stage extends string> = {
+  /**
+   * Omit for local SQLite.
+   *
+   * Set to false to deploy resources from `/stateless` without a state store.
+   * Run only one deployment at a time against the same resources. Notation
+   * takes no lock and leaves resources in place when you remove them from code.
+   * Changing the stage does not change explicit resource names. Include the
+   * stage in those names yourself if each stage needs separate resources.
+   */
+  state?: NotationConfig["state"];
   app: NameSafe<App>;
   entry: string;
   defaultStage?: NameSafe<Stage>;
@@ -59,6 +70,7 @@ const configKeys = [
   "entry",
   "defaultStage",
   "files",
+  "state",
 ] as const satisfies readonly (keyof NotationConfig)[];
 
 /**
@@ -95,6 +107,10 @@ export function parseConfig(
     assertNameSafe(defaultStage, `${prefix} defaultStage`);
 
   if (files !== undefined) parseFiles(files, fail);
+  const { state } = value;
+  if (state !== undefined && state !== false) {
+    fail("set state to false, or omit it for local state");
+  }
 
   return value as NotationConfig;
 }
