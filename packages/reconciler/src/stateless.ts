@@ -22,6 +22,7 @@ import { ResourceCycleError } from "./cycles";
 import { buildDepthLevels } from "./dependency-graph";
 import type { ReconcilerEventEmitter } from "./events";
 import { retryPending, runPendingOperation } from "./operations";
+import { canPrefetch, prefetchedFor, prefetchSources } from "./prefetch";
 import { createStepRunner, runOperation } from "./step-runner";
 
 export async function deployStateless(
@@ -36,7 +37,17 @@ export function statelessRun(scope: NameScope) {
   const executionId = randomUUID();
   const values = new Map<string, unknown>();
   const prepared = new Set<BaseCredentialSource>();
+  const prefetched = new Map<BaseCredentialSource, unknown>();
   const step = createStepRunner();
+
+  function sourceContext(source: BaseCredentialSource) {
+    return {
+      ...scope,
+      executionId,
+      id: source.id,
+      prefetched: prefetched.get(source),
+    };
+  }
 
   function read<T>(id: string, operation: () => Promise<T>) {
     return runOperation(
@@ -54,7 +65,7 @@ export function statelessRun(scope: NameScope) {
     const { result } = await readSource(
       resource,
       params,
-      { ...scope, executionId, id: resource.id },
+      sourceContext(resource),
       undefined,
     );
     resource.setOutput(
@@ -71,7 +82,7 @@ export function statelessRun(scope: NameScope) {
     if (!values.has(version)) {
       const value = await source.loadCredential(
         sourceState(source, source.output),
-        { ...scope, executionId, id: source.id },
+        sourceContext(source),
       );
       recordSecretStrings(value);
       await validateValues(source, { [name]: value }, "load");
@@ -159,6 +170,27 @@ export function statelessRun(scope: NameScope) {
       throw new ResourceCycleError(
         `A dependency cycle blocks ${unordered.map(({ resource }) => resource.id).join(", ")}`,
       );
+    }
+
+    const sources = resources
+      .filter(canPrefetch)
+      .filter(
+        (source) =>
+          statelessDriver(source) === "source" &&
+          !writerInputs.has(source) &&
+          !prepared.has(source),
+      );
+    const batch = await prefetchSources({
+      ...scope,
+      resources: sources,
+      recordedOutputs: {},
+      point: "deploy",
+      executionId,
+      emit,
+    });
+
+    for (const source of sources) {
+      prefetched.set(source, prefetchedFor(batch, source).prefetched);
     }
 
     for (const { resource, deploy } of levels.flat()) {

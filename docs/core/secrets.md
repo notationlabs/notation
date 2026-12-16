@@ -141,6 +141,13 @@ export const webhook = new secrets.Dotenv("webhook", {
 
 Keep the destination file untracked and ignored by Git. Paths resolve from the project root. Use a regular file without links and a non-empty, single-line value. Declare at most one writer per file and key. Notation doesn't export the value to the process environment.
 
+## Secret providers
+
+Choose where to store the state token independently of where you host the state store. Each provider can save the token on first deploy or read an existing token:
+
+- [1Password: use a vault item](../providers/1password/sources.md#state-tokens)
+- [Infisical: use a shared secret](../providers/infisical/sources.md#state-tokens)
+
 ## Minted credentials
 
 Resources that generate credentials on creation – such as `AccountToken` in [Cloudflare Secrets](../providers/cloudflare/secrets.md) – expose them through `.credentials.<name>` just like external sources:
