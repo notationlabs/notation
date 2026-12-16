@@ -105,7 +105,7 @@ Running `notation compile`, `plan`, `deploy`, or `watch` executes two passes so 
 
 ## Safe deployments
 
-`notation plan` compares your resource graph against local state and live cloud APIs to surface drift before making changes. `notation deploy` applies creates, updates, replacements, and deletions in dependency order while holding an exclusive per-stage lock in `.notation/workflows.db`.
+`notation plan` compares your resource graph against state and live cloud APIs to surface drift before making changes. `notation deploy` applies creates, updates, replacements, and deletions in dependency order while holding an exclusive per-stage lock in `.notation/workflows.db` (or a configured remote state coordinator).
 
 If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off (see [Recovery](./recovery.md)).
 

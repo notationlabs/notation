@@ -39,7 +39,7 @@ Packages layer upward from shared primitives to execution, compilation, and tool
 | `@notation/utils` | Secret scrubbing and low-level helpers with no workspace dependencies |
 | `@notation/resource` | Resource primitives, graph collection, refs, derived values, and naming |
 | `@notation/state` | `StateNode` schema, `StateBackend` interface, and concurrency conflict types |
-| `@notation/durable` | External durable workflow engine and SQLite execution runtime |
+| `@notation/durable` | External durable workflow engine, SQLite runtime, and remote WebSocket store runtime |
 | `@notation/reconciler` | Graph ordering, planning, credential resolution, and durable workflows |
 | `@notation/core` | Config loading, graph orchestration, `NodeDurableRuntime`, and provisioner workflows |
 | `@notation/build` | JSDoc marks, AST analysis, module classification, Rolldown plugins, and `Bundle` |
@@ -51,7 +51,7 @@ Packages layer upward from shared primitives to execution, compilation, and tool
 
 ## Compile-to-reconcile data flow
 
-Every `plan`, `deploy`, and `destroy` invocation transforms source modules on disk, evaluates the compiled graph in Node, and reconciles against SQLite-backed durable state.
+Every `plan`, `deploy`, and `destroy` invocation transforms source modules on disk, evaluates the compiled graph in Node, and reconciles either through durable state (local SQLite or a remote coordinator) or, when `state: false` is set, directly against live provider reads via `deployStateless`.
 
 ### Compilation
 
@@ -83,7 +83,7 @@ Importing the compiled infra bundle with a cache-busting timestamp executes top-
 
 ### Provider loading
 
-`NodeDurableRuntime` (`packages/core/src/provisioner/durable-runtime.ts`) opens SQLite (`NOTATION_DATABASE_PATH` or `filePaths.database()`) with `createSqliteDb` and `SqliteRuntime`. It exposes a `DurableStateBackend` scoped to `deploymentId` (`<app>--<stage>`).
+`NodeDurableRuntime.open()` (`packages/core/src/provisioner/durable-runtime.ts`) opens either local SQLite (`NOTATION_DATABASE_PATH` or `filePaths.database()` with `createSqliteDb` and `SqliteRuntime`) or a remote store connection (`connectRemoteRuntime` from `@notation/durable/remote` when `deployment.state` is `{ url }`). It exposes a `DurableStateBackend` scoped to `deploymentId` (`<app>:<stage>`) and `clock` from the active runtime. `open()` rejects `state: false` because stateless deploys never open a durable runtime.
 
 Before planning or reconciling stateful deployments, `loadPlanProviderRegistry` and `loadStateProviderRegistry` (`packages/core/src/provisioner/resource-registry.ts`) compare `StateNode` records against `graph.resources`. When an orphan or retired record's `type` is absent from code, the provisioner dynamically imports `<node.provider>/resources` to recover its `ResourceClass` for deletion.
 

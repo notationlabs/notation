@@ -97,8 +97,17 @@ program
     const deployment = resolveDeploymentIdentity(project, {
       stage: options.stage,
     });
-    const runtime = new NodeDurableRuntime({ deployment });
-    await startDashboardServer({ state: runtime.state });
+    const runtime = await NodeDurableRuntime.open({
+      deployment: { ...deployment, state: project.config.state },
+    });
+
+    try {
+      const server = await startDashboardServer({ state: runtime.state });
+      server.server.once("close", () => runtime.close());
+    } catch (error) {
+      runtime.close();
+      throw error;
+    }
   });
 
 program

@@ -76,8 +76,32 @@ describe("parseConfig", () => {
     expect(parseConfig(config).state).toBe(false);
   });
 
+  it("accepts a remote store origin", () => {
+    const state = { url: "https://State.Example.com/" };
+    expect(
+      parseConfig(
+        defineConfig({ app: "orders", entry: "infra/main.ts", state }),
+      ).state,
+    ).toEqual(state);
+  });
+
   it.each([
     [undefined, "the default export must be an object"],
+    [
+      { ...valid, state: { url: "http://state.example.com" } },
+      "state.url must be an HTTPS origin",
+    ],
+    [
+      { ...valid, state: { url: "https://state.example.com/orders" } },
+      "state.url must be an HTTPS origin",
+    ],
+    [
+      {
+        ...valid,
+        state: { url: "https://state.example.com", token: "invalid" },
+      },
+      "set state to false, specify { url }",
+    ],
     [{ ...valid, state: "false" }, "set state to false"],
     [{ ...valid, state: true }, "set state to false"],
     [{ ...valid, app: undefined }, "app undefined is not name-safe"],

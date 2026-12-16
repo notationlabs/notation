@@ -50,7 +50,7 @@ The `notation` binary exposes seven subcommands:
 | [`notation dashboard`](./dashboard.md) | Starts a local web UI on port `6682` to inspect live stage state |
 | [`notation viz`](./viz.md) | Evaluates the infrastructure graph for a stage and prints a Mermaid Live Editor URL |
 
-When `state: false` is set, `compile`, `deploy`, `watch`, and `viz` work while `plan`, `destroy`, and `dashboard` exit with an error (see [State](../core/state.md)).
+When `notation.config.ts` sets `state: { url }`, export `NOTATION_STATE_TOKEN` before running commands that touch state (`deploy`, `plan`, `destroy`, `watch`, `dashboard`). When `state: false` is set, `compile`, `deploy`, `watch`, and `viz` work while `plan`, `destroy`, and `dashboard` exit with an error (see [State](../core/state.md)).
 
 ## Shared flags
 

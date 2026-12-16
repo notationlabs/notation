@@ -25,7 +25,7 @@ Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
 ✓ create create-order aws/lambda/LambdaFunction
 ```
 
-Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The hold is a lease that the deploy process renews while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
+Before modifying resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The hold is a lease that the deploy process renews while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)). When `notation.config.ts` configures remote state (`state: { url }`), export `NOTATION_STATE_TOKEN` in the environment before running `deploy`.
 
 ## Options
 
