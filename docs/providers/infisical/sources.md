@@ -229,7 +229,7 @@ Export the same `NOTATION_TRACK_KEY` on every machine and CI runner that execute
 export NOTATION_TRACK_KEY="your-shared-track-key"
 ```
 
-`track: "hmac"` also stabilizes secrets imported into `path` from another folder or environment, because Infisical does not pin versions on imported secrets.
+`track: "hmac"` also stabilises secrets imported into `path` from another folder or environment, because Infisical does not pin versions on imported secrets.
 
 ## Reference
 
@@ -245,7 +245,7 @@ Every `InfisicalSecret` accepts these `config` parameters (all required `string`
 | :--- | :--- |
 | `projectId` | Infisical project ID containing the secret |
 | `environment` | Infisical environment slug such as `"dev"`, `"prod"`, or `deployment().stage` |
-| `path` | Normalized folder path inside the environment such as `"/"` or `"/orders"` |
+| `path` | Normalised folder path inside the environment such as `"/"` or `"/orders"` |
 | `key` | Secret key name in Infisical |
 | `track` | `"hmac"` or `"scrypt"` mode that hashes expanded values instead of pinning versions |
 
@@ -264,7 +264,7 @@ Each `InfisicalSecret` instance exposes:
 
 `InfisicalSecret` queries Infisical live on every `plan` and `deploy`, updating downstream consumers only when `revision` or source parameters change:
 
-| Mode | Behavior |
+| Mode | Behaviour |
 | :--- | :--- |
 | `undefined` | Pins secret ID and version on static secrets, or re-deploys on every run for `${...}` references |
 | `"hmac"` | Compares a salted HMAC-SHA256 digest of the expanded value using `NOTATION_TRACK_KEY` |

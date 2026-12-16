@@ -42,9 +42,9 @@ The package also never runs `op item list`. `op item get` resolves names, and re
 
 `sources.Field` wraps `OnePasswordSecret` for use in config. `secrets.ApiCredential` uses the same reader with a fixed `credential` field. A read never invokes the writer. The stateless runtime reads the item again when loading a credential and checks its revision.
 
-The writer in `src/stateless/secrets.ts` calls `op item get` before resolving `initialValue`. Only an explicit missing-item response permits creation. A missing field, ambiguous title or authorization failure stops the deploy. The writer sends the API Credential template to `op item create -` on stdin. On Unix, `op` requires a pipe rather than Node's socket, so a fixed shell pipeline forwards the JSON. The shell receives the command arguments as positional parameters. The token never appears in the command or environment.
+The writer in `src/stateless/secrets.ts` calls `op item get` before resolving `initialValue`. Only an explicit missing-item response permits creation. A missing field, ambiguous title or authorisation failure stops the deploy. The writer sends the API Credential template to `op item create -` on stdin. On Unix, `op` requires a pipe rather than Node's socket, so a fixed shell pipeline forwards the JSON. The shell receives the command arguments as positional parameters. The token never appears in the command or environment.
 
-The writer discards create diagnostics and reads the item back by title to verify the value. If a write fails, check the vault before retrying. A collection rejects duplicate writers for the same vault and title, but separate processes can create duplicate titles. Serialize the first deployment.
+The writer discards create diagnostics and reads the item back by title to verify the value. If a write fails, check the vault before retrying. A collection rejects duplicate writers for the same vault and title, but separate processes can create duplicate titles. Serialise the first deployment.
 
 ### Live Cloudflare test
 

@@ -88,7 +88,7 @@ Saving the bound `originalWrite` for `encodeReconcilerEvent` while routing `proc
 
 In `"pretty"` mode, `createPrettyRenderer` wraps `createLoggerReconcilerSubscriber` (`packages/reconciler/src/logger-subscriber.ts`). It styles output with `node:util` `styleText`, writing `"info"` events to `process.stdout` and `"warn"` / `"error"` events to `process.stderr`; `formatPrettyEvent` suppresses `decision: "noop"` events (`undefined`).
 
-## Mermaid Visualization
+## Mermaid Visualisation
 
 `createMermaidFlowChart` (`packages/core/src/visualiser/chart.ts`) emits a `flowchart TD` graph for `notation viz`. `generateGraph` (`packages/cli/src/visualise.ts`) calls `getResourceGraph` with `declarationChecks: false` and `mode: state === false ? "stateless" : "stateful"` so stateless projects render without tripping the mode guard. Because resource and group IDs may contain spaces, braces (such as `/todos/{id}`), or markup characters, nodes and subgraphs use positional IDs (`r0`, `r1`, ... and `g0`, `g1`, ...) with display strings moved into quoted labels.
 
@@ -104,7 +104,7 @@ For each SSE client, the route calls `reply.hijack()` and writes `Content-Type: 
 
 1. Guards against overlapping reads (`if (reading || closed) return`).
 2. Reads `await state.values()` via `readStateSnapshot(state)` and builds an object keyed by `node.id`.
-3. Serializes the snapshot with `JSON.stringify` and compares it against `lastSnapshot`.
-4. Writes `data: ${snapshot}\n\n` only when the serialized JSON string changed.
+3. Serialises the snapshot with `JSON.stringify` and compares it against `lastSnapshot`.
+4. Writes `data: ${snapshot}\n\n` only when the serialised JSON string changed.
 
 The server clears the interval timer when `request.raw` emits `"close"`. In the browser, `useRemoteState` (`packages/dashboard/src/hooks/remote-state.ts`) consumes `/state` via `new EventSource("/state")`.

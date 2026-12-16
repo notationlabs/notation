@@ -127,5 +127,5 @@ Notation ships dedicated packages so your project installs only the cloud provid
 | :--- | :--- |
 | `@notation/aws` | Lambda, API Gateway, SQS, and EventBridge |
 | `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2, and Secrets |
-| `@notation/std` | File and zip artifacts, environment variable and `.env` credential sources, and `/stateless` equivalents |
+| `@notation/std` | File and zip artefacts, environment variable and `.env` credential sources, and `/stateless` equivalents |
 | `@notation/infisical` | Infisical vault credential sources |

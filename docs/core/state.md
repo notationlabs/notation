@@ -2,7 +2,7 @@
 
 Use a managed Cloudflare store so your teammates and CI can update the same resources. Notation records what it deployed and where each run stopped, separately for each `<app>:<stage>`. The machine running Notation still makes the cloud API calls.
 
-| Mode | Behavior |
+| Mode | Behaviour |
 | :--- | :--- |
 | `cloudflare.stateStore({ name, token })` | Let Notation create and manage the store for your app |
 | `{ url, token }` | Connect to a store you manage separately |

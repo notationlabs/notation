@@ -178,13 +178,13 @@ Credential sources such as `sources.Env`, `sources.Dotenv`, and `InfisicalSecret
 - **`"scrypt"`** – Runs `crypto.scrypt(value, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 })` and returns `scrypt:<hex>`. `maxmem` is 256 MiB because `N = 2^17` with `r = 8` requires 128 MiB, exceeding Node's 32 MiB default.
 - **`"hmac"`** – Requires `process.env.NOTATION_TRACK_KEY` (`assertTrackKey`) and computes `HMAC-SHA256(key)` over `salt + "\0" + value`, returning `hmac:<hex>`.
 
-`trackRevision` memoizes pending and resolved promises in a process-level `Map` keyed by `SHA-256(JSON.stringify([track, key, salt, value]))`. Rejected entries are deleted, and neither plaintext values nor track keys sit in the cache key.
+`trackRevision` memoises pending and resolved promises in a process-level `Map` keyed by `SHA-256(JSON.stringify([track, key, salt, value]))`. Rejected entries are deleted, and neither plaintext values nor track keys sit in the cache key.
 
 ## Redacted Wrapper
 
-`Redacted<T>` (`packages/core/src/secrets/redacted.ts`) wraps secret strings in a private `#value` field to prevent accidental serialization or logging:
+`Redacted<T>` (`packages/core/src/secrets/redacted.ts`) wraps secret strings in a private `#value` field to prevent accidental serialisation or logging:
 
-| Member | Behavior |
+| Member | Behaviour |
 | :--- | :--- |
 | `unwrap()` | Returns the underlying `#value` at the final provider boundary |
 | `[Symbol.toPrimitive]()` | Throws `RedactedValueError` |

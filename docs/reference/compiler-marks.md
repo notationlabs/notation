@@ -44,7 +44,7 @@ List clauses (`shared`, `runtime`, `keys`, and `outputs`) accept comma-separated
 
 Calls to `@declaration`-marked builders in user modules must satisfy four static rules (see [Module Analysis](../internals/module-analysis.md)):
 
-- **Top-level binding** – Must initialize a single top-level `const` declaration (`const fn = $myFn({ ... })` or `export const fn = $myFn({ ... })`).
+- **Top-level binding** – Must initialise a single top-level `const` declaration (`const fn = $myFn({ ... })` or `export const fn = $myFn({ ... })`).
 - **Object-literal options** – Must pass one object-literal argument without spreads, computed keys, or getters/setters.
 - **Single declaration per module** – At most one top-level declaration call per module is permitted; calls inside another `@declaration`-marked wrapper function are skipped.
 - **Module kind boundaries** – Rejected in `files.infra` and `files.shared`; `files.shared` modules also cannot import `@declaration` or `@resource` functions (see [Module Boundaries Reference](./module-boundaries.md)).
@@ -70,7 +70,7 @@ Any clause other than `runtime:` throws during mark parsing.
 
 `@resource` accepts three forms:
 
-| Form | Behavior |
+| Form | Behaviour |
 | :--- | :--- |
 | `@resource` | Deploy-only resource that fails the build if called or passed into kept runtime options |
 | `@resource runtime:` | Empty projection that replaces resource instances passed into kept options with `{}` |

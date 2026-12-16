@@ -67,9 +67,9 @@ The dashboard opens state read-only, so it never acquires a hold or blocks concu
 
 ## Resource tree
 
-The left sidebar organizes every recorded resource in the stage by its `group` ancestry:
+The left sidebar organises every recorded resource in the stage by its `group` ancestry:
 
-| Element | Behavior |
+| Element | Behaviour |
 | :--- | :--- |
 | Nested groups | Renders [resource groups](../core/resources.md) as `<group.type> <group.id>` headings |
 | Group sorting | Orders groups alphabetically at each nesting level by `type` and `id` |

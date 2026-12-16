@@ -83,7 +83,7 @@ For `worker()` declarations with `code.type === "file"`, `readEntryExports(file,
 
 A version holds every binding of the Worker, so a binding that it leaves out, a secret too, is gone from it. `WorkerScript` handles secrets as follows:
 
-| Phase   | Behavior                                                                                                                                                                                                            |
+| Phase   | Behaviour                                                                                                                                                                                                            |
 | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Create  | The version sends every `Secrets` entry as a `secret_text` binding                                                                                                                                                  |
 | Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
@@ -175,7 +175,7 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` (`packages/cloudflare/src/resources/kv/kv-operations.ts`) uses the Blueprints `KV` client (`packages/cloudflare/src/api/kv.ts`) to coordinate eventual consistency across `create` and `update`:
 
-| Phase | Behavior |
+| Phase | Behaviour |
 | :--- | :--- |
 | Pre-write check | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
 | Write | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim |
@@ -186,7 +186,7 @@ The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudfla
 
 ### JSON validation
 
-`jsonSchema()` (`packages/cloudflare/src/json.ts`) validates synchronously against strict JSON rules. It rejects non-finite numbers (`NaN`, `Infinity`), `undefined` at any depth, non-plain objects, sparse arrays, arrays with extra keys, `__proto__` keys, and UTF-8 payloads over `25 * 1024 * 1024` bytes as serialized by `sortedJson.encode`.
+`jsonSchema()` (`packages/cloudflare/src/json.ts`) validates synchronously against strict JSON rules. It rejects non-finite numbers (`NaN`, `Infinity`), `undefined` at any depth, non-plain objects, sparse arrays, arrays with extra keys, `__proto__` keys, and UTF-8 payloads over `25 * 1024 * 1024` bytes as serialised by `sortedJson.encode`.
 
 `KVJsonValue` encodes and decodes with `sortedJson.encode` and `sortedJson.decode`. If `read` encounters corrupt or non-JSON text in KV, `jsonEncoding.decode` returns the raw text (if valid as a JSON string) or `<N characters that are not a valid JSON value>`. This lets `plan` detect drift and repair the key instead of failing schema validation. Because `Value` is a non-hidden `param` returned on `read`, KV values are stored in both `params` and `outputs` in state.
 
@@ -210,7 +210,7 @@ When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers
 
 ### Image build hashing
 
-`hashBuildInput` (`packages/cloudflare/src/resources/containers/build-context.ts`) computes a length-prefixed SHA-256 over `PLATFORM = "linux/amd64"`, sorted `BuildArgs`, `Dockerfile` bytes, and a sorted recursive walk of `Context`. The walk hashes file bytes, octal permissions, symlink targets, and directory modes while skipping `.git`, normalizing path separators to `/`, and ignoring `.dockerignore`.
+`hashBuildInput` (`packages/cloudflare/src/resources/containers/build-context.ts`) computes a length-prefixed SHA-256 over `PLATFORM = "linux/amd64"`, sorted `BuildArgs`, `Dockerfile` bytes, and a sorted recursive walk of `Context`. The walk hashes file bytes, octal permissions, symlink targets, and directory modes while skipping `.git`, normalising path separators to `/`, and ignoring `.dockerignore`.
 
 `ContainerImage` (`packages/cloudflare/src/resources/containers/container-image.ts`) uses the first `32` hex characters as `Tag` (`TAG_LENGTH = 32`) and marks `Context`, `Dockerfile`, and `BuildArgs` as `hidden: true`.
 
@@ -235,7 +235,7 @@ When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers
 
 `SecretsStore` (`packages/cloudflare/src/resources/secrets-store/secrets-store.ts`) adopts the account's existing store via `listStores` (one per account). If none exists, it creates `DEFAULT_STORE_NAME = "default_secrets_store"` and re-adopts on concurrent creation races. Its `delete` handler is a no-op.
 
-### Secret synchronization
+### Secret synchronisation
 
 `SecretsStoreSecret` (`packages/cloudflare/src/resources/secrets-store/secrets-store-secret.ts`) calls Cloudflare through the Blueprints `SecretsStore` client and follows the blueprint `cloudflare/secrets-store/secret`. `findSecret` pages through `listSecrets` (`per_page=100`, `order=name`, `direction=asc`, `search=<name>`). Because `search` also matches part of a name or a comment, it keeps only `item.name === name && item.status !== "deleted"`. A `not found` answer, such as `store_not_found`, means there is no secret.
 
@@ -247,7 +247,7 @@ Cloudflare answers each write with the secret `pending`, and makes it `active` w
 
 ### Permission scope resolution
 
-`AccountToken.deriveParams` (`packages/cloudflare/src/resources/tokens/account-token.ts`) normalizes `Policies`, `Condition`, and second-precision UTC timestamps (`toSeconds`), then resolves each permission group name via `GET .../tokens/permission_groups?name=<name>` (`tokens.listPermissionGroups`), whose `name` filter matches exactly and with case (blueprint `cloudflare/tokens/account-token` 2.3.0).
+`AccountToken.deriveParams` (`packages/cloudflare/src/resources/tokens/account-token.ts`) normalises `Policies`, `Condition`, and second-precision UTC timestamps (`toSeconds`), then resolves each permission group name via `GET .../tokens/permission_groups?name=<name>` (`tokens.listPermissionGroups`), whose `name` filter matches exactly and with case (blueprint `cloudflare/tokens/account-token` 2.3.0).
 
 To disambiguate groups that share a name across scopes, `groupId` extracts scopes from `policy.resources` keys by stripping each trailing `.segment`:
 

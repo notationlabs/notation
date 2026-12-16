@@ -18,7 +18,7 @@ notation viz
 
 ::
 
-Pass `--config` and `--stage` to visualize a non-default config or stage:
+Pass `--config` and `--stage` to visualise a non-default config or stage:
 
 ```sh [Terminal]
 notation viz --config apps/orders/notation.config.ts --stage prod
@@ -89,9 +89,9 @@ flowchart TD
 
 ## Graph evaluation
 
-`notation viz` performs the minimum work required to materialize the resource graph:
+`notation viz` performs the minimum work required to materialise the resource graph:
 
-| Step | Behavior |
+| Step | Behaviour |
 | :--- | :--- |
 | Infrastructure build | Compiles the infrastructure bundle without building runtime handlers |
 | Declaration checks | Skips declaration validation so unfinished handlers do not block diagrams |

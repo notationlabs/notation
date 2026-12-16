@@ -29,7 +29,7 @@ Create a starter project in `./notation-starter`:
 @pm.dlx("create-notation")
 ```
 
-Initialize Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
+Initialise Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
 
 ```sh [Terminal]
 cd notation-starter

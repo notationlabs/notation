@@ -1,6 +1,6 @@
 # Bundles SDK
 
-`@notation/build/resources` and `@notation/std/resources` expose deterministic artifact resources (`Bundle`, `std.fs.File`, and `std.fs.Zip`) that implement the shared `{ filePath, fileSha256 }` output contract for compute targets such as AWS Lambda and Cloudflare Workers. See [Bundles](../authoring/bundles.md) for usage examples.
+`@notation/build/resources` and `@notation/std/resources` expose deterministic artefact resources (`Bundle`, `std.fs.File`, and `std.fs.Zip`) that implement the shared `{ filePath, fileSha256 }` output contract for compute targets such as AWS Lambda and Cloudflare Workers. See [Bundles](../authoring/bundles.md) for usage examples.
 
 ## Bundle constructor
 
@@ -15,7 +15,7 @@ Declare compiled ESM bundles with `bundle(options)` from `@notation/build/resour
 export function bundle(options: BundleOptions): Bundle;
 ```
 
-`Bundle` writes artifacts under `dist/.bundles/<id>/` (`index.zip` for `"node"`, `index.mjs` for `"workerd"`) and exposes `output: { filePath: string; fileSha256: string }` matching `std.fs.File` (see [Bundle Cache](../internals/bundle-cache.md)).
+`Bundle` writes artefacts under `dist/.bundles/<id>/` (`index.zip` for `"node"`, `index.mjs` for `"workerd"`) and exposes `output: { filePath: string; fileSha256: string }` matching `std.fs.File` (see [Bundle Cache](../internals/bundle-cache.md)).
 
 ### `BundleOptions`
 
@@ -41,7 +41,7 @@ Each option enforces synchronous validation when `bundle()` runs:
 | `entry` | Key in `modules`, path relative to the project root, or absolute path |
 | `modules` | Optional map of virtual module sources keyed by bare specifier |
 
-Disk `entry` paths are read immediately and normalized relative to the project root. Virtual module keys in `modules` cannot start with `"."` or `"/"`, and all values must be strings.
+Disk `entry` paths are read immediately and normalised relative to the project root. Virtual module keys in `modules` cannot start with `"."` or `"/"`, and all values must be strings.
 
 ### `BundleConfig`
 
@@ -101,7 +101,7 @@ export type BundleExports = {
 
 Static export analysis and bundling enforce two invariants:
 
-- **`workerd` export restrictions** – On `"workerd"`, `bundle()` immediately rejects any non-`default` `const` export initialized with a primitive literal, template literal, unary/binary expression, or `undefined`, as well as namespace re-exports (`export * as ns from "..."`), because `workerd` requires exported functions, classes, or objects.
+- **`workerd` export restrictions** – On `"workerd"`, `bundle()` immediately rejects any non-`default` `const` export initialised with a primitive literal, template literal, unary/binary expression, or `undefined`, as well as namespace re-exports (`export * as ns from "..."`), because `workerd` requires exported functions, classes, or objects.
 - **Bundled output parity** – At build time, `Bundle` fails if compilation emits more than one chunk or drops any export listed in `bundle.exports.names`.
 
 ## Extension resolution
@@ -136,7 +136,7 @@ During bundle generation, `@notation/build` enforces two boundary checks across 
 - **Infra boundary protection** – Fails if the compiled bundle renders any `files.infra` project module or any `@resource` or `@declaration` function from packages. Constants are not inlined across modules (`inlineConst: false`) so accidental infra imports cannot slip past dead-code elimination.
 - **Declaration output protection** – Fails if the bundle statically reads a property listed in a `@declaration` mark's `outputs:` clause (such as `api.url` on `$worker`), requiring deploy-time outputs to pass through `env` or `bindings` instead.
 
-## File artifacts
+## File artefacts
 
 `@notation/std/resources` tracks prebuilt files and packages standalone files into deterministic archives using the same `{ filePath, fileSha256 }` output contract.
 

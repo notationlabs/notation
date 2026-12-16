@@ -113,11 +113,11 @@ export default defineConfig({
 
 Setting a kind to `[]` disables automatic classification for that kind. Providing an empty string or an array containing only `!` exclusion globs fails config validation.
 
-### Pattern normalization
+### Pattern normalisation
 
-Before matching paths relative to the config directory using POSIX glob rules, Notation normalizes each glob pattern:
+Before matching paths relative to the config directory using POSIX glob rules, Notation normalises each glob pattern:
 
-| Pattern | Normalization |
+| Pattern | Normalisation |
 | :--- | :--- |
 | Leading `!` | Marks an exclusion that prevents matching files from receiving the kind |
 | Leading `./` | Stripped after checking for `!` |

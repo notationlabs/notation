@@ -52,7 +52,7 @@ Always reference credentials via `.credentials.<name>` and pass the reference wh
 
 Because Notation never writes secret values to state, `sources.Env` and `sources.Dotenv` decide whether downstream consumers need to update from `track` (or `version` on `sources.Env`):
 
-| Option | Behavior |
+| Option | Behaviour |
 | :--- | :--- |
 | `undefined` | Re-deploys consumers on every run |
 | `track: "hmac"` | Compares a keyed HMAC-SHA256 hash using `NOTATION_TRACK_KEY` |
@@ -122,7 +122,7 @@ export const webhook = new secrets.Dotenv("webhook", {
 | :--- | :--- |
 | `initialValue` | Call a generator or copy a credential reference only if the key is absent. Keep an existing value and reject an empty one. |
 | `value` | Copy a credential reference on each deploy, writing only if the value differs. |
-| Neither | A service such as [managed state](./state.md#state-token) must supply an initializer before deployment. For read-only access, use `sources.Dotenv`. |
+| Neither | A service such as [managed state](./state.md#state-token) must supply an initialiser before deployment. For read-only access, use `sources.Dotenv`. |
 
 To follow changes to an environment variable, use `value` instead of `initialValue`:
 

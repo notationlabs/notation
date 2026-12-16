@@ -57,7 +57,7 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 
 `--credential` is repeatable on `deploy` (`<id>.<credential>@<hash>=<variable>`) and `plan` (`<id>.<credential>[@<hash>]=<variable>`), reading `process.env[variable]`. It rejects duplicate `<id>.<credential>` targets, missing resources, credential sources, credentials with `rotate`, uncreated or `"creating"` records, and resources named by `--replace`.
 
-## State mode behavior
+## State mode behaviour
 
 Project `state` configuration changes command and flag availability:
 
@@ -74,7 +74,7 @@ Override flags parse resource identifiers, instance hashes, and environment vari
 
 ### Instance hashes
 
-An instance hash is the first 8 lowercase hexadecimal characters of `SHA-256(JSON.stringify([deploymentId, sortedPrimaryKeys]))` (`[0-9a-f]{8}`). Uppercase hex inputs are normalized to lowercase. `notation plan` validates `@<hash>` when supplied and prints ready-to-run `notation deploy` commands containing resolved hashes; `notation deploy` requires `@<hash>` on new runs.
+An instance hash is the first 8 lowercase hexadecimal characters of `SHA-256(JSON.stringify([deploymentId, sortedPrimaryKeys]))` (`[0-9a-f]{8}`). Uppercase hex inputs are normalised to lowercase. `notation plan` validates `@<hash>` when supplied and prints ready-to-run `notation deploy` commands containing resolved hashes; `notation deploy` requires `@<hash>` on new runs.
 
 ### Replace targets
 
@@ -119,7 +119,7 @@ When neither `--json` nor `--pretty` is passed, `deploy`, `state deploy`, `plan`
 | TTY or active `CI` | `pretty` |
 | Non-TTY without `CI` | `json` |
 
-`CI` is active for any value other than `""`, `"false"`, or `"0"`. When non-TTY non-CI output falls back to `json`, Notation writes `"stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.\n"` to `stderr`. In `pretty` mode, ANSI colors render via Node's `util.styleText` and disable automatically when the target stream (`stdout` for `info`, `stderr` for `warn` and `error`) is not a TTY or `NO_COLOR` is set.
+`CI` is active for any value other than `""`, `"false"`, or `"0"`. When non-TTY non-CI output falls back to `json`, Notation writes `"stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.\n"` to `stderr`. In `pretty` mode, ANSI colours render via Node's `util.styleText` and disable automatically when the target stream (`stdout` for `info`, `stderr` for `warn` and `error`) is not a TTY or `NO_COLOR` is set.
 
 ## Stream routing
 

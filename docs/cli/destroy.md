@@ -90,11 +90,11 @@ Resources inside a dependency cycle tear down in reverse deploy order so cross-r
 
 If an orphaned resource's provider package or type cannot be loaded, `destroy` logs a warning and preserves that record and its dependencies. Credential source records are removed without warnings.
 
-## Provider delete behavior
+## Provider delete behaviour
 
 Most resources execute their provider delete APIs directly, with these exceptions:
 
-| Resource type | Behavior |
+| Resource type | Behaviour |
 | :--- | :--- |
 | `aws/eventBridge/DefaultEventBus` | Removes the state record and leaves the default bus intact |
 | `cloudflare/secrets-store/SecretsStore` | Removes the store's state record and deletes individual `SecretsStoreSecret` resources in Cloudflare |
