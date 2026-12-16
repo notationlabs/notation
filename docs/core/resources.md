@@ -1,6 +1,6 @@
 # Resources
 
-Every cloud resource in Notation has a stable logical `id` and a `Resource` record in state. Declare resources with logical IDs, organize related resources into groups, and express dependencies cleanly across modules.
+Every cloud resource in Notation has a stable logical `id` and a `Resource` record in state. Declare resources with logical IDs, organise related resources into groups, and express dependencies cleanly across modules.
 
 ## Logical identity
 
@@ -111,7 +111,7 @@ orderConfig.contribute({
 
 ::
 
-A resource or nested group can belong to at most one parent group, and shared companion members (such as an inline policy) initialize only when referenced.
+A resource or nested group can belong to at most one parent group, and shared companion members (such as an inline policy) initialise only when referenced.
 
 ## Dependencies
 

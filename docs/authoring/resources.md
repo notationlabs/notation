@@ -70,13 +70,13 @@ Keep three rules in mind when defining your schema and metadata:
 
 - **Use an importable `provider` specifier** – Orphan cleanup imports the resource class from `provider` after it leaves your application code, so never use a relative path.
 - **Pass `as const` to standalone schemas** – TypeScript needs literal inference on `propertyType`, `presence`, `primaryKey`, and `immutable` so `SchemaFromApi` and instance types stay exact.
-- **Keep validators pure and durable** – Notation validates with `StandardSchemaV1<T, T>` without applying transforms or defaults, and rejects non-serializable types such as functions or `Buffer`.
+- **Keep validators pure and durable** – Notation validates with `StandardSchemaV1<T, T>` without applying transforms or defaults, and rejects non-serialisable types such as functions or `Buffer`.
 
 ## Scoped physical names
 
 `WebhookEndpoint` attaches `physicalName: { maxLength: 64 }` to `name`, so `ordersWebhook` omits `name` from `config`. At deploy time, Notation generates a stage-scoped name (`<app>--<stage>--orders-webhook-<instance>`), replaces the resource create-first when `name` changes, and lets dependents read it via `ordersWebhook.outputRef("name")`.
 
-Customize the base segment or required suffix (such as `.fifo` on SQS queues) with `base` and `ending` on `PhysicalNameRule`:
+Customise the base segment or required suffix (such as `.fifo` on SQS queues) with `base` and `ending` on `PhysicalNameRule`:
 
 ```ts [src/queue-schema.ts]
 import * as v from "valibot";

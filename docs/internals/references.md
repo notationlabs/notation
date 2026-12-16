@@ -81,7 +81,7 @@ abstract class Unstringable {
 }
 ```
 
-Interpolating a ref into a plain JS template literal, concatenating with `+`, or calling `JSON.stringify` directly throws `OutputRefStringError` instead of silently serializing `"[object Object]"`.
+Interpolating a ref into a plain JS template literal, concatenating with `+`, or calling `JSON.stringify` directly throws `OutputRefStringError` instead of silently serialising `"[object Object]"`.
 
 ## Derived values
 
@@ -103,7 +103,7 @@ During resolution (`resolveDerived`), any `UNKNOWN_AFTER_APPLY` input (such as a
 
 ### Recordability checks
 
-`assertRecordable(value, where)` validates every value returned by `.map(fn)` so params remain serializable in state:
+`assertRecordable(value, where)` validates every value returned by `.map(fn)` so params remain serialisable in state:
 
 | Rule | Requirement |
 | :--- | :--- |
@@ -140,7 +140,7 @@ When code reads `dep.output` at plan time:
 
 ## Deploy views
 
-`deployViews(deps)` wraps each dependency with `Object.create(dep, ...)` and replaces `dep.config` with a lazy getter backed by `deriveParamsConfigView(dep, resolveOutputRefs(dep.config, deployLookup))`. `deployLookup` reads `token.resource.output` and throws if the target resource is not deployed yet; `Output` and `config` getters memoize once computed, while throws are not cached.
+`deployViews(deps)` wraps each dependency with `Object.create(dep, ...)` and replaces `dep.config` with a lazy getter backed by `deriveParamsConfigView(dep, resolveOutputRefs(dep.config, deployLookup))`. `deployLookup` reads `token.resource.output` and throws if the target resource is not deployed yet; `Output` and `config` getters memoise once computed, while throws are not cached.
 
 ## Input type helpers
 

@@ -57,7 +57,7 @@ Params with `physicalName` in their schema are omitted from `ConfigParams<T>`. D
 1. Evaluates `ending = rule.ending?.(params) ?? ""` (such as `".fifo"`).
 2. Calls `generatedNameBody(scope, resourceId, rule, instance.length + 1 + ending.length)` so `suffixLength` reserves exact space for `-${instance}${ending}`.
 
-Inside `generatedNameBody`, the base segment is normalized from `rule.base ? rule.base(resourceId) : resourceId`:
+Inside `generatedNameBody`, the base segment is normalised from `rule.base ? rule.base(resourceId) : resourceId`:
 
 ```ts [packages/resource/src/physical-name.ts]
 const base = (rule.base ? rule.base(resourceId) : resourceId)
@@ -75,7 +75,7 @@ return `${rule.prefix ?? ""}${scope.app}--${scope.stage}--${base}`
   .replace(/-+$/, "");
 ```
 
-Normalizing non-alphanumeric runs to single hyphens keeps `--` out of `<base>` and fits DNS-style lowercase character sets when the prefix, `app`, `stage`, and `instance` do. The prefix counts towards `rule.maxLength`. Subtracting `suffixLength` before slicing guarantees `${body}-${instance}${ending}` never exceeds `rule.maxLength`, throwing if `room < 1`.
+Normalising non-alphanumeric runs to single hyphens keeps `--` out of `<base>` and fits DNS-style lowercase character sets when the prefix, `app`, `stage`, and `instance` do. The prefix counts towards `rule.maxLength`. Subtracting `suffixLength` before slicing guarantees `${body}-${instance}${ending}` never exceeds `rule.maxLength`, throwing if `room < 1`.
 
 ## Own-name markers
 
@@ -108,6 +108,6 @@ export function fillPhysicalNames(
 }
 ```
 
-`OwnPhysicalName` is a plain JSON-serializable object so durable step checkpoints can record unresolved params before name generation runs.
+`OwnPhysicalName` is a plain JSON-serialisable object so durable step checkpoints can record unresolved params before name generation runs.
 
 `fillPhysicalNames(params, names)` recursively replaces every `{ "~physicalName": field }` marker inside arrays and plain objects with `names[field]` and merges `names` at the top level. At plan time, missing state names receive `UNKNOWN_AFTER_APPLY`; at deploy time, `names` supplies the generated or recovered physical name.

@@ -317,7 +317,7 @@ Create checks the namespace's key list, which shows writes and deletes at once, 
 
 ### `KVJsonValue`
 
-`kv.KVJsonValue` (`cloudflare/kv/KVJsonValue`) from `@notation/cloudflare/resources` stores normalized, contributable JSON (`dependencies: { namespace }`):
+`kv.KVJsonValue` (`cloudflare/kv/KVJsonValue`) from `@notation/cloudflare/resources` stores normalised, contributable JSON (`dependencies: { namespace }`):
 
 | Property | Description |
 | :--- | :--- |

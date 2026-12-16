@@ -257,8 +257,8 @@ After the graph, `throwIfFailed` reports the outcomes. If a single delete failed
 
 `packages/reconciler/src/durable/stores.ts` defines two Valibot-backed stores prefixed with `notation/` so they never collide with application stores on a shared `StoreClient`:
 
-- **`notation/resource-state`** – `resourceStateStore`, initialized to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
-- **`notation/deployment-hold`** – `deploymentHoldStore`, initialized to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
+- **`notation/resource-state`** – `resourceStateStore`, initialised to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
+- **`notation/deployment-hold`** – `deploymentHoldStore`, initialised to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
 
 ### Conditional State Sessions
 
@@ -299,7 +299,7 @@ Deploy accepts these limits. It fails with an error, or refuses before any chang
 
 ### Regression Histories
 
-Each history is a minimized sequence of code, failures and deploys whose outcome deploy keeps. The random tests find such sequences by seed. These keep them by name, with the outcome at each step, so that a change that alters one fails a named test. The tests in `histories.test.ts` also repeat the deploy, which must change nothing, and destroy, which must leave nothing.
+Each history is a minimised sequence of code, failures and deploys whose outcome deploy keeps. The random tests find such sequences by seed. These keep them by name, with the outcome at each step, so that a change that alters one fails a named test. The tests in `histories.test.ts` also repeat the deploy, which must change nothing, and destroy, which must leave nothing.
 
 | History | Outcome that deploy keeps | Test |
 | :--- | :--- | :--- |
@@ -545,7 +545,7 @@ Providers pass opaque progress cursors or polling tokens in `ResourceOperationPe
 
 ## Deployment Hold
 
-`packages/reconciler/src/durable/deployment-hold.ts` serializes workflows targeting the same `deploymentId` using `deploymentHoldStore`. The hold is a lease: the record names the holding execution and the time its lease ends.
+`packages/reconciler/src/durable/deployment-hold.ts` serialises workflows targeting the same `deploymentId` using `deploymentHoldStore`. The hold is a lease: the record names the holding execution and the time its lease ends.
 
 ```ts [packages/reconciler/src/durable/stores.ts]
 holder: v.nullable(

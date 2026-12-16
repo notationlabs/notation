@@ -52,7 +52,7 @@ Always reference credentials via `.credentials.<name>` and pass the reference wh
 
 Because Notation never writes secret values to state, `sources.Env` and `sources.Dotenv` use the `track` option to decide whether downstream consumers need to update:
 
-| Option | Behavior |
+| Option | Behaviour |
 | :--- | :--- |
 | `undefined` | Re-deploys consumers on every run |
 | `"hmac"` | Compares a keyed HMAC-SHA256 hash using `NOTATION_TRACK_KEY` |

@@ -12,7 +12,7 @@
 
 ## Declaration Watcher Diffing
 
-Every successful infra build invokes `onDeclarationModules(found)` with the sorted [`DeclarationModule[]`](./module-analysis.md) list from `infraPlugin`. In watch mode, `compile` serializes watcher updates through a promise chain (`updating = updating.then(...)`) so overlapping rebuilds never race:
+Every successful infra build invokes `onDeclarationModules(found)` with the sorted [`DeclarationModule[]`](./module-analysis.md) list from `infraPlugin`. In watch mode, `compile` serialises watcher updates through a promise chain (`updating = updating.then(...)`) so overlapping rebuilds never race:
 
 ```ts [packages/cli/src/compile.ts]
 if (modules && sameModules(found, modules)) return;
@@ -41,7 +41,7 @@ modules = found;
 | `bundleWatcher` | [Bundle input manifests](./bundle-cache.md) from `bundleInputFiles()` excluding `node_modules` |
 | `configWatcher` | `configPath()` for edits to `notation.config.ts` |
 
-`watcher` uses `ignored: /(^|[\/\\])\../` and `persistent: true`. `bundleWatcher` starts empty with `ignoreInitial: true` and syncs via `watchBundleInputs()`, filtering out `node_modules` (`!/[\/\\]node_modules[\/\\]/`) so linked workspace packages stay watched and each deploy adds new inputs and unwatches removed ones. `configWatcher` uses `ignoreInitial: true` and honors `--config` when set.
+`watcher` uses `ignored: /(^|[\/\\])\../` and `persistent: true`. `bundleWatcher` starts empty with `ignoreInitial: true` and syncs via `watchBundleInputs()`, filtering out `node_modules` (`!/[\/\\]node_modules[\/\\]/`) so linked workspace packages stay watched and each deploy adds new inputs and unwatches removed ones. `configWatcher` uses `ignoreInitial: true` and honours `--config` when set.
 
 ## Deploy Coalescing
 

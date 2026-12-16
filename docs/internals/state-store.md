@@ -194,7 +194,7 @@ export class DurableStateBackend {
 
 Prefixing keys with `${encodeURIComponent(deploymentId)}:` keeps deployments disjoint inside a shared `notation/resource-state` table. Orphan cleanup in one deployment cannot read or delete another deployment's stores.
 
-Calling `get(id)` or `snapshot(id)` reads `store(resourceStateStore, storeId(id)).get()`. Because `@notation/durable` initializes missing stores on first access, reading an uncreated resource inserts a `null`-state row, which `toStateNode` maps to `undefined`.
+Calling `get(id)` or `snapshot(id)` reads `store(resourceStateStore, storeId(id)).get()`. Because `@notation/durable` initialises missing stores on first access, reading an uncreated resource inserts a `null`-state row, which `toStateNode` maps to `undefined`.
 
 `values()` enumerates all store IDs with `listStores(resourceStateStore)`, filters by `#prefix`, fetches snapshots in parallel, and omits `null` entries.
 
@@ -202,7 +202,7 @@ Calling `get(id)` or `snapshot(id)` reads `store(resourceStateStore, storeId(id)
 
 `MemoryStateBackend` (`packages/state/src/state.ts`) backs unit tests and offline plan simulation from an in-memory `Record<string, StateNode>` seed.
 
-Initialization and every `get()` or `values()` call deep-clone state via `structuredClone` so callers cannot mutate internal state through shared references. `values()` returns records sorted ascending by `id`.
+Initialisation and every `get()` or `values()` call deep-clone state via `structuredClone` so callers cannot mutate internal state through shared references. `values()` returns records sorted ascending by `id`.
 
 ## Runtime Admission
 
@@ -210,7 +210,7 @@ Initialization and every `get()` or `values()` call deep-clone state via `struct
 
 Before starting `ExecutionDispatcher`, `run(router, opts)` calls `#admit(opts)` to register `{ executionId, workflowId, params: { ...params, deploymentId: this.deploymentId } }`:
 
-| Condition | Behavior |
+| Condition | Behaviour |
 | :--- | :--- |
 | New execution ID | Admits with `"accepted"` and binds `deploymentId` and `workflowId` |
 | Existing execution ID | Throws `ExecutionAdmissionError` with code `"EXECUTION_ID_CONFLICT"`, whatever the execution's workflow, deployment or status |

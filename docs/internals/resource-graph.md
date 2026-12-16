@@ -77,7 +77,7 @@ The returned accessor returns `undefined` when no collection is active and invok
 
 ## Resource groups
 
-`ResourceGroup` organizes resources and nested subgroups under a shared container with `type`, `id`, `config`, `resources`, and `groups`. When constructed during an active collection, the constructor pushes `this` into `collection.graph.resourceGroups`.
+`ResourceGroup` organises resources and nested subgroups under a shared container with `type`, `id`, `config`, `resources`, and `groups`. When constructed during an active collection, the constructor pushes `this` into `collection.graph.resourceGroups`.
 
 ### Parent chains
 

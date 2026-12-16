@@ -149,7 +149,7 @@ export class NodeDurableRuntime {
 }
 ```
 
-Key runtime behaviors:
+Key runtime behaviours:
 
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.

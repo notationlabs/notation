@@ -1,6 +1,6 @@
 # Architecture
 
-Notation separates authoring, compilation, planning, and durable state execution across focused workspace packages backed by `@notation/durable`. Package boundaries and singleton invariants keep deploy-time and runtime artifacts isolated without cross-copy corruption.
+Notation separates authoring, compilation, planning, and durable state execution across focused workspace packages backed by `@notation/durable`. Package boundaries and singleton invariants keep deploy-time and runtime artefacts isolated without cross-copy corruption.
 
 ## Package dependency graph
 
@@ -58,7 +58,7 @@ Every `plan`, `deploy`, and `destroy` invocation transforms source modules on di
 `compile({ entryPoint, files })` in `@notation/cli` (`packages/cli/src/compile.ts`) shares one `ModuleAnalyses` instance across two Rolldown passes:
 
 1. **Infra pass (`compileInfra`)** – Bundles `infraEntry` (`"notation:infra-entry"`) with `infraEntryPlugin` and `infraPlugin` (`platform: "node"`, `sourcemap: true`) into `dist/`. Strips non-declaration runtime code and emits a sorted `DeclarationModule[]` list.
-2. **Runtime pass (`compileRuntimeModules`)** – Filters `DeclarationModule` entries that define `entry`. Bundles each with `functionBuildOptions(module.platform)` and `runtimePlugin` into a single-file ESM artifact at `dist/<module path>/index.mjs`.
+2. **Runtime pass (`compileRuntimeModules`)** – Filters `DeclarationModule` entries that define `entry`. Bundles each with `functionBuildOptions(module.platform)` and `runtimePlugin` into a single-file ESM artefact at `dist/<module path>/index.mjs`.
 
 ### Graph collection
 

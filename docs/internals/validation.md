@@ -1,6 +1,6 @@
 # Validation
 
-`@notation/resource` checks resource schemas against provider API types at compile time and normalizes parameter diffs for planning. At runtime, it validates values with Standard Schema V1 across seven lifecycle points while filtering unknown placeholders and redacting secrets.
+`@notation/resource` checks resource schemas against provider API types at compile time and normalises parameter diffs for planning. At runtime, it validates values with Standard Schema V1 across seven lifecycle points while filtering unknown placeholders and redacting secrets.
 
 ## Compile-time schema verification
 
@@ -63,7 +63,7 @@ Only `propertyType === "param"` entries that are neither `volatile` nor `hidden`
 
 `withDefaults(schema, values)` returns a copy of `values` in which each `"param"` that is `undefined` or missing holds its schema item's `default`. Items without `default` are left as they are.
 
-`diffParams(schema, previous, desired, { canUpdate })` runs `withDefaults` and then `toComparableParams` on both sides, and normalizes kind mismatches before diffing via `deep-object-diff`. Any changed or unknown nested path is promoted to the whole top-level field in `patch`.
+`diffParams(schema, previous, desired, { canUpdate })` runs `withDefaults` and then `toComparableParams` on both sides, and normalises kind mismatches before diffing via `deep-object-diff`. Any changed or unknown nested path is promoted to the whole top-level field in `patch`.
 
 Drift detection passes a read to `diffParams`, and a key missing from a read means the read did not observe it. So `decideDriftAction` (`packages/reconciler/src/plan.ts`) fills defaults into the desired params only, and then keeps the fields that both the read and the desired params hold. A read that returns `null` is compared with a `default: null` param that config leaves unset, while a field that the read leaves out is not compared.
 
@@ -81,7 +81,7 @@ export const UNKNOWN_AFTER_APPLY = { $unknown: "after-apply" } as const;
 
 In `diffParams`, any field with `containsUnknownAfterApply(desiredComparable[name])` is included in `changed` and `patch`. Any resulting `ParamReplaceField` is marked `known: false`.
 
-## Kind-mismatch normalization
+## Kind-mismatch normalisation
 
 `deep-object-diff` compares arrays and plain objects by enumerable property keys. `{}` vs `[]` or `{ "0": "x" }` vs `["x"]` would otherwise diff as equal. Before calling `diff` or `detailedDiff`, `diffParams` and `changedKeys` pass `previous` through `nullKindChanges(previous, desired)`:
 
@@ -107,7 +107,7 @@ Replacing any mismatched container in `previous` with `null` forces `deep-object
 
 `ValidationPoint` identifies the seven lifecycle stages where `validateValues` runs Standard Schema V1 validators:
 
-| Point | Behavior |
+| Point | Behaviour |
 | :--- | :--- |
 | `declaration` | Validates `resource.config` inside the constructor |
 | `plan` | Validates known resolved params via `validateParams` |

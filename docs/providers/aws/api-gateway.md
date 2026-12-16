@@ -47,7 +47,7 @@ export const NewOrder = v.object({
 
 ::
 
-Each `api()` call provisions an HTTP API (`ProtocolType: "HTTP"`) with an auto-deploying `$default` stage serving from the root URL. Handlers can return either a structured HTTP response (`{ statusCode, headers?, body?, cookies?, isBase64Encoded? }`) or a JSON-serializable object returned with status `200`.
+Each `api()` call provisions an HTTP API (`ProtocolType: "HTTP"`) with an auto-deploying `$default` stage serving from the root URL. Handlers can return either a structured HTTP response (`{ statusCode, headers?, body?, cookies?, isBase64Encoded? }`) or a JSON-serialisable object returned with status `200`.
 
 ## Multiple routes
 
@@ -147,7 +147,7 @@ export const ordersApi = api({ id: "orders-api" });
 
 Pass `schema: null` on routes that must reject non-empty request bodies. Self-bound `defineRoute()` targets cannot also be wired through `router()`.
 
-## JWT authorization
+## JWT authorisation
 
 Use `jwtAuthorizer()` to validate bearer tokens in `$request.header.Authorization` at API Gateway before requests reach your Lambda functions:
 
@@ -310,7 +310,7 @@ Router validation and integration rules:
 
 `JwtAuthorizerGroup` (detectable via `isJwtAuthorizerGroup()`) exposes `.api`, `.auth` (`AuthInstance`), `.claims`, and `.scopes`.
 
-| Rule | Behavior |
+| Rule | Behaviour |
 | :--- | :--- |
 | Same API required | `withAuthorizer(auth)` and `defineRoute({ auth })` throw if `auth` belongs to another API |
 | Unique name per API | Both `id` and `name ?? id` must be unique within an API |

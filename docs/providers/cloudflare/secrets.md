@@ -158,7 +158,7 @@ export const ordersDeployTokenSecret = new secretsStore.SecretsStoreSecret(
 );
 ```
 
-Keep these operational behaviors in mind when using `AccountToken`:
+Keep these operational behaviours in mind when using `AccountToken`:
 
 - **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
@@ -239,11 +239,11 @@ Notation uses `resources` to disambiguate permission group names that exist at m
 
 #### Conditions
 
-`Condition` accepts `{ requestIp?: { in?: string[]; notIn?: string[] } }` containing CIDR strings, `OutputRef<string>`, or `Derived<string>`. Ranges are sorted and normalized so list order never triggers updates. An empty `in` or `notIn` list doesn't restrict the token, so Notation treats it as no condition.
+`Condition` accepts `{ requestIp?: { in?: string[]; notIn?: string[] } }` containing CIDR strings, `OutputRef<string>`, or `Derived<string>`. Ranges are sorted and normalised so list order never triggers updates. An empty `in` or `notIn` list doesn't restrict the token, so Notation treats it as no condition.
 
 #### Lifetimes
 
-`ExpiresOn` and `NotBefore` accept ISO 8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SSZ` or `.sssZ`), normalized to whole seconds. A create needs an `ExpiresOn` in the future.
+`ExpiresOn` and `NotBefore` accept ISO 8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SSZ` or `.sssZ`), normalised to whole seconds. A create needs an `ExpiresOn` in the future.
 
 #### Token drift
 

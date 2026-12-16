@@ -49,7 +49,7 @@ export type DeclarationMark = {
 };
 ```
 
-Each clause controls compiler behavior across the infra and runtime passes:
+Each clause controls compiler behaviour across the infra and runtime passes:
 
 | Clause | Purpose |
 | :--- | :--- |
@@ -68,7 +68,7 @@ List clauses (`shared`, `runtime`, `keys`, `outputs`) accept comma-separated nam
 
 A `@resource` tag produces `{ kind: "resource", runtime?: string[] }` in three forms:
 
-| Form | Behavior |
+| Form | Behaviour |
 | :--- | :--- |
 | `@resource` | Marks a deploy-only resource; any runtime reference fails |
 | `@resource runtime:` | Sets `runtime` to `[]`; `stripForRuntime` replaces the argument with `{}` |
@@ -80,7 +80,7 @@ Any clause on `@resource` other than `runtime:` throws.
 
 `readModuleTable(module, where)` records `marks`, non-type `imports`, non-type `exports` (`{ local }` or `{ source, imported }`), and `stars` (`export * from` sources). `imports` maps each local name to `{ source, imported, statement, specifier }`, using `"default"` and `"*"` for default and namespace imports.
 
-Marks attach from `leadingJsDoc` on top-level or exported `FunctionDeclaration` nodes (including `export default function name`) and single-declarator `VariableDeclaration` statements whose unwrapped initializer `isFunction`. `export default <expr>` is recorded under local name `"*default*"`.
+Marks attach from `leadingJsDoc` on top-level or exported `FunctionDeclaration` nodes (including `export default function name`) and single-declarator `VariableDeclaration` statements whose unwrapped initialiser `isFunction`. `export default <expr>` is recorded under local name `"*default*"`.
 
 ### Nearest tsconfig resolution
 
@@ -154,7 +154,7 @@ When `mark.entryOption` and `mark.entry` are set and the declaration provides th
 `kindOf(file)` resolves `this.root` via `realRoot` (`fs.realpathSync`), computes the relative POSIX path, and caches results per absolute path:
 
 - **Ignored directories** – Any path segment (excluding the filename itself) matching `isIgnoredDirectory` (`dist`, `node_modules`, or starting with `.`) receives no kind. Paths outside `this.root` also receive no kind.
-- **Glob normalization** – `parseGlob` strips leading `!` (negated) and `./`, converts trailing `/` to `<body/>**`, and expands globs without `globCharacters` (`/[*?[{]/`) to `[body, `${body}/**`]`. Matching avoids filesystem calls so new watch-mode directories classify immediately.
+- **Glob normalisation** – `parseGlob` strips leading `!` (negated) and `./`, converts trailing `/` to `<body/>**`, and expands globs without `globCharacters` (`/[*?[{]/`) to `[body, `${body}/**`]`. Matching avoids filesystem calls so new watch-mode directories classify immediately.
 - **Negations** – A file matching any negated `!` glob of a kind does not receive that kind.
 
 ### Overlap checks
