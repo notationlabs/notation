@@ -1,6 +1,6 @@
 # Transforms
 
-`@notation/build` compiles one TypeScript codebase into a Node deployment bundle and per-function ESM bundles. It synthesizes virtual entries, rewrites ASTs with `MagicString`, and enforces platform and boundary invariants in Rolldown hooks. This transformation layer spans `infra-entry.ts`, `infra-strip.ts`, `runtime-strip.ts`, `plugins.ts`, `platforms.ts`, `output-reads.ts`, and `options.ts` in `packages/build/src/`.
+`@notation/build` compiles one TypeScript codebase into a Node deployment bundle and per-function ESM bundles. It synthesises virtual entries, rewrites ASTs with `MagicString`, and enforces platform and boundary invariants in Rolldown hooks. This transformation layer spans `infra-entry.ts`, `infra-strip.ts`, `runtime-strip.ts`, `plugins.ts`, `platforms.ts`, `output-reads.ts`, and `options.ts` in `packages/build/src/`.
 
 ## Infra entry synthesis
 
@@ -22,7 +22,7 @@ Because ES modules execute once per module graph, a declaration module imported 
 
 In watch mode (`this.meta.watchMode`), `globBases` extracts the static prefix before the first glob character of each `files.runtime` pattern. It walks up to `files.root` if that directory does not exist yet and registers each directory with `this.addWatchFile`.
 
-Pair `infraEntryPlugin` with `watch: { exclude: infraWatchExclude }` (`**/dist/**`, `**/node_modules/**`, `**/.*/**`). Generated artifacts and `.notation/` state writes then never trigger rebuild loops.
+Pair `infraEntryPlugin` with `watch: { exclude: infraWatchExclude }` (`**/dist/**`, `**/node_modules/**`, `**/.*/**`). Generated artefacts and `.notation/` state writes then never trigger rebuild loops.
 
 ## Infra build plugin
 
@@ -66,7 +66,7 @@ In `generateBundle`, `infraPlugin` runs `keptStaticImport` over each emitted chu
 1. **Roots** – Starts from `infraRoots(analyses, entryPoint)`.
 2. **Whole modules** – Modules without a declaration outside `files.runtime` (`infra`, `shared`, unmatched) run whole. They demand every non-type module import/re-export edge and every non-provided imported binding.
 3. **Declaration modules** – Demand only `statementReferences(declaration.statement)` (excluding `mark.runtime` options) and their transitive local statements.
-4. **Stripped runtime modules** – Demand only the specific exports requested by kept code (expanding `*` across local exports and `export * from`). Keeps only their owner statements and imports while dropping side-effect imports and unrelated initializers.
+4. **Stripped runtime modules** – Demand only the specific exports requested by kept code (expanding `*` across local exports and `export * from`). Keeps only their owner statements and imports while dropping side-effect imports and unrelated initialisers.
 
 If any demanded reference resolves to `providerOfModule(source)` (such as `cloudflare:workers`), `RuntimeStrips.#fail` throws immediately. The error reports the originating deploy-time file, `line:column`, the importing module, and `runtime` option advice.
 
@@ -124,7 +124,7 @@ For declaration modules in `transform`, `stripForRuntime` (`packages/build/src/r
 
 ### Resource argument stubbing
 
-When `resourceStub` finds a `memberPath` (`orderQueue` or `queues.orders`) imported from `files.infra` inside a kept option, it traces `importedValue` / `exportedValue` / `localValue` / `followKeys` to a `const` initialized by a `@resource` call:
+When `resourceStub` finds a `memberPath` (`orderQueue` or `queues.orders`) imported from `files.infra` inside a kept option, it traces `importedValue` / `exportedValue` / `localValue` / `followKeys` to a `const` initialised by a `@resource` call:
 
 - **Bare `@resource`** – Left unreplaced so `checkReference` fails with an infra-value error.
 - **`@resource runtime:`** – Replaced with `{}`.
@@ -156,7 +156,7 @@ On match, `describeOutputRead` formats the error using `owner.mark.name` (for ex
 
 ### Uncovered patterns
 
-Because `findOutputRead` operates statically on direct member paths without analyzing `node_modules/`, it misses destructuring (`const { url } = api`), local `const` aliases, declaration values passed to helpers, and computed non-literal keys. Runtime entries of declaration packages backstop this check with throwing non-enumerable getters for each property in `outputs:`.
+Because `findOutputRead` operates statically on direct member paths without analysing `node_modules/`, it misses destructuring (`const { url } = api`), local `const` aliases, declaration values passed to helpers, and computed non-literal keys. Runtime entries of declaration packages backstop this check with throwing non-enumerable getters for each property in `outputs:`.
 
 ## Platform profiles
 
@@ -187,7 +187,7 @@ The `transform.define` map replaces `process.env.NODE_ENV` along with `global.pr
 Because `workerd` refuses main modules that export non-function, non-class, non-object values (primitives, `null`, `undefined`, or module namespace objects), `workerd.checkExports` runs during `stripForInfra` and `readEntryExports`:
 
 - Rejects `export * as ns from "..."` namespace re-exports.
-- Rejects top-level `const` exports initialized to `isPrimitive` (`Literal` except regex, `TemplateLiteral`, `UnaryExpression`, `BinaryExpression`, or `undefined`).
+- Rejects top-level `const` exports initialised to `isPrimitive` (`Literal` except regex, `TemplateLiteral`, `UnaryExpression`, `BinaryExpression`, or `undefined`).
 
 `let` and `var` exports are left unchecked because modules may assign object values later at runtime.
 

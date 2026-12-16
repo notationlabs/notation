@@ -1,6 +1,6 @@
 # Credential Sources
 
-Author custom credential source plugins with `@notation/resource` to pull secrets from external vaults, files, or internal stores without storing plaintext in state. Modeling secret changes through an opaque `revision` string lets Notation detect rotations across machines, keep unchanged consumers untouched, and hold secret bytes strictly in process memory.
+Author custom credential source plugins with `@notation/resource` to pull secrets from external vaults, files, or internal stores without storing plaintext in state. Modelling secret changes through an opaque `revision` string lets Notation detect rotations across machines, keep unchanged consumers untouched, and hold secret bytes strictly in process memory.
 
 Install `@notation/resource` alongside a [Standard Schema V1](https://standardschema.dev) validator such as Valibot:
 

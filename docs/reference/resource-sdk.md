@@ -54,7 +54,7 @@ export type DefineResourceMeta = {
 };
 ```
 
-Each metadata field controls a specific reconciler behavior:
+Each metadata field controls a specific reconciler behaviour:
 
 | Property | Description |
 | :--- | :--- |
@@ -65,7 +65,7 @@ Each metadata field controls a specific reconciler behavior:
 | `replaceCreatesFirst` | Replaces create-first without `physicalName` when each creation yields a distinct key |
 | `readLagsCreate` | Retries `ResourceNotFoundError` from post-create `read` calls for eventually consistent providers |
 
-`provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false` (see [Recovery](../internals/recovery.md) for `readLagsCreate` retry behavior).
+`provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false` (see [Recovery](../internals/recovery.md) for `readLagsCreate` retry behaviour).
 
 ## Schema definition
 
@@ -265,7 +265,7 @@ Notation puts `config[key]` first when set, sorts contributed items deterministi
 
 ## Durability rules
 
-All params, read results, and state records must be serializable as `DurableValue`:
+All params, read results, and state records must be serialisable as `DurableValue`:
 
 ```ts [@notation/resource]
 export type DurableValue =
@@ -285,11 +285,11 @@ export type DurableValue =
 export type DurableObject = { [key: string]: DurableValue };
 ```
 
-`ResolveSchema<S>` wraps each validator output type in `Durable<T>`. Primitives, `Date`, `Error`, arrays, tuples, `Map`, `Set`, plain objects, and interfaces remain intact, whereas `Function` and class instances with methods (such as `Buffer`) evaluate to `never` so non-serializable values fail at compile time.
+`ResolveSchema<S>` wraps each validator output type in `Durable<T>`. Primitives, `Date`, `Error`, arrays, tuples, `Map`, `Set`, plain objects, and interfaces remain intact, whereas `Function` and class instances with methods (such as `Buffer`) evaluate to `never` so non-serialisable values fail at compile time.
 
 ## Resource groups
 
-Extend `ResourceGroup<C>` from `@notation/resource` to organize related resources or nested groups under a single logical construct:
+Extend `ResourceGroup<C>` from `@notation/resource` to organise related resources or nested groups under a single logical construct:
 
 ```ts [@notation/resource]
 export type ResourceGroupId = { type: string; id: string };

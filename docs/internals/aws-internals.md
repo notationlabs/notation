@@ -16,7 +16,7 @@ export class AwsResourceGroup<
 
 High-level groups validate IDs and cross-resource invariants during module evaluation or inside `whenLoaded` callbacks. This runs before the planner builds the resource graph (see [Resource Graph](./resource-graph.md)).
 
-## Client initialization
+## Client initialisation
 
 SDK v3 clients are constructed lazily on first use rather than at import time. Offline commands (`notation compile`, `notation viz`) therefore never load AWS config files or fail when credentials are absent.
 
@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoizes seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
 
@@ -52,7 +52,7 @@ Each of these resources handles its errors in its own `try`/`catch`. A `catch` f
 
 `awsCallMayHaveTakenEffect` (`packages/aws/src/resources/utils/errors.ts`) returns true when a call may have taken effect without a response reaching the caller. It reads the errors of the Blueprints clients and of the AWS SDK clients:
 
-- **Blueprints client errors** – an error whose `metadata`, which `errorMetadata` from `@notation/blueprints-core` reads, has a `status` of `500` or more, or has no `status` because no answer arrived, as for `AwsNetworkError` and `AwsCancelledError`. A missing region or missing credentials is thrown without `metadata`, and doesn't count. The client wraps every other SDK error that has no answer as `AwsNetworkError`, including one that the SDK throws before it sends the request, such as a serialization or endpoint error. Such an error counts, even though the call made no change, because it can't be told apart from a request whose answer was lost.
+- **Blueprints client errors** – an error whose `metadata`, which `errorMetadata` from `@notation/blueprints-core` reads, has a `status` of `500` or more, or has no `status` because no answer arrived, as for `AwsNetworkError` and `AwsCancelledError`. A missing region or missing credentials is thrown without `metadata`, and doesn't count. The client wraps every other SDK error that has no answer as `AwsNetworkError`, including one that the SDK throws before it sends the request, such as a serialisation or endpoint error. Such an error counts, even though the call made no change, because it can't be told apart from a request whose answer was lost.
 - **AWS SDK errors** – HTTP `5xx` statuses (`$metadata.httpStatusCode >= 500`), `TimeoutError`, or network error codes (`ECONNABORTED`, `ECONNRESET`, `EPIPE`, `ETIMEDOUT`).
 
 `awsCreate` wraps the `create` handlers of the resources that call AWS SDK clients:
@@ -187,7 +187,7 @@ When multiple routes on one `ApiGroup` target the same `LambdaGroup`, `RouteGrou
 
 IAM rejects an inline role policy with an empty `Statement` array as malformed. The policy of a `LambdaGroup` always holds the statement for its logs, so it is never empty. `LambdaRolePolicy` (`packages/aws/src/resources/lambda/lambda-role-policy.ts`) rejects empty `Statement` arrays before calling `PutRolePolicyCommand`, for a policy declared on its own.
 
-On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalizes single-object `Statement` values into arrays. `LambdaIamRole` re-serializes `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`. It also reads a missing `PermissionsBoundary` as `null` and a missing `Description` as `""`, the defaults of those params, so drift finds a boundary or description that was added outside notation and removes it.
+On `read`, `LambdaRolePolicy` and `LambdaIamRole` (`packages/aws/src/resources/lambda/lambda-role.ts`) URL-decode RFC 3986-encoded policy documents returned by IAM. `LambdaRolePolicy` normalises single-object `Statement` values into arrays. `LambdaIamRole` re-serialises `AssumeRolePolicyDocument` compactly to match `JSON.stringify(lambdaTrustPolicy)`. It also reads a missing `PermissionsBoundary` as `null` and a missing `Description` as `""`, the defaults of those params, so drift finds a boundary or description that was added outside notation and removes it.
 
 IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttachment.read` (`packages/aws/src/resources/lambda/lambda-role-policy-attachment.ts`) pages through `ListAttachedRolePolicies` by `Marker` and looks for the attachment's `PolicyArn`. It throws `ResourceNotFoundError` when no page lists the policy or the role is gone, so deploy attaches the policy again. A deploy needs `iam:ListAttachedRolePolicies` on the role.
 
@@ -197,7 +197,7 @@ IAM has no call that reads one managed policy attachment. `LambdaRolePolicyAttac
 - **Active polling** – `LambdaFunction.read` (`packages/aws/src/resources/lambda/lambda.ts`) polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) until `Configuration.State` is `Active` or `Inactive` and `LastUpdateStatus` isn't `InProgress`. An idle function becomes `Inactive`, and only `Pending` blocks an update. It fails when `State` or `LastUpdateStatus` is `Failed`, with Lambda's reason.
 - **Update order** – Lambda refuses `UpdateFunctionCode` while the `UpdateFunctionConfiguration` before it is in progress. `LambdaFunction.update` then throws `ResourceOperationPendingError` with `{ ConfigurationSent: true }` as its callback context, and the next attempt sends only the code. An `Architectures` change is sent with the code, as Lambda takes it only there. Tags change with `TagResource` and `UntagResource`, and `CodeSigningConfigArn` with `PutFunctionCodeSigningConfig` and `DeleteFunctionCodeSigningConfig`.
 - **VPC** – Removing `VpcConfig` from config sends `VpcConfig: { SubnetIds: [], SecurityGroupIds: [] }`, which removes the function from its VPC. A function whose VPC was removed reads `VpcConfig` with empty lists, which `read` returns as no VPC. A VPC function reads `Ipv6AllowedForDualStack` `false` when no request set it, and `read` leaves that `false` out unless config sets `Ipv6AllowedForDualStack`.
-- **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so a deploy detects build artifacts that changed since the plan.
+- **Archive verification** – `readCode` verifies the SHA-256 base64 digest of the zip file on disk against `CodeSha256` before uploading so a deploy detects build artefacts that changed since the plan.
 - **Environment variables** – `encodeEnvironment` enforces `LAMBDA_ENVIRONMENT_MAX_BYTES = 4096`. On update, removed variables are cleared by sending `Environment: { Variables: {} }`.
 - **Reserved concurrency** – `LambdaFunctionConcurrency` sets `blocksDeleteOf: [LambdaFunction.type]` so replacements delete the reservation before replacing the function.
 

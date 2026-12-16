@@ -4,7 +4,7 @@
 
 ## API configuration
 
-### Domain normalization
+### Domain normalisation
 
 `siteUrl()` (`packages/infisical/src/api.ts`) defaults `INFISICAL_DOMAIN` to `DEFAULT_SITE_URL` (`"https://app.infisical.com"`), trims trailing slashes, and strips a trailing `/api` suffix while keeping non-`/api` path prefixes such as `/infisical`:
 
@@ -43,14 +43,14 @@ When no unexpired entry exists in `logins`, `cachedAccessToken` stores `{ token,
 | :--- | :--- |
 | `projectId` | `address.projectId` |
 | `environment` | `address.environment` |
-| `secretPath` | Normalized path with leading `/` and no trailing `/` |
+| `secretPath` | Normalised path with leading `/` and no trailing `/` |
 | `type` | `"shared"` |
 | `viewSecretValue` | `"true"` |
 | `expandSecretReferences` | `"true"` or `"false"` |
 | `includeImports` | `"true"` |
 | `version` | `String(options.version)` when pinning a specific revision |
 
-`normalisePath` normalizes `secretPath`. Setting `type` to `"shared"` excludes personal user overrides from shared deployments, and `includeImports: "true"` includes secrets imported into the folder.
+`normalisePath` normalises `secretPath`. Setting `type` to `"shared"` excludes personal user overrides from shared deployments, and `includeImports: "true"` includes secrets imported into the folder.
 
 HTTP `404` responses map to a location-specific error (`where(address)`). If the response sets `secret.secretValueHidden` to `true`, `getSecret` throws immediately so hidden permissions never resolve as empty or placeholder strings.
 

@@ -43,7 +43,7 @@ router(ordersApi).post("/orders", () => createOrder);
 
 ::
 
-Passing `() => createOrder` instead of `createOrder` directly prevents circular initialization when runtime modules import infra resources while infra modules import the declaration.
+Passing `() => createOrder` instead of `createOrder` directly prevents circular initialisation when runtime modules import infra resources while infra modules import the declaration.
 
 ### Cloudflare Worker
 
@@ -72,7 +72,7 @@ export default {
 
 During infrastructure evaluation, Notation loads `entry` followed by every `files.runtime` file containing a declaration, deploying each according to how it wires into the resource graph:
 
-| Mode | Behavior |
+| Mode | Behaviour |
 | :--- | :--- |
 | Self-wired | Deploys `$worker` and `.bind()` `$lambda` declarations without an `infra/` import |
 | Schema-only | Deploys `.schema()` or triggerless `$lambda` functions without a trigger until `infra/` attaches one |
@@ -80,7 +80,7 @@ During infrastructure evaluation, Notation loads `entry` followed by every `file
 
 ## Prebuilt bundles
 
-When deploying prebuilt artifacts or explicit `bundle()` builds, call `lambda()` on AWS or `worker()` on Cloudflare directly inside `infra/`:
+When deploying prebuilt artefacts or explicit `bundle()` builds, call `lambda()` on AWS or `worker()` on Cloudflare directly inside `infra/`:
 
 ::code-group
 

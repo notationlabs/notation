@@ -124,7 +124,7 @@ notation deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protecti
 
 Depending on the producer resource, credentials resolve in one of three ways:
 
-| Producer | Behavior |
+| Producer | Behaviour |
 | :--- | :--- |
 | Credential source | Reloads values on demand and updates consumers when the revision changes |
 | Rotatable credential | Mints a new version automatically when a value is not in memory |

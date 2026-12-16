@@ -45,7 +45,7 @@ export const Order = v.object({
 
 ::
 
-Customize the folder paths for each role with `files` in [Project Config](./project-config.md).
+Customise the folder paths for each role with `files` in [Project Config](./project-config.md).
 
 ## Module roles
 

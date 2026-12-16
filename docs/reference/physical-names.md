@@ -11,7 +11,7 @@ Generated names follow `<prefix><app>--<stage>--<base>-<instance><ending>`:
 | `<prefix>` | Optional `rule.prefix`, such as `/aws/lambda/` |
 | `<app>` | Application name from `NameScope` |
 | `<stage>` | Deployment stage from `NameScope` |
-| `<base>` | Normalized `rule.base(resourceId)` or `resourceId` |
+| `<base>` | Normalised `rule.base(resourceId)` or `resourceId` |
 | `<instance>` | Eight random lowercase hex characters per deploy instance |
 | `<ending>` | Optional suffix from `rule.ending?.(params)` |
 
@@ -19,7 +19,7 @@ Because `NameSafe` forbids `--` in `app` and `stage`, the first `--` terminates 
 
 Schema fields configured with `physicalName` are omitted from `ConfigParams<T>` in TypeScript and cannot be supplied via untyped `config` or `deriveParams`. During `notation plan`, uncreated resources and replacements display `{ "$unknown": "after-apply" }` (`UNKNOWN_AFTER_APPLY`), while existing resources display their persisted name. Referencing a resource's own `physicalName` field via `resource.outputRef(field)` adds no dependency edge.
 
-## Normalization rules
+## Normalisation rules
 
 Identifiers follow three validation contracts before physical name generation:
 
@@ -40,7 +40,7 @@ const base = (rule.base ? rule.base(resourceId) : resourceId)
   .replace(/^-|-$/g, "");
 ```
 
-Provider `base` helpers (such as AWS `nameBase` and Cloudflare `workerNameRule.base`) strip the leading resource-type prefix (such as `lambda:` or `worker:`) before normalization. Collapsing non-alphanumeric runs to single `-` guarantees `<base>` contains no `--`.
+Provider `base` helpers (such as AWS `nameBase` and Cloudflare `workerNameRule.base`) strip the leading resource-type prefix (such as `lambda:` or `worker:`) before normalisation. Collapsing non-alphanumeric runs to single `-` guarantees `<base>` contains no `--`.
 
 ## Length truncation
 

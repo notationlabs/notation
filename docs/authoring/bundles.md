@@ -2,7 +2,7 @@
 
 Use `@notation/build/resources` to compile Node and Cloudflare Worker bundles deterministically at deploy time, or `@notation/std/resources` to track prebuilt files and archives. Both packages expose the same `{ filePath, fileSha256 }` output contract so custom compute resources can accept either seamlessly.
 
-Install both packages when authoring custom resources or helpers that build or consume deployment artifacts:
+Install both packages when authoring custom resources or helpers that build or consume deployment artefacts:
 
 ```sh [Terminal]
 @pm.add("@notation/build")
@@ -66,9 +66,9 @@ Keep three constraints in mind when calling `bundle()`:
 - **Use bare specifiers in `modules`** – Virtual module keys cannot start with `"."` or `"/"` and compile according to their extension (`.ts`, `.tsx`, `.jsx`, or JS).
 - **Avoid unsupported `"workerd"` exports** – `bundle()` parses entry exports synchronously and rejects non-`default` primitive `const` exports and `export * as ns` on `"workerd"` immediately.
 
-`Bundle` caches compilation results across `plan` and `deploy` using content hashes of transitive inputs and detects modified artifacts on disk during drift checks.
+`Bundle` caches compilation results across `plan` and `deploy` using content hashes of transitive inputs and detects modified artefacts on disk during drift checks.
 
-## Prebuilt artifacts
+## Prebuilt artefacts
 
 When code is compiled externally or targets another runtime such as Python, track an existing archive with `std.fs.File` or package a standalone file into a deterministic `.zip` with `std.fs.Zip`:
 
@@ -94,7 +94,7 @@ export const artifact = new std.fs.Zip("create-order:zip", {
 
 `std.fs.File` hashes an existing archive in place without modifying or deleting it, whereas `std.fs.Zip` builds and cleans up `${sourceFilePath}.zip`. Both expose `filePath` and base64 `fileSha256` outputs matching `Bundle`.
 
-## Consuming artifacts
+## Consuming artefacts
 
 A custom resource can accept `BundleLike`, `std.fs.FileInstance`, and `std.fs.ZipFileInstance` through a single dependency union in `.requireDependencies()` and verify the local file's SHA-256 hash before uploading bytes:
 
