@@ -13,7 +13,13 @@ import { promisify } from "node:util";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { expect, it } from "vitest";
 import { calls } from "../mock-api";
-import { fakeWorkers, name, origin, root, writes } from "./worker-cloud";
+import {
+  fakeWorkers,
+  name,
+  origin,
+  root,
+  writes,
+} from "../stateless/worker-cloud";
 
 it("bootstraps from config, then deploys in a new process without Cloudflare access", async () => {
   const cloud = fakeWorkers();
