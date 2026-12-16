@@ -24,9 +24,10 @@ Add scripts to `package.json` to invoke commands without installing the binary g
 }
 ```
 
-Run any command through your package manager once the script is configured:
+The first `notation deploy` sets up the [state store](../core/state.md#managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
 
 ```sh [Terminal]
+@pm.run("notation", "state deploy")
 @pm.run("notation", "plan --stage prod")
 ```
 

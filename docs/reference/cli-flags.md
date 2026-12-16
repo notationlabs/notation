@@ -63,9 +63,9 @@ Project `state` configuration changes command and flag availability:
 
 | Mode | Command and flag rules |
 | :--- | :--- |
-| Local SQLite | `state: sqlite()` supports all app commands |
-| Unmanaged remote | `{ url, token? }` supports all app commands using a [state token](../core/state.md#state-token) |
 | Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `watch`, `plan`, `destroy`, and `dashboard` need the URL already pinned |
+| Unmanaged remote | `{ url, token? }` supports all app commands using a [state token](../core/state.md#state-token) |
+| Local tests | `state: sqlite()` supports all app commands |
 | Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 
 ## Target string syntax

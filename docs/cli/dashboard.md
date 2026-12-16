@@ -39,23 +39,17 @@ Pass `--stage` to inspect a non-default stage, or combine `--config` and `--stag
 notation dashboard --config services/orders/notation.config.ts --stage prod
 ```
 
-If neither `--stage` nor `defaultStage` is set, the command exits with an error. `dashboard` never compiles or evaluates `entry`, so it works before your first deploy or after moving source files.
+If neither `--stage` nor `defaultStage` is set, the command exits with an error. `dashboard` never compiles or evaluates `entry`, so it works even after you move source files.
 
-With `state: sqlite()`, the dashboard reads `.notation/workflows.db` relative to the config directory.
+The dashboard uses the URL in `notation.config.ts` and your [state token](../core/state.md#state-token). To open it before deploying the app, run `notation state deploy` first to create the store and save its URL.
 
-Set `NOTATION_DATABASE_PATH` to inspect another local SQLite file:
-
-```sh [Terminal]
-NOTATION_DATABASE_PATH=/var/lib/notation/workflows.db notation dashboard --stage prod
-```
-
-For [remote state](../core/state.md#remote-state), `dashboard` needs a configured URL and token. It closes the connection when the server stops.
+For [local tests](../core/state.md#local-database), the dashboard reads `.notation/workflows.db` or the file you set in `NOTATION_DATABASE_PATH`.
 
 When `state: false` is set, `notation dashboard` exits with an error because stateless deployments keep no state store.
 
 ## Live updates
 
-Because `notation dashboard` reads the same local SQLite database or remote state store written by [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), and [`notation watch`](./watch.md), you can run it alongside an active deployment session:
+Run `notation dashboard` alongside [`notation deploy`](./deploy.md), [`notation destroy`](./destroy.md), or [`notation watch`](./watch.md) to see changes as Notation records them:
 
 ::code-group
 
