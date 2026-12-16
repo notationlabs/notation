@@ -143,7 +143,7 @@ export function useProject({ stage = "e2e" } = {}): Project {
     symlinkSync(packageDir, link, "dir");
     project.write(
       "notation.config.ts",
-      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts" };`,
+      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts", state: "sqlite" };`,
     );
     project.write("infra/main.ts", `export {};`);
   });

@@ -1,9 +1,37 @@
+import {
+  isCredentialRef,
+  type CredentialRef,
+  type OutputRef,
+} from "@notation/resource";
 import { assertNameSafe, type NameSafe } from "./name-safe";
 
 export const configFileName = "notation.config.ts";
 
+export function sqlite(): "sqlite" {
+  return "sqlite";
+}
+
+export type ManagedStateStore = {
+  name: string;
+  url?: string;
+  token?: CredentialRef<string>;
+  check(scope: {
+    app: string;
+  }): Promise<{ url: string; enabled: boolean } | undefined>;
+  provision(options: {
+    app: string;
+    token: CredentialRef<string>;
+    action: "create" | "repair" | "upgrade";
+  }): {
+    url: OutputRef<string>;
+  };
+};
+
+export type RemoteStateStore =
+  { url: string; token?: CredentialRef<string> } | ManagedStateStore;
+
 export type NotationConfig = {
-  state?: false | { url: string };
+  state: false | "sqlite" | RemoteStateStore;
   /** Names the app. Part of the deployment ID and of every AWS name. */
   app: string;
   /** The entry file, relative to the directory of the config. */
@@ -39,8 +67,8 @@ export const defaultModuleGlobs: Required<ModuleGlobs> = {
 
 export type NotationConfigInput<App extends string, Stage extends string> = {
   /**
-   * Omit for local SQLite. For remote state, set `url` to the coordinator's
-   * HTTPS origin and supply `NOTATION_STATE_TOKEN` in the environment.
+   * Choose sqlite() for local state, a managed service, or an HTTPS origin
+   * with a stateless token source (defaults to NOTATION_STATE_TOKEN).
    * The token grants access to every deployment on that coordinator. Rotate
    * it while no deployments are running, as clients may need to reconnect.
    *
@@ -50,7 +78,7 @@ export type NotationConfigInput<App extends string, Stage extends string> = {
    * Changing the stage does not change explicit resource names. Include the
    * stage in those names yourself if each stage needs separate resources.
    */
-  state?: NotationConfig["state"];
+  state: NotationConfig["state"];
   app: NameSafe<App>;
   entry: string;
   defaultStage?: NameSafe<Stage>;
@@ -106,39 +134,59 @@ export function parseConfig(
     fail("entry must be a path to an entry file");
   }
 
-  if (defaultStage !== undefined)
+  if (defaultStage !== undefined) {
     assertNameSafe(defaultStage, `${prefix} defaultStage`);
+  }
 
   if (files !== undefined) parseFiles(files, fail);
 
   const { state } = value;
 
-  if (state !== undefined && state !== false) {
+  if (state !== "sqlite" && state !== false) {
+    const managed =
+      isRecord(state) &&
+      typeof state.provision === "function" &&
+      typeof state.check === "function" &&
+      typeof state.name === "string" &&
+      !!state.name;
+
     if (
       !isRecord(state) ||
-      typeof state.url !== "string" ||
-      Object.keys(state).length !== 1
+      (!managed &&
+        (typeof state.url !== "string" ||
+          Object.keys(state).some(
+            (key) => key !== "url" && key !== "token",
+          ))) ||
+      (state.token !== undefined && !isCredentialRef(state.token))
     ) {
       return fail(
-        "set state to false, specify { url } for remote state, or omit it for local state",
+        "set state to false, specify { url } for remote state, use a state store service, or choose sqlite() for local state. A token must be a credential reference.",
       );
     }
 
-    const url = URL.parse(state.url);
-
-    if (
-      !url ||
-      url.protocol !== "https:" ||
-      (state.url.toLowerCase() !== url.origin &&
-        state.url.toLowerCase() !== `${url.origin}/`)
-    ) {
-      fail(
-        "state.url must be an HTTPS origin without a path, credentials or query string",
-      );
+    if (state.url !== undefined) {
+      stateOrigin(state.url, prefix);
     }
   }
 
   return value as NotationConfig;
+}
+
+export function stateOrigin(value: unknown, prefix = "Invalid state store:") {
+  const url = typeof value === "string" && URL.parse(value);
+
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    (String(value).toLowerCase() !== url.origin &&
+      String(value).toLowerCase() !== `${url.origin}/`)
+  ) {
+    throw new Error(
+      `${prefix} state.url must be an HTTPS origin without a path, credentials or query string`,
+    );
+  }
+
+  return url.origin;
 }
 
 function parseFiles(files: unknown, fail: (message: string) => never) {
