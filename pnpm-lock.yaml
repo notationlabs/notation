@@ -265,8 +265,8 @@ importers:
         specifier: ^0.2.0
         version: 0.2.0
       '@notation/blueprints-aws-lambda':
-        specifier: ^0.4.0
-        version: 0.4.0
+        specifier: ^0.4.1
+        version: 0.4.1
       '@notation/blueprints-aws-sqs':
         specifier: ^0.3.0
         version: 0.3.0
@@ -1855,8 +1855,8 @@ packages:
   '@notation/blueprints-aws-iam@0.2.0':
     resolution: {integrity: sha512-HwrHtoht3ND47QKKdYfBOT0gQ8t0yWZi5qUS6Ya+7QYd1UbQlFQ0t7FBJidiknzwU/2WLvqdRiETTKTcP7s1LQ==}
 
-  '@notation/blueprints-aws-lambda@0.4.0':
-    resolution: {integrity: sha512-y3BaFxfJCTzybicUWxtdO0HsCqWOV9Ngi86PAsetnF4gNIP6zDzWKnZrT2mS8UU2WdbKFse7N6wkLuROEHqDFw==}
+  '@notation/blueprints-aws-lambda@0.4.1':
+    resolution: {integrity: sha512-w616pCIF0EXul3hmr+aBvs9dj3vO1P43N4rauho+OFyMvL+Y5XWyFcq7XVg2OvshGTkuso2O9/KLnTOT3PF1LQ==}
 
   '@notation/blueprints-aws-sqs@0.3.0':
     resolution: {integrity: sha512-TWUVtJ9n8iOt2JBdojhlCtNGV+HGyPnW9JoUdDdGz/fTPUoTeJoRjYsRxBhMoomSmitJyZC85wjJ9BWBezHjXw==}
@@ -6411,7 +6411,7 @@ snapshots:
       '@aws-sdk/client-iam': 3.1187.0
       '@notation/blueprints-core': 0.2.0
 
-  '@notation/blueprints-aws-lambda@0.4.0':
+  '@notation/blueprints-aws-lambda@0.4.1':
     dependencies:
       '@aws-sdk/client-lambda': 3.1187.0
       '@notation/blueprints-core': 0.2.0
