@@ -2,19 +2,26 @@ import type { CredentialRef } from "@notation/resource";
 import { fs } from "@notation/std/stateless";
 import { WorkerScript, WorkerSubdomain } from "./workers";
 
-export function stateCoordinator(
+type CoordinatorOptions = {
+  name: string;
+  owner: string;
+  bundle: string;
+  token: CredentialRef<string>;
+};
+
+export function stateCoordinator(id: string, options: CoordinatorOptions) {
+  return declareStateCoordinator(id, options, WorkerScript);
+}
+
+export function declareStateCoordinator(
   id: string,
-  options: {
-    name: string;
-    owner: string;
-    bundle: string;
-    token: CredentialRef<string>;
-  },
+  options: CoordinatorOptions,
+  Script: typeof WorkerScript,
 ) {
   const code = new fs.File(`${id}:code`, {
     config: { filePath: options.bundle },
   });
-  const script = new WorkerScript(id, {
+  const script = new Script(id, {
     name: options.name,
     owner: options.owner,
     dependencies: { code },

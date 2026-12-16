@@ -343,6 +343,9 @@ importers:
       '@notation/dashboard':
         specifier: workspace:*
         version: link:../dashboard
+      '@notation/std':
+        specifier: workspace:*
+        version: link:../std
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3

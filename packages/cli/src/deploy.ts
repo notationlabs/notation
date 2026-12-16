@@ -14,6 +14,7 @@ import { defaultLogger, type Logger } from "./logger";
 import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 import { targetFlags, withDeployCommands } from "./plan";
+import { deployStateStore } from "./state";
 
 export type DeployCommandOptions = {
   output?: OutputMode;
@@ -63,19 +64,30 @@ export async function deploy(
   const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);
 
-  await withDeployCommands(deployment, opts.config, () =>
-    runInterruptibly((signal) =>
-      deployApp({
-        deployment,
-        emit,
-        executionId,
-        signal,
-        driftDetection: opts.driftDetection,
-        concurrency: opts.concurrency,
-        overrides: opts.overrides,
-      }),
-    ),
-  );
+  const { state } = deployment;
+  const store =
+    typeof state === "object" && "provision" in state && !state.url
+      ? await deployStateStore(deployment, state, "deploy", output === "pretty")
+      : undefined;
+
+  try {
+    await withDeployCommands(deployment, opts.config, () =>
+      runInterruptibly((signal) =>
+        deployApp({
+          deployment,
+          runtime: store?.runtime,
+          emit,
+          executionId,
+          signal,
+          driftDetection: opts.driftDetection,
+          concurrency: opts.concurrency,
+          overrides: opts.overrides,
+        }),
+      ),
+    );
+  } finally {
+    store?.runtime.close();
+  }
 }
 
 /**

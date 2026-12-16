@@ -1,0 +1,195 @@
+import { execFile } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { expect, it } from "vitest";
+import { calls } from "../mock-api";
+import { fakeWorkers, name, origin, root, writes } from "./worker-cloud";
+
+it("bootstraps from config, then deploys in a new process without Cloudflare access", async () => {
+  const cloud = fakeWorkers();
+  const pkg = join(import.meta.dirname, "../..");
+  const cli = join(pkg, "node_modules/@notation/cli/dist/index.js");
+  const config = join(root, "notation.config.ts");
+  const token = cloud.install.candidate;
+  const code = `import { defineConfig } from "@notation/core/config";
+    import { stateStore } from "@notation/cloudflare/services";
+    export default defineConfig({ app: "shop", defaultStage: "prod", entry: "infra/main.ts",
+      state: stateStore({ name: "${name}" }) });`;
+  const pin = (source: string) =>
+    source.replace(`name: "${name}"`, `name: "${name}", url: "${origin}"`);
+  const custom = `
+    import { sources } from "@notation/std/stateless";
+    const token = new sources.Dotenv("state", { config: { path: ".private", key: "STORE" } });
+    ${code.replace("stateStore({", "stateStore({ token: token.credentials.value,")}`;
+  mkdirSync(join(root, "node_modules/@notation"), { recursive: true });
+  for (const dep of ["core", "cloudflare", "std"]) {
+    symlinkSync(
+      join(pkg, "..", dep),
+      join(root, "node_modules/@notation", dep),
+      "dir",
+    );
+  }
+  writeFileSync(config, code);
+  writeFileSync(join(root, "package.json"), "{}");
+  mkdirSync(join(root, "infra"));
+  writeFileSync(
+    join(root, "infra/main.ts"),
+    `import { fs } from "@notation/std/resources";
+    if (process.env.STORE || process.env.NOTATION_STATE_TOKEN) throw new Error("Credential escaped into environment");
+    new fs.File("manifest", { config: { filePath: "package.json" } });`,
+  );
+  let worker: Miniflare | undefined;
+  let serving: string | undefined;
+  const route = join(root, "route");
+  const api = createServer(async (request, response) => {
+    let body = "";
+    for await (const part of request) body += part;
+    const reply = await fetch(`https://api.cloudflare.com${request.url}`, {
+      method: request.method,
+      body: body || undefined,
+    });
+    const version = cloud.deployed();
+    const module = version?.modules[0].content_base64;
+    if (!version) {
+      rmSync(route, { force: true });
+      serving = undefined;
+    } else if (module && serving !== module) {
+      const options = convertV4MiniflareOptions({
+        modules: true,
+        host: "127.0.0.1",
+        compatibilityDate: "2026-10-12",
+        compatibilityFlags: ["nodejs_compat"],
+        script: Buffer.from(module, "base64").toString(),
+        durableObjects: { STATE_DO: { className: "State", useSQLite: true } },
+        bindings: { STATE_TOKEN: version.token, VERSION: { id: version.id } },
+      });
+      if (worker) await worker.setOptions(options);
+      else worker = new Miniflare(options);
+      writeFileSync(route, (await worker.ready).host);
+      serving = module;
+    }
+    response.writeHead(reply.status, { "content-type": "application/json" });
+    response.end(await reply.text());
+  });
+
+  try {
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    const address = api.address();
+
+    if (!address || typeof address === "string") {
+      throw new Error("No API address");
+    }
+
+    writeFileSync(
+      join(root, "local.mjs"),
+      `
+      import { readFileSync } from 'node:fs';
+      const request = globalThis.fetch;
+      globalThis.fetch = (url, init) => {
+        if (!String(url).startsWith('https://api.cloudflare.com/')) throw new Error('Unexpected fetch');
+        return request(String(url).replace('https://api.cloudflare.com/', 'http://127.0.0.1:${address.port}/'), init);
+      };
+      globalThis.WebSocket = class extends WebSocket {
+        constructor(url, options) {
+          if (!url.startsWith('wss://${new URL(origin).host}/shop%3Aprod?')) throw new Error('Unexpected store');
+          super(url.replace('wss://${new URL(origin).host}', 'ws://' + readFileSync('route', 'utf8')), options);
+        }
+      };`,
+    );
+    const run = (args: string[], provider = false) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "./local.mjs",
+          cli,
+          ...args,
+          ...(args[0] === "watch" ? [] : ["--json"]),
+        ],
+        {
+          cwd: root,
+          timeout: 15000,
+          env: {
+            PATH: process.env.PATH,
+            ...(provider && {
+              CLOUDFLARE_ACCOUNT_ID: "acc",
+              CLOUDFLARE_API_TOKEN: "mock",
+            }),
+          },
+        },
+      );
+
+    await expect(run(["plan"])).rejects.toThrow(/notation state deploy/);
+    await expect(run(["watch"])).rejects.toThrow(/notation state deploy/);
+    expect(calls).toHaveLength(0);
+    writeFileSync(config, pin(code));
+    await expect(run(["state", "deploy"], true)).rejects.toThrow(
+      /Refusing to replace/,
+    );
+    expect(writes()).toEqual([]);
+    writeFileSync(config, custom);
+    writeFileSync(join(root, ".env"), "NOTATION_STATE_TOKEN=wrong-default");
+    await expect(run(["deploy"], true)).rejects.toThrow(/STORE is not set/);
+    expect(writes()).toEqual([]);
+    expect(readFileSync(config, "utf8")).toBe(custom);
+    writeFileSync(config, code);
+    writeFileSync(join(root, ".env"), `NOTATION_STATE_TOKEN=${token}`);
+    const first = await run(["deploy"], true);
+    expect(first.stdout + first.stderr).not.toContain(token);
+    expect(await cloud.accepts(token)).toBe(true);
+    expect(readFileSync(config, "utf8")).toBe(pin(code));
+    calls.length = 0;
+    const plan = await run(["plan"]);
+    expect(JSON.parse(plan.stdout).nodes).toMatchObject([
+      { id: "manifest", decision: "noop" },
+    ]);
+    writeFileSync(config, pin(custom));
+    writeFileSync(join(root, ".private"), `STORE=${token}`);
+    await run(["deploy"]);
+    expect(calls).toHaveLength(0);
+    const result = await run(["state", "deploy"], true);
+    expect(JSON.parse(result.stdout)).toEqual({ url: origin });
+    expect(writes()).toEqual([]);
+
+    if (!cloud.worker) throw new Error("Expected a deployed Worker");
+
+    cloud.worker.subdomain = { enabled: false };
+    writeFileSync(config, custom);
+    await expect(run(["deploy"], true)).rejects.toThrow(
+      /notation state deploy/,
+    );
+    expect(writes()).toEqual([]);
+    await run(["state", "deploy"], true);
+    expect(writes()).toEqual(["PATCH"]);
+    expect(readFileSync(config, "utf8")).toBe(pin(custom));
+    calls.length = 0;
+
+    const uploaded = cloud.versions[0].modules[0].content_base64;
+    const older = Buffer.from(uploaded, "base64").toString() + "\n";
+    cloud.versions[0].modules[0].content_base64 =
+      Buffer.from(older).toString("base64");
+    writeFileSync(config, code);
+    await run(["deploy"], true);
+    expect(writes()).toEqual([]);
+    expect(readFileSync(config, "utf8")).toBe(pin(code));
+    writeFileSync(config, pin(custom));
+    writeFileSync(join(root, ".env"), "NOTATION_STATE_TOKEN=wrong-default");
+    await run(["state", "deploy"], true);
+    expect(writes()).toEqual(["POST"]);
+    expect(cloud.versions[1].modules[0].content_base64).toBe(uploaded);
+    expect(existsSync(join(root, ".notation/workflows.db"))).toBe(false);
+  } finally {
+    api.close();
+    await worker?.dispose();
+  }
+}, 60000);

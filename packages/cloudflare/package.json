@@ -17,6 +17,10 @@
       "types": "./dist/stateless/index.d.ts",
       "default": "./dist/stateless/index.js"
     },
+    "./services": {
+      "types": "./dist/services/index.d.ts",
+      "default": "./dist/services/index.js"
+    },
     "./kv": {
       "types": "./dist/kv/index.d.ts",
       "default": "./dist/kv/index.js"

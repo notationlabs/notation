@@ -154,7 +154,7 @@ export function useProject({
     symlinkSync(packageDir, link, "dir");
     project.write(
       "notation.config.ts",
-      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts"${state ? "" : ", state: false"} };`,
+      `export default { app: "${runPrefix}", defaultStage: "${stage}", entry: "infra/main.ts", state: ${state ? '"sqlite"' : false} };`,
     );
     project.write("infra/main.ts", `export {};`);
     project.subdomain = await accountSubdomain();
