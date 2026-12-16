@@ -5,7 +5,9 @@ import {
   statelessDriver,
   validateParams,
   validateValues,
+  type BaseCredentialSource,
   type BaseResource,
+  type CredentialRef,
   type NameScope,
 } from "@notation/resource";
 import { getCredentialVersion, recordSecretStrings } from "./credentials";
@@ -21,103 +23,160 @@ export async function deployStateless(
   scope: NameScope,
   emit?: ReconcilerEventEmitter,
 ) {
-  const nodes = resources.map((resource) => {
-    const deploy = statelessDriver(resource);
+  return statelessRun(scope).deploy(resources, emit);
+}
 
-    if (!deploy) throw new Error(`${resource.id} is stateful`);
+export function statelessRun(scope: NameScope) {
+  const executionId = randomUUID();
+  const values = new Map<string, unknown>();
+  const prepared = new Set<BaseCredentialSource>();
+  const step = createStepRunner();
 
-    return { resource, deploy };
-  });
-  const present = new Set(resources);
-  const { levels, unordered } = buildDepthLevels(
-    nodes,
-    ({ resource }) => resource.id,
-    ({ resource }) => {
-      return resource.getDependencies().map((dep) => {
-        if (!present.has(dep)) {
-          throw new Error(
-            `${resource.id} depends on ${dep.id}, which was declared outside this deployment`,
-          );
-        }
-
-        return dep.id;
-      });
-    },
-  );
-
-  if (unordered.length) {
-    throw new ResourceCycleError(
-      `A dependency cycle blocks ${unordered.map(({ resource }) => resource.id).join(", ")}`,
+  function read<T>(id: string, operation: () => Promise<T>) {
+    return runOperation(
+      retryPending(step, id, async function* () {
+        return await operation();
+      }),
     );
   }
 
-  const step = createStepRunner();
-  const executionId = randomUUID();
-  const values = new Map<string, unknown>();
+  async function prepare(resource: BaseCredentialSource) {
+    if (prepared.has(resource)) return;
 
-  for (const { resource, deploy } of levels.flat()) {
-    const { id, type } = resource;
-    let changed = false;
-    const report = (decision: "create" | "update" | "noop") =>
-      emit?.({
-        level: "info",
-        event: "reconciler.deploy.decision",
-        resourceId: id,
-        resourceType: type,
-        decision,
-      });
+    const params = await resource.getParams();
+    await validateParams(resource, params, "deploy");
+    const { result } = await readSource(
+      resource,
+      params,
+      { ...scope, executionId, id: resource.id },
+      undefined,
+    );
+    resource.setOutput(
+      decideSource(resource, undefined, params, result).output,
+    );
+    prepared.add(resource);
+  }
 
-    if (deploy === "source") {
-      if (!isCredentialSource(resource)) {
-        throw new Error(`${id} is not a credential source`);
-      }
-
-      const params = await resource.getParams();
-      await validateParams(resource, params, "deploy");
-      const { result } = await readSource(
-        resource,
-        params,
-        { ...scope, executionId, id },
-        undefined,
+  async function load(
+    source: BaseCredentialSource,
+    name: string,
+    version: string,
+  ) {
+    if (!values.has(version)) {
+      const value = await source.loadCredential(
+        sourceState(source, source.output),
+        { ...scope, executionId, id: source.id },
       );
-      resource.setOutput(
-        decideSource(resource, undefined, params, result).output,
-      );
-      await report("noop");
-      continue;
+      recordSecretStrings(value);
+      await validateValues(source, { [name]: value }, "load");
+      values.set(version, value);
     }
 
-    const output = await deploy({
-      async credential({ $credential: { resource: sourceId, name, version } }) {
-        const source = resource
-          .getDependencies()
-          .find((dep) => dep.id === sourceId);
+    return values.get(version);
+  }
 
-        if (
-          !source ||
-          !isCredentialSource(source) ||
-          !version ||
-          getCredentialVersion(source, name) !== version
-        ) {
-          throw new Error(`Missing credential source: ${sourceId}.${name}`);
-        }
+  async function credential(ref: CredentialRef<unknown>) {
+    const source = ref.resource;
 
-        if (!values.has(version)) {
-          const value = await source.loadCredential(
-            sourceState(source, source.output),
-            { ...scope, executionId, id: sourceId },
-          );
-          recordSecretStrings(value);
-          await validateValues(source, { [name]: value }, "load");
-          values.set(version, value);
-        }
+    if (
+      !isCredentialSource(source) ||
+      statelessDriver(source) !== "source" ||
+      source.getDependencies().length
+    ) {
+      throw new Error("Expected a standalone stateless credential source");
+    }
 
-        return values.get(version);
+    await prepare(source);
+    const name = ref.path[0];
+    const version = getCredentialVersion(source, name);
+
+    if (!version) {
+      throw new Error(`Missing credential source: ${source.id}.${name}`);
+    }
+
+    return load(source, name, version);
+  }
+
+  async function deploy(
+    resources: BaseResource[],
+    emit?: ReconcilerEventEmitter,
+  ) {
+    const nodes = resources.map((resource) => {
+      const deploy = statelessDriver(resource);
+
+      if (!deploy) throw new Error(`${resource.id} is stateful`);
+
+      return { resource, deploy };
+    });
+    const present = new Set(resources);
+    const { levels, unordered } = buildDepthLevels(
+      nodes,
+      ({ resource }) => resource.id,
+      ({ resource }) => {
+        return resource.getDependencies().flatMap((dep) => {
+          if (isCredentialSource(dep) && prepared.has(dep)) return [];
+
+          if (!present.has(dep)) {
+            throw new Error(
+              `${resource.id} depends on ${dep.id}, which was declared outside this deployment`,
+            );
+          }
+
+          return dep.id;
+        });
       },
-      until(read, confirmed, retryAfterMs = 1000) {
-        return runOperation(
-          retryPending(step, id, async function* () {
-            const result = await read();
+    );
+
+    if (unordered.length) {
+      throw new ResourceCycleError(
+        `A dependency cycle blocks ${unordered.map(({ resource }) => resource.id).join(", ")}`,
+      );
+    }
+
+    for (const { resource, deploy } of levels.flat()) {
+      const { id, type } = resource;
+      let changed = false;
+      const report = (decision: "create" | "update" | "noop") =>
+        emit?.({
+          level: "info",
+          event: "reconciler.deploy.decision",
+          resourceId: id,
+          resourceType: type,
+          decision,
+        });
+
+      if (deploy === "source") {
+        if (!isCredentialSource(resource)) {
+          throw new Error(`${id} is not a credential source`);
+        }
+
+        await prepare(resource);
+        await report("noop");
+        continue;
+      }
+
+      const output = await deploy({
+        async credential({
+          $credential: { resource: sourceId, name, version },
+        }) {
+          const source = resource
+            .getDependencies()
+            .filter(isCredentialSource)
+            .find(
+              (dep) =>
+                dep.id === sourceId &&
+                getCredentialVersion(dep, name) === version,
+            );
+
+          if (!source || !version) {
+            throw new Error(`Missing credential source: ${sourceId}.${name}`);
+          }
+
+          return load(source, name, version);
+        },
+        until(observe, confirmed, retryAfterMs = 1000) {
+          return read(id, async () => {
+            const result = await observe();
 
             if (confirmed && !confirmed(result)) {
               throw new ResourceOperationPendingError(
@@ -127,23 +186,25 @@ export async function deployStateless(
             }
 
             return result;
-          }),
-        );
-      },
-      async change(kind, write) {
-        await report(kind);
-        let result: Awaited<ReturnType<typeof write>>;
-        await runOperation(
-          runPendingOperation(step, id, async (context) => {
-            result = await write(context);
-          }),
-        );
-        changed = true;
-        return result!;
-      },
-    });
-    resource.setOutput(output);
+          });
+        },
+        async change(kind, write) {
+          await report(kind);
+          let result: Awaited<ReturnType<typeof write>>;
+          await runOperation(
+            runPendingOperation(step, id, async (context) => {
+              result = await write(context);
+            }),
+          );
+          changed = true;
+          return result!;
+        },
+      });
+      resource.setOutput(output);
 
-    if (!changed) await report("noop");
+      if (!changed) await report("noop");
+    }
   }
+
+  return { credential, deploy, read };
 }
