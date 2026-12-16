@@ -1,5 +1,26 @@
 # @notation/cli
 
+## 0.36.0
+
+### Minor Changes
+
+- 97b31eb: **Breaking change:** `notation.config.ts` now requires `state`. To keep using an existing local database, import `sqlite` from `@notation/core/config` and set `state: sqlite()`. Switching to a new store does not migrate deployment history. Notation will treat existing resources as new.
+
+  `create-notation` now configures a managed Cloudflare store using `stateStore` from `@notation/cloudflare/services`. On first deploy, `notation deploy` finds or creates the store and offers to commit its verified URL. Run `notation state deploy` to provision the store before deploying the app or to upgrade the store independently. For a separately managed store, set `state: { url, token }` with a credential reference for `token`.
+
+- 97b31eb: Set `state: false` in `notation.config.ts` to run `notation deploy` without a state store. Import resources from `@notation/std/stateless` and `@notation/cloudflare/stateless` to deploy files, Workers and KV directly against live provider state. Embedded callers can use `deployStatelessApp`.
+
+  Run only one deployment at a time against the same resources. Stateless deployments take no lock and leave resources in place when you remove them from code.
+
+### Patch Changes
+
+- Updated dependencies [97b31eb]
+- Updated dependencies [97b31eb]
+- Updated dependencies [97b31eb]
+  - @notation/core@0.36.0
+  - @notation/build@0.36.0
+  - @notation/dashboard@0.36.0
+
 ## 0.35.0
 
 ### Patch Changes
