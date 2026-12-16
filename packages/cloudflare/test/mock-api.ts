@@ -7,7 +7,10 @@ export const calls: Call[] = [];
 
 /** Answers each request with `respond`, and records it in `calls`. */
 export function mockFetch(
-  respond: (call: Call) => Response | Promise<Response>,
+  respond: (
+    call: Call,
+    headers?: RequestInit["headers"],
+  ) => Response | Promise<Response>,
 ) {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const call = {
@@ -16,7 +19,7 @@ export function mockFetch(
       body: init?.body,
     };
     calls.push(call);
-    return respond(call);
+    return respond(call, init?.headers);
   });
 }
 

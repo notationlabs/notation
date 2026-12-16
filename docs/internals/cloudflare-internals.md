@@ -4,42 +4,28 @@
 
 ## API client
 
-Most REST calls flow through `cloudflare()` and `cloudflareGetText()` in `packages/cloudflare/src/api/client.ts`.
+Every Cloudflare service resource – Workers, KV, R2, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
-The R2 resources call the `R2` client of `@notation/blueprints-cloudflare/r2` instead, as described in [R2 client](#r2-client).
+### Blueprints clients
 
-### Timeout handling
-
-Requests enforce `REQUEST_TIMEOUT_MS = 120_000` (120 seconds, sized for maximum Worker uploads) via `AbortSignal.timeout`. Inside the `try` block, the client reads `response.arrayBuffer()` and decodes it with `new TextDecoder("utf-8", { ignoreBOM: true })`. This prevents `Response.text()` from stripping a leading `U+FEFF` from KV values. Timeouts and `TypeError` network errors throw `CloudflareApiNetworkError`.
-
-### Rate limits
-
-Cloudflare signals rate limits with HTTP `429`, or with a non-429 status (including `200` with `success: false`) carrying error code `971` (`THROTTLED`) or a matching throttle message. `checkResponse` translates those responses into `ResourceOperationPendingError` with `throttled: true`. It parses `retryAfterMs` from `Retry-After`, defaulting to `5_000` ms.
-
-### Creation error classification
-
-`cloudflareCreate` wraps `create` handlers to convert `CloudflareApiError` (`status >= 500`) or `CloudflareApiNetworkError` into `ResourceCreationUnknownError`. [Recovery](./recovery.md) then reconciles uncertain creates instead of duplicating resources.
-
-### R2 client
-
-`packages/cloudflare/src/api/r2.ts` constructs the client once, with notation's token function:
+Each service module constructs its Blueprints client once with Notation's token function, for example:
 
 ```ts [packages/cloudflare/src/api/r2.ts]
 export const r2 = new R2({ token: apiToken });
 ```
 
-The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_API_TOKEN` fails with notation's message. Each method of the client returns the `result` of Cloudflare's answer, such as the bucket that `r2.getBucket(...)` returns. `r2.listBuckets(...)` returns `{ result, result_info }`, because `result_info` holds the cursor of the next page.
+The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_API_TOKEN` fails with Notation's message. Each method returns the `result` of Cloudflare's answer, such as the bucket that `r2.getBucket(...)` returns, while paginated methods such as `r2.listBuckets(...)` return `{ result, result_info }` with the next page cursor.
 
-The client waits and calls again after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
+The client waits and retries after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
 
 | Error                                                                                                                             | When                                                                                                             |
 | :-------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
 | `CloudflareError`, or its subclass for the kind of the blueprint error that the answer matched, such as `CloudflareNotFoundError` | Cloudflare answered with an error                                                                                |
-| `CloudflareNetworkError`                                                                                                          | the request failed before Cloudflare answered                                                                    |
-| `CloudflareTimeoutError`, a `CloudflareNetworkError`                                                                              | the request had no answer after 120 seconds                                                                      |
-| `CloudflareCancelledError`                                                                                                        | the caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
+| `CloudflareNetworkError`                                                                                                          | The request failed before Cloudflare answered                                                                    |
+| `CloudflareTimeoutError`, a `CloudflareNetworkError`                                                                              | The request had no answer after 120 seconds                                                                      |
+| `CloudflareCancelledError`                                                                                                        | The caller's signal stopped the call. Notation passes no signal, because an operation gets no signal from deploy |
 
-The message of each error is Cloudflare's message. The error's `metadata` holds the details of the call: `provider`, `call`, `method`, `path`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
+The message of each error is Cloudflare's message. The error's `metadata` carries the details of the call (`provider`, `call`, `method`, `path`, `status`, and `code`, omitting `status` and `code` when no answer arrived). When an operation fails, the reconciler reads those details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
 ```
 ✗ read uploads cloudflare/r2/R2Bucket
@@ -47,9 +33,9 @@ The message of each error is Cloudflare's message. The error's `metadata` holds 
     Cloudflare GET /accounts/abc/r2/buckets/uploads (status 403, code 10000)
 ```
 
-`errorMetadata` also reads the details from an error in the chain of `cause`, and from a copy of the error's own enumerable properties, such as the error that a durable step recorded.
+`errorMetadata` also reads details from an error in the `cause` chain, and from a copy of the error's own enumerable properties, such as an error recorded by a durable step.
 
-Each operation of an R2 resource calls the client and handles the errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call:
+Each resource operation calls its Blueprints client and handles service-specific errors in its own `try`/`catch` by matching the error against the call's blueprint entries:
 
 ```ts [packages/cloudflare/src/resources/r2/r2-bucket.ts]
 try {
@@ -61,15 +47,19 @@ try {
 }
 ```
 
-An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its checks in a `try` of their own, whose `catch` ends with `throw mapToStandardError(error)`, so that an error of a check never counts as an outcome of the create.
+An operation that makes several calls in one `try` passes them as a list, such as `matchError(error, [r2.getBucketLifecycle, r2.putBucketLifecycle])`, which returns the blueprint error of whichever call threw. A create runs its pre-write checks in a separate `try` whose `catch` ends with `throw mapToStandardError(error)`, so a check failure never counts as an unknown create outcome.
 
-The `catch` then throws what one of the mappers of `packages/cloudflare/src/api/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:
+The `catch` then throws what one of the mappers in `packages/cloudflare/src/api/errors.ts` returns. The mappers delegate to `@notation/resource`:
 
-- `mapToStandardError` returns a throttled `ResourceOperationPendingError` for a rate limit, as described in [Rate limits](#rate-limits), with a retry after 5 seconds and Cloudflare's message. It returns `ResourceOperationPendingError` for a `retry` error, so deploy tries the operation again. It returns every other error unchanged.
-- `mapToStandardCreateError`, for the call that creates the resource, returns `ResourceCreationUnknownError` when the create may have made the resource. When the blueprint's entry for the error sets `callMayHaveApplied`, that value is used. Otherwise the create may have made the resource when the `metadata` that `errorMetadata` reads from the error has a `status` of 500 or more, or has no `status` because no answer arrived, as after a `CloudflareNetworkError` or a `CloudflareCancelledError`, and the blueprint has no entry for the error, or its entry has the kind `retry` or `unknown`. A `CloudflareInvalidInputError` or a `CloudflarePermissionError` never counts, because the client throws it without a status before it sends the request, such as for an empty path value or a missing token. It returns `ResourceAlreadyExistsError` for an `already exists` error, so deploy takes over the existing resource, and otherwise returns what `mapToStandardError` returns. A rate-limited create made nothing, so the rate limit check runs first.
-- `mapToCreatedError`, for a call that the create makes after the resource exists, returns `ResourceCreationUnknownError`, so deploy reads the resource and updates it to match the config.
+- `mapToStandardError` returns a throttled `ResourceOperationPendingError` for a rate limit (HTTP `429`, or any status with code `971` / `THROTTLED` or a matching throttle message via `errorsOf` and `isRateLimited`) with a 5-second retry delay and Cloudflare's message. It returns `ResourceOperationPendingError` for a `retry` error, and returns every other error unchanged.
+- `mapToStandardCreateError`, for the call that creates a resource or publishes a stateless upload, returns `ResourceCreationUnknownError` when the write may have taken effect. When the blueprint entry sets `callMayHaveApplied`, the mapper uses that value. Otherwise the outcome is unknown when `errorMetadata` has `status >= 500` or `status === undefined` (as after a `CloudflareNetworkError` or `CloudflareCancelledError`) and the blueprint has no entry or its entry has kind `retry` or `unknown`. A `CloudflareInvalidInputError` or `CloudflarePermissionError` never counts as unknown because the client throws it without a status before sending the request. It returns `ResourceAlreadyExistsError` for an `already exists` error, and otherwise delegates to `mapToStandardError`. The rate-limit check runs first because Cloudflare refuses a rate-limited request before executing it.
+- `mapToCreatedError`, for a call a create makes after the resource exists (such as post-write confirmation reads), returns `ResourceCreationUnknownError` so deploy reads the resource and updates it to match config.
 
-The mappers are only for the errors of a Blueprints client. An error of `cloudflare()` never matches a blueprint error, and `mapToStandardCreateError` doesn't count its network failure as a create that may have made the resource.
+The mappers apply only to Blueprints client errors. Errors from the legacy `cloudflare()` wrapper never match a blueprint error and are not treated as unknown creates by `mapToStandardCreateError`.
+
+### Legacy fetch wrapper (`client.ts`)
+
+`cloudflare()` (`packages/cloudflare/src/api/client.ts`), used by `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`), enforces `REQUEST_TIMEOUT_MS = 120_000` via `AbortSignal.timeout`, decodes bodies with `new TextDecoder("utf-8", { ignoreBOM: true })`, converts timeouts and `TypeError` network failures into `CloudflareApiNetworkError`, and translates HTTP `429` or `isRateLimited(errors)` responses into throttled `ResourceOperationPendingError` (parsing `Retry-After` or defaulting to `5_000` ms).
 
 ### Account key tracking
 
@@ -114,7 +104,7 @@ After a create or an update deploys a version, `WorkerScript` waits until `listD
 
 Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
 
-`WorkerSubdomain` (`packages/cloudflare/src/resources/workers/worker-subdomain.ts`) sets the Worker's `subdomain` with `editWorker`: `{ enabled: true, previews_enabled: true }` on create, and `{ enabled: false }` on delete, which leaves preview URLs as they are. Its read takes `subdomain.enabled` from `getWorker`, and builds the URL from the account's subdomain (`getAccountSubdomain`).
+`WorkerSubdomain` (`packages/cloudflare/src/resources/workers/worker-subdomain.ts`) sets the Worker's `subdomain` with `editWorker`: `{ enabled: true, previews_enabled: params.PreviewsEnabled ?? true }` on `create` and `update`, and `{ enabled: false }` on `delete`, which leaves preview URLs as they are. Its `read` checks `subdomain.enabled` via `getWorker`, builds `Url` from `getAccountSubdomain`, and includes `PreviewsEnabled: route.previews_enabled` when `params?.PreviewsEnabled !== undefined`.
 
 ### Dependent deletion
 
@@ -122,7 +112,7 @@ Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker w
 
 ### Gradual rollouts
 
-`WorkerScript.update` calls `assertNoRollout` (`listDeployments`) and aborts if two or more versions serve traffic (`percentage > 0`). A version created with `deploy=true` takes 100% of traffic and so ends the active rollout. In a rollout, `read` reads the version that serves the most traffic.
+Both stateful `WorkerScript.update` and stateless `observeWorkerVersion` call `latestDeployment` and `versionForUpdate` (`packages/cloudflare/src/resources/workers/worker-script.shared.ts`). `versionForUpdate` requires a single serving version at `100%` traffic. It aborts on a gradual rollout (two or more versions with `percentage > 0`) because creating a version with `deploy=true` takes 100% of traffic and ends the rollout, and it also aborts on an incomplete traffic allocation (a single version under `100%` or no positive-percentage versions on a deployment). During stateful reads of a Worker already in a rollout, `read` selects the version serving the highest traffic share.
 
 `WORKER_NAME_MAX_LENGTH = 54` (`workerNameRule` in `packages/cloudflare/src/id.ts`) reserves space for Cloudflare's 8-character preview prefix and hyphen inside a 63-character DNS label.
 
@@ -281,7 +271,7 @@ When Cloudflare answers the create, deploy records the `TokenId` before it reads
 
 ## Stateless resources
 
-`@notation/cloudflare/stateless` (`packages/cloudflare/src/stateless/index.ts`) exports `kv` (`StatelessKVNamespace`, `StatelessKVValue`). Each stateless resource wraps its stateful class via `stateless()` from `@notation/resource`, which whitelists observable `config` fields, rejects `CredentialRef` values on non-sensitive fields, and rejects stateful dependencies (`StatelessResource.unwrap`).
+`@notation/cloudflare/stateless` (`packages/cloudflare/src/stateless/index.ts`) exports `kv` (`StatelessKVNamespace`, `StatelessKVValue`) and `workers` (`StatelessWorkerScript`, `StatelessWorkerSubdomain`). Each stateless resource wraps its stateful class via `stateless()` from `@notation/resource`, which whitelists observable `config` fields, rejects `CredentialRef` values on non-sensitive fields, and rejects stateful dependencies (`StatelessResource.unwrap`).
 
 During `deployStateless`, each driver receives a `StatelessDeployContext` (`until`, `change`, `credential`). Because stateless deploys keep no local or remote database, every driver reconciles strictly from live Cloudflare reads, takes no deployment lock, and performs no orphan deletions.
 
@@ -300,3 +290,42 @@ During `deployStateless`, each driver receives a `StatelessDeployContext` (`unti
 - **List-before-read** – `read()` calls `keyExists(key)` (`kv.listKeys`) before calling `resource.read(key)`. Skipping `getValue` for absent keys avoids priming Cloudflare's negative-read cache, which would otherwise hide the subsequent `PUT` for up to ~60 seconds.
 - **Pending retries** – `NamespaceNotFound` (`10013`) and `ResourceNotFoundError` during `read()` throw `ResourceOperationPendingError` (`retryAfterMs: WRITE_CHECK_INTERVAL_MS = 2_000`) so a newly created namespace or propagating key can settle.
 - **Idempotent write and confirmation** – When `live?.Value === params.Value`, `deploy` returns without writing. Otherwise it runs `create` or `update` and polls `read()` every `2_000` ms until `result?.Value === params.Value`.
+
+### Stateless Workers recovery and ownership
+
+`StatelessWorkerScript` (`packages/cloudflare/src/resources/workers/worker-script.stateless.ts`) requires an explicit `name` (validated by `assertWorkerId`) and non-empty `owner`, and wraps a stateless `fs.File` dependency (`code`).
+
+#### Ownership and live-state observation
+
+`owned()` calls `readWorker` and verifies that `worker.tags?.filter((t) => t.startsWith("notation:owner:"))` deep-equals `[notation:owner:<owner>]`. Any existing Worker with missing, different, or multiple owner tags throws `Unowned Worker` before any write.
+
+`observeWorkerVersion` inspects live state before deciding whether to publish:
+
+| Observed Cloudflare state | Result |
+| :--- | :--- |
+| `listDeployments` returns `10007`, `listVersions` returns `404`/`10007`, or `getVersion` returns a non-throttled pending error | Returns `"pending"` and retries |
+| No serving deployment and no uploaded versions | Returns `"empty"` |
+| Gradual rollout or `< 100%` traffic allocation | `versionForUpdate` throws immediately |
+| Upload exists with no deployment, or `newest !== serving` (rollback or undeployed upload) | Fails with an explicit reason instead of overwriting |
+| Single serving version equals `newest` | Fetches `modules`, hashes `content_base64` with SHA-256, and compares `MainModule`, `CodeSha256`, `CompatibilityDate`, and sorted `CompatibilityFlags` |
+
+Waiting up to 20 seconds (`resumeAfter`) before treating an existing owned Worker as `"empty"` protects interrupted installs. Cloudflare soak tests saw `listDeployments` lag up to 14.3 seconds after a version deploy, so an immediate `"empty"` read could otherwise publish a second copy of an already-published version.
+
+#### Bindings, Durable Objects, and secret revisions
+
+`checkBindings` validates inputs before making any API call. Binding and secret names must be unique and non-blank, every hosted Durable Object class needs a matching `durable_object_namespace` binding and unique `id`, and container-backed Durable Objects fail (`Containers require state`).
+
+`compare` checks the live serving version against desired config:
+
+- **Durable Object exports and namespace identity** – `compare` rejects any change to `version.exports` (`Refusing to replace Durable Object exports`), records each hosted class's live `namespace_id` before publishing (`before.namespaces`), and fails after publishing if `after.namespaces` differs (`Durable Object namespace changed`).
+- **Strict binding parsing** – Every non-secret live binding must pass `bindingSchema` (`packages/cloudflare/src/api/workers.ts`, which includes `version_metadata`). `compare` strips only Cloudflare's default `environment: "production"` on `service` bindings and `namespace_id` on `durable_object_namespace` bindings, rejecting unmanaged `secret_text` bindings, unknown binding types, or extra fields such as a service binding `entrypoint`.
+- **Stateless secret revisions** – `secretVersions` requires every `Secrets` entry to be a `CredentialMarker` with a non-empty `$credential.version`. It hashes `JSON.stringify([name, version])` with SHA-256 (`base64url`), joins the sorted hashes with spaces into `workers/message`, and rejects totals over Cloudflare's 1000-byte limit. If the live version already carries both the `secret_text` binding and that hash in `workers/message`, `deploy` emits `{ type: "inherit", name, version_id }` without calling `context.credential(marker)`. New revisions or missing live bindings load the secret value, assert it is non-empty, and send `secret_text`.
+
+`Observability`, `Logpush`, and `TailConsumers` default to disabled/empty. When an existing Worker's log settings differ, `updateSettings` calls `editWorkerSettings` without publishing a new version and polls `owned` until `readLogSettings` matches.
+
+#### Ambiguous responses on upload and subdomain
+
+Network drops, timeouts, and 5xx errors after Cloudflare executes a write surface as `ResourceCreationUnknownError`. Both stateless Worker resources confirm ambiguous writes from live state instead of blindly repeating mutations:
+
+- `StatelessWorkerScript` puts a fresh UUID in `annotations["workers/tag"]` before uploading. Normally it waits for the version ID from the response to serve traffic. If the response is lost, it has no ID, so it waits for a serving version with the same UUID instead. It then checks the code, bindings, secret revisions and, on upgrade, the namespace IDs it read before publishing.
+- `StatelessWorkerSubdomain` skips the write if the route is enabled and its preview setting matches. If `resource.create` throws `ResourceCreationUnknownError`, the driver polls `readSubdomain` for those same two conditions. If they never match, the pending error retains the original failure as its cause.

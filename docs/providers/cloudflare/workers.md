@@ -318,6 +318,65 @@ Worker modules run in `workerd` rather than Node.js and must follow three rules:
 - **Node built-ins** – `"nodejs_compat"` is enabled on every Worker so standard `node:` built-ins work inside bundles.
 - **Infra isolation** – Never import `@notation/cloudflare/resources` or call `worker()`, `WorkerGroup`, or `addBindings()` inside runtime modules.
 
+## Stateless Workers
+
+Deploy Workers and `workers.dev` routes without a state store by importing `workers` from `@notation/cloudflare/stateless` alongside `fs` and `sources` from `@notation/std/stateless` in stateless deployments (see [State](../../core/state.md#stateless-deployments)).
+
+Deploy a prebuilt ES module bundle with a `version_metadata` binding, a versioned secret, and `workers.dev` preview URLs disabled:
+
+::code-group
+
+```ts [infra/main.ts]
+import { fs, sources } from "@notation/std/stateless";
+import { workers } from "@notation/cloudflare/stateless";
+
+const code = new fs.File("code", {
+  config: { filePath: "code/index.mjs" },
+});
+
+const apiKey = new sources.Env("api-key", {
+  config: { key: "API_KEY", version: "r1" }, // ← bump version to rotate
+});
+
+const script = new workers.WorkerScript("api", {
+  name: "shop-prod-api", // ← explicit script name; include stage yourself
+  owner: "shop", // ← matched against the notation:owner:shop Worker tag
+  dependencies: { code },
+  config: {
+    CompatibilityDate: "2026-10-12",
+    Bindings: [{ type: "version_metadata", name: "VERSION" }],
+    Secrets: { API_KEY: apiKey.credentials.value },
+  },
+});
+
+export const route = new workers.WorkerSubdomain("route", {
+  config: { PreviewsEnabled: false }, // ← defaults to true when omitted
+  dependencies: { script },
+});
+```
+
+```ts [notation.config.ts]
+import { defineConfig } from "@notation/core/config";
+
+export default defineConfig({
+  app: "shop-bootstrap",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: false,
+});
+```
+
+::
+
+Before publishing, Notation reads the live Worker, its latest deployment, its newest uploaded version, and the module bundle. Deploy skips publishing when the code SHA-256, main module name, compatibility settings, bindings, and secret revisions already match. `Observability`, `Logpush`, and `TailConsumers` update Worker settings without publishing a new version, and omitting any of those settings resets it to off or empty. `WorkerSubdomain` enables `workers.dev`, updates `previews_enabled` in place, and exposes `route.outputRef("Url")`.
+
+Stateless Workers enforce limits on ownership, concurrency, credentials, and cleanup:
+
+- **Ownership and live-state guards** – `WorkerScript` tags newly created Workers with `notation:owner:<owner>` and fails with `Unowned Worker` before writing if an existing Worker lacks that exact single owner tag. Deploy also refuses gradual rollouts, incomplete traffic splits, rollbacks or undeployed newer uploads, unreadable or unmanaged bindings (including extra fields such as a service binding `entrypoint`), Durable Object export changes, and container-backed Durable Objects (containers require state).
+- **Single writer and explicit names** – Stateless deployments take no deployment lock. Run one deployment at a time against the same Worker, and include the stage in `name` yourself when stages share an account because `--stage` does not change `name`.
+- **Secret revisions** – Pass a stateless credential reference to `Secrets`. With `sources.Env`, set `version` to reuse the deployed secret without reading the environment variable. Change `version` and supply the new value to rotate it. Alternatively, `track` reads the value on each deploy to detect changes. With neither option, every deploy writes the secret. Notation records hashes of the secret names and revisions in `workers/message` (1000 bytes total), never the values themselves.
+- **Manual cleanup** – Removing `WorkerScript` or `WorkerSubdomain` from code leaves the Worker and its `workers.dev` route live in Cloudflare. Delete retired Workers directly in Cloudflare.
+
 ## Reference
 
 ### `$worker` declaration
@@ -365,6 +424,17 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 | `containers` | Array of `{ namespaceId, image, application }` entries for container-backed Durable Objects |
 
 `containers` holds `ContainerImage` and `ContainerApplication` instances for each container-backed namespace (see [Containers](./containers.md)).
+
+### Stateless Workers reference
+
+`@notation/cloudflare/stateless` exports `workers.WorkerScript` and `workers.WorkerSubdomain`:
+
+| Export | Options |
+| :--- | :--- |
+| `workers.WorkerScript` | Requires `name`, `owner`, `dependencies: { code }`, and `config` |
+| `workers.WorkerSubdomain` | Requires `dependencies: { script }` and optional `config: { PreviewsEnabled?: boolean }` |
+
+`name` accepts 1–63 lowercase letters, digits, or hyphens with no leading or trailing hyphen, `owner` must be non-empty, and `dependencies.code` must be a stateless `fs.File`. `WorkerScript` accepts `CompatibilityDate`, `CompatibilityFlags`, `Bindings`, `DurableObjectNamespaces`, `Secrets`, `Observability`, `Logpush`, and `TailConsumers` in `config`. `PreviewsEnabled` defaults to `true` on both stateless and stateful `WorkerSubdomain`. `Bindings` on `WorkerScript` supports `version_metadata`, `plain_text`, `durable_object_namespace`, `service`, `secrets_store_secret`, `kv_namespace`, `r2_bucket`, `json`, and `worker_loader`.
 
 ### `WorkerEnv` binding map
 
