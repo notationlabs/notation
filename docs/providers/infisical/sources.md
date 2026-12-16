@@ -80,6 +80,39 @@ export const stripeKey = new InfisicalSecret("stripe-key", {
 
 `deployment().stage` maps each Notation stage to an Infisical environment slug, and `.credentials.value` binds directly into AWS [`$lambda`](../aws/lambda.md) `env` or Cloudflare [`$worker`](../cloudflare/workers.md) `bindings`.
 
+## State tokens
+
+To share a Cloudflare state store across checkouts, choose an existing Infisical project, environment and folder. Use the same location for every stage that connects to this store. Give each developer or CI identity permission to read the shared secret. The first deploy also needs permission to create it if it is missing.
+
+```ts [notation.config.ts]
+import { stateStore } from "@notation/cloudflare/services";
+import { defineConfig } from "@notation/core/config";
+import { secrets } from "@notation/infisical/stateless";
+
+const location = {
+  projectId: process.env.INFISICAL_PROJECT_ID!,
+  environment: "prod",
+  path: "/orders",
+  key: "NOTATION_STATE_TOKEN",
+};
+
+export default defineConfig({
+  app: "orders",
+  entry: "infra/main.ts",
+  defaultStage: "prod",
+  state: stateStore({
+    name: "orders-state",
+    token: new secrets.Secret("state-token", { config: location }),
+  }),
+});
+```
+
+If both the store and the secret are missing, Notation generates a token and saves it before creating the Worker. If Infisical requires approval, **wait for approval before running `notation deploy` again**. Notation reads the approved value on the next deploy. It never overwrites a shared or imported secret and ignores personal overrides.
+
+To require an existing value even on first deploy, import `sources` instead of `secrets` and set `token` to `new sources.Secret("state-token", { config: location }).credentials.value`. Once the store exists, both forms require the original token.
+
+In a stateless app outside `stateStore`, pass a generator or credential reference as `initialValue` in `secrets.Secret` config. The writer supports creation only, not `value` or rotation.
+
 ## Cloudflare Secrets Store
 
 When multiple Workers need the same shared secret, pass `InfisicalSecret.credentials.value` into Cloudflare [`SecretsStoreSecret`](../cloudflare/secrets.md) and bind the store secret to each Worker:
