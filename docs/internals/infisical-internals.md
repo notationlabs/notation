@@ -52,7 +52,13 @@ When no unexpired entry exists in `logins`, `cachedAccessToken` stores `{ token,
 
 `normalisePath` normalises `secretPath`. Setting `type` to `"shared"` excludes personal user overrides from shared deployments, and `includeImports: "true"` includes secrets imported into the folder.
 
-HTTP `404` responses map to a location-specific error (`where(address)`). If the response sets `secret.secretValueHidden` to `true`, `getSecret` throws immediately so hidden permissions never resolve as empty or placeholder strings.
+`findSecret` returns `undefined` only when a `404` explicitly identifies a missing secret. A missing folder, a permission error or a hidden value stops the deploy. `getSecret` also fails on a missing secret and names the location.
+
+## Stateless credentials
+
+`sources.Secret` wraps the existing reader. `secrets.Secret` adds a create-only writer. Before loading `initialValue`, the writer checks for a shared secret, including imports. A local write would otherwise hide an imported value. The writer rejects duplicate destinations in the same collection after normalising folder paths.
+
+When the key is absent, the writer sends `POST /api/v4/secrets/{secretName}` and reads the secret back to check its ID and expanded value. An approval request is a successful HTTP response, but the secret is not available yet. Notation stops before provisioning the Worker. After approval, the next deploy reads the saved secret without calling the generator again.
 
 ## Revision tracking
 
