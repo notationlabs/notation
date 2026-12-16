@@ -1,6 +1,6 @@
 import path from "node:path";
 
-const templateApp = 'app: "notation-starter"';
+const templateApp = "notation-starter";
 
 export function toNameSafe(name: string) {
   const safe = path
@@ -14,10 +14,11 @@ export function toNameSafe(name: string) {
 
 /** Sets the app in the starter's `notation.config.ts` source. */
 export function setConfigApp(config: string, app: string) {
-  if (!config.includes(templateApp)) {
+  if (!config.includes(`app: "${templateApp}"`)) {
     throw new Error(
-      `The starter notation.config.ts has no ${templateApp} to replace`,
+      `The starter notation.config.ts has no app: "${templateApp}" to replace`,
     );
   }
-  return config.replace(templateApp, `app: "${app}"`);
+
+  return config.replaceAll(templateApp, app);
 }

@@ -28,6 +28,10 @@ export async function scaffoldApp(appName: string) {
   const templateDir = path.join(dirname, "../templates/starter");
 
   await fse.copy(templateDir, appDir);
+  await fse.writeFile(
+    path.join(appDir, ".gitignore"),
+    "node_modules/\ndist/\n.env\n",
+  );
 
   const packageJsonPath = path.join(appDir, "package.json");
   const packageJsonContent = await fse.readFile(packageJsonPath, "utf8");
@@ -49,14 +53,20 @@ export async function scaffoldApp(appName: string) {
   console.log(`Installing dependencies with ${packageManager}...`);
 
   execSync(
-    `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/core`,
+    `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core`,
     {
       cwd: appDir,
       stdio: "inherit",
     },
   );
 
-  console.log("\nApp ready! To get started run:\n");
+  console.log("\nSet AWS credentials and AWS_REGION for the app.");
+  console.log(
+    "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for the state store.",
+  );
+  console.log(
+    "To save the state token in .env, run git init in the project before deploying.\n",
+  );
   console.log(`➜ cd ${appName}`);
   console.log(`➜ ${getPmRunCommand(packageManager)} viz`);
   console.log(`➜ ${getPmRunCommand(packageManager)} deploy`);
