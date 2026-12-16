@@ -32,6 +32,13 @@ export function fakeWorkers() {
   const accepts = async (candidate: string) => Boolean(slot(candidate));
   const cloud = {
     accepts,
+    deployed() {
+      const version = cloud.versions.at(-1);
+      if (!cloud.worker?.subdomain?.enabled || !version) return;
+      const token = tokens.get(version.id)?.get("STATE_TOKEN");
+      if (!token) throw new Error("Missing uploaded STATE_TOKEN");
+      return { ...version, token };
+    },
     install: { candidate: randomUUID() },
     rotate: { candidate: randomUUID() },
     worker: undefined as
@@ -46,7 +53,7 @@ export function fakeWorkers() {
       id: string;
       exports: Record<string, unknown>;
       bindings: unknown[];
-      modules: unknown[];
+      modules: { content_base64: string }[];
     }[],
     data: new Map<string, Map<string, string>>(),
     namespace: "ns-1",

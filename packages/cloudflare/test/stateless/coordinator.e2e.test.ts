@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { connectRemoteRuntime } from "@notation/durable/remote";
 import { DurableStateBackend } from "@notation/reconciler/durable";
-import { build } from "esbuild";
 import { expect, it, vi } from "vitest";
 import {
   api,
@@ -20,15 +19,11 @@ describeE2e("Stateless Durable coordinator", () => {
   it("deploys, renames and destroys a KV namespace across coordinator upgrades and token rotation", async () => {
     const name = `${project.scope}state`;
     const path = await prepareWorker(project, name);
-    const { outputFiles } = await build({
-      entryPoints: [join(import.meta.dirname, "runtime.mjs")],
-      bundle: true,
-      format: "esm",
-      platform: "node",
-      external: ["cloudflare:*"],
-      write: false,
-    });
-    project.write("code/index.mjs", outputFiles[0].text);
+    const bundle = readFileSync(
+      new URL("../../dist/services/runtime.mjs", import.meta.url),
+      "utf8",
+    );
+    project.write("code/index.mjs", bundle);
     project.write(
       "infra/main.ts",
       `
@@ -147,7 +142,7 @@ describeE2e("Stateless Durable coordinator", () => {
     expect(namespace).toBeTruthy();
     project.write(
       "code/index.mjs",
-      outputFiles[0].text.replace('"no-store"', '"private, no-store"'),
+      bundle.replace('"no-store"', '"private, no-store"'),
     );
     const upgraded = await deploy("r1");
     expect(upgraded).toHaveLength(2);

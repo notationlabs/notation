@@ -11,6 +11,7 @@ import {
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
   stateless,
+  type StatelessDeployContext,
   isCredentialMarker,
   validateParams,
 } from "@notation/resource";
@@ -29,6 +30,7 @@ import {
   sortedFlags,
   versionRequest,
   WorkerScript,
+  type WorkerScriptInstance,
   type WorkerScriptSchema,
 } from "src/resources/workers/worker-script";
 import {
@@ -38,17 +40,22 @@ import {
 
 type Params = WorkerScriptSchema["CreateParams"];
 
-export async function observeWorkerVersion(params: Params) {
+export async function servingVersion(params: WorkerScriptSchema["Key"]) {
   const live = await latestDeployment(params).catch((error) => {
     if (matchError(error, workers.listDeployments)?.code === "10007") {
-      return "pending" as const;
+      throw new ResourceOperationPendingError(
+        "Waiting for Worker deployments",
+        { retryAfterMs: 1000 },
+      );
     }
     throw mapToStandardError(error);
   });
 
-  if (live === "pending") return live;
+  return versionForUpdate(params, live);
+}
 
-  const serving = versionForUpdate(params, live);
+export async function observeWorkerVersion(params: Params) {
+  const serving = await servingVersion(params);
   const versions = await workers
     .listVersions({
       account_id: params.AccountId,
@@ -123,7 +130,7 @@ export async function observeWorkerVersion(params: Params) {
   return { version, current };
 }
 
-function secretVersions(params: Params) {
+function secretVersions(params: Params, preserve: boolean) {
   const secrets = params.Secrets ?? {};
 
   return Object.keys(secrets)
@@ -136,7 +143,12 @@ function secretVersions(params: Params) {
       }
 
       const version = createHash("sha256")
-        .update(JSON.stringify([name, marker.$credential.version]))
+        .update(
+          JSON.stringify([
+            name,
+            preserve ? "initial" : marker.$credential.version,
+          ]),
+        )
         .digest("base64url");
       return { name, marker, version };
     });
@@ -271,27 +283,41 @@ function compare(live: Serving, params: Params, secrets: Secrets) {
   };
 }
 
-export const StatelessWorkerScript = stateless(WorkerScript, {
-  named: true,
-  config: [
-    "CompatibilityDate",
-    "CompatibilityFlags",
-    "Bindings",
-    "DurableObjectNamespaces",
-    "Secrets",
-    "Observability",
-    "Logpush",
-    "TailConsumers",
-  ],
-  async deploy(resource, context, { name, owner }) {
-    assertWorkerId("WorkerScript", name);
+export async function readOwnedWorker(
+  key: WorkerScriptSchema["Key"],
+  owner: string,
+) {
+  if (!owner.trim()) throw new Error("Missing owner");
+  const worker = await readWorker(key);
+  if (!worker) return;
+  if (
+    !isDeepStrictEqual(
+      worker.tags?.filter((t) => t.startsWith("notation:owner:")),
+      [`notation:owner:${owner}`],
+    )
+  ) {
+    throw new Error("Unowned Worker");
+  }
+  return worker;
+}
 
-    if (!owner.trim()) throw new Error("Missing owner");
+export function statelessWorkerScript(options?: {
+  action: "create" | "repair" | "upgrade";
+  serviceTag: string;
+  preflight: (key: WorkerScriptSchema["Key"]) => Promise<void>;
+}) {
+  const deploy = async (
+    resource: WorkerScriptInstance,
+    context: StatelessDeployContext,
+    { name, owner }: { name: string; owner: string },
+  ) => {
+    assertWorkerId("WorkerScript", name);
 
     const params = { ...(await resource.getParams()), ScriptName: name };
     await validateParams(resource, params, "deploy");
-    const credentials = secretVersions(params);
+    const credentials = secretVersions(params, !!options);
     checkBindings(params, credentials);
+    if (options) await context.until(() => options.preflight(params));
     const message = credentials.map((s) => s.version).join(" ");
 
     if (message.length > 1000) {
@@ -310,24 +336,20 @@ export const StatelessWorkerScript = stateless(WorkerScript, {
     // has taken up to 14.3 seconds to list a new deployment.
     const resumeAfter = Date.now() + 20_000;
 
-    async function owned() {
-      const worker = await readWorker(params);
-
-      if (!worker) return;
-
-      if (
-        !isDeepStrictEqual(
-          worker.tags?.filter((t) => t.startsWith("notation:owner:")),
-          [tag],
-        )
-      ) {
-        throw new Error("Unowned Worker");
-      }
-
-      return worker;
-    }
+    const owned = () => readOwnedWorker(params, owner);
 
     const exists = await context.until(owned);
+
+    if (
+      options?.action === "create" &&
+      exists &&
+      !exists.tags?.includes(options.serviceTag)
+    ) {
+      throw new Error(
+        "Refusing to resume a Worker created outside this service",
+      );
+    }
+
     const matches = (worker: typeof exists) =>
       !!worker &&
       isDeepStrictEqual(readLogSettings(worker, settings), settings);
@@ -390,6 +412,32 @@ export const StatelessWorkerScript = stateless(WorkerScript, {
 
     const before = exists ? await context.until(read) : undefined;
 
+    if (options && before && before.inherit.size !== credentials.length) {
+      throw new Error("Refusing to replace existing Worker secrets");
+    }
+
+    if (options?.action === "create" && before) {
+      throw new Error(
+        "Worker already has a deployment. Retry to connect to it.",
+      );
+    }
+
+    if (options && options.action !== "create" && !before) {
+      throw new Error(
+        "State Worker deployment disappeared. Refusing to replace it.",
+      );
+    }
+
+    if (options?.action === "repair") {
+      if (!before?.current) {
+        throw new Error(
+          "Refusing to enable a different Worker version. Restore the route manually.",
+        );
+      }
+
+      return params;
+    }
+
     if (before?.current) {
       await updateSettings();
       return params;
@@ -426,8 +474,10 @@ export const StatelessWorkerScript = stateless(WorkerScript, {
     await updateSettings();
 
     if (!exists) {
+      const tags = options ? [tag, options.serviceTag] : [tag];
+
       await context.change("create", async () => {
-        await createWorker(params, [tag]).catch((error) => {
+        await createWorker(params, tags).catch((error) => {
           throw mapToStandardCreateError(error);
         });
       });
@@ -467,5 +517,21 @@ export const StatelessWorkerScript = stateless(WorkerScript, {
     }
 
     return params;
-  },
-});
+  };
+  return stateless(WorkerScript, {
+    named: true,
+    config: [
+      "CompatibilityDate",
+      "CompatibilityFlags",
+      "Bindings",
+      "DurableObjectNamespaces",
+      "Secrets",
+      "Observability",
+      "Logpush",
+      "TailConsumers",
+    ],
+    deploy,
+  });
+}
+
+export const StatelessWorkerScript = statelessWorkerScript();

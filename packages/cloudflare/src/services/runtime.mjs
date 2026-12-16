@@ -21,8 +21,10 @@ export default {
     if (
       new URL(request.url).pathname !== "/health" ||
       request.headers.has("Upgrade")
-    )
+    ) {
       return response;
+    }
+
     if (response.status !== 426 && response.status !== 401) return response;
     const accepted = response.status === 426;
     return new Response(null, {
