@@ -46,6 +46,16 @@ The writer in `src/stateless/secrets.ts` calls `op item get` before resolving `i
 
 The writer discards create diagnostics and reads the item back by title to verify the value. If a write fails, check the vault before retrying. A collection rejects duplicate writers for the same vault and title, but separate processes can create duplicate titles. Serialise the first deployment.
 
+### Live Cloudflare test
+
+Build the workspace, sign in to `op` and set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for the test account. Choose a dedicated vault where the test can read, create and archive items.
+
+```sh
+NOTATION_E2E_1PASSWORD_VAULT=Test pnpm exec vitest run --config vitest.e2e.config.ts packages/cloudflare/test/services/state-store.1password.e2e.test.ts
+```
+
+The test deploys the Worker and KV fixture, commits the pinned config and clones it into a clean checkout. It redeploys, switches to a read-only field reference and updates the greeting. It checks the live HTTP response and verifies that the item version and state Worker versions stayed the same. Cleanup removes the Cloudflare resources and archives the temporary item by ID.
+
 ## Fetching items
 
 `OnePasswordSecret.prefetch` receives every `OnePasswordSecret` that depends on no other resource and whose params are known, and fetches their items in four steps:
