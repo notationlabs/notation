@@ -98,7 +98,7 @@ it("deploys compiled infra from fresh processes using only the provider's data",
     expect(run("viz").status).toBe(0);
     const configPath = join(cwd, "notation.config.ts");
     const config = readFileSync(configPath, "utf8");
-    writeFileSync(configPath, config.replace(",state:false", ""));
+    writeFileSync(configPath, config.replace("state:false", 'state:"sqlite"'));
     expect(run("deploy", "--no-compile").stderr).toContain(
       "config is stateless",
     );

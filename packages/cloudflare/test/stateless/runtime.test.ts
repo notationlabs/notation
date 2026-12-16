@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connectRemoteRuntime } from "@notation/durable/remote";
@@ -8,19 +8,14 @@ import {
   DurableStateBackend,
   resourceStateStore,
 } from "@notation/reconciler/durable";
-import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { expect, it, vi } from "vitest";
 
 it("preserves remote state across workerd restarts and token rotation", async () => {
-  const { outputFiles } = await build({
-    entryPoints: [join(import.meta.dirname, "runtime.mjs")],
-    bundle: true,
-    format: "esm",
-    platform: "node",
-    external: ["cloudflare:*"],
-    write: false,
-  });
+  const script = readFileSync(
+    new URL("../../dist/services/runtime.mjs", import.meta.url),
+    "utf8",
+  );
   const root = mkdtempSync(join(tmpdir(), "remote-state-"));
   const current = randomUUID();
   const staged = randomUUID();
@@ -35,7 +30,7 @@ it("preserves remote state across workerd restarts and token rotation", async ()
     const worker = new Miniflare({
       ...convertV4MiniflareOptions({
         modules: true,
-        script: outputFiles[0].text,
+        script,
         compatibilityDate: "2026-10-12",
         compatibilityFlags: ["nodejs_compat"],
         host: "127.0.0.1",

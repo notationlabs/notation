@@ -3,6 +3,7 @@ import { matchError } from "@notation/blueprints-core";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
+import { assertWorkerId } from "src/id";
 import type { WorkerScriptInstance } from "./worker-script";
 
 export type WorkerSubdomainSchema = {
@@ -103,6 +104,7 @@ export async function readSubdomain(key: WorkerSubdomainKey) {
 
 export async function subdomainOutput(key: WorkerSubdomainKey) {
   const subdomain = await accountSubdomain(key.AccountId);
+  assertWorkerId("workers.dev subdomain", subdomain);
   return { ...key, Url: `https://${key.ScriptName}.${subdomain}.workers.dev` };
 }
 
