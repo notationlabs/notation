@@ -177,11 +177,14 @@ const readParams = (output: GetNamespaceOutput) => ({
  * A key-value store of an account, which Workers read and write through a
  * binding.
  *
- * Follows the blueprint `cloudflare/kv/namespace` at version 2.3.0.
+ * Follows the blueprint `cloudflare/kv/namespace` at version 2.4.0.
  */
 export const KVNamespace = kvNamespace
   .defineSchema(kvNamespaceItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10014
+    //   already exists.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.

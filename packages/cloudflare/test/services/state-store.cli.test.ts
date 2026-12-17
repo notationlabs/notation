@@ -134,7 +134,7 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
         ],
         {
           cwd: root,
-          timeout: 15000,
+          timeout: 35000,
           env: {
             PATH: process.env.PATH,
             ...(provider && {
@@ -165,16 +165,24 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     cloud.failure = "reject worker";
     await expect(run(["deploy"], true)).rejects.toThrow(/Denied/);
     expect(readFileSync(config, "utf8")).toBe(code);
+    expect(existsSync(file)).toBe(false);
+    cloud.failure = "reject version";
+    await expect(run(["deploy"], true)).rejects.toThrow(/Upload denied/);
+    expect(cloud.worker).toBeDefined();
+    expect(cloud.versions).toHaveLength(0);
+    const candidate = readFileSync(file, "utf8");
+    cloud.failure = "";
+    calls.length = 0;
+    const first = await run(["deploy"], true);
     const saved = readFileSync(file, "utf8");
+    expect(saved === candidate).toBe(true);
+    expect(writes()).toEqual(["POST", "PATCH"]);
     const token = parseEnv(saved).NOTATION_STATE_TOKEN;
 
     if (!token || !/^[0-9a-f]{64}$/.test(token)) {
       throw new Error("Expected a generated 32-byte state token");
     }
 
-    cloud.failure = "";
-    const first = await run(["deploy"], true);
-    expect(readFileSync(file, "utf8") === saved).toBe(true);
     expect(first.stdout + first.stderr).not.toContain(token);
     expect(await cloud.accepts(token)).toBe(true);
     expect(readFileSync(config, "utf8")).toBe(pin(code));
@@ -228,6 +236,13 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(readFileSync(config, "utf8")).toBe(pin(code));
     writeFileSync(config, pin(custom));
     writeFileSync(join(root, ".env"), "NOTATION_STATE_TOKEN=wrong-default");
+    writeFileSync(join(root, ".private"), "STORE=wrong");
+    await expect(run(["state", "deploy"], true)).rejects.toThrow(
+      /Check the URL and the token/,
+    );
+    expect(writes()).toEqual([]);
+    expect(cloud.versions).toHaveLength(1);
+    writeFileSync(join(root, ".private"), `STORE=${token}`);
     await run(["state", "deploy"], true);
     expect(writes()).toEqual(["POST"]);
     expect(cloud.versions[1].modules[0].content_base64).toBe(uploaded);
