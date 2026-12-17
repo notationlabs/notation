@@ -1,5 +1,14 @@
 # @notation/std
 
+## 0.37.0
+
+### Patch Changes
+
+- Updated dependencies [ba443db]
+  - @notation/core@0.37.0
+  - @notation/resource@0.37.0
+  - @notation/utils@0.37.0
+
 ## 0.36.0
 
 ### Minor Changes
