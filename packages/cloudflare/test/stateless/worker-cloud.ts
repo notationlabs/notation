@@ -165,6 +165,8 @@ export function fakeWorkers() {
         });
       }
       case `POST /workers/${name}/versions`: {
+        if (cloud.failure === "reject version")
+          return fail(403, 10000, "Upload denied");
         if (cloud.failure === "before version") {
           return fail(500, 10001, "Upload failed");
         }

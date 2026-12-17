@@ -101,7 +101,7 @@ describe("parseConfig", () => {
       expect(() =>
         parseConfig({
           ...valid,
-          state: { name: "store", check: vi.fn(), provision: vi.fn() },
+          state: { name: "store", declare: vi.fn() },
         }),
       ).toThrow("state.token");
     } finally {

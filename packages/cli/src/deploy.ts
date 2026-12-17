@@ -66,7 +66,7 @@ export async function deploy(
 
   const { state } = deployment;
   const store =
-    typeof state === "object" && "provision" in state && !state.url
+    typeof state === "object" && "declare" in state && !state.url
       ? await deployStateStore(deployment, state, "deploy", output === "pretty")
       : undefined;
 

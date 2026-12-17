@@ -18,11 +18,11 @@ import { DurableStateBackend } from "@notation/reconciler/durable";
 import { recordSecretValue } from "@notation/utils";
 import {
   collectResourceGraph,
+  declareDetached,
+  StatelessSecret,
   deployLookup,
   resolveOutputRefs,
-  isCredentialRef,
   type DurableValue,
-  type OutputRef,
 } from "@notation/resource";
 import { statelessRun } from "@notation/reconciler";
 import {
@@ -129,63 +129,46 @@ export class NodeDurableRuntime {
   ) {
     const scope = { app, stage };
     const run = statelessRun(scope);
-    const status = await run.read(store.name, () => store.check({ app }));
-    const found = status === "unpublished" ? undefined : status;
+    const ref = stateTokenRef(store);
+    const token = async () => stateToken(await run.credential(ref));
+    const opts = { deployment: scope };
+    const target = declareDetached(() => store.declare({ app }));
+    const found = await run.read(store.name, () => target.read());
     const current = found && stateOrigin(found.url);
-
     if (store.url && stateOrigin(store.url) !== current) {
       throw new Error(
         "The configured state URL does not match a deployed store. Refusing to replace it.",
       );
     }
-
     if (found && !found.enabled) {
-      if (store.url) {
+      if (store.url)
         throw new Error(
           "The pinned state store is disabled. Restore its endpoint before deploying.",
         );
-      }
-
-      if (command === "deploy") {
+      if (command === "deploy")
         throw new Error(
           "The state store endpoint is disabled. Run notation state deploy to enable it.",
         );
-      }
-    }
-
-    const ref = stateTokenRef(store);
-
-    // A missing local token for an existing store means lost access.
-    if (status === undefined && !isCredentialRef(store.token)) {
-      await run.deploy([ref.resource]);
-    }
-
-    const token = stateToken(await run.credential(ref));
-    const opts = { deployment: scope };
-
-    if (current && found?.enabled) {
-      const runtime = await this.connect(opts, current, token);
-
+      await token();
+    } else if (current) {
+      const runtime = await this.connect(opts, current, await token());
       if (command === "deploy") return { url: current, runtime };
-
       runtime.close();
     }
 
-    const action = !found ? "create" : found.enabled ? "upgrade" : "repair";
-    let output: OutputRef<string> | undefined;
+    if (!found && !(store.token instanceof StatelessSecret)) await token();
+    let endpoint!: ReturnType<ManagedStateStore["declare"]>;
     const graph = await collectResourceGraph(
       () => {
-        output = store.provision({ app, token: ref, action }).url;
+        endpoint = store.declare({ app, expect: found ?? null });
       },
       { mode: "stateless", scope },
     );
-
-    if (!output || !graph.resources.includes(output.resource)) {
+    if (!graph.resources.includes(endpoint.url.resource)) {
       throw new Error("The state URL must be an output of the service graph");
     }
-
     await run.deploy(graph.resources);
-    const url = stateOrigin(resolveOutputRefs(output, deployLookup));
+    const url = stateOrigin(resolveOutputRefs(endpoint.url, deployLookup));
 
     if (current && url !== current) {
       throw new Error("The state store URL changed during deployment");
@@ -193,7 +176,9 @@ export class NodeDurableRuntime {
 
     return {
       url,
-      runtime: await this.connect(opts, url, token, { retryMs: 90_000 }),
+      runtime: await this.connect(opts, url, await token(), {
+        retryMs: 90_000,
+      }),
     };
   }
 
