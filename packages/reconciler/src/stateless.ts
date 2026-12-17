@@ -153,6 +153,12 @@ export function statelessRun(scope: NameScope) {
         if (input) dependencies.push(input);
 
         return dependencies.flatMap((dep) => {
+          const driver = statelessDriver(dep);
+          if (typeof driver === "object" && driver.deferred) {
+            throw new Error(
+              `${dep.id} is initialised by another resource and cannot also supply ${resource.id}`,
+            );
+          }
           if (!present.has(dep)) {
             if (isCredentialSource(dep) && prepared.has(dep)) return [];
 
@@ -194,6 +200,15 @@ export function statelessRun(scope: NameScope) {
     }
 
     for (const { resource, deploy } of levels.flat()) {
+      if (typeof deploy === "object" && deploy.deferred) continue;
+      await execute(resource, deploy);
+    }
+
+    async function execute(
+      resource: BaseResource,
+      deploy: (typeof nodes)[number]["deploy"],
+      generate?: () => string,
+    ) {
       const { id, type } = resource;
       let changed = false;
       const report = (decision: "create" | "update" | "noop") =>
@@ -212,10 +227,23 @@ export function statelessRun(scope: NameScope) {
 
         if (!writerInputs.has(resource)) await prepare(resource);
         await report("noop");
-        continue;
+        return;
       }
 
       const context: StatelessDeployContext = {
+        async initialiseSecret(ref, generate) {
+          const source = ref.resource;
+          const writer = statelessDriver(source);
+          if (
+            typeof writer !== "object" ||
+            !writer.deferred ||
+            !isCredentialSource(source)
+          ) {
+            throw new Error("Expected a deferred secret");
+          }
+          await execute(source, writer, generate);
+          return loadRef(ref);
+        },
         async credential({
           $credential: { resource: sourceId, name, version },
         }) {
@@ -269,14 +297,16 @@ export function statelessRun(scope: NameScope) {
         }
 
         try {
-          await deploy.write(context, async () => {
-            if (!deploy.input) {
-              throw new Error(`Missing credential input for ${id}`);
-            }
+          if (generate) await deploy.initialise(context, generate);
+          else
+            await deploy.write(context, async () => {
+              if (!deploy.input) {
+                throw new Error(`Missing credential input for ${id}`);
+              }
 
-            // The deployment graph has already run the input's dependencies.
-            return loadRef(deploy.input);
-          });
+              // The deployment graph has already run the input's dependencies.
+              return loadRef(deploy.input);
+            });
         } catch (error) {
           throw scrubError(error);
         }

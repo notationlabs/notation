@@ -9,11 +9,11 @@ it("exports only supported stateless resources", () => {
     "WorkerSubdomain",
   ]);
   type Options = ConstructorParameters<typeof workers.WorkerScript>[1];
-  expectTypeOf<Options["config"]>().toExtend<
-    stateful.WorkerScriptInstance["config"]
+  expectTypeOf<Omit<Options["config"], "Secrets">>().toExtend<
+    Omit<stateful.WorkerScriptInstance["config"], "Secrets">
   >();
   expectTypeOf<keyof Options>().toEqualTypeOf<
-    "config" | "dependencies" | "name" | "owner"
+    "config" | "dependencies" | "name" | "owner" | "service" | "expect"
   >();
 });
 

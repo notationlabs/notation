@@ -63,8 +63,10 @@ describe("NodeDurableRuntime", () => {
       name: "store",
       url,
       token,
-      check: async () => ({ url, enabled: true }),
-      provision: vi.fn(),
+      declare: vi.fn(() => ({
+        url: token.outputRef("revision"),
+        read: async () => ({ url, version: "v1", enabled: true }),
+      })),
     };
     const deployment = { ...testDeployment("prod"), state: store };
     await expect(NodeDurableRuntime.open({ deployment })).rejects.toThrow(
@@ -74,7 +76,7 @@ describe("NodeDurableRuntime", () => {
       NodeDurableRuntime.deployStore(deployment, store, "deploy"),
     ).rejects.toThrow("non-empty string");
     expect(write).not.toHaveBeenCalled();
-    expect(store.provision).not.toHaveBeenCalled();
+    expect(store.declare).toHaveBeenCalledExactlyOnceWith({ app: "test" });
   });
 
   it("uses the read-only token and stops retrying a remote connection on abort", async () => {

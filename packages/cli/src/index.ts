@@ -150,7 +150,7 @@ program
     const project = await load(options);
     const store = project.config.state;
 
-    if (typeof store !== "object" || !("provision" in store)) {
+    if (typeof store !== "object" || !("declare" in store)) {
       throw new Error(
         "Configure a managed state store to use notation state deploy.",
       );

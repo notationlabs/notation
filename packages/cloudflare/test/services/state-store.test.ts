@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { stateStore } from "@notation/cloudflare/services";
 import { NodeDurableRuntime } from "@notation/core";
-import { statelessRun } from "@notation/reconciler";
 import {
+  collectResourceGraph,
   declareDetached,
   deployLookup,
   isCredentialSource,
@@ -11,7 +11,7 @@ import {
 import { secrets, sources } from "@notation/std/stateless";
 import { assert, expect, it, vi } from "vitest";
 import { calls } from "../mock-api";
-import { deploy } from "../stateless/deploy";
+import { statelessRun } from "@notation/reconciler";
 import { fakeWorkers, name, origin, writes } from "../stateless/worker-cloud";
 
 const app = "shop";
@@ -20,24 +20,34 @@ function candidate() {
   return new sources.Env("token", { config: { key: "CANDIDATE" } });
 }
 
-function configuredStore(url?: string) {
-  return stateStore({
-    name,
-    url,
-    token: declareDetached(candidate).credentials.value,
-  });
+async function observe(owner = app) {
+  const endpoint = declareDetached(() =>
+    stateStore({ name, token: candidate().credentials.value }).declare({
+      app: owner,
+    }),
+  );
+  return statelessRun({ app: owner, stage: "prod" }).read(name, () =>
+    endpoint.read(),
+  );
 }
 
-function install(
-  value: string,
-  action: "create" | "upgrade" | "repair" = "create",
-  url?: string,
-) {
+async function install(value: string) {
   vi.stubEnv("CANDIDATE", value);
-  return deploy(() => {
-    const token = candidate().credentials.value;
-    return stateStore({ name, url, token }).provision({ app, token, action });
-  });
+  const token = declareDetached(candidate).credentials.value;
+  const store = stateStore({ name, token });
+  const scope = { app, stage: "prod" };
+  const expect = (await observe()) ?? null;
+  const run = statelessRun(scope);
+  await run.credential(token);
+  let endpoint!: ReturnType<typeof store.declare>;
+  const graph = await collectResourceGraph(
+    () => {
+      endpoint = store.declare({ app, expect });
+    },
+    { mode: "stateless", scope },
+  );
+  await run.deploy(graph.resources);
+  return endpoint;
 }
 
 it("requires an explicit token and refuses competing initializers", () => {
@@ -63,8 +73,7 @@ it("requires an explicit token and refuses competing initializers", () => {
 
 it("checks and deploys the packaged runtime and inherits its token across upgrades", async () => {
   const cloud = fakeWorkers();
-  const store = configuredStore();
-  expect(await store.check({ app })).toBeUndefined();
+  expect(await observe()).toBeUndefined();
   expect(writes()).toEqual([]);
   const { url } = await install(cloud.install.candidate);
   expect(resolveOutputRefs(url, deployLookup)).toBe(origin);
@@ -77,13 +86,17 @@ it("checks and deploys the packaged runtime and inherits its token across upgrad
     },
   ]);
   calls.length = 0;
-  expect(await store.check({ app })).toEqual({ url: origin, enabled: true });
-  await install(cloud.rotate.candidate, "upgrade", `${origin}/`);
+  expect(await observe()).toEqual({
+    url: origin,
+    enabled: true,
+    version: "v1",
+  });
+  await install(cloud.rotate.candidate);
   expect(writes()).toEqual([]);
   Object.assign(cloud.versions[0].modules[0] as object, {
     content_base64: "b2xk",
   });
-  await install(cloud.rotate.candidate, "upgrade");
+  await install(cloud.rotate.candidate);
   expect(writes()).toEqual(["POST"]);
   expect(await cloud.accepts(cloud.install.candidate)).toBe(true);
   expect(await cloud.accepts(cloud.rotate.candidate)).toBe(false);
@@ -91,8 +104,18 @@ it("checks and deploys the packaged runtime and inherits its token across upgrad
 
 it("rejects a different workers.dev origin before writing", async () => {
   const cloud = fakeWorkers();
+  await install(cloud.install.candidate);
+  calls.length = 0;
   await expect(
-    install(cloud.install.candidate, "create", origin.replace("team", "other")),
+    NodeDurableRuntime.deployStore(
+      { app, stage: "prod" },
+      stateStore({
+        name,
+        token: declareDetached(candidate).credentials.value,
+        url: origin.replace("team", "other"),
+      }),
+      "state deploy",
+    ),
   ).rejects.toThrow("does not match");
   expect(writes()).toEqual([]);
 });
@@ -102,7 +125,7 @@ it("refuses to replace an existing token when its revision cannot be confirmed",
   await install(cloud.install.candidate);
   calls.length = 0;
   Object.assign(cloud.versions[0], { annotations: {} });
-  await expect(install(cloud.rotate.candidate, "upgrade")).rejects.toThrow(
+  await expect(install(cloud.rotate.candidate)).rejects.toThrow(
     "Refusing to replace existing Worker secrets",
   );
   expect(writes()).toEqual([]);
@@ -111,32 +134,32 @@ it("refuses to replace an existing token when its revision cannot be confirmed",
 it("does not claim an empty app Worker as an interrupted state store", async () => {
   const cloud = fakeWorkers();
   cloud.worker = { name, tags: ["notation:owner:shop"] };
-  await expect(configuredStore().check({ app })).rejects.toThrow(
-    "no deployment",
-  );
+  await expect(observe()).rejects.toThrow("no deployment");
   await expect(install(cloud.install.candidate)).rejects.toThrow(
     "outside this service",
   );
   expect(writes()).toEqual([]);
 });
 
-it("resumes an interrupted creation only after the Worker stays empty", async () => {
+it("resumes an empty Worker after the visibility window", async () => {
   const cloud = fakeWorkers();
-  cloud.interrupt = "worker";
-  await expect(install(cloud.install.candidate)).rejects.toThrow();
-  cloud.interrupt = "";
-  calls.length = 0;
-  expect(await configuredStore().check({ app })).toBe("unpublished");
-  await expect(configuredStore(origin).check({ app })).rejects.toThrow(
-    "no deployment",
-  );
   vi.useFakeTimers();
   vi.setTimerTickMode("nextTimerAsync");
+  cloud.failure = "before version";
+  await expect(install(cloud.install.candidate)).rejects.toThrow();
+  cloud.failure = "";
+  calls.length = 0;
+  cloud.versionsNotFound = true;
+  cloud.throttleOnce.add(`GET /workers/${name}/versions`);
+  expect(await observe()).toBeUndefined();
+  expect(cloud.throttleOnce.size).toBe(0);
+  expect(cloud.versionsNotFound).toBe(false);
+  expect(writes()).toEqual([]);
   const start = Date.now();
   await install(cloud.install.candidate);
   expect(Date.now() - start).toBeGreaterThanOrEqual(20000);
   expect(writes()).toEqual(["POST", "PATCH"]);
-  expect(cloud.versions).toHaveLength(1);
+  expect(await cloud.accepts(cloud.install.candidate)).toBe(true);
 });
 
 it("never generates a replacement while the first deployment is invisible", async () => {
@@ -159,7 +182,11 @@ it("never generates a replacement while the first deployment is invisible", asyn
     ),
   ).rejects.toThrow(/STORE is not set/);
   expect(writes()).toEqual([]);
-  expect(await store.check({ app })).toEqual({ url: origin, enabled: false });
+  expect(await observe()).toEqual({
+    url: origin,
+    enabled: false,
+    version: "v1",
+  });
 });
 
 it("repairs only the route after an interrupted publication", async () => {
@@ -172,7 +199,11 @@ it("repairs only the route after an interrupted publication", async () => {
   assert(isCredentialSource(token.resource));
   const read = vi.spyOn(token.resource, "readSource");
   const store = stateStore({ name, token });
-  expect(await store.check({ app })).toEqual({ url: origin, enabled: false });
+  expect(await observe()).toEqual({
+    url: origin,
+    enabled: false,
+    version: "v1",
+  });
   const scope = { app, stage: "prod" };
   await expect(
     NodeDurableRuntime.deployStore(scope, store, "deploy"),
@@ -185,11 +216,8 @@ it("repairs only the route after an interrupted publication", async () => {
     ),
   ).rejects.toThrow("pinned state store is disabled");
   expect(read).not.toHaveBeenCalled();
-  await expect(install(cloud.install.candidate)).rejects.toThrow(
-    "already has a deployment",
-  );
   expect(writes()).toEqual([]);
-  await install(cloud.install.candidate, "repair");
+  await install(cloud.install.candidate);
   expect(writes()).toEqual(["PATCH"]);
   expect(cloud.worker?.subdomain?.enabled).toBe(true);
 });
@@ -201,7 +229,7 @@ it("does not enable a disabled route when the uploaded code differs", async () =
   cloud.interrupt = "";
   cloud.versions[0].modules[0].content_base64 = "b2xk";
   calls.length = 0;
-  await expect(install(cloud.install.candidate, "repair")).rejects.toThrow(
+  await expect(install(cloud.install.candidate)).rejects.toThrow(
     "different Worker version",
   );
   expect(writes()).toEqual([]);
@@ -215,11 +243,12 @@ it("retries throttled deployment reads and delayed versions without writing", as
   cloud.lag.version = 1;
   vi.useFakeTimers();
   vi.setTimerTickMode("nextTimerAsync");
-  const store = configuredStore();
-  const run = statelessRun({ app, stage: "prod" });
-  expect(await run.read(name, () => store.check({ app }))).toEqual({
+  cloud.omitModules = true;
+  cloud.worker!.subdomain!.previews_enabled = true;
+  expect(await observe()).toEqual({
     url: origin,
     enabled: true,
+    version: "v1",
   });
   expect(cloud.throttleOnce.size).toBe(0);
   expect(writes()).toEqual([]);
@@ -229,11 +258,10 @@ it("does not treat a different owner, missing bindings or an enabled Worker with
   const cloud = fakeWorkers();
   await install(cloud.install.candidate);
   calls.length = 0;
-  const store = configuredStore();
-  await expect(store.check({ app: "other" })).rejects.toThrow("Unowned Worker");
+  await expect(observe("other")).rejects.toThrow("Unowned Worker");
   cloud.versions[0].bindings = [];
-  await expect(store.check({ app })).rejects.toThrow("Invalid state bindings");
+  await expect(observe()).rejects.toThrow("Invalid Worker bindings");
   cloud.versions.length = 0;
-  await expect(store.check({ app })).rejects.toThrow("no deployment");
+  await expect(observe()).rejects.toThrow("no deployment");
   expect(writes()).toEqual([]);
 });

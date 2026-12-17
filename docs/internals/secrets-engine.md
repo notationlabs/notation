@@ -163,7 +163,7 @@ Because the version hashes only `source.id`, `name`, `toComparableParams`, and `
 
 `StatelessSecret` (`packages/resource/src/stateless.ts`) registers a writer and its optional input separately from the source. `run.deploy` calls `write(context, loadInput)` before `prepare(source)`. After a change, it discards the cached credential and reads the new revision. `run.credential` reads the destination without invoking the writer or resolving its input.
 
-The Cloudflare service calls `token.contribute({ initialValue: randomKey({ bytes: 32 }) })`. `StatelessSecret` keeps the generator on the writer, outside the source params and outputs. Unlike ordinary parameter contributions, writer contributions never merge. A second producer fails during declaration, even if both generators look identical.
+The Cloudflare service declares `STATE_TOKEN` as `{ secret: token, initialValue: randomKey({ bytes: 32 }) }` for a writable secret. `WorkerScript` calls `token.defer()` so the reconciler skips the writer until the Worker exists and has no published version. `context.initialiseSecret` then runs the writer under its own resource ID and reads the saved value. Upgrades inherit the published secret, even if the local token is missing. The managed store requires the original token to authenticate before an upgrade.
 
 `secrets.Dotenv` (`packages/std/src/stateless/secrets.ts`) claims the resolved path and key when the writer receives a producer, either in config or during the same collection. A credential reference in config orders the writer after its producer during deployment.
 

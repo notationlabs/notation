@@ -12,19 +12,17 @@ export function sqlite(): "sqlite" {
   return "sqlite";
 }
 
+type StoreEndpoint = { url: string; version: string; enabled: boolean };
+
 export type ManagedStateStore = {
   name: string;
   url?: string;
   token: CredentialRef<string> | StatelessSecret;
-  check(scope: {
-    app: string;
-  }): Promise<{ url: string; enabled: boolean } | "unpublished" | undefined>;
-  provision(options: {
-    app: string;
-    token: CredentialRef<string>;
-    action: "create" | "repair" | "upgrade";
-  }): {
+  /** Declares resources without I/O. Omit expect for inspection, or pass null to require an unpublished endpoint. */
+  declare(options: { app: string; expect?: StoreEndpoint | null }): {
     url: OutputRef<string>;
+    /** Inspects the published endpoint without changing it or loading credentials. */
+    read(): Promise<StoreEndpoint | undefined>;
   };
 };
 
@@ -150,8 +148,7 @@ export function parseConfig(
   if (state !== "sqlite" && state !== false) {
     const managed =
       isRecord(state) &&
-      typeof state.provision === "function" &&
-      typeof state.check === "function" &&
+      typeof state.declare === "function" &&
       typeof state.name === "string" &&
       !!state.name;
 

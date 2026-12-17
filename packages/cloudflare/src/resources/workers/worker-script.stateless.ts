@@ -11,13 +11,18 @@ import {
   ResourceCreationUnknownError,
   ResourceOperationPendingError,
   stateless,
+  StatelessSecret,
+  type CredentialRef,
   type StatelessDeployContext,
   isCredentialMarker,
+  isCredentialRef,
   validateParams,
 } from "@notation/resource";
 import { bindingSchema, workers } from "src/api/workers";
 import * as v from "valibot";
 import { assertWorkerId } from "src/id";
+import { accountId } from "src/api/client";
+import { subdomainOutput } from "./worker-subdomain";
 import {
   createWorker,
   durableObjectExports,
@@ -40,7 +45,7 @@ import {
 
 type Params = WorkerScriptSchema["CreateParams"];
 
-export async function servingVersion(params: WorkerScriptSchema["Key"]) {
+async function servingVersion(params: WorkerScriptSchema["Key"]) {
   const live = await latestDeployment(params).catch((error) => {
     if (matchError(error, workers.listDeployments)?.code === "10007") {
       throw new ResourceOperationPendingError(
@@ -54,9 +59,8 @@ export async function servingVersion(params: WorkerScriptSchema["Key"]) {
   return versionForUpdate(params, live);
 }
 
-export async function observeWorkerVersion(params: Params) {
-  const serving = await servingVersion(params);
-  const versions = await workers
+function listVersions(params: WorkerScriptSchema["Key"]) {
+  return workers
     .listVersions({
       account_id: params.AccountId,
       worker_id: params.ScriptName,
@@ -67,13 +71,17 @@ export async function observeWorkerVersion(params: Params) {
         error.status === 404 &&
         errorsOf(error.body).some((e) => e.code === 10007)
       ) {
-        return undefined;
+        throw new ResourceOperationPendingError("Waiting for Worker versions", {
+          retryAfterMs: 1000,
+        });
       }
       throw mapToStandardError(error);
     });
+}
 
-  if (!versions) return "pending" as const;
-
+async function observeWorkerVersion(params: Params) {
+  const serving = await servingVersion(params);
+  const versions = await listVersions(params);
   const newest = versions.result[0]?.id;
 
   if (!serving && !newest) return "empty" as const;
@@ -130,25 +138,24 @@ export async function observeWorkerVersion(params: Params) {
   return { version, current };
 }
 
-function secretVersions(params: Params, preserve: boolean) {
+type Initial = { ref: CredentialRef<string>; generate?: () => string };
+function secretVersions(params: Params, initial: Map<string, Initial>) {
   const secrets = params.Secrets ?? {};
 
-  return Object.keys(secrets)
+  return [...new Set([...Object.keys(secrets), ...initial.keys()])]
     .sort()
     .map((name) => {
-      const marker: unknown = secrets[name];
-
-      if (!isCredentialMarker(marker) || !marker.$credential.version) {
+      const binding = initial.get(name);
+      const value: unknown = secrets[name];
+      const marker = isCredentialMarker(value) ? value : undefined;
+      if (!binding?.generate && !marker) {
         throw new Error(`Use a credential source for Secrets.${name}`);
       }
-
+      const revision = binding ? "initial" : marker?.$credential.version;
+      if (!revision)
+        throw new Error(`Use a credential source for Secrets.${name}`);
       const version = createHash("sha256")
-        .update(
-          JSON.stringify([
-            name,
-            preserve ? "initial" : marker.$credential.version,
-          ]),
-        )
+        .update(JSON.stringify([name, revision]))
         .digest("base64url");
       return { name, marker, version };
     });
@@ -274,6 +281,7 @@ function compare(live: Serving, params: Params, secrets: Secrets) {
   }
 
   return {
+    id: version.id,
     namespaces,
     current:
       live.current &&
@@ -283,10 +291,7 @@ function compare(live: Serving, params: Params, secrets: Secrets) {
   };
 }
 
-export async function readOwnedWorker(
-  key: WorkerScriptSchema["Key"],
-  owner: string,
-) {
+async function readOwnedWorker(key: WorkerScriptSchema["Key"], owner: string) {
   if (!owner.trim()) throw new Error("Missing owner");
   const worker = await readWorker(key);
   if (!worker) return;
@@ -301,237 +306,361 @@ export async function readOwnedWorker(
   return worker;
 }
 
-export function statelessWorkerScript(options?: {
-  action: "create" | "repair" | "upgrade";
-  serviceTag: string;
-  preflight: (key: WorkerScriptSchema["Key"]) => Promise<void>;
-}) {
-  const deploy = async (
-    resource: WorkerScriptInstance,
-    context: StatelessDeployContext,
-    { name, owner }: { name: string; owner: string },
-  ) => {
-    assertWorkerId("WorkerScript", name);
+type Policy = {
+  service?: string;
+  initial: Map<string, Initial>;
+  expect?: {
+    url: string;
+    version: string;
+    enabled: boolean;
+    verifyOnly: boolean;
+  } | null;
+};
+const policies = new WeakMap<object, Policy>();
 
-    const params = { ...(await resource.getParams()), ScriptName: name };
-    await validateParams(resource, params, "deploy");
-    const credentials = secretVersions(params, !!options);
-    checkBindings(params, credentials);
-    if (options) await context.until(() => options.preflight(params));
-    const message = credentials.map((s) => s.version).join(" ");
+const deploy = async (
+  resource: WorkerScriptInstance,
+  context: StatelessDeployContext,
+  options: { name: string; owner: string },
+) => {
+  const { name, owner } = options;
+  const { service, initial, expect } = policies.get(options)!;
+  assertWorkerId("WorkerScript", name);
 
-    if (message.length > 1000) {
-      throw new Error(
-        "Secret versions exceed the 1000-byte Worker message limit",
-      );
+  const params = { ...(await resource.getParams()), ScriptName: name };
+  await validateParams(resource, params, "deploy");
+  const credentials = secretVersions(params, initial);
+  checkBindings(params, credentials);
+  const message = credentials.map((s) => s.version).join(" ");
+
+  if (message.length > 1000) {
+    throw new Error(
+      "Secret versions exceed the 1000-byte Worker message limit",
+    );
+  }
+
+  const settings = {
+    Observability: params.Observability ?? { enabled: false as const },
+    Logpush: params.Logpush ?? false,
+    TailConsumers: params.TailConsumers ?? [],
+  };
+  const tag = `notation:owner:${owner}`;
+  // A previous run may have published just before it stopped. Cloudflare
+  // has taken up to 14.3 seconds to list a new deployment.
+  const resumeAfter = Date.now() + 20_000;
+
+  const owned = () => readOwnedWorker(params, owner);
+
+  const exists = await context.until(owned);
+
+  const matches = (worker: typeof exists) =>
+    !!worker && isDeepStrictEqual(readLogSettings(worker, settings), settings);
+
+  async function updateSettings() {
+    if (exists && !matches(exists)) {
+      await context.change("update", () => editWorkerSettings(params, params));
+      await context.until(owned, matches);
+    }
+  }
+
+  async function read(
+    expected?:
+      { id: string } | { tag: string; failure: ResourceCreationUnknownError },
+  ) {
+    if ((!exists || expected) && !(await owned())) {
+      throw new ResourceOperationPendingError("Waiting for Worker", {
+        retryAfterMs: 1000,
+      });
     }
 
-    const settings = {
-      Observability: params.Observability ?? { enabled: false as const },
-      Logpush: params.Logpush ?? false,
-      TailConsumers: params.TailConsumers ?? [],
-    };
-    const tag = `notation:owner:${owner}`;
-    // A previous run may have published just before it stopped. Cloudflare
-    // has taken up to 14.3 seconds to list a new deployment.
-    const resumeAfter = Date.now() + 20_000;
-
-    const owned = () => readOwnedWorker(params, owner);
-
-    const exists = await context.until(owned);
+    const live = await observeWorkerVersion(params);
+    if (
+      live === "empty" &&
+      exists &&
+      service &&
+      (!exists.tags?.includes(`notation:service:${service}`) ||
+        exists.subdomain?.enabled)
+    )
+      throw new Error("Worker has no deployment or is outside this service");
 
     if (
-      options?.action === "create" &&
-      exists &&
-      !exists.tags?.includes(options.serviceTag)
+      live === "empty" &&
+      !expected &&
+      (!exists || Date.now() >= resumeAfter)
     ) {
-      throw new Error(
-        "Refusing to resume a Worker created outside this service",
-      );
+      return;
     }
 
-    const matches = (worker: typeof exists) =>
-      !!worker &&
-      isDeepStrictEqual(readLogSettings(worker, settings), settings);
-
-    async function updateSettings() {
-      if (exists && !matches(exists)) {
-        await context.change("update", () =>
-          editWorkerSettings(params, params),
-        );
-        await context.until(owned, matches);
-      }
-    }
-
-    async function read(
-      expected?:
-        { id: string } | { tag: string; failure: ResourceCreationUnknownError },
-    ) {
-      if ((!exists || expected) && !(await owned())) {
-        throw new ResourceOperationPendingError("Waiting for Worker", {
-          retryAfterMs: 1000,
-        });
-      }
-
-      const live = await observeWorkerVersion(params);
-
+    if (typeof live === "object" && live.version) {
       if (
-        live === "empty" &&
-        !expected &&
-        (!exists || Date.now() >= resumeAfter)
+        !expected ||
+        ("id" in expected
+          ? live.version.id === expected.id
+          : live.version.annotations?.["workers/tag"] === expected.tag)
       ) {
-        return;
+        return compare(live, params, credentials);
       }
+    }
 
-      if (typeof live === "object" && live.version) {
-        if (
-          !expected ||
-          ("id" in expected
-            ? live.version.id === expected.id
-            : live.version.annotations?.["workers/tag"] === expected.tag)
-        ) {
-          return compare(live, params, credentials);
-        }
-      }
-
-      if (expected && "failure" in expected) {
-        throw new ResourceOperationPendingError(
-          `Could not confirm Worker publication: ${expected.failure.message}`,
-          {
-            retryAfterMs: 1000,
-            cause: expected.failure,
-          },
-        );
-      }
+    if (expected && "failure" in expected) {
       throw new ResourceOperationPendingError(
-        (typeof live === "object" && live.reason) ||
-          "Waiting for serving version",
-        { retryAfterMs: 1000 },
+        `Could not confirm Worker publication: ${expected.failure.message}`,
+        {
+          retryAfterMs: 1000,
+          cause: expected.failure,
+        },
       );
     }
+    throw new ResourceOperationPendingError(
+      (typeof live === "object" && live.reason) ||
+        "Waiting for serving version",
+      { retryAfterMs: 1000 },
+    );
+  }
 
-    const before = exists ? await context.until(read) : undefined;
+  const before = exists ? await context.until(read) : undefined;
+  if (
+    expect !== undefined &&
+    (before?.id !== expect?.version ||
+      (expect &&
+        (!!exists?.subdomain?.enabled !== expect.enabled ||
+          (await context.until(() => subdomainOutput(params))).Url !==
+            expect.url)))
+  )
+    throw new Error("Worker deployment changed");
+  if (before && [...initial.keys()].some((key) => !before.inherit.has(key))) {
+    throw new Error("Refusing to replace existing Worker secrets");
+  }
+  if (expect?.verifyOnly) {
+    if (!before?.current)
+      throw new Error("Refusing to enable a different Worker version");
+    return params;
+  }
 
-    if (options && before && before.inherit.size !== credentials.length) {
-      throw new Error("Refusing to replace existing Worker secrets");
-    }
-
-    if (options?.action === "create" && before) {
-      throw new Error(
-        "Worker already has a deployment. Retry to connect to it.",
-      );
-    }
-
-    if (options && options.action !== "create" && !before) {
-      throw new Error(
-        "State Worker deployment disappeared. Refusing to replace it.",
-      );
-    }
-
-    if (options?.action === "repair") {
-      if (!before?.current) {
-        throw new Error(
-          "Refusing to enable a different Worker version. Restore the route manually.",
-        );
-      }
-
-      return params;
-    }
-
-    if (before?.current) {
-      await updateSettings();
-      return params;
-    }
-
-    const secrets: Parameters<typeof versionRequest>[1]["secrets"] = [];
-
-    for (const { name, marker } of credentials) {
-      const versionId = before?.inherit.get(name);
-
-      if (versionId) {
-        secrets.push({
-          type: "inherit",
-          name,
-          version_id: versionId,
-        });
-      } else {
-        const text = await context.credential(marker);
-
-        if (typeof text !== "string" || !text.trim()) {
-          throw new Error(`Missing value for secret ${name}`);
-        }
-
-        secrets.push(...secretBindings({ [name]: text }));
-      }
-    }
-
-    const request = await versionRequest(params, { secrets });
-    const uploadTag = randomUUID();
-    request.annotations = {
-      "workers/tag": uploadTag,
-      ...(message && { "workers/message": message }),
-    };
+  if (before?.current) {
     await updateSettings();
+    return params;
+  }
 
-    if (!exists) {
-      const tags = options ? [tag, options.serviceTag] : [tag];
+  const secrets: Parameters<typeof versionRequest>[1]["secrets"] = [];
 
-      await context.change("create", async () => {
-        await createWorker(params, tags).catch((error) => {
-          throw mapToStandardCreateError(error);
-        });
+  for (const { name, marker } of credentials) {
+    const versionId = before?.inherit.get(name);
+
+    if (versionId) {
+      secrets.push({
+        type: "inherit",
+        name,
+        version_id: versionId,
       });
-      await context.until(owned, matches);
+    } else if (marker) {
+      const text = await context.credential(marker);
 
-      if (await context.until(read)) {
-        throw new Error("New Worker already has a deployment");
+      if (typeof text !== "string" || !text.trim()) {
+        throw new Error(`Missing value for secret ${name}`);
       }
-    }
 
-    const publication = await context.change("update", async () => {
+      secrets.push(...secretBindings({ [name]: text }));
+    }
+  }
+
+  await updateSettings();
+
+  if (!exists) {
+    const tags = service ? [tag, `notation:service:${service}`] : [tag];
+
+    const failure = await context.change("create", async () => {
       try {
-        const version = await publishWorkerVersion(
-          request,
-          credentials.map((s) => s.name),
-        );
-        return { id: version.id };
+        await createWorker(params, tags);
       } catch (error) {
         const mapped = mapToStandardCreateError(error);
-
-        if (ResourceCreationUnknownError.is(mapped)) {
-          return { tag: uploadTag, failure: mapped };
-        }
-        throw mapped;
+        if (!initial.size || !ResourceCreationUnknownError.is(mapped))
+          throw mapped;
+        return mapped;
       }
     });
-    const after = await context.until(() => read(publication));
+    await context.until(async () => {
+      const created = await owned();
+      if (created && !tags.every((tag) => created.tags?.includes(tag)))
+        throw new Error("Worker creation changed");
+      if (failure && !created)
+        throw new ResourceOperationPendingError(
+          `Cannot confirm creation of ${name}`,
+          { retryAfterMs: 1000, cause: failure },
+        );
+      return created;
+    }, matches);
 
-    if (!after?.current) {
-      throw new Error(
-        "Published code, bindings or secret revision do not match",
+    if (await context.until(read)) {
+      throw new Error("New Worker already has a deployment");
+    }
+  }
+  if (!before) {
+    for (const [name, binding] of initial) {
+      if (!binding.generate) continue;
+      const text = await context.initialiseSecret(
+        binding.ref,
+        binding.generate,
       );
+      if (typeof text !== "string" || !text.trim())
+        throw new Error(`Missing value for secret ${name}`);
+      secrets.push(...secretBindings({ [name]: text }));
     }
+  }
 
-    if (before && !isDeepStrictEqual(before.namespaces, after.namespaces)) {
-      throw new Error("Durable Object namespace changed");
-    }
-
-    return params;
+  const request = await versionRequest(params, { secrets });
+  const uploadTag = randomUUID();
+  request.annotations = {
+    "workers/tag": uploadTag,
+    ...(message && { "workers/message": message }),
   };
-  return stateless(WorkerScript, {
-    named: true,
-    config: [
-      "CompatibilityDate",
-      "CompatibilityFlags",
-      "Bindings",
-      "DurableObjectNamespaces",
-      "Secrets",
-      "Observability",
-      "Logpush",
-      "TailConsumers",
-    ],
-    deploy,
-  });
-}
+  const publication = await context.change("update", async () => {
+    try {
+      const version = await publishWorkerVersion(
+        request,
+        credentials.map((s) => s.name),
+      );
+      return { id: version.id };
+    } catch (error) {
+      const mapped = mapToStandardCreateError(error);
 
-export const StatelessWorkerScript = statelessWorkerScript();
+      if (ResourceCreationUnknownError.is(mapped)) {
+        return { tag: uploadTag, failure: mapped };
+      }
+      throw mapped;
+    }
+  });
+  const after = await context.until(() => read(publication));
+
+  if (!after?.current) {
+    throw new Error("Published code, bindings or secret revision do not match");
+  }
+
+  if (before && !isDeepStrictEqual(before.namespaces, after.namespaces)) {
+    throw new Error("Durable Object namespace changed");
+  }
+
+  return params;
+};
+const Base = stateless(WorkerScript, {
+  named: true,
+  config: [
+    "CompatibilityDate",
+    "CompatibilityFlags",
+    "Bindings",
+    "DurableObjectNamespaces",
+    "Secrets",
+    "Observability",
+    "Logpush",
+    "TailConsumers",
+  ],
+  deploy,
+});
+type Options = ConstructorParameters<typeof Base>[1];
+type Binding =
+  | { secret: StatelessSecret; initialValue: () => string }
+  | { secret: CredentialRef<string> };
+export class StatelessWorkerScript extends Base {
+  static validateName(name: string) {
+    assertWorkerId("WorkerScript", name);
+  }
+  readonly #policy: Policy;
+  readonly #options: Options;
+  constructor(
+    id: string,
+    options: Omit<Options, "config"> & {
+      service?: string;
+      expect?: Policy["expect"];
+      config: Omit<Options["config"], "Secrets"> & {
+        Secrets?: Record<string, CredentialRef<string> | Binding>;
+      };
+    },
+  ) {
+    const { service, expect, config, ...rest } = options;
+    const { Secrets, ...other } = config;
+    const initial = new Map<string, Initial>();
+    const regular: Record<string, CredentialRef<string>> = {};
+    for (const [name, value] of Object.entries(Secrets ?? {})) {
+      if (typeof value === "object" && value && "secret" in value) {
+        if ("initialValue" in value) {
+          if (
+            !(value.secret instanceof StatelessSecret) ||
+            typeof value.initialValue !== "function"
+          )
+            throw new Error(`Invalid initial value for ${name}`);
+          initial.set(name, {
+            ref: value.secret.defer(),
+            generate: value.initialValue,
+          });
+        } else {
+          if (!isCredentialRef(value.secret))
+            throw new Error(`Invalid credential for ${name}`);
+          regular[name] = value.secret;
+          initial.set(name, { ref: value.secret });
+        }
+      } else regular[name] = value;
+    }
+    const base = {
+      ...rest,
+      config: { ...other, ...(Secrets && { Secrets: regular }) },
+    };
+    const policy = { service, initial, expect };
+    policies.set(base, policy);
+    super(id, base);
+    this.#policy = policy;
+    this.#options = base;
+  }
+  async read() {
+    const { name, owner, config } = this.#options;
+    assertWorkerId("WorkerScript", name);
+    const key = { AccountId: accountId(), ScriptName: name };
+    const worker = await readOwnedWorker(key, owner);
+    const enabled = !!worker?.subdomain?.enabled;
+    const id = worker ? await servingVersion(key) : undefined;
+    const { service, initial } = this.#policy;
+    if (
+      worker &&
+      !id &&
+      (enabled ||
+        (service && !worker.tags?.includes(`notation:service:${service}`)))
+    )
+      throw new Error("Worker has no deployment or is outside this service");
+    if (id) {
+      const version = await getDeployedVersion(key, id, {
+        since: Date.now(),
+        tries: 0,
+      });
+      const live = version.bindings ?? [];
+      const bindings = config.Bindings as Params["Bindings"];
+      if (
+        version.id !== id ||
+        [...initial.keys()].some(
+          (name) =>
+            !live.some((b) => b.type === "secret_text" && b.name === name),
+        ) ||
+        bindings?.some(
+          (b) =>
+            b.type === "durable_object_namespace" &&
+            !b.script_name &&
+            !live.some(
+              (o) =>
+                o.type === b.type &&
+                o.name === b.name &&
+                o.class_name === b.class_name &&
+                !o.script_name &&
+                o.namespace_id,
+            ),
+        )
+      )
+        throw new Error("Invalid Worker bindings");
+    }
+    if (worker && !id) {
+      const versions = await listVersions(key);
+      if (versions.result.length)
+        throw new ResourceOperationPendingError("Waiting for publication", {
+          retryAfterMs: 1000,
+        });
+    }
+    return id ? { key, version: id, enabled } : undefined;
+  }
+}

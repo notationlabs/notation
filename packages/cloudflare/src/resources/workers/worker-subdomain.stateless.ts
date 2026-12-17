@@ -9,8 +9,9 @@ import {
   subdomainOutput,
   WorkerSubdomain,
 } from "./worker-subdomain";
+import type { StatelessWorkerScript } from "./worker-script.stateless";
 
-export const StatelessWorkerSubdomain = stateless(WorkerSubdomain, {
+const Base = stateless(WorkerSubdomain, {
   config: ["PreviewsEnabled"],
   async deploy(resource, context) {
     const params = await resource.getParams();
@@ -66,3 +67,22 @@ export const StatelessWorkerSubdomain = stateless(WorkerSubdomain, {
     return { ...params, ...output };
   },
 });
+
+export class StatelessWorkerSubdomain extends Base {
+  readonly #script: StatelessWorkerScript;
+  constructor(
+    id: string,
+    options: ConstructorParameters<typeof Base>[1] & {
+      dependencies: { script: StatelessWorkerScript };
+    },
+  ) {
+    super(id, options);
+    this.#script = options.dependencies.script;
+  }
+  async read() {
+    const live = await this.#script.read();
+    if (!live) return;
+    const { Url } = await subdomainOutput(live.key);
+    return { url: Url, version: live.version, enabled: live.enabled };
+  }
+}

@@ -408,8 +408,8 @@ const lambdaFunctionItems = {
   //   UpdateFunctionConfiguration with `VpcConfig` are still refused with `The
   //   provided execution role does not have permissions to call
   //   CreateNetworkInterface on EC2` (in the tests, for about 8 to 17 seconds for
-  //   CreateFunction, and about 15 for UpdateFunctionConfiguration), so a program
-  //   that has just changed the role retries with backoff, as for
+  //   CreateFunction, and about 8 to 15 seconds for UpdateFunctionConfiguration),
+  //   so a program that has just changed the role retries with backoff, as for
   //   `sqs:SendMessage` on a dead-letter queue.
   // TODO: Once UpdateFunctionConfiguration removes the VPC, each read answers
   //   `VpcConfig` with empty `SubnetIds` and `SecurityGroupIds`, `VpcId` `""` and
@@ -1396,7 +1396,7 @@ const readParams = (output: GetFunctionOutput) => ({
  * A function that Lambda runs in response to events, with its code, its runtime
  * settings and its execution role.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.3.0.
+ * Follows the blueprint `aws/lambda/function` at version 2.3.1.
  */
 export const LambdaFunction = lambdaFunction
   .defineSchema(lambdaFunctionItems)

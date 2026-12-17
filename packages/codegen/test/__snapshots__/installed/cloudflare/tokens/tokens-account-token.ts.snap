@@ -483,11 +483,13 @@ const readParams = (output: GetAccountTokenOutput) => ({
  * groups on resources, and a secret value that authenticates calls to
  * Cloudflare's API.
  *
- * Follows the blueprint `cloudflare/tokens/account-token` at version 2.6.0.
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.7.0.
  */
 export const TokensAccountToken = tokensAccountToken
   .defineSchema(tokensAccountTokenItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "duplicate" and one with other input with "unknown".
     create: async (params) => {
       try {
         const output = await tokens.createAccountToken(createRequest(params));

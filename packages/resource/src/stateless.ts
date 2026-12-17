@@ -13,6 +13,10 @@ import type { OptionalIfAllPropertiesOptional } from "./types";
 
 export type StatelessDeployContext = {
   credential(marker: CredentialMarker): Promise<unknown>;
+  initialiseSecret(
+    ref: CredentialRef<string>,
+    generate: Generator,
+  ): Promise<unknown>;
   until<T>(
     read: () => Promise<T>,
     confirmed?: (result: T) => boolean,
@@ -26,6 +30,11 @@ export type StatelessDeployContext = {
 
 type StatelessDeploy<O> = (context: StatelessDeployContext) => Promise<O>;
 type SourceWriter = {
+  deferred?: boolean;
+  initialise(
+    context: StatelessDeployContext,
+    generate: Generator,
+  ): Promise<void>;
   input?: CredentialRef;
   write(
     context: StatelessDeployContext,
@@ -127,6 +136,7 @@ export class StatelessSecret<
 
     super(source, {
       input: isCredentialRef(input) ? input : undefined,
+      initialise: (context, generate) => write(context, async () => generate()),
       write: async (context, loadInput) => {
         this.#sealed = true;
         const producer = this.#input;
@@ -147,6 +157,23 @@ export class StatelessSecret<
     this.#input = input;
 
     if (input !== undefined) claim();
+  }
+
+  assertUnclaimed() {
+    if (this.#sealed || this.#input)
+      throw new Error(`${this.id} already has a credential producer`);
+  }
+
+  /** Reserves initialisation for the consuming resource's first deployment. */
+  defer() {
+    this.assertUnclaimed();
+    this.#claim();
+    const ref = this.credentials.value;
+    const driver = statelessDriver(ref.resource);
+    if (typeof driver !== "object")
+      throw new Error("Expected a writable secret");
+    driver.deferred = true;
+    return ref;
   }
 
   /** Supplies a generator to the writer without adding it to the source's params. */
@@ -176,7 +203,11 @@ export class StatelessSecret<
       );
     }
 
-    if (this.#input !== undefined) {
+    const driver = statelessDriver(this.credentials.value.resource);
+    if (
+      this.#input !== undefined ||
+      (typeof driver === "object" && driver.deferred)
+    ) {
       throw new Error(`${this.id} already has a credential producer`);
     }
 
