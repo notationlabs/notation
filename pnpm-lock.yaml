@@ -271,8 +271,8 @@ importers:
         specifier: ^0.3.0
         version: 0.3.0
       '@notation/blueprints-core':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.2.1
+        version: 0.2.1
       '@notation/build':
         specifier: workspace:*
         version: link:../build
@@ -372,11 +372,11 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.10.0
-        version: 0.10.0
+        specifier: ^0.11.0
+        version: 0.11.0
       '@notation/blueprints-core':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.2.1
+        version: 0.2.1
       '@notation/build':
         specifier: workspace:*
         version: link:../build
@@ -573,8 +573,8 @@ importers:
   packages/reconciler:
     dependencies:
       '@notation/blueprints-core':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.2.1
+        version: 0.2.1
       '@notation/durable':
         specifier: 0.11.0
         version: 0.11.0
@@ -601,8 +601,8 @@ importers:
   packages/resource:
     dependencies:
       '@notation/blueprints-core':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.2.1
+        version: 0.2.1
       '@notation/utils':
         specifier: workspace:*
         version: link:../utils
@@ -1861,14 +1861,11 @@ packages:
   '@notation/blueprints-aws-sqs@0.3.0':
     resolution: {integrity: sha512-TWUVtJ9n8iOt2JBdojhlCtNGV+HGyPnW9JoUdDdGz/fTPUoTeJoRjYsRxBhMoomSmitJyZC85wjJ9BWBezHjXw==}
 
-  '@notation/blueprints-cloudflare@0.10.0':
-    resolution: {integrity: sha512-J2XzSHcz7tFsqerYayrLj8w6PF79+V2Erh8cVqbC0unyh+1RqAvPOQ/tYm9zlO7D7wUP0SVsrRR68wS7m4+kAQ==}
+  '@notation/blueprints-cloudflare@0.11.0':
+    resolution: {integrity: sha512-z5sHDg80UFc043ESGa4VKL8h9ammjKlF7aiETRRO+cCiDSP80WKAiUFNeLf6L6RfQD9xlHcrL1jONbg5ldSung==}
 
-  '@notation/blueprints-core@0.2.0':
-    resolution: {integrity: sha512-W0aJ9xax8r6wfAVmVB93/wCagDxvK/pW4Q+/z8qpGe5AOkl3qOhhmweaYDyfxnG4wMA6spgn6jUVKNrq1neZBQ==}
-
-  '@notation/blueprints-schema@1.7.0':
-    resolution: {integrity: sha512-WWTVBRDXN/fAk2jmBJ6hG2fdfMAXrkFMuGZ41WiEMGGMJjFRLAyTfEe6xB2LDeE2NWAKc45+pqhLmXbtqFBhJQ==}
+  '@notation/blueprints-core@0.2.1':
+    resolution: {integrity: sha512-pVr4ZqLwHa/rqIclhdLYDpC1msQ+NbZaEOIbfUmeDekk13u36W9TLt9jIYwVatnX4PJIozhUa+nH8wW+VlWS0w==}
 
   '@notation/blueprints-schema@2.3.1':
     resolution: {integrity: sha512-aoZR0xknJig+4Sx/DfULd9I33EiQNjbyzSZuTbwmdSdQxIr4EwgC5wXVFwzGrQTCDFpp7OA4TjSzfsBgOCQKJA==}
@@ -6394,45 +6391,40 @@ snapshots:
   '@notation/blueprints-aws-apigatewayv2@0.3.0':
     dependencies:
       '@aws-sdk/client-apigatewayv2': 3.1187.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
   '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
     dependencies:
       '@aws-sdk/client-cloudwatch-logs': 3.1164.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
   '@notation/blueprints-aws-eventbridge@0.4.0':
     dependencies:
       '@aws-sdk/client-eventbridge': 3.1187.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
   '@notation/blueprints-aws-iam@0.2.0':
     dependencies:
       '@aws-sdk/client-iam': 3.1187.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
   '@notation/blueprints-aws-lambda@0.4.1':
     dependencies:
       '@aws-sdk/client-lambda': 3.1187.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
   '@notation/blueprints-aws-sqs@0.3.0':
     dependencies:
       '@aws-sdk/client-sqs': 3.1187.0
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
-  '@notation/blueprints-cloudflare@0.10.0':
+  '@notation/blueprints-cloudflare@0.11.0':
     dependencies:
-      '@notation/blueprints-core': 0.2.0
+      '@notation/blueprints-core': 0.2.1
 
-  '@notation/blueprints-core@0.2.0':
+  '@notation/blueprints-core@0.2.1':
     dependencies:
-      '@notation/blueprints-schema': 1.7.0
-
-  '@notation/blueprints-schema@1.7.0':
-    dependencies:
-      '@standard-schema/spec': 1.1.0
-      zod: 4.6.7
+      '@notation/blueprints-schema': 2.3.1
 
   '@notation/blueprints-schema@2.3.1':
     dependencies:
