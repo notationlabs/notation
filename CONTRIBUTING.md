@@ -177,17 +177,17 @@ Delete a repository in the Cloudflare registry with
 Create a changeset, when a change should result in a version bump:
 
 ```
-pok release changeset
+pok changeset
 ```
 
 From the main branch, consolidate changesets, bumping the versions of affected packages:
 
 ```
-pok release version
+pok version
 ```
 
-Then publish to the NPM registry:
+Then publish every version that isn't on the NPM registry yet:
 
 ```
-pok release publish
+pok publish
 ```
