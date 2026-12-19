@@ -13,7 +13,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `nota
 | `notation deploy` | Compiles, acquires the deployment hold, and converges resources |
 | `notation destroy` | Compiles and deletes persisted resources in reverse dependency order |
 | `notation plan` | Compiles and previews pending changes with drift detection |
-| `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#managed-cloudflare-store) without deploying the app |
+| `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#remote-state-managed-cloudflare-store) without deploying the app |
 | `notation viz` | Evaluates the resource graph and prints a Mermaid Live Editor URL |
 | `notation watch` | Watches project files and redeploys via child `deploy` runs |
 
@@ -64,7 +64,7 @@ Project `state` configuration changes command and flag availability:
 | Mode | Command and flag rules |
 | :--- | :--- |
 | Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `watch`, `plan`, `destroy`, and `dashboard` need the URL already pinned |
-| Unmanaged remote | `{ url, token }` supports all app commands using a [state token](../core/state.md#state-token) |
+| Unmanaged remote | `{ url, token }` supports all app commands using a [state token](../core/state.md#remote-state-state-token) |
 | Local tests | `state: sqlite()` supports all app commands |
 | Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 

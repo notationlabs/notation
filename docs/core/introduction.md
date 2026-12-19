@@ -113,7 +113,7 @@ Running `notation compile`, `plan`, `deploy`, or `watch` executes two passes so 
 
 ## Safe deployments
 
-On the first `notation deploy`, Notation creates the [managed state store](./state.md#managed-cloudflare-store) on Cloudflare before deploying the app to AWS. It records the resources it creates so your teammates and CI can update the same deployment.
+On the first `notation deploy`, Notation creates the [managed state store](./state.md#remote-state-managed-cloudflare-store) on Cloudflare before deploying the app to AWS. It records the resources it creates so your teammates and CI can update the same deployment.
 
 `notation plan` compares your declarations with those records and the live resources. `notation deploy` locks the stage while it applies changes in dependency order.
 

@@ -379,7 +379,7 @@ Stateless Workers enforce limits on ownership, concurrency, credentials, and cle
 
 ## State coordinator
 
-For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url, token }`.
+For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#remote-state-managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url, token }`.
 
 Declare the coordinator in a stateless bootstrap project alongside a prebuilt `workerd` bundle that exports `State` and delegates requests to `runtimeFetch`:
 

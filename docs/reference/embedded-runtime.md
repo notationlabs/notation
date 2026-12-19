@@ -164,7 +164,7 @@ export class NodeDurableRuntime {
 Key runtime behaviours:
 
 - **Local state** – Both the constructor and `open()` accept `state: sqlite()`. Only embedded callers can omit `deployment.state`; project config requires it. Neither opens a runtime for `state: false`.
-- **Managed stores** – Pass `"deploy"` to find or create the [service](../core/state.md#managed-cloudflare-store). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
+- **Managed stores** – Pass `"deploy"` to find or create the [service](../core/state.md#remote-state-managed-cloudflare-store). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
 - **Remote connections** – `open()` requires a URL and rejects `databasePath`. It reads the configured `state.token` without running a writer. Only `deployStore()` can initialise a writable token, and only for a new store. `open()` scrubs the token and connects to `${url}/${encodeURIComponent(deploymentId)}`. The initial handshake gets up to four attempts with abortable backoff (`1s`, `2s`, `4s`).
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Store clock** – `clock` exposes the active backend's clock (`SqliteRuntime.clock` or `RemoteStoreRuntime.clock`) so `keepDeploymentHold` measures lease expiry in store time.
@@ -224,7 +224,7 @@ The options of a run go in the execution's params. They are saved with the execu
 
 ### `runHoldingDeployment`
 
-A host that runs the router must keep the execution's lease on the deployment hold for as long as the execution runs (see [Keeping the lease](#keeping-the-lease)). `runHoldingDeployment` (`@notation/core`) does that for the host: it calls `keepDeploymentHold`, builds the router from `createNotationRouter` with the lease, runs one new execution with `NodeDurableRuntime.run`, and calls `lease.stop()` when the run settles. `deployApp` and `destroyApp` call it too.
+A host that runs the router must keep the execution's lease on the deployment hold for as long as the execution runs (see [Keeping the lease](#deployment-holds-keeping-the-lease)). `runHoldingDeployment` (`@notation/core`) does that for the host: it calls `keepDeploymentHold`, builds the router from `createNotationRouter` with the lease, runs one new execution with `NodeDurableRuntime.run`, and calls `lease.stop()` when the run settles. `deployApp` and `destroyApp` call it too.
 
 ```ts [TypeScript]
 export type RunHoldingDeploymentOptions = Omit<
@@ -272,7 +272,7 @@ try {
 }
 ```
 
-- **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`, and `keepDeploymentHold` receives `runtime.clock`.
+- **Runtime** – `runtime`, `deployment` and `databasePath` work as in [`withRuntime`](#durable-runtime-withruntime). A runtime that `runHoldingDeployment` opens for `deployment` closes when the execution ends. The router's `state` is the runtime's `state`, and `keepDeploymentHold` receives `runtime.clock`.
 - **Params** – `runHoldingDeployment` saves `params` as they are. An option that is not set runs with its default value, and to save the defaults too, pass the params through `resolveDeployRunOptions` or `resolveRunOptions` first, as `deployApp` and `destroyApp` do.
 - **Result** – The promise resolves with the result of `NodeDurableRuntime.run`, and rejects if the execution fails.
 - **Abort** – When `signal` aborts, `runHoldingDeployment` releases the hold, and then rejects with the signal's reason. The execution isn't stopped: it fails at its next cloud operation, or when it would take the hold, because its lease is released. A supplied runtime stays busy until the execution has failed. The CLI aborts the signal of `deployApp` and `destroyApp` on SIGINT and SIGTERM, and exits after the rejection.

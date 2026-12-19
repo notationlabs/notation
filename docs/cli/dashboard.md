@@ -41,7 +41,7 @@ notation dashboard --config services/orders/notation.config.ts --stage prod
 
 If neither `--stage` nor `defaultStage` is set, the command exits with an error. `dashboard` never compiles or evaluates `entry`, so it works even after you move source files.
 
-The dashboard uses the URL in `notation.config.ts` and your [state token](../core/state.md#state-token). To open it before deploying the app, run `notation state deploy` first to create the store and save its URL.
+The dashboard uses the URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token). To open it before deploying the app, run `notation state deploy` first to create the store and save its URL.
 
 For [local tests](../core/state.md#local-database), the dashboard reads `.notation/workflows.db` or the file you set in `NOTATION_DATABASE_PATH`.
 

@@ -114,7 +114,7 @@ Omitted keys keep their default globs, setting a key to `[]` disables that modul
 
 ## State storage
 
-The first `notation deploy` creates the [managed Cloudflare store](./state.md#managed-cloudflare-store) named `orders-state`. Commit the `url` the CLI adds to your config. Teammates and CI use that URL and a [state token](./state.md#state-token) to access the same deployment history.
+The first `notation deploy` creates the [managed Cloudflare store](./state.md#remote-state-managed-cloudflare-store) named `orders-state`. Commit the `url` the CLI adds to your config. Teammates and CI use that URL and a [state token](./state.md#remote-state-state-token) to access the same deployment history.
 
 Use [SQLite for isolated tests](./state.md#local-database). If an existing project previously omitted `state`, set `state: sqlite()` to keep its history. Switching to a new store does not migrate existing records.
 

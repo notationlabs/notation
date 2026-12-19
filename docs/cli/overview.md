@@ -24,7 +24,7 @@ Add scripts to `package.json` to invoke commands without installing the binary g
 }
 ```
 
-The first `notation deploy` sets up the [state store](../core/state.md#managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
+The first `notation deploy` sets up the [state store](../core/state.md#remote-state-managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
 
 ```sh [Terminal]
 @pm.run("notation", "state deploy")
@@ -44,7 +44,7 @@ The `notation` binary exposes these commands:
 | Command | Purpose |
 | :--- | :--- |
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and converges cloud resources for a stage |
-| [`notation state deploy`](../core/state.md#managed-cloudflare-store) | Provisions or upgrades a managed state store without deploying the app |
+| [`notation state deploy`](../core/state.md#remote-state-managed-cloudflare-store) | Provisions or upgrades a managed state store without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying infrastructure |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse dependency order |
 | [`notation watch`](./watch.md) | Watches project files and automatically rebuilds and redeploys changes |
@@ -52,7 +52,7 @@ The `notation` binary exposes these commands:
 | [`notation dashboard`](./dashboard.md) | Starts a local web UI on port `6682` to inspect live stage state |
 | [`notation viz`](./viz.md) | Evaluates the infrastructure graph for a stage and prints a Mermaid Live Editor URL |
 
-Remote stores require a [state token](../core/state.md#state-token). With `state: false`, only `compile`, `deploy`, `watch`, and `viz` work.
+Remote stores require a [state token](../core/state.md#remote-state-state-token). With `state: false`, only `compile`, `deploy`, `watch`, and `viz` work.
 
 ## Shared flags
 
