@@ -15,7 +15,7 @@ Declare compiled ESM bundles with `bundle(options)` from `@notation/build/resour
 export function bundle(options: BundleOptions): Bundle;
 ```
 
-`Bundle` writes artefacts under `dist/.bundles/<id>/` (`index.zip` for `"node"`, `index.mjs` for `"workerd"`) and exposes `output: { filePath: string; fileSha256: string }` matching `std.fs.File` (see [Bundle Cache](../internals/bundle-cache.md)).
+`Bundle` writes artefacts under `dist/.bundles/<id>/` (`index.zip` for `"node"`, `index.mjs` for `"workerd"`) and exposes `output: { filePath: string; fileSha256: string }` matching `std.fs.File`.
 
 ### `BundleOptions`
 
@@ -119,7 +119,7 @@ Extensionless specifiers such as `"virtual:routes"` as well as `.js`, `.mjs`, an
 
 ## Platform boundary checks
 
-Each `PlatformName` configures Rolldown resolution, built-in handling, and output packaging identically to colocated declarations (see [Transforms](../internals/transforms.md)).
+Each `PlatformName` configures Rolldown resolution, built-in handling, and output packaging identically to colocated declarations (see [Platform conditions](./module-boundaries.md#platform-conditions)).
 
 ### Node targets
 

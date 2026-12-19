@@ -122,4 +122,4 @@ Running `notation compile` executes both build passes and verifies every static 
 | Runtime isolation | Stubs `infra` resource references and rejects leaked `infra` code or output reads |
 | Worker exports | Rejects primitive `const` exports and `export * as ns` in `workerd` entries |
 
-`notation compile` bundles TypeScript via Rolldown without running `tsc` typechecking. Run `tsc --noEmit` separately in CI or local scripts to verify TypeScript types. See [Module Analysis](../internals/module-analysis.md) for compiler internals.
+`notation compile` bundles TypeScript via Rolldown without running `tsc` typechecking. Run `tsc --noEmit` separately in CI or local scripts to verify TypeScript types.

@@ -164,7 +164,7 @@ export class NodeDurableRuntime {
 Key runtime behaviours:
 
 - **Local state** – Both the constructor and `open()` accept `state: sqlite()`. Only embedded callers can omit `deployment.state`; project config requires it. Neither opens a runtime for `state: false`.
-- **Managed stores** – Pass `"deploy"` to find or create the [service](../internals/state-store.md#managed-store-lifecycle). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
+- **Managed stores** – Pass `"deploy"` to find or create the [service](../core/state.md#managed-cloudflare-store). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
 - **Remote connections** – `open()` requires a URL and rejects `databasePath`. It reads the configured `state.token` without running a writer. Only `deployStore()` can initialise a writable token, and only for a new store. `open()` scrubs the token and connects to `${url}/${encodeURIComponent(deploymentId)}`. The initial handshake gets up to four attempts with abortable backoff (`1s`, `2s`, `4s`).
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Store clock** – `clock` exposes the active backend's clock (`SqliteRuntime.clock` or `RemoteStoreRuntime.clock`) so `keepDeploymentHold` measures lease expiry in store time.
@@ -369,7 +369,7 @@ A run that is still waiting for the hold has nothing to release, so `release()` 
 - **The process exits** – The CLI exits after the rejection, so the execution stays unfinished in the database, as after a crash.
 - **The process goes on running** – In a long-lived host, the runtime goes on running the execution, which fails with `DeploymentHoldLostError` at its next cloud operation, or, if it is waiting for the hold, once the hold is free, without taking it. A runtime that the host supplied stays busy until then, so `close()` throws until the execution has failed.
 
-See [Durable Execution](../internals/durable-execution.md#deployment-hold) for how the workflow acquires and waits for the hold.
+See [Deployment holds](../core/recovery.md#deployment-holds) for how a run waits for the hold and takes it.
 
 ## Upgrading Notation
 
