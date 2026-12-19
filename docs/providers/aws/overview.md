@@ -4,7 +4,7 @@
 
 ## Installation
 
-Install the AWS provider, the Cloudflare provider for the [managed state store](../../core/state.md#managed-cloudflare-store), and `valibot` (or any Standard Schema validator):
+Install the AWS provider, the Cloudflare provider for the [managed state store](../../core/state.md#remote-state-managed-cloudflare-store), and `valibot` (or any Standard Schema validator):
 
 ```sh [Terminal]
 @pm.add("@notation/core", "@notation/aws", "@notation/cloudflare", "@notation/std", "valibot")
@@ -32,7 +32,7 @@ export default defineConfig({
 });
 ```
 
-Set [Cloudflare credentials](../cloudflare/overview.md#credentials) to create the store on the first deploy. Once you commit the store URL, teammates and CI need only the [state token](../../core/state.md#state-token) and AWS credentials to deploy this app.
+Set [Cloudflare credentials](../cloudflare/overview.md#credentials) to create the store on the first deploy. Once you commit the store URL, teammates and CI need only the [state token](../../core/state.md#remote-state-state-token) and AWS credentials to deploy this app.
 
 ## AWS credentials
 

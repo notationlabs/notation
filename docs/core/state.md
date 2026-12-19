@@ -15,7 +15,7 @@ Use a managed Cloudflare store so your teammates and CI can update the same reso
 
 A **service** is a composition of resources that satisfies a contract. For example, `cloudflare.stateStore` combines a Worker, a Durable Object and a `workers.dev` route to satisfy Notation's state store contract. You configure the service separately from the resources in `infra/`, so it can start before the app has any state.
 
-Choose a Worker name in your [Cloudflare account](../providers/cloudflare/overview.md). Use 1–63 lowercase letters, digits or hyphens, with no leading or trailing hyphen. To let Notation generate the token, add `.env` to `.gitignore`, leave it untracked and pass a [writable credential](./secrets.md#writable-credentials) directly to `stateStore`:
+Choose a Worker name in your [Cloudflare account](../providers/cloudflare/overview.md). Use 1–63 lowercase letters, digits or hyphens, with no leading or trailing hyphen. To let Notation generate the token, add `.env` to `.gitignore`, leave it untracked and pass a [writable credential](./secrets.md#external-sources-writable-credentials) directly to `stateStore`:
 
 ```ts [notation.config.ts]
 import * as cloudflare from "@notation/cloudflare/services";

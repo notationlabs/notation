@@ -129,7 +129,7 @@ Infra-only constructs (`worker()`, `WorkerGroup`, `addBindings()`) throw if call
 
 ### Managed state
 
-The first deploy creates `orders-state` separately from the application Worker. Commit the [store URL](../../core/state.md#managed-cloudflare-store) in `notation.config.ts` and share the [state token](../../core/state.md#state-token) privately with teammates and CI.
+The first deploy creates `orders-state` separately from the application Worker. Commit the [store URL](../../core/state.md#remote-state-managed-cloudflare-store) in `notation.config.ts` and share the [state token](../../core/state.md#remote-state-state-token) privately with teammates and CI.
 
 ### Stateless deployments
 

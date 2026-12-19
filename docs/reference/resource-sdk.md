@@ -164,7 +164,7 @@ export type SchemaItem<T = any> = {
 );
 ```
 
-Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: when a param is unset, diffing takes the `default` value as the remote value, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads.
+Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: when a param is unset, diffing takes the `default` value as the remote value, and never fills the params that operations receive (see [`default` and `null`](#schema-modifiers-default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads.
 
 ## Schema modifiers
 
@@ -722,7 +722,7 @@ Key behaviours of `stateless()` and `StatelessResource`:
 
 ### `StatelessSecret`
 
-For a [writable credential](../core/secrets.md#writable-credentials), extend `StatelessSecret<R>` from `@notation/resource`. The source `R` must expose `credentials.value` as a `CredentialRef<string>`. Call `super(source, { config, claim, write })`. Pass the `SecretInput` fields in `config`. Use `claim()` to reject duplicate writers for the same destination. In `write(context, loadInput)`, check the destination before calling `await loadInput()` so an existing key doesn't require its bootstrap credential.
+For a [writable credential](../core/secrets.md#external-sources-writable-credentials), extend `StatelessSecret<R>` from `@notation/resource`. The source `R` must expose `credentials.value` as a `CredentialRef<string>`. Call `super(source, { config, claim, write })`. Pass the `SecretInput` fields in `config`. Use `claim()` to reject duplicate writers for the same destination. In `write(context, loadInput)`, check the destination before calling `await loadInput()` so an existing key doesn't require its bootstrap credential.
 
 A service can call `secret.contribute({ initialValue: randomKey({ bytes: 32 }) })` during the same resource collection. If you construct the secret outside a collection, contribute outside a collection before deploying it. Deployment requires exactly one producer, whether configured directly or contributed. Reading `secret.credentials.value` never invokes the writer.
 

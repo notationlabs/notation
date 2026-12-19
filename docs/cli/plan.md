@@ -13,7 +13,7 @@ Run `notation plan` in your project root to preview `defaultStage`, or pass `--s
 
 During a run, `plan` compiles your project into `dist/`, evaluates the resource graph, and runs provider `read` calls for drift detection and credential sources. Unlike [`notation deploy`](./deploy.md), `plan` always compiles and checks drift.
 
-`plan` reads the [state store](../core/state.md#managed-cloudflare-store) using the URL in `notation.config.ts` and your [state token](../core/state.md#state-token). To preview changes before the first app deploy, run `notation state deploy` once to create the store and save its URL. `plan` rejects `state: false`.
+`plan` reads the [state store](../core/state.md#remote-state-managed-cloudflare-store) using the URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token). To preview changes before the first app deploy, run `notation state deploy` once to create the store and save its URL. `plan` rejects `state: false`.
 
 ## Options
 

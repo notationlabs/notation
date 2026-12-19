@@ -84,7 +84,7 @@ export const jobToken = new sources.Env("job-token", {
 
 ### Stateless deployments
 
-Import `sources.Env` or `sources.Dotenv` from `@notation/std/stateless` for stateless resources or a [state token](./state.md#state-token) in project config. For example, to read an environment variable in a stateless deployment:
+Import `sources.Env` or `sources.Dotenv` from `@notation/std/stateless` for stateless resources or a [state token](./state.md#remote-state-state-token) in project config. For example, to read an environment variable in a stateless deployment:
 
 ```ts [infra/secrets.ts]
 import { sources } from "@notation/std/stateless";
@@ -122,7 +122,7 @@ export const webhook = new secrets.Dotenv("webhook", {
 | :--- | :--- |
 | `initialValue` | Call a generator or copy a credential reference only if the key is absent. Keep an existing value and reject an empty one. |
 | `value` | Copy a credential reference on each deploy, writing only if the value differs. |
-| Neither | A service such as [managed state](./state.md#state-token) must supply an initialiser before deployment. For read-only access, use `sources.Dotenv`. |
+| Neither | A service such as [managed state](./state.md#remote-state-state-token) must supply an initialiser before deployment. For read-only access, use `sources.Dotenv`. |
 
 To follow changes to an environment variable, use `value` instead of `initialValue`:
 

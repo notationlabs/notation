@@ -10,7 +10,7 @@ Run `notation deploy` in your project root to deploy `defaultStage`, or pass `--
 notation deploy --stage prod
 ```
 
-On the first deploy, Notation looks up the [state store](../core/state.md#managed-cloudflare-store) by name and creates it if missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts` so later deploys connect directly.
+On the first deploy, Notation looks up the [state store](../core/state.md#remote-state-managed-cloudflare-store) by name and creates it if missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts` so later deploys connect directly.
 
 To upgrade the store, run `notation state deploy`. Deploying the app never upgrades the store.
 
@@ -124,7 +124,7 @@ notation deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protecti
 
 ## Credential handling
 
-`notation deploy` never prompts for app credential values or writes them to state. When creating a managed store, Notation can initialise a missing [state token](../core/state.md#state-token) in the writable secret configured for that store.
+`notation deploy` never prompts for app credential values or writes them to state. When creating a managed store, Notation can initialise a missing [state token](../core/state.md#remote-state-state-token) in the writable secret configured for that store.
 
 Depending on the producer resource, credentials resolve in one of three ways:
 

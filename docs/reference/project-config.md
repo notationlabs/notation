@@ -60,7 +60,7 @@ When loading `notation.config.ts`, `parseConfig(value, fileName)` enforces the s
 - **Optional fields** – If defined, `defaultStage` must satisfy name-safety rules and `files` must be an object containing only `infra`, `runtime`, or `shared` keys.
 - **Remote state** – A supplied `url` must be an HTTPS origin (`https://host[:port]` with an optional trailing `/`). Omitting `token` or passing a plaintext string fails validation.
 
-`loadProject()` allows only stateless credential sources as direct resource declarations in config. The [state token](../core/state.md#state-token) must reference a source declared there, not a resource from the app graph.
+`loadProject()` allows only stateless credential sources as direct resource declarations in config. The [state token](../core/state.md#remote-state-state-token) must reference a source declared there, not a resource from the app graph.
 
 ## Name safety
 

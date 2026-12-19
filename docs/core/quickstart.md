@@ -125,13 +125,13 @@ During the infrastructure build, Notation strips handler logic from `runtime/tod
 
 ## Create the state store
 
-`notation deploy` can create the store on the first deploy. To preview the AWS changes first, deploy just the [state store](./state.md#managed-cloudflare-store):
+`notation deploy` can create the store on the first deploy. To preview the AWS changes first, deploy just the [state store](./state.md#remote-state-managed-cloudflare-store):
 
 ```sh [Terminal]
 ./node_modules/.bin/notation state deploy
 ```
 
-Confirm the store deployment if prompted. For a new store, Notation generates a [state token](./state.md#state-token) if `NOTATION_STATE_TOKEN` is missing from `.env` and saves it there. Notation uses this token to connect to the store and your Cloudflare API token to create the Worker.
+Confirm the store deployment if prompted. For a new store, Notation generates a [state token](./state.md#remote-state-state-token) if `NOTATION_STATE_TOKEN` is missing from `.env` and saves it there. Notation uses this token to connect to the store and your Cloudflare API token to create the Worker.
 
 Check that `notation.config.ts` now includes the Worker's `url`. If the CLI prints the URL instead, add `url` alongside `name` and `token`. Commit the config, keep `.env` private and back up the token securely.
 

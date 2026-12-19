@@ -41,7 +41,7 @@ Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 
 Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and bypasses resource loss-protection checks (`rejectChange` and `rejectReplace`).
 
-`destroy` uses the store URL in `notation.config.ts` and your [state token](../core/state.md#state-token) to look up the stage's resource IDs. **Destroying an app never deletes its state store.** There is no `notation state destroy` command. `destroy` rejects `state: false` because stateless deployments don't record resource IDs.
+`destroy` uses the store URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token) to look up the stage's resource IDs. **Destroying an app never deletes its state store.** There is no `notation state destroy` command. `destroy` rejects `state: false` because stateless deployments don't record resource IDs.
 
 ## Options
 
