@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@cloudflare/workers-types": "5.20261012.1",
-    "@notation/blueprints-cloudflare": "^0.12.0",
+    "@notation/blueprints-cloudflare": "^0.13.0",
     "@notation/blueprints-core": "^0.2.1",
     "@notation/build": "workspace:*",
     "@notation/core": "workspace:*",
