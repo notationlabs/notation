@@ -34,11 +34,15 @@ In the infra build, runtime-only options such as `handler` or `entrypoint` becom
 
 Shared modules run unmodified in both the infra bundle and every runtime bundle that imports them. Compilation fails when a `shared` module breaks any of these rules:
 
+::table{stack=false}
+
 | Rule | Forbidden pattern |
 | :--- | :--- |
 | Declarations | Calling a `@declaration` function such as `$lambda`, `$worker`, or `$durableObject` |
 | Resource builders | Importing or re-exporting a `@resource` function directly, via namespace, or via `export *` |
 | Boundary imports | Value-importing any `infra` or `runtime` module directly or transitively |
+
+::
 
 ### Unmatched files
 

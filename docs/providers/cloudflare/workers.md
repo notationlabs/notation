@@ -534,6 +534,8 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 
 Every value returned from `bindings()` maps to a `@cloudflare/workers-types` type on `WorkerEnv<typeof worker>`:
 
+::table{stack=false}
+
 | Binding | Type |
 | :--- | :--- |
 | `string` | `string` |
@@ -546,6 +548,8 @@ Every value returned from `bindings()` maps to a `@cloudflare/workers-types` typ
 | `$durableObject(...)` | `DurableObjectNamespace<I>` |
 | `$worker(...)` or `worker(...)` | `Service<E>` or `Fetcher` |
 | `workerLoader()` | `WorkerLoader` |
+
+::
 
 Observe these binding rules:
 
