@@ -65,7 +65,7 @@ Each metadata field controls a specific reconciler behaviour:
 | `replaceCreatesFirst` | Replaces create-first without `physicalName` when each creation yields a distinct key |
 | `readLagsCreate` | Retries `ResourceNotFoundError` from post-create `read` calls for eventually consistent providers |
 
-`provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false` (see [Recovery](../internals/recovery.md) for `readLagsCreate` retry behaviour).
+`provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false`. With `readLagsCreate`, deploy repeats the read every 2 seconds while the provider reports the resource as not found, up to 30 reads by default (about a minute).
 
 ## Schema definition
 
@@ -164,7 +164,7 @@ export type SchemaItem<T = any> = {
 );
 ```
 
-Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: when a param is unset, diffing takes the `default` value as the remote value, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads (see [Validation](../internals/validation.md)).
+Because Notation preserves original values rather than validator outputs, transforming validators or defaults inside a validator do not compile. Compute default values in `deriveParams` instead. The `default` modifier is different: when a param is unset, diffing takes the `default` value as the remote value, and never fills the params that operations receive (see [`default` and `null`](#default-and-null)). Instances can also supply per-field `checks?: { [K in keyof C]?: StandardSchemaV1 }` in constructor options to validate inputs at declaration, `plan`, and `deploy` without affecting drift reads.
 
 ## Schema modifiers
 
@@ -724,7 +724,7 @@ Key behaviours of `stateless()` and `StatelessResource`:
 
 For a [writable credential](../core/secrets.md#writable-credentials), extend `StatelessSecret<R>` from `@notation/resource`. The source `R` must expose `credentials.value` as a `CredentialRef<string>`. Call `super(source, { config, claim, write })`. Pass the `SecretInput` fields in `config`. Use `claim()` to reject duplicate writers for the same destination. In `write(context, loadInput)`, check the destination before calling `await loadInput()` so an existing key doesn't require its bootstrap credential.
 
-A service can call `secret.contribute({ initialValue: randomKey({ bytes: 32 }) })` during the same resource collection. If you construct the secret outside a collection, contribute outside a collection before deploying it. Deployment requires exactly one producer, whether configured directly or contributed. Reading `secret.credentials.value` never invokes the writer. See [Writable credentials](../internals/secrets-engine.md#writable-credentials) for the `secrets.Dotenv` implementation.
+A service can call `secret.contribute({ initialValue: randomKey({ bytes: 32 }) })` during the same resource collection. If you construct the secret outside a collection, contribute outside a collection before deploying it. Deployment requires exactly one producer, whether configured directly or contributed. Reading `secret.credentials.value` never invokes the writer.
 
 ### `StatelessDeployContext` methods
 

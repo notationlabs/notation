@@ -42,7 +42,7 @@ List clauses (`shared`, `runtime`, `keys`, and `outputs`) accept comma-separated
 
 ### Call constraints
 
-Calls to `@declaration`-marked builders in user modules must satisfy four static rules (see [Module Analysis](../internals/module-analysis.md)):
+Calls to `@declaration`-marked builders in user modules must satisfy four static rules:
 
 - **Top-level binding** – Must initialise a single top-level `const` declaration (`const fn = $myFn({ ... })` or `export const fn = $myFn({ ... })`).
 - **Object-literal options** – Must pass one object-literal argument without spreads, computed keys, or getters/setters.
@@ -109,7 +109,7 @@ Deploy-time builds resolve `"import"` (reading `@declaration` and `@resource` JS
 The `"notation-runtime"` module must follow four contract rules:
 
 - **Export parity** – Export the same runtime-accessible symbol names as the deploy-time entrypoint so identical imports link in both builds.
-- **Pure declarations** – Declaration builders in `"notation-runtime"` must have no runtime side effects, because the runtime transform annotates calls with `/*#__PURE__*/` for tree-shaking (see [Transforms](../internals/transforms.md)).
+- **Pure declarations** – Declaration builders in `"notation-runtime"` must have no runtime side effects, because the runtime transform annotates calls with `/*#__PURE__*/` for tree-shaking.
 - **Infra-only stubs** – Deploy-only constructors or helpers exported for parity should throw descriptive errors when invoked at runtime and carry `@resource` marks on the deploy entrypoint.
 - **Test condition** – Node or test runners executing runtime helpers outside Notation bundles must pass `--conditions=notation-runtime`.
 

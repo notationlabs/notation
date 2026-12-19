@@ -182,4 +182,4 @@ resource.contribute(
 );
 ```
 
-Prefer placing `OutputRef<T>` whole in `contribute(values)` or computing values with `text`, `map()`, and `all()`. See [References Internals](../internals/references.md) for resolution details.
+Prefer placing `OutputRef<T>` whole in `contribute(values)` or computing values with `text`, `map()`, and `all()`.

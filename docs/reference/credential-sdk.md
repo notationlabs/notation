@@ -64,7 +64,7 @@ Declaring any `"credential"` property other than `value` throws synchronously in
 
 ## Source operations
 
-`.defineOperations({ prefetch, read, loadCredential })` separates metadata inspection from plaintext secret loading (see [Secrets Engine](../internals/secrets-engine.md)). `defineOperations` takes one type parameter, `Prefetched`, which is the type of the value that `prefetch` returns. It defaults to `undefined`:
+`.defineOperations({ prefetch, read, loadCredential })` separates metadata inspection from plaintext secret loading. `defineOperations` takes one type parameter, `Prefetched`, which is the type of the value that `prefetch` returns. It defaults to `undefined`:
 
 ```ts [@notation/resource]
 defineOperations: <Prefetched = undefined>(
@@ -134,7 +134,7 @@ export type CredentialSourcePrefetchResult<Prefetched = unknown> = {
 };
 ```
 
-Plan and deploy call `prefetch` once for each class, before they plan or change any resource. They pass every source of the class whose params are known and that depends on no other resource. `destroy` does not call it. For when a later delivery of the deploy calls it again, see [Secrets Engine](../internals/secrets-engine.md#source-prefetching).
+Plan and deploy call `prefetch` once for each class, before they plan or change any resource. They pass every source of the class whose params are known and that depends on no other resource. `destroy` does not call it. A later delivery of the same deploy calls `prefetch` again if it has not succeeded yet. If it has, the delivery calls it again only when it first runs a `read` or `loadCredential`.
 
 `prefetch` returns two things:
 
