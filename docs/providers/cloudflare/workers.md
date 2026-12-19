@@ -231,11 +231,15 @@ addBindings(orders, { WEBHOOKS: webhookWorker });
 
 A Worker's `console.log` output and uncaught exceptions can go to three places. Each one is an option of `$worker` and `worker()`:
 
+::table{stack}
+
 | Option | Where the logs go | What you set up outside Notation |
 | :--- | :--- | :--- |
 | `observability` | Workers Logs, searchable in the Cloudflare dashboard | Nothing |
 | `logpush` | The account's Logpush jobs for the `workers_trace_events` dataset | A Logpush job |
 | `tailConsumers` | The `tail` handler of other Workers that you declare | Nothing |
+
+::
 
 Each `deploy` sets all three settings from config, and turns off an option that config leaves out. A setting changed in the Cloudflare dashboard shows as drift in the plan, and `deploy` sets it back.
 
