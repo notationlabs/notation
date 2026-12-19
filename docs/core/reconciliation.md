@@ -99,11 +99,15 @@ notation destroy --stage prod
 
 When `notation.config.ts` sets `state: false`, `notation deploy` skips the durable state graph and runs `deployStateless` instead.
 
+::table{stack=false}
+
 | Stateful deploy | Stateless deploy |
 | :--- | :--- |
 | Acquires an exclusive deployment hold | Takes no lock, requiring a single writer at a time |
 | Plans diffs against stored state and live reads | Each stateless driver reads live provider state directly |
 | Supports `plan`, `destroy`, orphan cleanup, and placeholder cycles | Rejects `plan`, `destroy`, and cycles; leaves removed resources in place |
 | Runs independent resources concurrently up to `--concurrency` | Deploys resources sequentially in topological order |
+
+::
 
 Every resource in a stateless deployment must come from a `/stateless` subpath. If any resource is stateful, depends on a resource from another graph, or forms a cycle, `deploy` fails before making provider calls (see [State](./state.md#stateless-deployments)).
