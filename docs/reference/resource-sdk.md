@@ -615,11 +615,15 @@ export function standardCreateError(
 export function createdError(error: unknown): ResourceCreationUnknownError;
 ```
 
+::table{stack}
+
 | Function | Use it for an error of | Returns |
 | :--- | :--- | :--- |
 | `standardError` | any call that the two rows below don't cover | `ResourceOperationPendingError` with `throttled: true` and `retryAfterMs: 10_000` for a `retry` error. The error itself otherwise |
 | `standardCreateError` | the call that creates the resource | `ResourceCreationUnknownError` when the create may have made the resource. `ResourceAlreadyExistsError` for an `already exists` error. What `standardError` returns otherwise |
 | `createdError` | a call that `create` makes after the resource exists, such as one that sets a log group's retention | `ResourceCreationUnknownError`, so that deploy reads the resource and updates it to match the config |
+
+::
 
 `known` is the blueprint error (`ErrorEntry` from `@notation/blueprints-core`) that the error matched. Without `known`, the functions call `matchError(error)`, which reads the blueprint error from an error that a Blueprints client threw. A `catch` that has already called `matchError(error, client.method)` passes the result on as `known`. **Passing `known` is authoritative, even as `undefined`**: `undefined` then means that the call's blueprint doesn't list the error, and the functions don't fall back to `matchError(error)`.
 
