@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "create-notation",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "bin": {
     "create-notation": "dist/index.js"
   },
