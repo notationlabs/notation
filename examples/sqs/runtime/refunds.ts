@@ -5,7 +5,6 @@ import { Refund } from "shared/schema";
 export const lambda = $lambda({
   id: "refunds",
   timeout: 5,
-  memory: 64,
   event: () => sqs.schema(Refund),
 });
 

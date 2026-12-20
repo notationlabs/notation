@@ -4,7 +4,6 @@ import { OrderShipped } from "shared/schema";
 export const lambda = $lambda({
   id: "record-shipment",
   timeout: 5,
-  memory: 64,
   event: () => eventBridge.schema(OrderShipped),
 });
 

@@ -5,7 +5,6 @@ import { rate } from "@notation/aws/event-bridge";
 export const lambda = $lambda({
   id: "nightly-digest",
   timeout: 5,
-  memory: 64,
   event: () =>
     eventBridge.defineSchedule({
       id: "nightly-digest",

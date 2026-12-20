@@ -10,7 +10,6 @@ import { userApi, userAuth } from "infra/api";
 export const lambda = $lambda({
   id: "user",
   timeout: 5,
-  memory: 64,
   event: () =>
     apiGateway.bind(userApi).defineRoute({
       method: "GET",
