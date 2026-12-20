@@ -18,7 +18,14 @@ Offline commands such as `notation compile` and `notation viz` do not contact AW
 
 ## AWS region
 
-`@notation/aws` has no fallback region and throws immediately if `AWS_REGION` is unset. Export `AWS_REGION` (and optionally `AWS_PROFILE`) in your shell before running commands against AWS:
+`@notation/aws` has no fallback region, so commands that contact AWS stop when `AWS_REGION` is unset:
+
+```sh [Terminal]
+@pm.run("notation", "plan")
+#^! AWS_REGION is not set. Set it to the region that Notation deploys AWS resources to, such as AWS_REGION=eu-north-1.
+```
+
+Export `AWS_REGION`, and optionally `AWS_PROFILE`, in your shell:
 
 ```sh [Terminal]
 export AWS_REGION=eu-north-1
