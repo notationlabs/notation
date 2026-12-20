@@ -46,6 +46,11 @@ Notation identifies each isolated deployment by `<app>:<stage>`, such as `orders
 @pm.run("notation", "plan --stage prod")
 ```
 
+> [!CAUTION]
+> **A new `app` name starts a new deployment**
+>
+> The resources under the old name keep running, and you keep paying for them. To remove them, run `notation destroy` while the config still has the old name. This deletes their data too.
+
 When `--stage` is omitted, Notation falls back to `defaultStage` (or fails if neither is set).
 
 ### Reading the active stage
