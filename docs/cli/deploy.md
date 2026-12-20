@@ -21,12 +21,12 @@ Compiling infrastructure /project/infra/api.ts
 Compiling runtime modules
 Deploying orders-app:prod
 Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
-→ create orders-queue aws/sqs/Queue
-… create orders-queue aws/sqs/Queue
-✓ create orders-queue aws/sqs/Queue
-→ create create-order aws/lambda/LambdaFunction
-… create create-order aws/lambda/LambdaFunction
-✓ create create-order aws/lambda/LambdaFunction
+→ create sqs-queue:orders aws/sqs/Queue
+… create sqs-queue:orders aws/sqs/Queue
+✓ create sqs-queue:orders aws/sqs/Queue
+→ create lambda:create-order aws/lambda/LambdaFunction
+… create lambda:create-order aws/lambda/LambdaFunction
+✓ create lambda:create-order aws/lambda/LambdaFunction
 ```
 
 Before modifying stateful app resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The deploy process renews the lease while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
@@ -89,16 +89,16 @@ A cloud call that was in flight when you pressed Ctrl-C is cut off, as in a cras
 
 Use `--replace <id>@<hash>` to recreate a recorded resource even when its parameters are unchanged. Requiring the 8-character hex stage `@<hash>` prevents running a staging replacement command against production.
 
-First run [`notation plan`](./plan.md) with `--replace <id>` to inspect the impact and print the deploy command with the stage hash:
+First run [`notation plan`](./plan.md) with `--replace <id>` to inspect the impact and print the deploy command with the stage hash. Use the full resource ID, which `plan` and the [dashboard](./dashboard.md) show. For example, `queue({ id: "orders" })` has the ID `sqs-queue:orders`.
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --replace orders-queue")
+@pm.run("notation", "plan --stage prod --replace sqs-queue:orders")
 ```
 
 Copy the printed deploy command with `@<hash>` to execute the replacement:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --replace orders-queue@3c1f9a02")
+@pm.run("notation", "deploy --stage prod --replace sqs-queue:orders@3c1f9a02")
 ```
 
 `deploy` rejects `--replace` when the resource is missing from code or state, has an unfinished create from an earlier crash, or is a credential source. Run `deploy` without `--replace` first to recover an unfinished create.
@@ -168,15 +168,15 @@ Compare how the same deploy events appear in `pretty` mode and `json` mode:
 ::code-group
 
 ```text [pretty]
-→ create orders-queue aws/sqs/Queue
-… create orders-queue aws/sqs/Queue
-✓ create orders-queue aws/sqs/Queue
+→ create sqs-queue:orders aws/sqs/Queue
+… create sqs-queue:orders aws/sqs/Queue
+✓ create sqs-queue:orders aws/sqs/Queue
 ```
 
 ```json [json]
-{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"orders-queue","resourceType":"aws/sqs/Queue","decision":"create"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"start","resourceId":"orders-queue","resourceType":"aws/sqs/Queue"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"success","resourceId":"orders-queue","resourceType":"aws/sqs/Queue"}
+{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue","decision":"create"}
+{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"start","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue"}
+{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"success","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue"}
 ```
 
 ::

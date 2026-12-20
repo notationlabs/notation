@@ -98,7 +98,7 @@ In JSON mode, logs and diagnostics go to `stderr`, so you can pipe the output to
 During `deploy --json` or `destroy --json`, each line on `stdout` carries `"version": 1` alongside the reconciler payload:
 
 ```json [stdout (NDJSON)]
-{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"orderQueue","resourceType":"aws/sqs/Queue","decision":"create"}
+{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue","decision":"create"}
 ```
 
 ## Error handling
