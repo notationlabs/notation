@@ -60,7 +60,20 @@ export const Order = v.object({ orderId: v.string() });
 
 Import the schema from `shared/`, because the function needs it at runtime. A function can't use `orderQueue.schema`, because `infra/` code only runs during deployment.
 
-Always pass an `OutputRef` whole rather than converting it with template literals, `String(ref)`, or `JSON.stringify(ref)`, which throws `OutputRefStringError`. Before upstream resources exist, [`notation plan`](../cli/plan.md) displays unresolved references as `{ "$unknown": "after-apply" }`.
+Always pass an `OutputRef` whole. A template literal, `String(ref)` or `JSON.stringify(ref)` turns it into a string, which throws:
+
+::dont[A template literal turns the ref into a string]
+
+```ts [infra/callbacks.ts]
+export const callbackUrl = `${ordersApi.api.outputRef("ApiEndpoint")}/orders`;
+//                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^! OutputRefStringError: Output api:orders-api.ApiEndpoint: an output ref can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().
+```
+
+::
+
+To build a string from outputs, use `text` from [Derived values](#derived-values).
+
+Before upstream resources exist, [`notation plan`](../cli/plan.md) displays unresolved references as `{ "$unknown": "after-apply" }`.
 
 For credentials, always use `resource.credentials.<name>` rather than `outputRef()` so secret values stay out of state (see [Secrets](./secrets.md)).
 
