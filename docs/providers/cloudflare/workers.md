@@ -74,7 +74,14 @@ Place at most one top-level `$worker` call per `runtime/` module with an object 
 
 ### Worker URLs
 
-By default, every Worker gets a `workers.dev` URL exposed on `.url` (requiring an existing `workers.dev` subdomain on your Cloudflare account). Pass `.url` into `bindings()` with `text` so a Worker can bind its own URL or another Worker's URL without dependency cycles:
+By default, every Worker gets a `workers.dev` URL exposed on `.url` (requiring an existing `workers.dev` subdomain on your Cloudflare account).
+
+> [!CAUTION]
+> **The URL is public**
+>
+> Anyone who has the URL can call the Worker. Check who is making the request before you return private data or change anything. Set `url: false` on a Worker that only other Workers call.
+
+Pass `.url` into `bindings()` with `text` so a Worker can bind its own URL or another Worker's URL without dependency cycles:
 
 ```ts [runtime/api.ts]
 import { text } from "@notation/resource";
@@ -93,7 +100,7 @@ export default {
 } satisfies WorkerHandler<typeof api>;
 ```
 
-Runtime handlers cannot read `api.url` directly because outputs resolve only at deploy; always bind `.url` into `bindings()` and read it from `env`. Set literal `url: false` on internal Workers to skip `workers.dev` and remove `.url` from the type.
+Runtime handlers cannot read `api.url` directly because outputs resolve only at deploy; always bind `.url` into `bindings()` and read it from `env`. A literal `url: false` also removes `.url` from the type.
 
 ### Worker loaders
 

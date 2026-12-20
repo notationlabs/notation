@@ -59,6 +59,8 @@ export default {
 
 ::
 
+`api` has a [public URL](./workers.md#worker-urls), so anyone can add items to an order. Check who is making the request before you use this in production.
+
 Because `OrderCoordinator` extends `DurableObject`, `env.ORDER_COORDINATOR` provides typed RPC calls (`stub.addItem`, `stub.getItems`). Notation keeps `"cloudflare:workers"` and the class implementation strictly inside the Worker bundle (see [Runtime Declarations](../../core/declarations.md)).
 
 ## Cross-Worker RPC
