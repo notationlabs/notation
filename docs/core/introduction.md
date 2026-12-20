@@ -2,6 +2,20 @@
 
 Notation Deploy is a TypeScript framework for defining and deploying cloud infrastructure and serverless functions in one codebase. Resource schemas, environment variables, bindings, and secrets flow from your infrastructure definitions straight into your runtime code.
 
+- :yes Deploys functions and the resources they use from one TypeScript codebase
+- :yes Types each handler's event and bindings from the resources it uses
+- :yes Shows what a deploy will change, with `notation plan`
+- :yes Continues an interrupted deploy when you run it again
+
+::facts
+
+- Version: :version
+- Licence: Apache-2.0
+- Deploys to: [AWS](../providers/aws/overview.md), [Cloudflare](../providers/cloudflare/overview.md)
+- Source: [GitHub](https://github.com/notationlabs/notation)
+
+::
+
 ## Application structure
 
 A Notation project separates files into **runtime** modules for colocated compute, **infra** modules for supporting cloud resources, and **shared** modules for schemas and pure helpers.
@@ -130,11 +144,17 @@ If a network failure or crash interrupts a run, run the same command again. The 
 
 ## Supported providers
 
-Notation ships dedicated packages so your project installs only the cloud providers and secret sources you deploy:
+Each provider has its own package, so your project installs only the ones it uses:
 
-| Package | Scope |
-| :--- | :--- |
-| `@notation/aws` | Lambda, API Gateway, SQS, and EventBridge |
-| `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2, and Secrets |
-| `@notation/std` | File and zip artefacts, environment variable and `.env` credential sources, and `/stateless` equivalents |
-| `@notation/infisical` | Infisical vault credential sources |
+::table{open stack}
+
+| Provider | Package | Used for |
+| :--- | :--- | :--- |
+| :logo{name=aws} [AWS](../providers/aws/overview.md) | `@notation/aws` | Lambda, API Gateway, SQS and EventBridge |
+| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2 and Secrets |
+| :logo{src="../logos/infisical.svg"} [Infisical](../providers/infisical/sources.md) | `@notation/infisical` | Secrets |
+| :logo{src="../logos/1password.svg"} [1Password](../providers/1password/sources.md) | `@notation/1password` | Secrets |
+
+::
+
+`@notation/std` has file and zip artefacts, and reads secrets from environment variables and `.env` files.
