@@ -52,9 +52,9 @@ Skip live checks for faster runs with `--no-drift-detection`:
 notation deploy --no-drift-detection
 ```
 
-## Safe replacement
+## Replacement
 
-Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement.
+Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement. The old resource is deleted with its data, so messages that are still in the old queue are lost.
 
 Notation picks create-first or delete-first based on whether the new instance can coexist with the old one:
 
@@ -74,7 +74,7 @@ If two resources form a circular dependency through optional, non-replacing `con
 
 ## Loss protection
 
-Resources guarded by `rejectChange` or parameter-level `rejectReplace` block destructive updates, forced replacements, or orphan deletions during `plan` and `deploy`.
+Resources guarded by `rejectChange` or parameter-level `rejectReplace` block destructive updates, forced replacements, or orphan deletions during `plan` and `deploy`. Each type of resource decides which of these to block. A KV namespace blocks a forced replacement, but not its removal from code.
 
 To intentionally replace a `rejectChange`-protected resource, preview the instance hash with `notation plan --replace <id>` and confirm data loss with `--override-loss-protection`:
 
@@ -87,12 +87,12 @@ Parameter-level `rejectReplace` checks cannot be bypassed with `--override-loss-
 
 ## Cleanup
 
-Removing a resource declaration from TypeScript schedules it as `delete-orphan` (`-`) and deletes it in reverse dependency order at the end of `notation deploy`. If an orphan's provider package is no longer available, Notation warns and leaves it in place, with the orphans that it depends on. `notation plan` shows these as `keep-orphan` (`!`).
+When you remove a resource from code, the next `notation deploy` deletes it and its data. The plan shows it as `delete-orphan` (`-`). Deploy deletes these resources last, in reverse dependency order. If an orphan's provider package is no longer available, Notation warns and leaves it in place, with the orphans that it depends on. `notation plan` shows these as `keep-orphan` (`!`).
 
 [`notation destroy`](../cli/destroy.md) tears down every resource tracked in a stage in reverse dependency order:
 
 ```sh [Terminal]
-notation destroy --stage prod
+notation destroy --stage dev
 ```
 
 ## Stateless mode

@@ -51,6 +51,13 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 `watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
 
+### Removed resources
+
+> [!CAUTION]
+> **Saving a file can delete a resource**
+>
+> If you remove or comment out a resource and save, `watch` deletes it and its data. Use a development stage.
+
 ### Coalesced redeploys
 
 Rapid edits are debounced into a single deploy. Edits saved during an active deploy queue one follow-up deploy instead of interrupting the running deployment.
