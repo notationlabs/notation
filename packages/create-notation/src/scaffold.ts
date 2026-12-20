@@ -116,7 +116,8 @@ function getPmRunCommand(pm: string) {
     case "yarn":
       return "yarn";
     case "pnpm":
-      return "pnpm";
+      // `pnpm deploy` is a command of pnpm 10 and older.
+      return "pnpm run";
     case "bun":
       // Bun reserves `bun deploy` for itself, and does not run the script.
       return "bun run";
