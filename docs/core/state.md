@@ -25,7 +25,7 @@ import { secrets } from "@notation/std/stateless";
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
-  defaultStage: "prod",
+  defaultStage: "dev",
   state: cloudflare.stateStore({
     name: "orders-state",
     token: new secrets.Dotenv("state-token", {
@@ -72,7 +72,7 @@ const token = new sources.Env("state-token", {
 export default defineConfig({
   app: "orders-app",
   entry: "infra/orders.ts",
-  defaultStage: "prod",
+  defaultStage: "dev",
   state: {
     url: "https://state.example.com",
     token: token.credentials.value,
