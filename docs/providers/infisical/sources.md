@@ -99,7 +99,7 @@ const location = {
 export default defineConfig({
   app: "orders",
   entry: "infra/main.ts",
-  defaultStage: "prod",
+  defaultStage: "dev",
   state: stateStore({
     name: "orders-state",
     token: new secrets.Secret("state-token", { config: location }),
