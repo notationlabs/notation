@@ -13,10 +13,11 @@ Wire a dead-letter queue ARN between two SQS queues and pass the queue URL into 
 ```ts [runtime/create-order.ts]
 import { $lambda, apiGateway, type LambdaHandler } from "@notation/aws/lambda";
 import { orderQueue } from "../infra/orders";
+import { Order } from "../shared/orders";
 
 export const createOrder = $lambda({
   id: "create-order",
-  event: () => apiGateway.schema(orderQueue.schema),
+  event: () => apiGateway.schema(Order),
   env: () => ({ ORDER_QUEUE_URL: orderQueue.url }),
   policy: () => [orderQueue.grant(["SendMessage"])],
 });
@@ -28,10 +29,8 @@ export const handler: LambdaHandler<typeof createOrder> = async () => {
 ```
 
 ```ts [infra/orders.ts]
-import * as v from "valibot";
 import { queue } from "@notation/aws/sqs";
-
-const Order = v.object({ orderId: v.string() });
+import { Order } from "../shared/orders";
 
 export const orderDeadLetterQueue = queue({
   id: "orders-dlq",
@@ -45,7 +44,15 @@ export const orderQueue = queue({
 });
 ```
 
+```ts [shared/orders.ts]
+import * as v from "valibot";
+
+export const Order = v.object({ orderId: v.string() });
+```
+
 ::
+
+Import the schema from `shared/`, because the function needs it at runtime. A function can't use `orderQueue.schema`, because `infra/` code only runs during deployment.
 
 Always pass an `OutputRef` whole rather than converting it with template literals, `String(ref)`, or `JSON.stringify(ref)`, which throws `OutputRefStringError`. Before upstream resources exist, [`notation plan`](../cli/plan.md) displays unresolved references as `{ "$unknown": "after-apply" }`.
 
