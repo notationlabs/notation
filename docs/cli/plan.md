@@ -35,7 +35,7 @@ Unlike `deploy`, `@<hash>` is optional on `--replace` and `--credential` during 
 
 By default, `plan` prints human-readable lines on a TTY or in CI and switches to JSON on non-TTY streams outside CI. In `--json` mode, logs and progress events redirect to `stderr`, leaving a single `Plan` JSON object on `stdout`.
 
-Compare the same plan where `orderQueue` is created and `create-order` updates to reference its URL:
+Compare the same plan where the queue `sqs-queue:orders` is created and the function `lambda:create-order` is updated to use its URL:
 
 ::code-group
 
@@ -44,10 +44,10 @@ Compiling infrastructure infra/orders.ts
 Compiling runtime modules
 Planning orders-app:prod
 
-… read create-order aws/lambda/LambdaFunction
-✓ read create-order aws/lambda/LambdaFunction
-+ create aws/sqs/Queue orderQueue
-~ update aws/lambda/LambdaFunction create-order
+… read lambda:create-order aws/lambda/LambdaFunction
+✓ read lambda:create-order aws/lambda/LambdaFunction
++ create aws/sqs/Queue sqs-queue:orders
+~ update aws/lambda/LambdaFunction lambda:create-order
 
 Plan: 1 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unchanged.
 ```
@@ -57,20 +57,20 @@ Plan: 1 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unch
   "createdAt": "2026-11-16T12:00:00.000Z",
   "nodes": [
     {
-      "id": "orderQueue",
+      "id": "sqs-queue:orders",
       "type": "aws/sqs/Queue",
       "decision": "create",
       "params": { "QueueName": { "$unknown": "after-apply" }, "VisibilityTimeout": 30 },
       "dependsOn": []
     },
     {
-      "id": "create-order",
+      "id": "lambda:create-order",
       "type": "aws/lambda/LambdaFunction",
       "decision": "update",
       "instanceHash": "9e04b7d1",
       "diff": { "added": { "Environment": { "Variables": { "ORDER_QUEUE_URL": { "$unknown": "after-apply" } } } }, "deleted": {}, "updated": {} },
       "params": { "FunctionName": "orders-app--prod--create-order-a1b2c3d4" },
-      "dependsOn": ["orderQueue"]
+      "dependsOn": ["sqs-queue:orders"]
     }
   ]
 }
@@ -107,21 +107,21 @@ Values determined only during `notation deploy` – such as generated physical n
 When a replacement-forcing field is unknown before apply, pretty mode warns that replacement is conditional:
 
 ```text [pretty]
--/+ replace aws/eventBridge/rule orders-rule (delete, then create)
+-/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
     EventBusName unknown, may force replacement
 ```
 
 A resource can also have drift in such a field while its other changes are unknown before apply. Deploy then replaces the resource only if those values turn out not to change, and updates it if they do:
 
 ```text [pretty]
--/+ drift-replace aws/eventBridge/rule orders-rule (delete, then create)
+-/+ drift-replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
     EventBusName changed outside notation, may force replacement
 ```
 
 If an earlier deploy stopped during a create, the resource may or may not exist. When a replacement-forcing field may have changed since then, deploy replaces the resource only if it finds it and the field differs from what it finds. A value that is unknown before apply can turn out the same, and then deploy keeps the resource:
 
 ```text [pretty]
--/+ replace aws/eventBridge/rule orders-rule (delete, then create)
+-/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
     Name may force replacement
     recovers a create that an earlier deploy did not finish. If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds
 ```
@@ -133,12 +133,12 @@ If an earlier deploy stopped during a create, the resource may or may not exist.
 This pretty output shows retired instance cleanup, a `delete-first` replacement, and a cascaded dependent replacement:
 
 ```text [pretty]
-- delete-retired aws/eventBridge/EventBus orders-bus
+- delete-retired aws/eventBridge/EventBus eventbridge-bus:orders
     the instance that a replace retired at 2026-11-13T00:00:00.000Z, deleted before the resource is replaced
--/+ replace aws/eventBridge/EventBus orders-bus (delete, then create)
+-/+ replace aws/eventBridge/EventBus eventbridge-bus:orders (delete, then create)
     Name forces replacement
--/+ replace aws/eventBridge/rule orders-rule (delete, then create)
-    deleted before orders-bus is replaced
+-/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
+    deleted before eventbridge-bus:orders is replaced
 ```
 
 ## Dependency cycles
@@ -146,7 +146,7 @@ This pretty output shows retired instance cleanup, a `delete-first` replacement,
 When resources form a dependency cycle, `plan` marks placeholder members created first without cross-cycle contributions:
 
 ```text [pretty]
-+ create aws/lambda/LambdaFunction create-order
++ create aws/lambda/LambdaFunction lambda:create-order
     created first without the contributions that refer to order-events, the other members of its cycle
 ```
 
@@ -202,7 +202,7 @@ During `plan`, `@<hash>` is optional and the environment variable need not be se
 If a previous deploy crashed mid-create, `plan` skips drift detection, preserves any generated physical name, and flags the node for recovery:
 
 ```text [pretty]
-+ create aws/sqs/Queue orderQueue
++ create aws/sqs/Queue sqs-queue:orders
     recovers a create that an earlier deploy did not finish
 ```
 
