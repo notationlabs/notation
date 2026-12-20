@@ -55,6 +55,11 @@ Notation calls AWS with your credentials, so your user or role needs permission 
     },
     {
       "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::123456789012:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
+    },
+    {
+      "Effect": "Allow",
       "Action": [
         "lambda:CreateFunction",
         "lambda:GetFunction",
@@ -101,9 +106,10 @@ Notation calls AWS with your credentials, so your user or role needs permission 
 
 - **API Gateway** – AWS generates API IDs, so this statement allows changes to every HTTP and WebSocket API in the region.
 - **`iam:PassRole`** – AWS checks this permission when Notation creates the function with its execution role.
+- **`iam:CreateServiceLinkedRole`** – When you create the first API in an AWS account, API Gateway uses your permissions to create [its service-linked role](https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html). Notation doesn't manage this role, so `destroy` leaves it in the account.
 - **Other resources** – SQS queues, EventBridge rules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
 
-This policy comes from the AWS calls in Notation's source. It has not been tested with a deploy.
+The policy allows every call that AWS CloudTrail recorded while Notation deployed, updated and destroyed the Quickstart. That deploy ran with wider permissions, so the policy hasn't been tested on its own.
 
 ## Example
 
