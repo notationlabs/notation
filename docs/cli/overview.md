@@ -22,6 +22,13 @@ The commands in these docs use a `notation` script, which runs the version insta
 }
 ```
 
+With pnpm 11 or later, the install stops with `ERR_PNPM_IGNORED_BUILDS` until you decide about esbuild's install script. Notation doesn't need the script, so add this to `pnpm-workspace.yaml` in the root of your project or workspace:
+
+```yaml [pnpm-workspace.yaml]
+allowBuilds:
+  esbuild: false
+```
+
 Don't use `npx notation` or `pnpm dlx notation`. The npm package called `notation` is a different project.
 
 The first `notation deploy` sets up the [state store](../core/state.md#remote-state-managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
