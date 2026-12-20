@@ -10,13 +10,18 @@ Set up both accounts before you start:
 | :--- | :--- |
 | Node.js | Version `>=22.13` for `@notation/cli` |
 | AWS credentials | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_PROFILE` |
+| [AWS permissions](../providers/aws/overview.md#aws-permissions) | Create, update and delete IAM roles, Lambda functions, API Gateway APIs and CloudWatch log groups |
 | AWS region | `AWS_REGION` exported in your shell |
 | [Cloudflare credentials](../providers/cloudflare/overview.md#credentials) | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` |
+| Cloudflare subdomain | A `workers.dev` subdomain. Open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain** |
 
-Export your target AWS region before running CLI commands:
+Export your target AWS region and your credentials before running CLI commands. If you use an AWS access key, export `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in place of `AWS_PROFILE`:
 
 ```sh [Terminal]
 export AWS_REGION=us-east-1
+export AWS_PROFILE="your-aws-profile"
+export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
+export CLOUDFLARE_API_TOKEN="your-cloudflare-api-token"
 ```
 
 ## Scaffold the project
@@ -28,6 +33,18 @@ Create a starter project in `./notation-starter`:
 ```sh [Terminal]
 @pm.dlx("create-notation")
 ```
+
+npm may warn that esbuild has an install script that isn't allowed to run. You can ignore the warning, because Notation doesn't need the script.
+
+> [!NOTE]
+> **With pnpm 11 or later, `create-notation` 0.4.0 ends with `ERR_PNPM_IGNORED_BUILDS`**
+>
+> The project files are in place, but the next pnpm command fails with the same error. In `notation-starter`, create `pnpm-workspace.yaml` with the content below, or replace the file if it exists. Then run `pnpm install` there.
+>
+> ```yaml [pnpm-workspace.yaml]
+> allowBuilds:
+>   esbuild: false
+> ```
 
 Initialise Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
 
@@ -159,7 +176,7 @@ Deploying prints a recovery execution ID and provisions each resource in depende
 Deploy the `dev` stage:
 
 ```sh [Terminal]
-@pm.run("deploy")
+@pm.run("notation", "deploy")
 ```
 
 Notation prints `→ create` decisions and live lifecycle events (`…` and `✓`), then saves resource outputs in the store.
@@ -182,7 +199,7 @@ Send a request to verify the live endpoint:
 curl https://<api-id>.execute-api.<region>.amazonaws.com/todos
 ```
 
-The Lambda function returns JSON from `jsonplaceholder.typicode.com` with status `200`.
+The Lambda function returns JSON from `jsonplaceholder.typicode.com` with status `200`. The API is public, so anyone who has the URL can call it until you [tear it down](#tear-down).
 
 ## Iterate with watch mode
 
