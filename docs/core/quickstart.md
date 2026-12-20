@@ -12,6 +12,7 @@ Set up both accounts before you start:
 | AWS credentials | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_PROFILE` |
 | [AWS permissions](../providers/aws/overview.md#aws-permissions) | Create, update and delete IAM roles, Lambda functions, API Gateway APIs and CloudWatch log groups |
 | [Cloudflare credentials](../providers/cloudflare/overview.md#credentials) | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` |
+| Cloudflare subdomain | A `workers.dev` subdomain. Open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain** |
 
 Export your target AWS region and your credentials before running CLI commands. If you use an AWS access key, export its two variables in place of `AWS_PROFILE`:
 
@@ -34,7 +35,7 @@ Create a starter project in `./notation-starter`:
 
 npm may warn that esbuild has an install script that isn't allowed to run. You can ignore the warning, because Notation doesn't need the script.
 
-Open the project and initialise Git. Skip `git init` inside an existing repository.
+Initialise Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
 
 ```sh [Terminal]
 cd notation-starter
@@ -132,28 +133,19 @@ During the infrastructure build, Notation strips handler logic from `runtime/tod
 
 ::box{green}
 
-:tint[The next command is the first that changes your accounts. Before you run it, check that:]
+:tint[Before you deploy, check that:]
 
 - [ ] `echo $AWS_REGION` prints your region
 
-  :tint[If not, run the [exports](#prerequisites) again in this terminal.]
+  :tint[If not, run the [exports](#prerequisites) again.]
 
-- [ ] `aws sts get-caller-identity` shows the user or role that has the AWS permissions
+- [ ] `aws sts get-caller-identity` shows the right account
 
-  :tint[If not, check `AWS_PROFILE` or your access key, or run `aws sso login` for an SSO profile. Skip this check if you don't have the AWS CLI.]
-
-- [ ] This command prints your `workers.dev` subdomain:
-
-  ```sh [Terminal]
-  curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
-    -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-  ```
-
-  :tint[If not, open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain**. If it's there, check your account ID and API token.]
+  :tint[Needs the AWS CLI. If it's wrong, check your exports.]
 
 - [ ] `git check-ignore .env` prints `.env`
 
-  :tint[If not, run `git init` or add `.env` to `.gitignore`. Notation saves your state token there only if Git ignores the file.]
+  :tint[If not, run `git init`.]
 
 ::
 
