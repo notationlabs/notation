@@ -92,7 +92,8 @@ function getPmRunCommand(pm: string) {
     case "pnpm":
       return "pnpm";
     case "bun":
-      return "bun";
+      // Bun reserves `bun deploy` for itself, and does not run the script.
+      return "bun run";
     default:
       return "npm run";
   }
