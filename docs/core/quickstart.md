@@ -131,9 +131,9 @@ During the infrastructure build, Notation strips handler logic from `runtime/tod
 
 ## Create the state store
 
-::box{green}
+Before you deploy, check that:
 
-:tint[Before you deploy, check that:]
+::box{green}
 
 - [ ] `echo $AWS_REGION` prints your region
 
