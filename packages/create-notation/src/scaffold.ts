@@ -3,9 +3,16 @@ import fse from "fs-extra";
 import { execSync } from "node:child_process";
 import whichPmRuns from "which-pm-runs";
 import { setConfigApp, toNameSafe } from "./app-name";
+import {
+  findParentWorkspace,
+  pnpmRequiresBuildChoice,
+  pnpmWorkspace,
+  pnpmWorkspaceFile,
+} from "./pnpm";
 
 const dirname = path.dirname(new URL(import.meta.url).pathname);
-const packageManager = whichPmRuns()?.name || "npm";
+const runner = whichPmRuns();
+const packageManager = runner?.name || "npm";
 const packageManagerInstallCommand = getPmInstallCommand(packageManager);
 
 export async function scaffoldApp(appName: string) {
@@ -50,15 +57,34 @@ export async function scaffoldApp(appName: string) {
     encoding: "utf8",
   });
 
+  // Inside a pnpm workspace, pnpm reads `allowBuilds` from the workspace's own
+  // file. A second file here would take the app out of that workspace.
+  let parentWorkspace: string | undefined;
+  if (packageManager === "pnpm" && pnpmRequiresBuildChoice(runner!.version)) {
+    parentWorkspace = findParentWorkspace(appDir);
+    if (!parentWorkspace) {
+      await fse.writeFile(path.join(appDir, pnpmWorkspaceFile), pnpmWorkspace);
+    }
+  }
+
   console.log(`Installing dependencies with ${packageManager}...`);
 
-  execSync(
-    `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core @notation/std`,
-    {
-      cwd: appDir,
-      stdio: "inherit",
-    },
-  );
+  const install = `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core @notation/std`;
+  try {
+    execSync(install, { cwd: appDir, stdio: "inherit" });
+  } catch {
+    console.error(
+      `\nThe project files are in ${appName}, but the install ended with the error above.`,
+    );
+    if (parentWorkspace) {
+      console.error(
+        `If pnpm ignored the build scripts of esbuild, set "esbuild: false" under "allowBuilds" in ${parentWorkspace}. Notation doesn't need them.`,
+      );
+    }
+    console.error(`To finish the install, run this in ${appName}:\n${install}`);
+    process.exitCode = 1;
+    return;
+  }
 
   console.log("\nSet AWS credentials and AWS_REGION for the app.");
   console.log(
