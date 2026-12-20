@@ -153,8 +153,8 @@ export const orderCoordinator = $durableObject({
 2. Remove the binding and class export (or Worker), then run `notation plan` and `notation deploy`:
 
 ```sh [Terminal]
-notation plan
-notation deploy
+@pm.run("notation", "plan")
+@pm.run("notation", "deploy")
 ```
 
 `notation destroy` tears down the entire stage without running per-resource protection checks (see [`notation destroy`](../../cli/destroy.md)).

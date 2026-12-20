@@ -7,13 +7,13 @@
 Run `notation compile` from your project root to validate and build the project described by `notation.config.ts`:
 
 ```sh [Terminal]
-@pm.dlx("notation compile")
+@pm.run("notation", "compile")
 ```
 
 Pass `--config` to target a config file outside the current working directory:
 
 ```sh [Terminal]
-@pm.dlx("notation compile --config apps/orders/notation.config.ts")
+@pm.run("notation", "compile --config apps/orders/notation.config.ts")
 ```
 
 Because `notation compile` bundles TypeScript without running `tsc` typechecking, pair it with a `typecheck` script in `package.json`:
@@ -108,8 +108,8 @@ dist/
 To reuse the `dist/` build emitted by `notation compile` in a separate deploy step, pass `--no-compile` to [`notation deploy`](./deploy.md):
 
 ```sh [Terminal]
-@pm.dlx("notation compile")
-@pm.dlx("notation deploy --stage prod --no-compile")
+@pm.run("notation", "compile")
+@pm.run("notation", "deploy --stage prod --no-compile")
 ```
 
 Compilation behaviour differs across deploy and preview commands:

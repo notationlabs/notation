@@ -7,8 +7,8 @@
 Run `notation plan` in your project root to preview `defaultStage`, or pass `--stage` to target another stage:
 
 ```sh [Terminal]
-@pm.dlx("notation plan")
-@pm.dlx("notation plan --stage prod")
+@pm.run("notation", "plan")
+@pm.run("notation", "plan --stage prod")
 ```
 
 During a run, `plan` compiles your project into `dist/`, evaluates the resource graph, and runs provider `read` calls for drift detection and credential sources. Unlike [`notation deploy`](./deploy.md), `plan` always compiles and checks drift.
@@ -78,10 +78,10 @@ Plan: 1 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unch
 
 ::
 
-Pipe `--json` output directly to tools such as `jq`:
+To pipe the output to a tool such as `jq`, run the CLI directly, because `npm run` adds its own lines to `stdout`:
 
 ```sh [Terminal]
-@pm.dlx("notation plan --stage prod --json") | jq '.nodes[] | {id, decision}'
+./node_modules/.bin/notation plan --stage prod --json | jq '.nodes[] | {id, decision}'
 ```
 
 ## Reading plan output
@@ -159,7 +159,7 @@ Pass `--replace <id>` to preview replacing a recorded resource with unchanged pa
 Add `--override-loss-protection <id>` if the resource class sets `rejectChange`:
 
 ```sh [Terminal]
-@pm.dlx("notation plan --stage prod --replace lambda:orders:role --override-loss-protection lambda:orders:role")
+@pm.run("notation", "plan --stage prod --replace lambda:orders:role --override-loss-protection lambda:orders:role")
 ```
 
 When any override flag is passed, `plan` prints a ready-to-run `notation deploy` command with the resolved `@<instanceHash>` values:
@@ -184,7 +184,7 @@ Notation never persists raw secrets in state. When a new, replaced, or updated c
 Pass `--credential <id>.<credential>=<VARIABLE>` to preview downstream diffs before exporting the secret or looking up `@<hash>`:
 
 ```sh [Terminal]
-@pm.dlx("notation plan --stage prod --credential webhook-app.signingSecret=WEBHOOK_APP_SIGNING_SECRET")
+@pm.run("notation", "plan --stage prod --credential webhook-app.signingSecret=WEBHOOK_APP_SIGNING_SECRET")
 ```
 
 During `plan`, `@<hash>` is optional and the environment variable need not be set, and `plan` prints the resolved `notation deploy` command with `@<instanceHash>`.

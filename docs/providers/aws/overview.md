@@ -10,7 +10,7 @@ Install the AWS provider, the Cloudflare provider for the [managed state store](
 @pm.add("@notation/core", "@notation/aws", "@notation/cloudflare", "@notation/std", "valibot")
 ```
 
-If you are setting up a project without `create-notation`, also install `@notation/cli` and `@types/node` so the CLI commands and Node Lambda types are available.
+If you are setting up a project without `create-notation`, also install `@notation/cli` and `@types/node` so the CLI commands and Node Lambda types are available, and add the [`notation` script](../../cli/overview.md#installation) to `package.json`.
 
 Configure the project name, infrastructure entry point, and default stage in `notation.config.ts` (see [Project Config](../../core/project-config.md)):
 
@@ -95,7 +95,7 @@ router(ordersApi).post("/orders", () => createOrder);
 Deploy the API, Lambda, IAM execution role, and CloudWatch log group to your default stage:
 
 ```sh [Terminal]
-@pm.run("deploy")
+@pm.run("notation", "deploy")
 ```
 
 Notation compiles runtime modules separately from infrastructure declarations (see [Modules](../../core/modules.md)).

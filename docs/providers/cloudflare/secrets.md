@@ -170,8 +170,8 @@ Keep these operational behaviours in mind when using `AccountToken`:
 To force a brand-new `TokenId` and generated `Name` on an `AccountToken`, preview and apply `--replace`:
 
 ```sh [Terminal]
-notation plan --replace orders-deploy-token
-notation deploy --replace orders-deploy-token@<instanceHash>
+@pm.run("notation", "plan --replace orders-deploy-token")
+@pm.run("notation", "deploy --replace orders-deploy-token@<instanceHash>")
 ```
 
 ## Reference

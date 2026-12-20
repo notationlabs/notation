@@ -43,7 +43,7 @@ Both `app` and stage names (`defaultStage` or `--stage`) use 1 to 32 lowercase A
 Notation identifies each isolated deployment by `<app>:<stage>`, such as `orders-app:prod`. Pass `--stage` to target another environment without editing `notation.config.ts`:
 
 ```sh [Terminal]
-notation plan --stage prod
+@pm.run("notation", "plan --stage prod")
 ```
 
 When `--stage` is omitted, Notation falls back to `defaultStage` (or fails if neither is set).
@@ -123,7 +123,7 @@ Use [SQLite for isolated tests](./state.md#local-database). If an existing proje
 In monorepos or multi-service directories, pass `--config` to target a specific config file from anywhere:
 
 ```sh [Terminal]
-notation deploy --config apps/orders/jobs.config.ts --stage staging
+@pm.run("notation", "deploy --config apps/orders/jobs.config.ts --stage staging")
 ```
 
 Without `--config`, Notation walks upward from the working directory until it finds `notation.config.ts` or hits a `package.json`. The config file's directory becomes the project root for `entry`, `files`, and `dist/`.
