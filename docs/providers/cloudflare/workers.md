@@ -352,6 +352,15 @@ Worker modules run in `workerd` rather than Node.js and must follow three rules:
 - **Node built-ins** – `"nodejs_compat"` is enabled on every Worker so standard `node:` built-ins work inside bundles.
 - **Infra isolation** – Never import `@notation/cloudflare/resources` or call `worker()`, `WorkerGroup`, or `addBindings()` inside runtime modules.
 
+::dont[A Worker module exports a string]
+
+```ts [runtime/orders.ts]
+export const CACHE_PREFIX = "orders:";
+//           ^^^^^^^^^^^^! runtime/orders.ts:1:14: the module exports CACHE_PREFIX, whose value is a primitive, not an object. The Worker's code exports what the module exports, and workerd doesn't start a module that exports a value other than a function, a class or an object. Move CACHE_PREFIX to another module, or don't export it.
+```
+
+::
+
 ## Stateless Workers
 
 Deploy Workers and `workers.dev` routes without a state store by importing `workers` from `@notation/cloudflare/stateless` alongside `fs` and `sources` from `@notation/std/stateless` in stateless deployments (see [State](../../core/state.md#stateless-deployments)).
