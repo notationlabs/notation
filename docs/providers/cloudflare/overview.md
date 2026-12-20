@@ -2,26 +2,29 @@
 
 `@notation/cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, KV, R2, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
-## Installation
+## Before you start
 
-Install the Cloudflare provider and `@notation/std` for the state token:
+The steps on this page deploy a Worker, a KV namespace and an R2 bucket from an empty folder. To deploy to AWS instead, follow the [Quickstart](../../core/quickstart.md).
 
-```sh [Terminal]
-@pm.add("@notation/core", "@notation/cloudflare", "@notation/std", "valibot")
-```
-
-Add `@notation/cli` as a development dependency if your workspace does not include it yet, and add the [`notation` script](../../cli/overview.md#installation) to `package.json`:
-
-```sh [Terminal]
-@pm.dev("@notation/cli")
-```
+| Prerequisite | Requirement |
+| :--- | :--- |
+| Node.js | Version `>=22.13` |
+| Git | The [state store](#reference-managed-state) setup uses Git to check that `.env` is ignored |
+| `workers.dev` subdomain | Open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain**. The state store and the Worker use it for their URLs, and Notation doesn't create it |
+| R2 subscription | Open **Storage & databases > R2 > Overview** and [complete the checkout](https://developers.cloudflare.com/r2/get-started/). You only need it for R2 buckets, such as the one in this example |
+| API token | See [Credentials](#credentials) |
 
 ## Credentials
 
-Every Cloudflare `plan`, `deploy`, and `destroy` operation reads two environment variables:
+Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. [Create an API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) for the account with the permissions of the resources that you deploy:
 
-- **`CLOUDFLARE_API_TOKEN`** – API token with `Workers Scripts: Edit` plus permissions for any additional services you provision (such as `Containers: Edit` or `Account API Tokens: Edit`).
-- **`CLOUDFLARE_ACCOUNT_ID`** – Target Cloudflare account ID for planning and creation.
+| Account permission | Needed for |
+| :--- | :--- |
+| `Workers Scripts: Edit` | The managed state store, Workers, Durable Objects and `workers.dev` URLs |
+| `Workers KV Storage: Edit` | KV namespaces and values |
+| `Workers R2 Storage: Edit` | R2 buckets |
+
+The example on this page needs all three. [Containers](./containers.md) and [Secrets](./secrets.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -36,7 +39,72 @@ Each resource records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates an
 
 ## Quickstart
 
-Deploy `orders-app` with an R2 bucket, a KV namespace, and a colocated `$worker` that reads both from typed `env`:
+Create a folder with a Git repository:
+
+```sh [Terminal]
+mkdir orders-app
+cd orders-app
+git init
+```
+
+### Project setup
+
+Add the files that set up the project:
+
+::code-group
+
+```json [package.json]
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "notation": "notation",
+    "typecheck": "tsc --noEmit"
+  }
+}
+```
+
+```json [tsconfig.json]
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["esnext"],
+    "types": ["@cloudflare/workers-types"],
+    "skipLibCheck": true
+  }
+}
+```
+
+```text [.gitignore]
+node_modules/
+dist/
+.env
+```
+
+```yaml [pnpm-workspace.yaml]
+# Only for pnpm 11 and later.
+allowBuilds:
+  esbuild: false
+```
+
+::
+
+Leave out `pnpm-workspace.yaml` unless you use pnpm 11 or later. Without the file, pnpm 11 stops with `ERR_PNPM_IGNORED_BUILDS`, because it needs a decision about esbuild's install script. Notation doesn't need the script, so `false` is enough. npm may print a warning about the same script, which you can ignore.
+
+Install the packages:
+
+```sh [Terminal]
+@pm.add("@notation/core @notation/cloudflare @notation/resource @notation/std")
+@pm.dev("@notation/cli @cloudflare/workers-types typescript")
+```
+
+### Application
+
+Add an R2 bucket, a KV namespace, and a colocated `$worker` that reads both from typed `env`:
 
 ::code-group
 
@@ -103,13 +171,32 @@ export default defineConfig({
 
 ::
 
-Deploy the stage to Cloudflare:
+`WorkerHandler<typeof ordersWorker>` derives `env.RECEIPTS` as `R2Bucket`, `env.CACHE` as `KVNamespace`, and `env.CONFIG` as `{ maxItems: number }`. Prefix explicit `BucketName` and `Title` values with `${app}--${stage}--` from `deployment()` whenever multiple stages share an account.
+
+Check the types and build the project. These commands don't contact Cloudflare:
+
+```sh [Terminal]
+@pm.run("typecheck")
+@pm.run("notation", "compile")
+```
+
+### First deploy
+
+Deploy the `dev` stage to Cloudflare:
 
 ```sh [Terminal]
 @pm.run("notation", "deploy")
 ```
 
-`WorkerHandler<typeof ordersWorker>` derives `env.RECEIPTS` as `R2Bucket`, `env.CACHE` as `KVNamespace`, and `env.CONFIG` as `{ maxItems: number }`. Prefix explicit `BucketName` and `Title` values with `${app}--${stage}--` from `deployment()` whenever multiple stages share an account.
+The first deploy also creates the [state store](#reference-managed-state), a separate Worker called `orders-state`. It saves the store's token in `.env` and its URL in `notation.config.ts`. Commit the config, and keep `.env` private.
+
+The `orders` Worker is public. Anyone who has its URL can call it until you delete the stage:
+
+```sh [Terminal]
+@pm.run("notation", "destroy --stage dev")
+```
+
+`destroy` deletes the Worker, the KV namespace and the R2 bucket, and leaves `orders-state` running.
 
 ## Reference
 
