@@ -131,12 +131,13 @@ Declarations can expose deploy-time outputs, such as `url` on `$worker`. Because
 Project declaration outputs through `bindings()` or `env()` and read them from the function environment instead:
 
 ```ts [runtime/api.ts]
+import type { OutputRef } from "@notation/resource";
 import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
 
 export const api = $worker({
   id: "api",
   compatibilityDate: "2026-10-12",
-  bindings: () => ({ SELF_URL: api.url }),
+  bindings: (): { SELF_URL: OutputRef<string> } => ({ SELF_URL: api.url }),
 });
 
 export default {
@@ -145,6 +146,8 @@ export default {
   },
 } satisfies WorkerHandler<typeof api>;
 ```
+
+`bindings` needs the return type here, because TypeScript can't infer the type of `api` from a function that uses `api`.
 
 ## Placement constraints
 
