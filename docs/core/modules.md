@@ -64,7 +64,7 @@ Each `runtime/` module may export at most one declaration (`$lambda`, `$worker`,
 Static boundary checks keep deploy-time code out of production functions while allowing typed wiring across folders:
 
 - **Infra importing runtime** – Import declarations from `runtime/` only to pass into lazy wiring thunks such as `() => createOrder`; move reusable helpers into `shared/`.
-- **Runtime importing infra** – Pass `infra/` resources directly into declaration options (`event`, `env`, `bindings`) without aliasing them locally or referencing them inside handler logic.
+- **Runtime importing infra** – Pass `infra/` resources directly into declaration options (`event`, `env`, `bindings`) without aliasing them locally or referencing them inside handler logic. In `event`, `sqs.bind(orderQueue)` works, but `apiGateway.schema(orderQueue.schema)` doesn't, because the function needs the schema at runtime. Import schemas from `shared/`.
 - **Shared staying pure** – Keep `shared/` free of declarations, resource builders, and value imports from `infra/` or `runtime/`.
 
 Type-only imports and exports (`import type`, `export type`) are allowed across any boundary.
