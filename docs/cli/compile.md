@@ -16,7 +16,11 @@ Pass `--config` to target a config file outside the current working directory:
 @pm.run("notation", "compile --config apps/orders/notation.config.ts")
 ```
 
-Because `notation compile` bundles TypeScript without running `tsc` typechecking, pair it with a `typecheck` script in `package.json`:
+Because `notation compile` bundles TypeScript without running `tsc` typechecking, install TypeScript and add a `typecheck` script to `package.json`:
+
+```sh [Terminal]
+@pm.dev("typescript")
+```
 
 ```json [package.json]
 {
