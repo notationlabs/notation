@@ -2,37 +2,11 @@
 
 `@notation/aws` deploys AWS serverless infrastructure in TypeScript alongside your application handlers. High-level constructs derive IAM roles, least-privilege policies, and typed event contracts automatically, while `@notation/aws/resources` exposes low-level AWS SDK resources when you need direct control.
 
-## Installation
+## Set up a project
 
-Install the AWS provider, the Cloudflare provider for the [managed state store](../../core/state.md#remote-state-managed-cloudflare-store), and `valibot` (or any Standard Schema validator):
+Follow the [Quickstart](../../core/quickstart.md) to create a project and deploy it. `create-notation` adds every file and package that an AWS project needs, including the Cloudflare provider for the [managed state store](../../core/state.md#remote-state-managed-cloudflare-store).
 
-```sh [Terminal]
-@pm.add("@notation/core", "@notation/aws", "@notation/cloudflare", "@notation/std", "valibot")
-```
-
-If you are setting up a project without `create-notation`, also install `@notation/cli` and `@types/node` so the CLI commands and Node Lambda types are available, and add the [`notation` script](../../cli/overview.md#installation) to `package.json`.
-
-Configure the project name, infrastructure entry point, and default stage in `notation.config.ts` (see [Project Config](../../core/project-config.md)):
-
-```ts [notation.config.ts]
-import * as cloudflare from "@notation/cloudflare/services";
-import { defineConfig } from "@notation/core/config";
-import { secrets } from "@notation/std/stateless";
-
-export default defineConfig({
-  app: "orders-service",
-  entry: "infra/api.ts",
-  state: cloudflare.stateStore({
-    name: "orders-state",
-    token: new secrets.Dotenv("state-token", {
-      config: { path: ".env", key: "NOTATION_STATE_TOKEN" },
-    }),
-  }),
-  defaultStage: "dev",
-});
-```
-
-Set [Cloudflare credentials](../cloudflare/overview.md#credentials) to create the store on the first deploy. Once you commit the store URL, teammates and CI need only the [state token](../../core/state.md#remote-state-state-token) and AWS credentials to deploy this app.
+The first deploy needs AWS and [Cloudflare credentials](../cloudflare/overview.md#credentials), because it creates the state store. Once you commit the store URL, teammates and CI need only the [state token](../../core/state.md#remote-state-state-token) and AWS credentials to deploy this app.
 
 ## AWS credentials
 
@@ -51,9 +25,95 @@ export AWS_REGION=eu-north-1
 export AWS_PROFILE=dev
 ```
 
-## First deployment
+## AWS permissions
 
-Colocate a `$lambda` declaration and its handler in `runtime/orders.ts`, then wire an HTTP API route to it from `infra/api.ts`:
+Notation calls AWS with your credentials, so your user or role needs permission for each call. This IAM policy covers the Lambda function, execution role, log group and HTTP API of the [Quickstart](../../core/quickstart.md), from the first deploy to `destroy`. Replace `123456789012` with your AWS account ID, `us-east-1` with your region and `notation-starter` with your `app`:
+
+```json [notation-deploy-policy.json]
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:DeleteRole",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::123456789012:role/notation-starter--*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::123456789012:role/notation-starter--*",
+      "Condition": {
+        "StringEquals": { "iam:PassedToService": "lambda.amazonaws.com" }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:DeleteFunction",
+        "lambda:AddPermission",
+        "lambda:GetPolicy",
+        "lambda:RemovePermission"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notation-starter--*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteLogGroup"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/notation-starter--*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET",
+        "apigateway:POST",
+        "apigateway:PATCH",
+        "apigateway:DELETE"
+      ],
+      "Resource": [
+        "arn:aws:apigateway:us-east-1::/apis",
+        "arn:aws:apigateway:us-east-1::/apis/*"
+      ]
+    }
+  ]
+}
+```
+
+- **API Gateway** – AWS generates API IDs, so this statement allows changes to every HTTP and WebSocket API in the region.
+- **`iam:PassRole`** – AWS checks this permission when Notation creates the function with its execution role.
+- **Other resources** – SQS queues, EventBridge rules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
+
+This policy comes from the AWS calls in Notation's source. It has not been tested with a deploy.
+
+## Example
+
+Start from a Quickstart project. This example uses `valibot`, which `create-notation` doesn't install:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
+Add `runtime/orders.ts` with a `$lambda` declaration and its handler, and replace `infra/api.ts` to route requests to it. If you have deployed the starter, the next deploy deletes its `/todos` API, because the new `infra/api.ts` doesn't declare it:
 
 ::code-group
 
@@ -92,7 +152,7 @@ router(ordersApi).post("/orders", () => createOrder);
 
 ::
 
-Deploy the API, Lambda, IAM execution role, and CloudWatch log group to your default stage:
+Deploy the API, Lambda, IAM execution role, and CloudWatch log group to your default stage. The API is public, so anyone who has its URL can call it:
 
 ```sh [Terminal]
 @pm.run("notation", "deploy")
