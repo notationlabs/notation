@@ -188,7 +188,25 @@ Deploy the `dev` stage to Cloudflare:
 @pm.run("notation", "deploy")
 ```
 
-The first deploy also creates the [state store](#reference-managed-state), a separate Worker called `orders-state`. It saves the store's token in `.env` and its URL in `notation.config.ts`. Commit the config, and keep `.env` private.
+The first deploy also creates the [state store](#reference-managed-state), a separate Worker called `orders-state`. Notation asks before it connects to the store or creates it, so answer `y`. It then saves the store's token in `.env` and its URL in `notation.config.ts`. Commit the config, and keep `.env` private.
+
+### Call the Worker
+
+Notation adds a random ending to the Worker's name, so look the name up in the dashboard:
+
+```sh [Terminal]
+@pm.run("notation", "dashboard")
+```
+
+Open `http://localhost:6682`, select `worker:orders`, and copy the **Script name**. Press `Ctrl+C` when finished. Then call the Worker with that name and your account's `workers.dev` subdomain:
+
+```sh [Terminal]
+curl "https://<script-name>.<your-subdomain>.workers.dev/?id=1"
+```
+
+The KV namespace and the bucket are empty, so the Worker returns `{"orderId":"1","cached":null,"hasReceipt":false,"maxItems":50}`.
+
+### Delete the stage
 
 The `orders` Worker is public. Anyone who has its URL can call it until you delete the stage:
 
@@ -196,7 +214,7 @@ The `orders` Worker is public. Anyone who has its URL can call it until you dele
 @pm.run("notation", "destroy --stage dev")
 ```
 
-`destroy` deletes the Worker, the KV namespace and the R2 bucket, and leaves `orders-state` running.
+`destroy` deletes the Worker, the KV namespace and the R2 bucket, and leaves `orders-state` running, because other stages can share it. To finish cleaning up, delete the `orders-state` Worker in Cloudflare once no stage needs its data.
 
 ## Reference
 
