@@ -33,7 +33,7 @@ Notation Deploy lets you ship infrastructure and application code as one TypeScr
 ## Quick Start
 
 ```sh
-npm create notation@alpha my-app
+npm create notation@latest my-app
 ```
 
 See also: [Getting Started Guide](https://notation.dev/docs)<sup>↗</sup>
