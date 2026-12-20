@@ -52,10 +52,14 @@ export const stripeKey = new sources.Env("stripe-key", {
   config: { key: "STRIPE_KEY" },
 });
 
+const webhookSource = new sources.Env("webhook-source", {
+  config: { key: "WEBHOOK_SECRET" },
+});
+
 export const webhookSecret = new secretsStore.SecretsStoreSecret(
   "webhook-secret",
   {
-    config: { Value: stripeKey.credentials.value },
+    config: { Value: webhookSource.credentials.value },
     dependencies: { store },
   },
 );
