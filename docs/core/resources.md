@@ -51,7 +51,14 @@ export const orderSettings = kvJson({
 
 ::
 
-Changing an existing resource's `id` creates a new resource and schedules the old `id` for deletion as an orphan. Reusing an `id` with a different resource type or declaring duplicate IDs fails validation before deployment.
+> [!CAUTION]
+> **Removing a resource from code deletes it**
+>
+> The next `deploy`, or the next save in `watch`, deletes the resource and its data without asking. Changing its `id` deletes it too, and creates a new, empty one. The exceptions are Durable Objects, which are [protected by default](../providers/cloudflare/durable-objects.md#deletion-protection), and R2 buckets with objects in them, which Cloudflare refuses to delete.
+>
+> Run [`notation plan`](../cli/plan.md) first, and look for lines that start with `-`, `-/+` or `+/-`.
+
+Reusing an `id` with a different resource type or declaring duplicate IDs fails validation before deployment.
 
 ## Resource groups
 

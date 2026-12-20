@@ -31,6 +31,8 @@ Execution ID 9f3c7e1a-4b2d-4c8e-a105-7d2e4f1a8b30
 
 Before modifying stateful app resources, `deploy` acquires an exclusive hold on `<app>:<stage>` and waits with a warning if another execution holds it. The deploy process renews the lease while it runs (see [Deployment holds](../core/recovery.md#deployment-holds)).
 
+`deploy` doesn't ask before it deletes. If you removed a resource from code, `deploy` [deletes it and its data](../core/resources.md#logical-identity). Run [`notation plan`](./plan.md) first to see what it deletes.
+
 ## Options
 
 `notation deploy` accepts project, output, and override flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):

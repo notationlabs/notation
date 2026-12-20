@@ -51,6 +51,8 @@ export const ordersKv = new kv.KVNamespace("orders-kv", {
 
 Include an app or stage qualifier in `Title` when sharing an account across stages, because Notation refuses to adopt an existing namespace with the same title. You can also attach a namespace externally with `addBindings(worker, { ORDERS_KV: ordersKv })`, though externally added bindings are not reflected in `WorkerEnv<typeof worker>`.
 
+Removing the namespace from code deletes it and all its keys on the next deploy.
+
 ## Shared JSON documents
 
 Use `kvJson()` from `@notation/cloudflare/kv` to manage a single JSON document in one KV key. Multiple infrastructure modules can contribute keys to the document, validated together at deploy time against a shared [Standard Schema V1](https://standardschema.dev) validator.

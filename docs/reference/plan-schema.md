@@ -155,4 +155,4 @@ When resources form a strongly connected dependency cycle, the planner breaks lo
 - **Updatable class** – The resource class implements `update` so a subsequent pass can apply the omitted cross-cycle contributions.
 - **Optional non-replacing targets** – Every parameter set by contributions referencing cycle peers is optional (`presence !== "required"`) and does not force replacement (`immutable`, `primaryKey`, `secondaryKey`).
 
-If no member of a cycle loop satisfies all three conditions, planning fails with `ResourceCycleError`. See [Safe replacement](../core/reconciliation.md#safe-replacement).
+If no member of a cycle loop satisfies all three conditions, planning fails with `ResourceCycleError`. See [Replacement](../core/reconciliation.md#replacement).
