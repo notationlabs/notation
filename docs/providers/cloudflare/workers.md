@@ -84,13 +84,15 @@ By default, every Worker gets a `workers.dev` URL exposed on `.url` (requiring a
 Pass `.url` into `bindings()` with `text` so a Worker can bind its own URL or another Worker's URL without dependency cycles:
 
 ```ts [runtime/api.ts]
-import { text } from "@notation/resource";
+import { text, type Derived } from "@notation/resource";
 import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
 
 export const api = $worker({
   id: "api",
   compatibilityDate: "2026-10-12",
-  bindings: () => ({ CALLBACK_URL: text`${api.url}/callback` }),
+  bindings: (): { CALLBACK_URL: Derived<string> } => ({
+    CALLBACK_URL: text`${api.url}/callback`,
+  }),
 });
 
 export default {
@@ -99,6 +101,8 @@ export default {
   },
 } satisfies WorkerHandler<typeof api>;
 ```
+
+A Worker that binds its own URL needs the return type on `bindings`, because TypeScript can't infer the type of `api` from a function that uses `api`.
 
 Runtime handlers cannot read `api.url` directly because outputs resolve only at deploy; always bind `.url` into `bindings()` and read it from `env`. A literal `url: false` also removes `.url` from the type.
 
