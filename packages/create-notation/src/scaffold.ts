@@ -69,7 +69,7 @@ export async function scaffoldApp(appName: string) {
 
   console.log(`Installing dependencies with ${packageManager}...`);
 
-  const install = `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core @notation/std`;
+  const install = `${packageManagerInstallCommand} @notation/cli @notation/aws @notation/cloudflare @notation/core @notation/resource @notation/std`;
   try {
     execSync(install, { cwd: appDir, stdio: "inherit" });
   } catch {
