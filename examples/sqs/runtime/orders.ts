@@ -9,7 +9,6 @@ import { orderQueue } from "infra/orders";
 export const lambda = $lambda({
   id: "orders",
   timeout: 5,
-  memory: 64,
   event: () =>
     sqs.bind(orderQueue, { batchSize: 5, reportBatchItemFailures: true }),
   env: () => ({ ORDER_QUEUE_URL: orderQueue.url }),

@@ -6,7 +6,6 @@ import { OrderPlaced } from "shared/schema";
 export const lambda = $lambda({
   id: "fulfil-order",
   timeout: 5,
-  memory: 64,
   event: () =>
     eventBridge.bind(ordersBus).defineRule({
       id: "order-placed",

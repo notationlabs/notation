@@ -11,7 +11,6 @@ import { JWTClaims } from "shared/jwt";
 export const lambda = $lambda({
   id: "profile",
   timeout: 5,
-  memory: 64,
   event: () => apiGateway.schema(null).authSchema(JWTClaims),
 });
 
