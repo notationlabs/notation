@@ -6,6 +6,12 @@ Generating stage-scoped physical names prevents cross-stage collisions when mult
 
 Notation generates physical names using `<app>--<stage>--<base>-<instance>` plus any required provider ending such as `.fifo`. Because state keys each resource by its logical `id`, your TypeScript code uses one `id` across every environment while each stage provisions isolated cloud resources.
 
+The AWS example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
 Declare resources with stable logical IDs rather than embedding stage names manually:
 
 ::code-group

@@ -88,6 +88,12 @@ By default, every Worker gets a `workers.dev` URL exposed on `.url` (requiring a
 >
 > Anyone who has the URL can call the Worker. Check who is making the request before you return private data or change anything. Set `url: false` on a Worker that only other Workers call.
 
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
+
 Pass `.url` into `bindings()` with `text` so a Worker can bind its own URL or another Worker's URL without dependency cycles:
 
 ```ts [runtime/api.ts]
@@ -191,7 +197,13 @@ export default {
 
 ## External Workers
 
-Use `worker()` in `infra/` when a Worker's code comes from a custom `bundle()` or a prebuilt ES module file. Pair `import type` with `entrypointType<typeof MyEntrypoint>()` so infra code never loads `"cloudflare:workers"`:
+Use `worker()` in `infra/` when a Worker's code comes from a custom `bundle()` or a prebuilt ES module file. Pair `import type` with `entrypointType<typeof MyEntrypoint>()` so infra code never loads `"cloudflare:workers"`.
+
+This example uses `@notation/build`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/build")
+```
 
 ::code-group
 
@@ -402,6 +414,12 @@ Stateless Workers enforce limits on ownership, concurrency, credentials, and cle
 ## State coordinator
 
 For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#remote-state-managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url, token }`.
+
+This example uses `@notation/durable`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/durable")
+```
 
 Declare the coordinator in a stateless bootstrap project alongside a prebuilt `workerd` bundle that exports `State` and delegates requests to `runtimeFetch`:
 

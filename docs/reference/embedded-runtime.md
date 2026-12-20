@@ -247,6 +247,12 @@ export function runHoldingDeployment(
 ): Promise<unknown>;
 ```
 
+This example uses `@notation/reconciler`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/reconciler")
+```
+
 For example, a host deploys the resources of `orders` in `prod` without drift detection:
 
 ```ts [TypeScript]

@@ -2,6 +2,12 @@
 
 Notation splits a TypeScript project into **infra**, **runtime**, and **shared** modules so deployment SDKs never ship inside function bundles. You write imports naturally across folders while the compiler builds a Node deployment graph and isolated per-function bundles.
 
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
 This AWS example pairs a shared schema, an SQS queue, and a `$lambda` consumer across the three default directories:
 
 ::code-group

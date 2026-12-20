@@ -4,6 +4,12 @@ Deploy AWS Lambda functions with colocated event triggers, environment bindings,
 
 For package setup and AWS credential configuration, see [AWS Overview](./overview.md).
 
+This example uses `valibot` and `@aws-sdk/client-sqs`. Install them if your project doesn't have them:
+
+```sh [Terminal]
+@pm.add("valibot @aws-sdk/client-sqs")
+```
+
 Pair a shared schema with a `$lambda` runtime module that accepts HTTP orders and pushes them onto an SQS queue, then wire the route in `infra/`:
 
 ::code-group
@@ -245,7 +251,13 @@ When unit testing handlers that call `fn.env()`, pass `--conditions=notation-run
 
 ## IAM policies
 
-Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that grants permission to write to the function's log group. The policy doesn't grant `logs:CreateLogGroup`: when a role granted it, the log group was sometimes created again a few seconds after destroy deleted it. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs:
+Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that grants permission to write to the function's log group. The policy doesn't grant `logs:CreateLogGroup`: when a role granted it, the log group was sometimes created again a few seconds after destroy deleted it. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 ```ts [runtime/publish-order.ts]
 import { $lambda, apiGateway } from "@notation/aws/lambda";
@@ -272,7 +284,13 @@ Notation creates the inline role policy resource only when at least one statemen
 
 ## External code
 
-Use `lambda()` in `infra/` for external files, `.zip` archives, non-Node runtimes, or custom [bundles](../../authoring/bundles.md), then configure environment variables and permissions via [contributions](../../core/outputs-and-contributions.md):
+Use `lambda()` in `infra/` for external files, `.zip` archives, non-Node runtimes, or custom [bundles](../../authoring/bundles.md), then configure environment variables and permissions via [contributions](../../core/outputs-and-contributions.md).
+
+This example uses `@notation/build`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/build")
+```
 
 ```ts [infra/external.ts]
 import { lambda } from "@notation/aws/lambda";

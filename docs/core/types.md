@@ -4,7 +4,13 @@ Notation threads schemas and cloud references from `shared/` and `infra/` straig
 
 ## Single source of truth
 
-Define a [Standard Schema v1](https://standardschema.dev) validator once in `shared/` using any compatible library such as Valibot, Zod, ArkType, or Effect Schema, then import that same validator in both `runtime/` and `infra/`:
+Define a [Standard Schema v1](https://standardschema.dev) validator once in `shared/` using any compatible library such as Valibot, Zod, ArkType, or Effect Schema, then import that same validator in both `runtime/` and `infra/`.
+
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
 
 ::code-group
 
@@ -50,6 +56,12 @@ Because `createOrder` carries `CreateOrder` in its type, `body.orderId` and `bod
 ## Combining deploy outputs
 
 Cloud endpoints, queue URLs, and ARNs do not exist until deployment, so Notation models them as typed reference objects rather than strings. Passing an output reference into a function expecting `string` fails typechecking, and interpolating one directly throws at runtime.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 Use `` text`...` `` and `all([...]).map(...)` from `@notation/resource` to build derived strings that resolve during deployment:
 

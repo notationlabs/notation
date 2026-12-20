@@ -6,6 +6,12 @@ Every cloud resource in Notation has a stable logical `id` and a `Resource` reco
 
 Each resource has a `type` (such as `aws/sqs/Queue`) and a unique `id`. State keys every record by `id`, so renaming a TypeScript variable or moving a declaration between files never triggers replacement.
 
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
 Declare resources with stable logical IDs, without the stage name. A KV namespace also needs a `Title`, which must be different in each stage:
 
 ::code-group
@@ -132,6 +138,12 @@ Notation computes deployment order automatically from references in your declara
 
 - **Output and credential references** – Any output ref (`orderQueue.url`), derived value (`text`, `.map()`, `all()`), or credential ref (`source.credentials.value`) adds a dependency edge from consumer to producer.
 - **Explicit ordering** – Constructor `dependencies` or `resource.dependOn(other)` add an ordering edge when no value flows between two resources.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 Combine output references, `text`, and `dependOn()` to express both data flow and ordering constraints:
 
