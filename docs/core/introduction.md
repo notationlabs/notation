@@ -86,8 +86,8 @@ export const ordersWorker = $worker({
 export default {
   async fetch(request, env) {
     const orderId = new URL(request.url).searchParams.get("id") ?? "ord_1";
-    await env.CACHE.put(orderId, "recorded");
-    return Response.json({ ok: true, orderId });
+    const order = await env.CACHE.get(orderId);
+    return Response.json({ orderId, order });
   },
 } satisfies WorkerHandler<typeof ordersWorker>;
 ```
