@@ -41,15 +41,22 @@ export default {
 ```
 
 ```ts [infra/orders.ts]
+import { deployment } from "@notation/core";
 import { kv, r2, secretsStore } from "@notation/cloudflare/resources";
 import { sources } from "@notation/std/resources";
 
+const { app, stage } = deployment();
+
 export const orderCache = new kv.KVNamespace("order-cache", {
-  config: { Title: "orders-cache" },
+  config: { Title: `${app}--${stage}--orders-cache` },
 });
 
 export const receiptsBucket = new r2.R2Bucket("receipts", {
-  config: { BucketName: "orders-receipts", Jurisdiction: "default", StorageClass: "Standard" },
+  config: {
+    BucketName: `${app}--${stage}--orders-receipts`,
+    Jurisdiction: "default",
+    StorageClass: "Standard",
+  },
 });
 
 export const stripeKey = new sources.Env("stripe-key", {

@@ -38,18 +38,21 @@ export default {
 ```
 
 ```ts [infra/config.ts]
+import { deployment } from "@notation/core";
 import { kv } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
 
 export const ordersKv = new kv.KVNamespace("orders-kv", {
   config: {
-    Title: "orders-config",
+    Title: `${app}--${stage}--orders-config`,
   },
 });
 ```
 
 ::
 
-Include an app or stage qualifier in `Title` when sharing an account across stages, because Notation refuses to adopt an existing namespace with the same title. You can also attach a namespace externally with `addBindings(worker, { ORDERS_KV: ordersKv })`, though externally added bindings are not reflected in `WorkerEnv<typeof worker>`.
+Put the app and stage in `Title`, because a second stage with the same title in the same account fails to deploy. You can also attach a namespace externally with `addBindings(worker, { ORDERS_KV: ordersKv })`, though externally added bindings are not reflected in `WorkerEnv<typeof worker>`.
 
 Removing the namespace from code deletes it and all its keys on the next deploy.
 
@@ -102,13 +105,16 @@ export default {
 ```
 
 ```ts [infra/config.ts]
+import { deployment } from "@notation/core";
 import { text } from "@notation/resource";
 import { kvJson } from "@notation/cloudflare/kv";
 import { kv } from "@notation/cloudflare/resources";
 import { ORDERS_CONFIG_KEY, OrdersConfig } from "../shared/orders";
 
+const { app, stage } = deployment();
+
 export const ordersKv = new kv.KVNamespace("orders-kv", {
-  config: { Title: "orders-config" },
+  config: { Title: `${app}--${stage}--orders-config` },
 });
 
 export const ordersConfig = kvJson({

@@ -83,16 +83,19 @@ Call `resource["~state"].outputRef(key)` inside `contribute()` to read that key 
 
 ```ts [infra/audit.ts]
 import * as v from "valibot";
+import { deployment } from "@notation/core";
 import { kvJson } from "@notation/cloudflare/kv";
 import { kv } from "@notation/cloudflare/resources";
 import { orderQueue } from "./orders";
+
+const { app, stage } = deployment();
 
 const QueueAudit = v.object({
   previousQueueName: v.optional(v.string()),
 });
 
 export const auditKv = new kv.KVNamespace("audit-kv", {
-  config: { Title: "audit" },
+  config: { Title: `${app}--${stage}--audit` },
 });
 
 export const queueAudit = kvJson({

@@ -6,7 +6,7 @@ Every cloud resource in Notation has a stable logical `id` and a `Resource` reco
 
 Each resource has a `type` (such as `aws/sqs/Queue`) and a unique `id`. State keys every record by `id`, so renaming a TypeScript variable or moving a declaration between files never triggers replacement.
 
-Declare resources with stable logical IDs instead of encoding stage names manually:
+Declare resources with stable logical IDs, without the stage name. A KV namespace also needs a `Title`, which must be different in each stage:
 
 ::code-group
 
@@ -30,15 +30,18 @@ export const orderQueue = queue({
 
 ```ts [infra/orders.ts (Cloudflare)]
 import * as v from "valibot";
+import { deployment } from "@notation/core";
 import { kvJson } from "@notation/cloudflare/kv";
 import { kv } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
 
 const OrderSettings = v.object({
   maxRetries: v.number(),
 });
 
 export const settingsNamespace = new kv.KVNamespace("orders-kv", {
-  config: { Title: "orders-settings" },
+  config: { Title: `${app}--${stage}--orders-settings` },
 });
 
 export const orderSettings = kvJson({
@@ -92,15 +95,18 @@ orderProcessor.policy.contribute({
 
 ```ts [infra/orders.ts (Cloudflare)]
 import * as v from "valibot";
+import { deployment } from "@notation/core";
 import { kvJson } from "@notation/cloudflare/kv";
 import { kv } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
 
 const OrderConfig = v.object({
   webhooks: v.record(v.string(), v.string()),
 });
 
 export const configKv = new kv.KVNamespace("orders-kv", {
-  config: { Title: "orders-config" },
+  config: { Title: `${app}--${stage}--orders-config` },
 });
 
 export const orderConfig = kvJson({
