@@ -81,7 +81,7 @@ export const OrderPlaced = v.object({
 
 ::
 
-`ordersBus.name` and `ordersBus.arn` are deploy-time output refs (see [Outputs & Contributions](../../core/outputs-and-contributions.md)), and `eventBridge.bind(ordersBus).defineRule()` provisions the rule and invoke permission automatically.
+`ordersBus.name` and `ordersBus.arn` are deploy-time output refs (see [Resource Wiring](../../core/outputs-and-contributions.md)), and `eventBridge.bind(ordersBus).defineRule()` provisions the rule and invoke permission automatically.
 
 ## Content filtering
 

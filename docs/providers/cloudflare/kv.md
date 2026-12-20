@@ -172,7 +172,7 @@ export const OrdersConfig = v.object({
 
 Both `value` and `.contribute()` make object properties optional recursively while keeping arrays and scalars whole, so each module only specifies its own slice of the document. You can pass resource outputs and derived values (`text`, `.map()`, `all()`) at any depth.
 
-During `plan` and `deploy`, Notation merges `value` and all contributions by object key and validates the combined document against `schema`. Two contributions setting the same scalar or array path to different values throw `ContributionConflictError` (see [Outputs and Contributions](../../core/outputs-and-contributions.md)).
+During `plan` and `deploy`, Notation merges `value` and all contributions by object key and validates the combined document against `schema`. Two contributions setting the same scalar or array path to different values throw `ContributionConflictError` (see [Resource Wiring](../../core/outputs-and-contributions.md)).
 
 ### JSON validation
 

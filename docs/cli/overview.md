@@ -39,7 +39,7 @@ The `notation` binary exposes these commands:
 
 | Command | Purpose |
 | :--- | :--- |
-| [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and converges cloud resources for a stage |
+| [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and creates, updates and deletes resources to match your code |
 | [`notation state deploy`](../core/state.md#remote-state-managed-cloudflare-store) | Provisions or upgrades a managed state store without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying infrastructure |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse dependency order |

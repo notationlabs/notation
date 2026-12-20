@@ -209,7 +209,7 @@ API Gateway HTTP APIs stringify all JWT claim values (including numbers and bool
 
 ## Endpoint outputs
 
-`api()` returns an `ApiGroup` exposing the underlying `Api` resource at `.api` (there is no `.url` shorthand). Read the deployed base URL via `.api.outputRef("ApiEndpoint")` or compose paths with `text` (see [Outputs & Contributions](../../core/outputs-and-contributions.md)):
+`api()` returns an `ApiGroup` exposing the underlying `Api` resource at `.api` (there is no `.url` shorthand). Read the deployed base URL via `.api.outputRef("ApiEndpoint")` or compose paths with `text` (see [Resource Wiring](../../core/outputs-and-contributions.md)):
 
 ```ts [infra/webhooks.ts]
 import { api } from "@notation/aws/api-gateway";

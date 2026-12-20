@@ -80,7 +80,7 @@ export const DeadLetter = v.unknown();
 
 ::
 
-`sqs.bind()` automatically creates the event source mapping and grants `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on `orderQueue`. Note that `orderQueue.url` and `orderQueue.arn` are deploy-time output refs (see [Outputs & Contributions](../../core/outputs-and-contributions.md)), so bind them explicitly in `env` if your handler needs to send messages.
+`sqs.bind()` automatically creates the event source mapping and grants `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on `orderQueue`. Note that `orderQueue.url` and `orderQueue.arn` are deploy-time output refs (see [Resource Wiring](../../core/outputs-and-contributions.md)), so bind them explicitly in `env` if your handler needs to send messages.
 
 ## Partial batch failures
 

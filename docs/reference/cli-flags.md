@@ -10,7 +10,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `nota
 | :--- | :--- |
 | `notation compile` | Bundles infrastructure and runtime modules into `dist/` |
 | `notation dashboard` | Starts the local state viewer on port `6682` |
-| `notation deploy` | Compiles, acquires the deployment hold, and converges resources |
+| `notation deploy` | Compiles, acquires the deployment hold, and creates, updates and deletes resources |
 | `notation destroy` | Compiles and deletes persisted resources in reverse dependency order |
 | `notation plan` | Compiles and previews pending changes with drift detection |
 | `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#remote-state-managed-cloudflare-store) without deploying the app |
