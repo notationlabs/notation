@@ -11,11 +11,9 @@ Set up both accounts before you start:
 | Node.js | Version `>=22.13` for `@notation/cli` |
 | AWS credentials | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_PROFILE` |
 | [AWS permissions](../providers/aws/overview.md#aws-permissions) | Create, update and delete IAM roles, Lambda functions, API Gateway APIs and CloudWatch log groups |
-| AWS region | `AWS_REGION` exported in your shell |
 | [Cloudflare credentials](../providers/cloudflare/overview.md#credentials) | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` |
-| Cloudflare subdomain | A `workers.dev` subdomain. Open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain** |
 
-Export your target AWS region and your credentials before running CLI commands. If you use an AWS access key, export `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in place of `AWS_PROFILE`:
+Export your target AWS region and your credentials before running CLI commands. If you use an AWS access key, export its two variables in place of `AWS_PROFILE`:
 
 ```sh [Terminal]
 export AWS_REGION=us-east-1
@@ -36,17 +34,7 @@ Create a starter project in `./notation-starter`:
 
 npm may warn that esbuild has an install script that isn't allowed to run. You can ignore the warning, because Notation doesn't need the script.
 
-> [!NOTE]
-> **With pnpm 11 or later, `create-notation` 0.4.0 ends with `ERR_PNPM_IGNORED_BUILDS`**
->
-> The project files are in place, but the next pnpm command fails with the same error. In `notation-starter`, create `pnpm-workspace.yaml` with the content below, or replace the file if it exists. Then run `pnpm install` there.
->
-> ```yaml [pnpm-workspace.yaml]
-> allowBuilds:
->   esbuild: false
-> ```
-
-Initialise Git so the CLI can verify that `.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
+Open the project and initialise Git. Skip `git init` inside an existing repository.
 
 ```sh [Terminal]
 cd notation-starter
@@ -138,14 +126,36 @@ todoRouter.get("/todos", () => todos);
 
 ::
 
-Compare your files with the ones above. `create-notation` 0.4.0 creates two of them differently, so change them before you continue:
-
-- In `runtime/todos.ts`, delete the line `memory: 64`. AWS Lambda needs at least 128 MB, which is the default.
-- In `package.json`, add the script `"notation": "notation"`. The commands in these docs use it.
-
 During the infrastructure build, Notation strips handler logic from `runtime/todos.ts` so `api.get("/todos")` runs only inside AWS Lambda.
 
 ## Create the state store
+
+::box{green}
+
+:tint[The next command is the first that changes your accounts. Before you run it, check that:]
+
+- [ ] `echo $AWS_REGION` prints your region
+
+  :tint[If not, run the [exports](#prerequisites) again in this terminal.]
+
+- [ ] `aws sts get-caller-identity` shows the user or role that has the AWS permissions
+
+  :tint[If not, check `AWS_PROFILE` or your access key, or run `aws sso login` for an SSO profile. Skip this check if you don't have the AWS CLI.]
+
+- [ ] This command prints your `workers.dev` subdomain:
+
+  ```sh [Terminal]
+  curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+    -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+  ```
+
+  :tint[If not, open **Workers & Pages** in the Cloudflare dashboard and look for **Your subdomain**. If it's there, check your account ID and API token.]
+
+- [ ] `git check-ignore .env` prints `.env`
+
+  :tint[If not, run `git init` or add `.env` to `.gitignore`. Notation saves your state token there only if Git ignores the file.]
+
+::
 
 `notation deploy` can create the store on the first deploy. To preview the AWS changes first, deploy just the [state store](./state.md#remote-state-managed-cloudflare-store):
 
