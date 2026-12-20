@@ -478,7 +478,7 @@ const token = new sources.Env("state-token", {
 export default defineConfig({
   app: "shop",
   entry: "infra/main.ts",
-  defaultStage: "prod",
+  defaultStage: "dev",
   state: {
     url: "https://shop-state.example.workers.dev",
     token: token.credentials.value,

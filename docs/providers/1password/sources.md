@@ -58,7 +58,7 @@ import { defineConfig } from "@notation/core/config";
 
 export default defineConfig({
   app: "checkout",
-  defaultStage: "prod",
+  defaultStage: "dev",
   entry: "infra/main.ts",
   state: stateStore({
     name: "checkout-state",
