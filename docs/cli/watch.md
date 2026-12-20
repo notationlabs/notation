@@ -9,23 +9,7 @@
 Start watch mode for `defaultStage` from your project root:
 
 ```sh [Terminal]
-@pm.dlx("notation watch")
-```
-
-You can also add a `watch` script to `package.json` for local development:
-
-```json [package.json]
-{
-  "scripts": {
-    "watch": "notation watch"
-  }
-}
-```
-
-Run the script with your package manager:
-
-```sh [Terminal]
-@pm.run("watch")
+@pm.run("notation", "watch")
 ```
 
 ## Options
@@ -35,8 +19,8 @@ Run the script with your package manager:
 Target a specific stage or config file on the command line:
 
 ```sh [Terminal]
-@pm.dlx("notation watch --stage staging")
-@pm.dlx("notation watch --config orders.config.ts --stage dev")
+@pm.run("notation", "watch --stage staging")
+@pm.run("notation", "watch --config orders.config.ts --stage dev")
 ```
 
 ## Watch workflow
@@ -100,7 +84,7 @@ Export the environment variable and run the printed `notation deploy` command on
 
 ```sh [Terminal]
 export WEBHOOK_SIGNING_SECRET="whsec_..."
-@pm.dlx("notation deploy --stage dev --credential webhook.signingSecret@5d2e8b17=WEBHOOK_SIGNING_SECRET")
+@pm.run("notation", "deploy --stage dev --credential webhook.signingSecret@5d2e8b17=WEBHOOK_SIGNING_SECRET")
 ```
 
 Once that manual deploy updates state, automatic redeploys in `watch` continue normally.

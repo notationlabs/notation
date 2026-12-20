@@ -4,19 +4,11 @@
 
 ## Usage
 
-Start the dashboard using the `dashboard` script in starter projects or invoke the CLI binary directly:
+Start the dashboard from your project root:
 
-::code-group
-
-```sh [Package script]
-@pm.run("dashboard")
+```sh [Terminal]
+@pm.run("notation", "dashboard")
 ```
-
-```sh [CLI binary]
-./node_modules/.bin/notation dashboard
-```
-
-::
 
 When ready, the server prints the local URL:
 
@@ -36,7 +28,7 @@ Open `http://localhost:6682` in your browser to inspect the stage's state, and p
 Pass `--stage` to inspect a non-default stage, or combine `--config` and `--stage` when running outside the project root:
 
 ```sh [Terminal]
-notation dashboard --config services/orders/notation.config.ts --stage prod
+@pm.run("notation", "dashboard --config services/orders/notation.config.ts --stage prod")
 ```
 
 If neither `--stage` nor `defaultStage` is set, the command exits with an error. `dashboard` never compiles or evaluates `entry`, so it works even after you move source files.
@@ -54,11 +46,11 @@ Run `notation dashboard` alongside [`notation deploy`](./deploy.md), [`notation 
 ::code-group
 
 ```sh [Terminal 1 (dashboard)]
-@pm.run("dashboard")
+@pm.run("notation", "dashboard")
 ```
 
 ```sh [Terminal 2 (watch)]
-@pm.run("watch")
+@pm.run("notation", "watch")
 ```
 
 ::

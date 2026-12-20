@@ -14,7 +14,7 @@ Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 The execution ID names the run in log lines and in the deployment hold. You don't pass it back: if the run stops, run the same command again, and the new run gets a new execution ID.
 
 ```sh [Terminal]
-notation deploy --stage prod
+@pm.run("notation", "deploy --stage prod")
 ```
 
 The new run reads state, not the old run's checkpoints:
@@ -97,13 +97,13 @@ Run [`notation plan`](../cli/plan.md) without `@<hash>` first to inspect the cha
 ::code-group
 
 ```sh [AWS]
-notation plan --stage prod --replace sqs-queue:orders
-notation deploy --stage prod --replace sqs-queue:orders@3a7f9c12
+@pm.run("notation", "plan --stage prod --replace sqs-queue:orders")
+@pm.run("notation", "deploy --stage prod --replace sqs-queue:orders@3a7f9c12")
 ```
 
 ```sh [Cloudflare (protected resource)]
-notation plan --stage prod --replace kv:cache
-notation deploy --stage prod --replace kv:cache@8e4d1b20 --override-loss-protection kv:cache
+@pm.run("notation", "plan --stage prod --replace kv:cache")
+@pm.run("notation", "deploy --stage prod --replace kv:cache@8e4d1b20 --override-loss-protection kv:cache")
 ```
 
 ::
@@ -117,12 +117,12 @@ Pass a replacement value via an environment variable using `--credential <id>.<c
 ::code-group
 
 ```sh [Preview with plan]
-notation plan --stage prod --credential webhook-key.secret=WEBHOOK_KEY_SECRET
+@pm.run("notation", "plan --stage prod --credential webhook-key.secret=WEBHOOK_KEY_SECRET")
 ```
 
 ```sh [Apply with deploy]
 export WEBHOOK_KEY_SECRET="whsec_newly_issued_value"
-notation deploy --stage prod --credential webhook-key.secret@7b1e52c0=WEBHOOK_KEY_SECRET
+@pm.run("notation", "deploy --stage prod --credential webhook-key.secret@7b1e52c0=WEBHOOK_KEY_SECRET")
 ```
 
 ::

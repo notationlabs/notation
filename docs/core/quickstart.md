@@ -109,6 +109,7 @@ todoRouter.get("/todos", () => todos);
     "dashboard": "notation dashboard",
     "deploy": "notation deploy",
     "destroy": "notation destroy",
+    "notation": "notation",
     "viz": "notation viz",
     "watch": "notation watch"
   },
@@ -120,7 +121,10 @@ todoRouter.get("/todos", () => todos);
 
 ::
 
-If your `runtime/todos.ts` has the line `memory: 64`, delete it before you deploy. AWS Lambda needs at least 128 MB, which is the default. `create-notation` 0.4.0 added that line.
+Compare your files with the ones above. `create-notation` 0.4.0 creates two of them differently, so change them before you continue:
+
+- In `runtime/todos.ts`, delete the line `memory: 64`. AWS Lambda needs at least 128 MB, which is the default.
+- In `package.json`, add the script `"notation": "notation"`. The commands in these docs use it.
 
 During the infrastructure build, Notation strips handler logic from `runtime/todos.ts` so `api.get("/todos")` runs only inside AWS Lambda.
 
@@ -129,7 +133,7 @@ During the infrastructure build, Notation strips handler logic from `runtime/tod
 `notation deploy` can create the store on the first deploy. To preview the AWS changes first, deploy just the [state store](./state.md#remote-state-managed-cloudflare-store):
 
 ```sh [Terminal]
-./node_modules/.bin/notation state deploy
+@pm.run("notation", "state deploy")
 ```
 
 Confirm the store deployment if prompted. For a new store, Notation generates a [state token](./state.md#remote-state-state-token) if `NOTATION_STATE_TOKEN` is missing from `.env` and saves it there. Notation uses this token to connect to the store and your Cloudflare API token to create the Worker.
@@ -140,10 +144,10 @@ Check that `notation.config.ts` now includes the Worker's `url`. If the CLI prin
 
 `notation plan` reads the state for `notation-starter:dev` and previews the changes without modifying AWS resources.
 
-Run the local binary to inspect the deployment plan:
+Inspect the deployment plan:
 
 ```sh [Terminal]
-./node_modules/.bin/notation plan
+@pm.run("notation", "plan")
 ```
 
 The output prints `Planning notation-starter:dev` followed by one `+ create` line per resource and a summary.

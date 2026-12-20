@@ -12,17 +12,17 @@ Install it as a development dependency so local runs and CI share the same versi
 @pm.dev("@notation/cli")
 ```
 
-Add scripts to `package.json` to invoke commands without installing the binary globally:
+The commands in these docs use a `notation` script, which runs the version installed in your project. If your `package.json` doesn't have the script, add it:
 
 ```json [package.json]
 {
   "scripts": {
-    "notation": "notation",
-    "plan": "notation plan",
-    "deploy": "notation deploy"
+    "notation": "notation"
   }
 }
 ```
+
+Don't use `npx notation` or `pnpm dlx notation`. The npm package called `notation` is a different project.
 
 The first `notation deploy` sets up the [state store](../core/state.md#remote-state-managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
 
@@ -31,11 +31,7 @@ The first `notation deploy` sets up the [state store](../core/state.md#remote-st
 @pm.run("notation", "plan --stage prod")
 ```
 
-You can also invoke `./node_modules/.bin/notation` directly or run one-off commands without editing `package.json`:
-
-```sh [Terminal]
-@pm.dlx("@notation/cli plan --stage prod")
-```
+The CLI prints some commands for you to copy, such as `notation deploy --stage prod`. Run these through the script too.
 
 ## Commands
 
@@ -93,7 +89,7 @@ If neither `--stage` nor `defaultStage` is set, the command exits with an error.
 
 `deploy`, `state deploy`, `plan`, and `destroy` format output for humans in interactive terminals and CI, and switch to JSON automatically when piped outside CI. Pass `--json` to force JSON output (`Plan` JSON for `plan`, `{ url }` for `state deploy`, NDJSON events for `deploy` and `destroy`) or `--pretty` to force readable lines when piping.
 
-Pipe `notation plan --json` directly into tools like `jq` because logs and diagnostics redirect to `stderr`:
+In JSON mode, logs and diagnostics go to `stderr`, so you can pipe the output to tools like `jq`. Run the CLI directly for this, because `npm run` adds its own lines to `stdout`:
 
 ```sh [Terminal]
 ./node_modules/.bin/notation plan --json --stage prod | jq '.nodes[] | { id, decision }'

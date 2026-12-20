@@ -4,24 +4,16 @@
 
 ## Usage
 
-Run `notation viz` from your project root or via the `viz` script in starter projects:
+Run `notation viz` from your project root:
 
-::code-group
-
-```sh [CLI]
-notation viz
+```sh [Terminal]
+@pm.run("notation", "viz")
 ```
-
-```sh [Package script]
-@pm.run("viz")
-```
-
-::
 
 Pass `--config` and `--stage` to visualise a non-default config or stage:
 
 ```sh [Terminal]
-notation viz --config apps/orders/notation.config.ts --stage prod
+@pm.run("notation", "viz --config apps/orders/notation.config.ts --stage prod")
 ```
 
 `notation viz` prints the evaluated entrypoint followed by the Mermaid Live Editor URL:

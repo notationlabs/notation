@@ -7,7 +7,7 @@
 Run `notation deploy` in your project root to deploy `defaultStage`, or pass `--stage` to target another stage:
 
 ```sh [Terminal]
-notation deploy --stage prod
+@pm.run("notation", "deploy --stage prod")
 ```
 
 On the first deploy, Notation looks up the [state store](../core/state.md#remote-state-managed-cloudflare-store) by name and creates it if missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts` so later deploys connect directly.
@@ -55,8 +55,8 @@ Before modifying stateful app resources, `deploy` acquires an exclusive hold on 
 Pass `--no-compile` to deploy an existing build in `dist/` without recompiling, such as after running [`notation compile`](./compile.md) in CI:
 
 ```sh [Terminal]
-notation compile --config infra.config.ts
-notation deploy --config infra.config.ts --stage prod --no-compile
+@pm.run("notation", "compile --config infra.config.ts")
+@pm.run("notation", "deploy --config infra.config.ts --stage prod --no-compile")
 ```
 
 ## Skipping drift detection
@@ -64,7 +64,7 @@ notation deploy --config infra.config.ts --stage prod --no-compile
 Pass `--no-drift-detection` to skip live `read` calls for resources whose desired parameters match persisted state while still creating new resources, applying parameter updates, and resolving credential sources:
 
 ```sh [Terminal]
-notation deploy --stage prod --no-drift-detection
+@pm.run("notation", "deploy --stage prod --no-drift-detection")
 ```
 
 ## Interrupted deploys
@@ -72,7 +72,7 @@ notation deploy --stage prod --no-drift-detection
 If a deploy stops partway, run the same command again:
 
 ```sh [Terminal]
-notation deploy --stage prod
+@pm.run("notation", "deploy --stage prod")
 ```
 
 The new deploy skips the resources that the old one finished, and takes over a create that was cut off. How soon it starts depends on how the old deploy stopped:
@@ -92,13 +92,13 @@ Use `--replace <id>@<hash>` to recreate a recorded resource even when its parame
 First run [`notation plan`](./plan.md) with `--replace <id>` to inspect the impact and print the deploy command with the stage hash:
 
 ```sh [Terminal]
-notation plan --stage prod --replace orders-queue
+@pm.run("notation", "plan --stage prod --replace orders-queue")
 ```
 
 Copy the printed deploy command with `@<hash>` to execute the replacement:
 
 ```sh [Terminal]
-notation deploy --stage prod --replace orders-queue@3c1f9a02
+@pm.run("notation", "deploy --stage prod --replace orders-queue@3c1f9a02")
 ```
 
 `deploy` rejects `--replace` when the resource is missing from code or state, has an unfinished create from an earlier crash, or is a credential source. Run `deploy` without `--replace` first to recover an unfinished create.
@@ -119,7 +119,7 @@ Resources can define `rejectChange` to guard against destructive replacements.
 Pass `--override-loss-protection <id>` with `--replace <id>@<hash>` to bypass that guard:
 
 ```sh [Terminal]
-notation deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protection uploads
+@pm.run("notation", "deploy --stage prod --replace uploads@7b1e52c0 --override-loss-protection uploads")
 ```
 
 `--override-loss-protection` requires `--replace` for the same `<id>` and does not bypass parameter-level `rejectReplace` guards.
@@ -154,7 +154,7 @@ To supply a manually rotated secret without replacing its producer, export it in
 
 ```sh [Terminal]
 export WEBHOOK_APP_SIGNING_SECRET="whsec_..."
-notation deploy --stage prod --credential webhook-app.signingSecret@5d2e8b17=WEBHOOK_APP_SIGNING_SECRET
+@pm.run("notation", "deploy --stage prod --credential webhook-app.signingSecret@5d2e8b17=WEBHOOK_APP_SIGNING_SECRET")
 ```
 
 Passing a variable name keeps credentials out of shell history and process arguments. `--credential` requires `@<hash>` and a non-empty environment variable, and cannot target credential sources, rotatable credentials, uncreated resources, or resources targeted by `--replace`.
@@ -186,7 +186,7 @@ Compare how the same deploy events appear in `pretty` mode and `json` mode:
 When `notation.config.ts` sets `state: false`, `notation deploy` compiles your project, evaluates the graph in `"stateless"` mode, and runs each stateless driver directly against live provider state:
 
 ```sh [Terminal]
-notation deploy --stage prod
+@pm.run("notation", "deploy --stage prod")
 ```
 
 Stateless deploys differ from stateful deploys:

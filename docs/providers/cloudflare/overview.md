@@ -10,7 +10,7 @@ Install the Cloudflare provider and `@notation/std` for the state token:
 @pm.add("@notation/core", "@notation/cloudflare", "@notation/std", "valibot")
 ```
 
-Add `@notation/cli` as a development dependency if your workspace does not include it yet (see [CLI Overview](../../cli/overview.md)):
+Add `@notation/cli` as a development dependency if your workspace does not include it yet, and add the [`notation` script](../../cli/overview.md#installation) to `package.json`:
 
 ```sh [Terminal]
 @pm.dev("@notation/cli")
@@ -106,7 +106,7 @@ export default defineConfig({
 Deploy the stage to Cloudflare:
 
 ```sh [Terminal]
-notation deploy
+@pm.run("notation", "deploy")
 ```
 
 `WorkerHandler<typeof ordersWorker>` derives `env.RECEIPTS` as `R2Bucket`, `env.CACHE` as `KVNamespace`, and `env.CONFIG` as `{ maxItems: number }`. Prefix explicit `BucketName` and `Title` values with `${app}--${stage}--` from `deployment()` whenever multiple stages share an account.

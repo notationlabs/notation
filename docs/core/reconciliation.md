@@ -49,7 +49,7 @@ Notation ignores provider-applied defaults on unset optional fields.
 Skip live checks for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]
-notation deploy --no-drift-detection
+@pm.run("notation", "deploy --no-drift-detection")
 ```
 
 ## Replacement
@@ -79,8 +79,8 @@ Resources guarded by `rejectChange` or parameter-level `rejectReplace` block des
 To intentionally replace a `rejectChange`-protected resource, preview the instance hash with `notation plan --replace <id>` and confirm data loss with `--override-loss-protection`:
 
 ```sh [Terminal]
-notation plan --stage prod --replace bucket:orders-archive
-notation deploy --stage prod --replace bucket:orders-archive@3c1f9a02 --override-loss-protection bucket:orders-archive
+@pm.run("notation", "plan --stage prod --replace bucket:orders-archive")
+@pm.run("notation", "deploy --stage prod --replace bucket:orders-archive@3c1f9a02 --override-loss-protection bucket:orders-archive")
 ```
 
 Parameter-level `rejectReplace` checks cannot be bypassed with `--override-loss-protection`.
@@ -92,7 +92,7 @@ When you remove a resource from code, the next `notation deploy` deletes it and 
 [`notation destroy`](../cli/destroy.md) tears down every resource tracked in a stage in reverse dependency order:
 
 ```sh [Terminal]
-notation destroy --stage dev
+@pm.run("notation", "destroy --stage dev")
 ```
 
 ## Stateless mode
