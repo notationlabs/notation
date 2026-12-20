@@ -1,6 +1,6 @@
 # notation deploy
 
-`notation deploy` compiles your project, checks live drift, and converges cloud resources to match your code. If a deploy stops partway, running it again skips the resources that finished.
+`notation deploy` compiles your project, checks live drift, and creates, updates and deletes cloud resources to match your code. If a deploy stops partway, running it again skips the resources that finished.
 
 ## Usage
 
@@ -198,4 +198,4 @@ Stateless deploys differ from stateful deploys:
 
 ## Exit codes
 
-`notation deploy` exits with `0` when convergence completes and `1` on compilation, validation, credential, hold, or provider errors.
+`notation deploy` exits with `0` when every change is applied and `1` on compilation, validation, credential, hold, or provider errors.
