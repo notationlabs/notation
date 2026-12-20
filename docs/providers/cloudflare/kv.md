@@ -376,7 +376,7 @@ Create checks the namespace's key list, which shows writes and deletes at once, 
 
 `Key` follows the same rules as for `KVValue`. `Value` is encoded with sorted keys.
 
-`KVJsonValue` shares the same non-overwrite and create-first rename rules as `KVValue`. If external writes leave non-JSON text in the key, `notation plan --drift` detects drift and `notation deploy` restores the declared document.
+`KVJsonValue` shares the same non-overwrite and create-first rename rules as `KVValue`. If external writes leave non-JSON text in the key, `notation plan` shows the drift and `notation deploy` restores the declared document.
 
 ### Package exports
 
