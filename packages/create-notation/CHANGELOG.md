@@ -1,5 +1,22 @@
 # create-notation
 
+## 0.5.0
+
+### Minor Changes
+
+- 4710877: The starter has a `notation` script, which runs any command of the CLI installed in the project, such as `npm run notation -- plan --stage prod`.
+- 7e5c71e: `create-notation` installs `@notation/resource`, so that a project can import `text` and the resource types with pnpm too.
+
+### Patch Changes
+
+- 8f049aa: With Bun, `create-notation` prints `bun run deploy` as the next step. It used to print `bun deploy`, a command that Bun reserves and refuses to run.
+- d2d4593: The starter's Lambda function uses Lambda's default memory of 128 MB. The starter used to set `memory: 64`, which is below Lambda's minimum, so AWS refuses to create the function. In an existing project, delete `memory: 64` from `runtime/todos.ts`.
+- ab14efa: With pnpm 11 and later, `create-notation` finishes without an error. It used to stop with `ERR_PNPM_IGNORED_BUILDS`, because pnpm needs a decision about esbuild's install script. The project now has a `pnpm-workspace.yaml` that tells pnpm not to run the script, which Notation doesn't need. Inside an existing pnpm workspace, `create-notation` doesn't add this file. If the install fails there, it names the file to change.
+
+  When an install fails with any package manager, `create-notation` prints the command that finishes it, not a stack trace, and exits with code 1.
+
+- 2198f6a: With pnpm, `create-notation` prints `pnpm run deploy` as the next step. It used to print `pnpm deploy`, which is a command of pnpm itself in pnpm 10 and older.
+
 ## 0.4.0
 
 ### Minor Changes
