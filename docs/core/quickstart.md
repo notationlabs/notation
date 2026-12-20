@@ -191,7 +191,7 @@ Start the dashboard server:
 @pm.run("dashboard")
 ```
 
-Open `http://localhost:6682`, select `api:todo-api`, and copy its `ApiEndpoint` URL (`https://<api-id>.execute-api.<region>.amazonaws.com`). Press `Ctrl+C` when finished.
+Open `http://localhost:6682`, select `api:todo-api`, and copy the link under **Open in AWS console** (`https://<api-id>.execute-api.<region>.amazonaws.com`). Press `Ctrl+C` when finished.
 
 Send a request to verify the live endpoint:
 
