@@ -202,4 +202,4 @@ Top-level AWS resources generate stage-scoped physical names in the form `<app>-
 | `Api` | `128` characters on `Name` |
 | `EventBus` | `256` characters on `Name` |
 
-`LambdaLogGroup` generates a name that starts with `/aws/lambda/` (see [Lambda](./lambda.md#resource-group-properties)), `Queue` preserves the `.fifo` suffix when `fifo: true`, and `DefaultEventBus` always targets `"default"`. Nested resources such as `jwtAuthorizer()` omit the `<app>--<stage>--` prefix because their parent resource is already stage-scoped (see [Physical Names](../../core/physical-names.md)).
+`LambdaLogGroup` generates a name that starts with `/aws/lambda/` (see [Lambda](./lambda.md#reference-resource-group-properties)), `Queue` preserves the `.fifo` suffix when `fifo: true`, and `DefaultEventBus` always targets `"default"`. Nested resources such as `jwtAuthorizer()` omit the `<app>--<stage>--` prefix because their parent resource is already stage-scoped (see [Physical Names](../../core/physical-names.md)).
