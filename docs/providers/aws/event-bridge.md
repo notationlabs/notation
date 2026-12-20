@@ -4,10 +4,10 @@ Route application and AWS service events with EventBridge buses and pattern-matc
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
-Install `@aws-sdk/client-eventbridge` if your publishers send events from Lambda:
+This example uses `valibot` and `@aws-sdk/client-eventbridge`. Install them if your project doesn't have them:
 
 ```sh [Terminal]
-@pm.add("@aws-sdk/client-eventbridge")
+@pm.add("valibot @aws-sdk/client-eventbridge")
 ```
 
 Wire a custom event bus, a publisher Lambda that sends `OrderPlaced` events, and a consumer Lambda that matches those events with a pattern rule:

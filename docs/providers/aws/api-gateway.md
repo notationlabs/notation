@@ -4,6 +4,12 @@ Expose public or JWT-authenticated HTTP endpoints backed by AWS API Gateway v2 H
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
 Define a shared payload schema, a `$lambda` HTTP handler, and an API Gateway router that wires `POST /orders` to that function:
 
 ::code-group
@@ -209,7 +215,13 @@ API Gateway HTTP APIs stringify all JWT claim values (including numbers and bool
 
 ## Endpoint outputs
 
-`api()` returns an `ApiGroup` exposing the underlying `Api` resource at `.api` (there is no `.url` shorthand). Read the deployed base URL via `.api.outputRef("ApiEndpoint")` or compose paths with `text` (see [Resource Wiring](../../core/outputs-and-contributions.md)):
+`api()` returns an `ApiGroup` exposing the underlying `Api` resource at `.api` (there is no `.url` shorthand). Read the deployed base URL via `.api.outputRef("ApiEndpoint")` or compose paths with `text` (see [Resource Wiring](../../core/outputs-and-contributions.md)).
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 ```ts [infra/webhooks.ts]
 import { api } from "@notation/aws/api-gateway";

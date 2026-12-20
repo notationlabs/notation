@@ -80,7 +80,13 @@ During infrastructure evaluation, Notation loads `entry` followed by every `file
 
 ## Prebuilt bundles
 
-When deploying prebuilt artefacts or explicit `bundle()` builds, call `lambda()` on AWS or `worker()` on Cloudflare directly inside `infra/`:
+When deploying prebuilt artefacts or explicit `bundle()` builds, call `lambda()` on AWS or `worker()` on Cloudflare directly inside `infra/`.
+
+These examples use `@notation/build`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/build")
+```
 
 ::code-group
 
@@ -127,6 +133,12 @@ Use `addBindings(worker, bindings)` in `infra/` to attach additional Cloudflare 
 ## Output protection
 
 Declarations can expose deploy-time outputs, such as `url` on `$worker`. Because those values are unknown while bundling handlers, reading `api.url` directly inside handler code fails compilation and throws at runtime.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 Project declaration outputs through `bindings()` or `env()` and read them from the function environment instead:
 

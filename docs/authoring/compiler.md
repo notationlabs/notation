@@ -25,7 +25,13 @@ Deploy-time evaluation resolves `"import"` (`dist/index.js`, where `@notation/bu
 
 ## Deploy-time declarations
 
-In `src/index.ts`, annotate your exported declaration builder with `@declaration` and combine `@notation/resource` evaluation hooks to discover the caller's compiled module path and register resources once all modules load:
+In `src/index.ts`, annotate your exported declaration builder with `@declaration` and combine `@notation/resource` evaluation hooks to discover the caller's compiled module path and register resources once all modules load.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 ```ts [src/index.ts]
 import { getActiveResourceCollection, getDeclaredIn, onEvaluationEnd } from "@notation/resource";

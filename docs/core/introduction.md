@@ -8,7 +8,13 @@ A Notation project separates files into **runtime** modules for colocated comput
 
 ### Example: AWS API Gateway
 
-With `@notation/aws`, you declare a Lambda function and its request schema next to the handler, then mount it onto an HTTP API:
+With `@notation/aws`, you declare a Lambda function and its request schema next to the handler, then mount it onto an HTTP API.
+
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
 
 ::code-group
 

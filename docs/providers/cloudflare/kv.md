@@ -60,6 +60,12 @@ Removing the namespace from code deletes it and all its keys on the next deploy.
 
 Use `kvJson()` from `@notation/cloudflare/kv` to manage a single JSON document in one KV key. Multiple infrastructure modules can contribute keys to the document, validated together at deploy time against a shared [Standard Schema V1](https://standardschema.dev) validator.
 
+This example uses `valibot` and `@notation/resource`. Install them if your project doesn't have them:
+
+```sh [Terminal]
+@pm.add("valibot @notation/resource")
+```
+
 Define the schema in `shared/`, declare the document in `infra/config.ts`, contribute settings from `infra/webhooks.ts`, import both in `infra/main.ts`, and read the decoded config in `runtime/orders-api.ts`:
 
 ::code-group

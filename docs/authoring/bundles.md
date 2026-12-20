@@ -96,7 +96,13 @@ export const artifact = new std.fs.Zip("create-order:zip", {
 
 ## Consuming artefacts
 
-A custom resource can accept `BundleLike`, `std.fs.FileInstance`, and `std.fs.ZipFileInstance` through a single dependency union in `.requireDependencies()` and verify the local file's SHA-256 hash before uploading bytes:
+A custom resource can accept `BundleLike`, `std.fs.FileInstance`, and `std.fs.ZipFileInstance` through a single dependency union in `.requireDependencies()` and verify the local file's SHA-256 hash before uploading bytes.
+
+This example uses `valibot` and `@notation/resource`. Install them if your project doesn't have them:
+
+```sh [Terminal]
+@pm.add("valibot @notation/resource")
+```
 
 ```ts [infra/resources/webhook-handler.ts]
 import crypto from "node:crypto";

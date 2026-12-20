@@ -4,6 +4,12 @@ Decouple background jobs and asynchronous workflows with Amazon SQS standard and
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
+This example uses `valibot` and `@aws-sdk/client-sqs`. Install them if your project doesn't have them:
+
+```sh [Terminal]
+@pm.add("valibot @aws-sdk/client-sqs")
+```
+
 Wire a producer Lambda, a primary queue backed by a dead-letter queue, and a consumer Lambda using a shared message schema:
 
 ::code-group

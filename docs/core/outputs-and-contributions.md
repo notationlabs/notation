@@ -6,6 +6,12 @@ Cloud endpoints, queue URLs, and ARNs only exist after deployment, while multipl
 
 High-level provider groups expose typed outputs such as `orderQueue.url` and `orderQueue.arn`, while low-level resources expose `resource.outputRef(key)`. Passing an output reference into another resource's configuration or a declaration's `env()` or `bindings()` orders the producer first and substitutes the real value during [`notation deploy`](../cli/deploy.md).
 
+This example uses `valibot`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("valibot")
+```
+
 Wire a dead-letter queue ARN between two SQS queues and pass the queue URL into a Lambda handler:
 
 ::code-group
@@ -60,7 +66,13 @@ For credentials, always use `resource.credentials.<name>` rather than `outputRef
 
 ## Derived values
 
-When you need to format a URL or combine multiple deploy-time outputs into a new string or object, use `text`, `.map()`, or `all()` from `@notation/resource`:
+When you need to format a URL or combine multiple deploy-time outputs into a new string or object, use `text`, `.map()`, or `all()` from `@notation/resource`.
+
+This example uses `@notation/resource`. Install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@notation/resource")
+```
 
 ```ts [infra/callbacks.ts]
 import { all, text } from "@notation/resource";
