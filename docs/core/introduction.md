@@ -93,10 +93,13 @@ export default {
 ```
 
 ```ts [infra/storage.ts]
+import { deployment } from "@notation/core";
 import { kv } from "@notation/cloudflare/resources";
 
+const { app, stage } = deployment();
+
 export const orderCache = new kv.KVNamespace("order-cache", {
-  config: { Title: "orders-cache" },
+  config: { Title: `${app}--${stage}--orders-cache` },
 });
 ```
 
