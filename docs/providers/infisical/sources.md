@@ -226,8 +226,10 @@ export const dbUrl = new InfisicalSecret("orders-database-url", {
 Export the same `NOTATION_TRACK_KEY` on every machine and CI runner that executes `plan` or `deploy` with `track: "hmac"`:
 
 ```sh [Terminal]
-export NOTATION_TRACK_KEY="your-shared-track-key"
+export NOTATION_TRACK_KEY="<the key>"
 ```
+
+To make a key, run `openssl rand -hex 32` once.
 
 `track: "hmac"` also stabilises secrets imported into `path` from another folder or environment, because Infisical does not pin versions on imported secrets.
 

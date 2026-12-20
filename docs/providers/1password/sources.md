@@ -22,7 +22,7 @@ Declare a `OnePasswordSecret` for each secret, and pass its `.credentials.value`
 import { OnePasswordSecret } from "@notation/1password/resources";
 
 export const stripeKey = new OnePasswordSecret("stripe-key", {
-  config: { reference: "op://Prod/Stripe/api key", track: "hmac" },
+  config: { reference: "op://Prod/Stripe/api key" },
 });
 ```
 
@@ -112,8 +112,10 @@ Notation updates the resources that take a secret when the source's `revision` c
 `"hmac"` needs the same `NOTATION_TRACK_KEY` on every machine and CI runner that runs `plan` or `deploy`:
 
 ```sh [Terminal]
-export NOTATION_TRACK_KEY="your-shared-track-key"
+export NOTATION_TRACK_KEY="<the key>"
 ```
+
+To make a key, run `openssl rand -hex 32` once.
 
 Use `"scrypt"` only for values that a machine generated, such as a random API key.
 
