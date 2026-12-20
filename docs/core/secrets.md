@@ -37,14 +37,17 @@ export const handler: LambdaHandler<typeof checkout> = async () => {
 import { sources } from "@notation/std/resources";
 
 export const stripeKey = new sources.Env("stripe-key", {
-  config: {
-    key: "STRIPE_KEY",
-    track: "hmac",
-  },
+  config: { key: "STRIPE_KEY" },
 });
 ```
 
 ::
+
+Set the variable in the shell that runs `plan` or `deploy`:
+
+```sh [Terminal]
+export STRIPE_KEY="sk_test_..."
+```
 
 Always reference credentials via `.credentials.<name>` and pass the reference whole. Calling `outputRef()` on a credential or passing a credential into `text`, `.map()`, or `all()` throws so plaintext never enters state.
 
@@ -61,10 +64,24 @@ Because Notation never writes secret values to state, `sources.Env` and `sources
 
 Use `"scrypt"` only for high-entropy generated secrets. The `version` option is available on `sources.Env`.
 
-For `"hmac"`, set the same `NOTATION_TRACK_KEY` across every machine and CI runner:
+To update consumers only when the secret changes, set `track: "hmac"` on the source:
+
+```ts [infra/secrets.ts]
+export const stripeKey = new sources.Env("stripe-key", {
+  config: { key: "STRIPE_KEY", track: "hmac" }, // [!code highlight]
+});
+```
+
+`"hmac"` needs a key of its own, and `plan` and `deploy` fail without it. Make the key once:
 
 ```sh [Terminal]
-export NOTATION_TRACK_KEY="your-shared-track-key"
+openssl rand -hex 32
+```
+
+Keep the key with your other secrets, and set the same key on every machine and CI runner:
+
+```sh [Terminal]
+export NOTATION_TRACK_KEY="<the key>"
 ```
 
 When you rotate secrets by bumping an explicit revision – or in stateless deployments where you do not want every deploy to read the environment variable – pass `version` to `sources.Env`:

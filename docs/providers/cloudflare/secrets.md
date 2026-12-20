@@ -49,7 +49,7 @@ import { sources } from "@notation/std/resources";
 export const store = new secretsStore.SecretsStore("account-store");
 
 export const stripeKey = new sources.Env("stripe-key", {
-  config: { key: "STRIPE_KEY", track: "hmac" },
+  config: { key: "STRIPE_KEY" },
 });
 
 export const webhookSecret = new secretsStore.SecretsStoreSecret(
