@@ -71,7 +71,6 @@ import { api } from "./utils";
 export const lambda = $lambda({
   id: "todos",
   timeout: 5,
-  memory: 64,
   event: () => apiGateway.schema(null),
 });
 
@@ -120,6 +119,8 @@ todoRouter.get("/todos", () => todos);
 ```
 
 ::
+
+If your `runtime/todos.ts` has the line `memory: 64`, delete it before you deploy. AWS Lambda needs at least 128 MB, which is the default. `create-notation` 0.4.0 added that line.
 
 During the infrastructure build, Notation strips handler logic from `runtime/todos.ts` so `api.get("/todos")` runs only inside AWS Lambda.
 
