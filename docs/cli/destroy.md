@@ -4,22 +4,22 @@
 
 ## Usage
 
-Run `notation destroy` from your project root to tear down `defaultStage`, or pass `--stage` and `--config` to target another deployment:
+> [!CAUTION]
+> **`destroy` deletes the stage without asking**
+>
+> It deletes the stage's resources and the data in them, including KV namespaces and protected Durable Objects. Without `--stage`, it deletes `defaultStage`.
 
-::code-group
+Name the stage to delete:
 
-```sh [CLI]
-notation destroy
-notation destroy --stage prod
-notation destroy --config apps/orders/notation.config.ts --stage staging
+```sh [Terminal]
+@pm.run("notation", "destroy --stage dev")
 ```
 
-```sh [Package script]
-@pm.run("destroy")
-@pm.run("destroy", "--stage prod")
-```
+Pass `--config` to target a project in another folder:
 
-::
+```sh [Terminal]
+@pm.run("notation", "destroy --config apps/orders/notation.config.ts --stage staging")
+```
 
 Before deleting resources, `destroy` compiles your entry file and evaluates the graph without declaration checks so validation errors never block teardown.
 
@@ -39,7 +39,7 @@ Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
 ✓ delete sqs-queue:orders aws/sqs/Queue
 ```
 
-Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and bypasses resource loss-protection checks (`rejectChange` and `rejectReplace`).
+Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and skips the loss-protection checks of resources (`rejectChange` and `rejectReplace`).
 
 `destroy` uses the store URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token) to look up the stage's resource IDs. **Destroying an app never deletes its state store.** There is no `notation state destroy` command. `destroy` rejects `state: false` because stateless deployments don't record resource IDs.
 
@@ -64,7 +64,7 @@ In JSON mode, `destroy` emits `"version": 1` NDJSON events to `stdout` and sends
 Stream structured deletion events in CI or scripts with `--json`:
 
 ```sh [Terminal]
-notation destroy --stage prod --json
+./node_modules/.bin/notation destroy --stage dev --json
 ```
 
 Each line on `stdout` represents one reconciler event:
@@ -107,7 +107,7 @@ Most resources execute their provider delete APIs directly, with these exception
 If `notation destroy` stops partway, run the same command again:
 
 ```sh [Terminal]
-notation destroy --stage prod
+@pm.run("notation", "destroy --stage dev")
 ```
 
 The new destroy deletes the resources whose state records are left. After Ctrl-C (`SIGINT`) or `SIGTERM`, the process releases the stage hold before it exits, so the re-run starts at once. After a crash, the re-run waits up to 60 seconds for the old run's lease on the hold to expire. If the destroy failed with an error, fix the blocker and run it again. See [Recovery](../core/recovery.md) for details.
