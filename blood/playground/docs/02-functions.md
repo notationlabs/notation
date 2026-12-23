@@ -1,11 +1,11 @@
 # Functions
 
-A derive on a function makes it deployable:
+A derive on a function lets infra code declare it:
 
-| Derive | Runs on | `deploy` returns |
-|---|---|---|
-| `@derive(aws.Lambda)` | AWS Lambda | `aws.Function<E>` |
-| `@derive(cloudflare.Worker)` | Cloudflare Workers, on a workers.dev URL | `cloudflare.Endpoint<E>` |
+| Derive | Runs on | Declare it with | Returns |
+|---|---|---|---|
+| `@derive(aws.Lambda)` | AWS Lambda | `checkout.lambda(..)` | `aws.Function<E>` |
+| `@derive(cloudflare.Worker)` | Cloudflare Workers, on a workers.dev URL | `views.worker(..)` | `cloudflare.Endpoint<E>` |
 
 `E` is the type of the last parameter. The function's name is its ID.
 
@@ -23,7 +23,7 @@ pub struct Order {
 
 ## Resources
 
-Every parameter before the event is a resource. The derive turns those parameters into the fields that `deploy` takes:
+Every parameter before the event is a resource. The derive turns those parameters into the fields that the declaration takes:
 
 ```blood
 @derive(cloudflare.Worker)
@@ -38,7 +38,7 @@ pub fn views(
 ```
 
 ```blood
-views.deploy(.{ counts }, .{
+views.worker(.{ counts }, .{
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
 })
 ```
@@ -49,7 +49,7 @@ A Lambda function takes AWS resources, and a Worker takes Cloudflare resources. 
 
 ## Worker options
 
-The second argument of a Worker's `deploy` is a `cloudflare.WorkerOptions`. Its `compatibility_date` is required, and Cloudflare runs the Worker as its runtime behaved on that date. If you leave the date out, the infra code doesn't compile.
+The second argument of `views.worker` is a `cloudflare.WorkerOptions`. Its `compatibility_date` is required, and Cloudflare runs the Worker as its runtime behaved on that date. If you leave the date out, the infra code doesn't compile.
 
 Workers can share the same options:
 
@@ -57,6 +57,6 @@ Workers can share the same options:
 let options = cloudflare.WorkerOptions {
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
 }
-views.deploy(.{ counts }, options)
-search.deploy(.{}, options)
+views.worker(.{ counts }, options)
+search.worker(.{}, options)
 ```

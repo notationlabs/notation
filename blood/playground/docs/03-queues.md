@@ -19,7 +19,7 @@ orders.send(order)
 `subscribe` calls a Lambda function with each message:
 
 ```blood
-orders.subscribe(ship.deploy(.{}))
+orders.subscribe(ship.lambda(.{}))
 ```
 
 The last parameter of `ship` must be an `Order`, because `orders` is a `Queue<Order>`. Otherwise the infra code doesn't compile.

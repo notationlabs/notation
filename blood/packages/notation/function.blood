@@ -21,18 +21,21 @@ pub fn finish<R: std.Json>(result: R) needs { Infra } {
     Infra.reply(.Ok(std.json.encode(result)))
 }
 
-/// Writes `<fn>.With` and `<fn>.deploy` for a handler function.
+/// Writes `<fn>.With` and `<fn>.<node>` for a handler function. Infra code calls
+/// `<fn>.<node>` to declare the function, such as `checkout.lambda(..)`.
 ///
 /// The last parameter of the function is its event. The other parameters are
 /// bindings, which become the fields of `With`.
 ///
 /// `declare_path` is the function that declares the resources, `bind_path` the
-/// one that binds a parameter, and `ref_path` the handle that `deploy` returns.
+/// one that binds a parameter, and `ref_path` the handle that `<fn>.<node>`
+/// returns.
 ///
-/// With an `options_path`, `deploy` takes a second argument of that type, and
-/// passes it to `declare_path`.
+/// With an `options_path`, `<fn>.<node>` takes a second argument of that type,
+/// and passes it to `declare_path`.
 pub fn derive_function(
     s: std.meta.Schema,
+    node: str,
     declare_path: str,
     bind_path: str,
     ref_path: str,
@@ -165,7 +168,7 @@ pub fn derive_function(
     std.meta.items(b, [
         .Struct { name: "${info.name}.With", fields: move fields },
         .Fn {
-            name: "${info.name}.deploy",
+            name: "${info.name}.$node",
             params: move params,
             return_type: ref_ty,
             needs: [infra_ty],

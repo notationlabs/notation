@@ -22,19 +22,21 @@ Notation reads the signature:
 - `Receipt` is the response.
 - `needs` lists what the function is allowed to do.
 
-This function declares the queue and an HTTP API, and deploys the Lambda function with them:
+This function declares the infrastructure. It has a queue, an HTTP API, and the Lambda function that connects them:
 
 ```blood
 pub fn infra() needs { notation.Infra } {
     let orders = aws.queue<Order>(.{ id: "orders" })
     let api = aws.api(.{ id: "shop" })
-    api.post("/orders", checkout.deploy(.{ orders }))
+    api.post("/orders", checkout.lambda(.{ orders }))
 }
 ```
 
-`@derive(aws.Lambda)` wrote `checkout.deploy`. It takes the same resources as `checkout`, by the same names.
+`@derive(aws.Lambda)` wrote `checkout.lambda`, which declares the Lambda function. It takes the same resources as `checkout`, by the same names.
 
-See what a deploy would create with [the CLI](/docs/cli):
+Infra code only declares resources. The CLI compares them with what is deployed, and `notation deploy` makes the changes.
+
+See what it would create with [the CLI](/docs/cli):
 
 ```sh
 notation plan

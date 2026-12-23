@@ -9,12 +9,12 @@ This page lists what each part of the Blood version replaces.
 | `queue({ id, schema: Order })` | `aws.queue<Order>(.{ id })` |
 | `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `dead_letter: .Some(failed.after(3))` |
 | `api({ id })` | `aws.api(.{ id })` |
-| `router(api).post("/orders", () => checkout)` | `api.post("/orders", checkout.deploy(..))` |
-| `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(ship.deploy(..))` |
+| `router(api).post("/orders", () => checkout)` | `api.post("/orders", checkout.lambda(..))` |
+| `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | `cloudflare.kv<u64>(.{ id })`, titled `<app>--<stage>--<id>` |
 | `$lambda({ id, event, env, policy })` and `handler` | A function with `@derive(aws.Lambda)` |
 | `$worker({ id, bindings })` and the default export | A function with `@derive(cloudflare.Worker)` |
-| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `deploy` |
+| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `views.worker` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 

@@ -2,10 +2,11 @@ namespace cloudflare
 
 // TypeScript: packages/cloudflare/src/workers/worker.ts
 
-/// Makes a function deployable as a Cloudflare Worker, on a workers.dev URL.
+/// Lets infra code declare a function as a Cloudflare Worker, on a workers.dev
+/// URL.
 @deriver(
     derive_worker,
-    outputs: ["struct {T}.With", "fn {T}.deploy"],
+    outputs: ["struct {T}.With", "fn {T}.worker"],
     uses: [
         notation.Id,
         notation.Infra,
@@ -24,7 +25,7 @@ namespace cloudflare
 )
 pub trait Worker {}
 
-/// A deployed Worker that takes requests of type `E`.
+/// A declared Worker that takes requests of type `E`.
 @derive(Copy)
 pub struct Endpoint<E> {
     pub id: notation.Id
@@ -49,6 +50,7 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
         notation.derive_function(
             s,
+            "worker",
             "cloudflare.declare_worker",
             "cloudflare.bind_worker",
             "cloudflare.Endpoint",
@@ -65,8 +67,8 @@ pub trait Binding {
     fn entry(name: str, binding: Self) -> std.json.Value
 }
 
-/// Generated `deploy` functions call this. A Worker's binding allows reads and
-/// writes, so only the compiler checks `needs_row`.
+/// Generated `<fn>.worker` functions call this. A Worker's binding allows reads
+/// and writes, so only the compiler checks `needs_row`.
 pub fn bind_worker<B: Binding>(
     worker: notation.Id,
     name: str,
@@ -77,8 +79,8 @@ pub fn bind_worker<B: Binding>(
     notation.Infra.contribute("worker:${worker.text()}", "Bindings", notation.value(entries))
 }
 
-/// Declares a Worker, with its code and its workers.dev URL. Generated `deploy`
-/// functions call this.
+/// Declares a Worker, with its code and its workers.dev URL. Generated
+/// `<fn>.worker` functions call this.
 ///
 /// The code has no params yet, as those depend on how a Blood function is built
 /// for Workers.

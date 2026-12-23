@@ -2,10 +2,10 @@ namespace aws
 
 // TypeScript: packages/aws/src/lambda/lambda.ts
 
-/// Makes a function deployable as an AWS Lambda function.
+/// Lets infra code declare a function as an AWS Lambda function.
 @deriver(
     derive_lambda,
-    outputs: ["struct {T}.With", "fn {T}.deploy"],
+    outputs: ["struct {T}.With", "fn {T}.lambda"],
     uses: [
         notation.Id,
         notation.Infra,
@@ -21,7 +21,7 @@ namespace aws
 )
 pub trait Lambda {}
 
-/// A deployed Lambda function that takes events of type `E`.
+/// A declared Lambda function that takes events of type `E`.
 @derive(Copy)
 pub struct Function<E> {
     pub id: notation.Id
@@ -30,7 +30,14 @@ pub struct Function<E> {
 
 pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
-        notation.derive_function(s, "aws.declare_lambda", "aws.bind_lambda", "aws.Function", .None)?
+        notation.derive_function(
+            s,
+            "lambda",
+            "aws.declare_lambda",
+            "aws.bind_lambda",
+            "aws.Function",
+            .None,
+        )?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }
@@ -56,7 +63,7 @@ pub struct Grant {
 }
 
 /// Binds the parameter `name` of a function whose `needs` row is `needs_row`.
-/// Generated `deploy` functions call this.
+/// Generated `<fn>.lambda` functions call this.
 pub fn bind_lambda<B: Binding>(
     function: notation.Id,
     name: str,
@@ -145,7 +152,7 @@ pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs {
 }
 
 /// Declares a Lambda function, with its role, policy, log group and code.
-/// Generated `deploy` functions call this.
+/// Generated `<fn>.lambda` functions call this.
 ///
 /// The code, handler and runtime have no params yet, as they depend on how a
 /// Blood function is built for Lambda.
