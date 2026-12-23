@@ -267,6 +267,7 @@ export const deploy = {
           links: [
             { label: "KV", slug: "providers/cloudflare/kv" },
             { label: "R2", slug: "providers/cloudflare/r2" },
+            { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
           ],
         },
         {

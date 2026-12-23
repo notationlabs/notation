@@ -79,12 +79,8 @@ const typeErrors: Record<string, string[]> = {
   ],
   "cloudflare/tokens/account-token": ["TS2322 Type '(key: "],
   "cloudflare/tokens/user-token": ["TS2322 Type '(key: "],
-  "cloudflare/vectorize/index": [
-    "TS2307 Cannot find module 'src/api/vectorize'",
-    "TS2322 Type '{ dimensions?: ",
-  ],
+  "cloudflare/vectorize/index": ["TS2322 Type '{ dimensions?: "],
   "cloudflare/vectorize/metadata-index": [
-    "TS2307 Cannot find module 'src/api/vectorize'",
     "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
     "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
     "TS7006 Parameter 'entry' implicitly has an 'any' type.",
