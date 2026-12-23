@@ -528,6 +528,9 @@ async function main() {
         ),
       };
     }
+    if (outcome.status === "diverged") {
+      return { outcome: "failed", error: `Diverged: ${outcome.message}` };
+    }
     return { outcome: outcome.status };
   }
   return { outcome: "gave-up" };

@@ -170,7 +170,7 @@ decide:c ─▶ early:c ─┘
 - **Two placeholders of a cycle that take each other's credentials update one after the other.** An `obtain` node of one writes the record that the full nodes of the other read and write. So `full-decide` of the later placeholder, in the order of the cycle's placeholders, waits for `full` of the earlier one.
 - **The nodes outside a resource's own sequence that write its record are chained**: its `del-for`, `obtain` and `refresh` nodes.
 
-A refresh node's step keys hold a hash of the versions that it updates to, so an `obtain` node that rotates again in a later delivery refreshes the consumers again. A refresh decides with drift detection off and with the consumer's other credentials at the versions in its record. A producer without `rotate`, such as a source, gets `obtain` nodes and no `refresh` nodes.
+A refresh node's step keys hold a hash of the versions that it updates to, so an `obtain` node that rotates again in a later delivery refreshes the consumers again. The node first replays, or finishes, its rounds for the versions of earlier deliveries, because durable stops an execution that does not repeat its recorded steps. An operation of such a round that still has to run gets the newest value. A refresh decides with drift detection off and with the consumer's other credentials at the versions in its record. A producer without `rotate`, such as a source, gets `obtain` nodes and no `refresh` nodes.
 
 **A resource that read an output before a refresh changed it.** A refresh updates `a` again, and an update can change an output of `a`, such as a revision. A resource `r` that reads the output can be applied before that. Deploy cannot always order `r` after the refresh, because `b`, whose turn the refresh follows, can depend on `r`. So `r` gets one more node:
 
@@ -220,10 +220,7 @@ In the graph, each delete waits for these deletes:
 - **The deletes of its dependents** – A record that has an edge to it and comes earlier in the order. An edge that points back in the order belongs to a loop that the order has already broken, and is left out. So every edge points forward in the order, and the graph has no cycle.
 - **The previous delete of its chain** – The deploy cleanup chains the records that it cannot order. `destroy` chains the members of each deploy unit. The members of a chain are deleted one at a time, in the order.
 
-**A redelivery that retires more instances cleans up again.** Take a process that stops while the cleanup deletes a retired instance of `r`, and an `obtain` node that rotated a credential. The redelivery has no credential values in memory, so it rotates again, and the `repair` node of `r` can replace `r` once more. The first cleanup listed state before this replace, so its steps do not delete the instance that the replace retires. If deploy replayed these steps, it would succeed while that instance still has a revoked value, or fail with a `VersionConflict`. So `apply` returns a hash of the changes of its `refresh` and `repair` nodes, and the step `notation:cleanup:changes` records the hash that the first cleanup followed:
-
-- If the hash of this delivery is the same, deploy has changed nothing since, and the first cleanup goes on from the journal.
-- Otherwise, the cleanup runs under its own keys (`notation:cleanup:<changes>`). It lists state again, and deletes every orphan and retired instance that is left. A retired instance that the first cleanup deleted, but did not remove from its record, is deleted again, and the provider reports it as not found.
+**A redelivery rotates nothing once the apply graph has finished.** The last node of the graph, `notation:apply:finished`, records in the `notation/deployment-applied` store that every other node has finished, and how often each `obtain` node rotated. A redelivery reads that record before it replays the graph. It then replays each recorded rotation and makes no new one, because no operation still needs a value. So the cleanup of a redelivery follows the same changes as the first one, and continues from its recorded steps.
 
 Each delivery that rotates gets new versions, so its hash differs from those of every earlier delivery. The rules for what the cleanup keeps are the same in each cleanup. For example, it still keeps an orphan of an unregistered type with a warning.
 
@@ -309,7 +306,7 @@ Each history is a minimised sequence of code, failures and deploys whose outcome
 | **A resource joins the cycle of a placeholder that uses it** | With the placeholder kept, deploy fails the replace before it deletes any record, and plan refuses it. With the placeholder replaced too, plan and deploy replace both | `apply-graph/apply-graph.test.ts`, "replaces a resource that joins the cycle of a placeholder that uses it" |
 | **A late replace that records block, after another consumer's rotation** | The deploy fails with `Cannot replace w in this deploy`, names the rotation for the change to `secret:b`, and says to deploy again. No applied consumer holds a revoked value. The next deploy deletes the blocking record first and replaces `w` | `credentials/credential-rotation.test.ts`, "fails a replace that records block, and the next deploy replaces the consumer" |
 | **A late replace that records block, after its own rotation** | Renaming `w` rotates the token in w's own turn, which moves the output that `w` reads. Each fresh deploy fails with the same calls and an error that names w's own change and says to change the code; an unrelated update still goes through. Once `w` no longer reads the output, the next deploy converges. If the provider stops moving the output, the next deploy replaces `w`. After a crash at any step, the redelivery names the same cause | `credentials/credential-rotation.test.ts`, "fails a replace whose own rotation changes what it reads" and "replaces it on the next deploy when the provider stops moving the output it reads"; `credentials/credential-crash.property.test.ts` (`slow`), "watcher renamed" |
-| **A redelivery after a crash in the cleanup** | The redelivery rotates again, which retires another instance, and its cleanup deletes every retired instance; the next deploy changes nothing. An instance whose delete the provider refuses stays retired in state, and the deploy fails until the delete succeeds. One exception is kept on purpose: an orphan whose type is not registered stays, and still holds the revoked value, while the deploy succeeds | `apply-graph/changed-outputs.test.ts`, "a redelivery after a crash in the cleanup" |
+| **A redelivery after a crash in the cleanup** | The redelivery rotates nothing, and its cleanup deletes every retired instance; the next deploy changes nothing. An instance whose delete the provider refuses stays retired in state, and the deploy fails until the delete succeeds. One exception is kept on purpose: an orphan whose type is not registered stays, and still holds the revoked value, while the deploy succeeds | `apply-graph/changed-outputs.test.ts`, "a redelivery after a crash in the cleanup" |
 | **A deploy that another build continues** | See [Upgrade Outcomes](#upgrade-outcomes) | `upgrade/upgrade.test.ts` (`slow`) |
 
 ### Upgrade Outcomes
@@ -324,7 +321,8 @@ The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 
 
 | Case | chain->new resume | chain->new fresh / stale | new->new resume | new->new fresh / stale |
 | :--- | :--- | :--- | :--- | :--- |
-| batch, after the rotate, rotate recorded, new consumer created | completed | completed / failed | completed | completed / failed |
+| batch, after the rotate, rotate recorded | completed | completed / failed | completed | completed / failed |
+| batch, new consumer created | failed, explicit | completed / failed | completed | completed / failed |
 
 | Case | old->new resume | old->new fresh / stale | new->new resume | new->new fresh / stale |
 | :--- | :--- | :--- | :--- | :--- |
@@ -340,9 +338,9 @@ The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 
 | replace, final record, around the retired delete, before the result | failed, explicit | completed / failed | completed | completed / failed, or completed before the result |
 | rotate, before or after the rotate, rotate recorded, around the consumer's update | completed | completed / failed | completed | completed / failed |
 | rotate, new consumer created | failed, explicit | completed / failed | completed | completed / failed |
-| rotate, before the result | failed, explicit | completed / failed | **failed, explicit** | completed / failed |
+| rotate, before the result | failed, explicit | completed / failed | completed | completed / failed |
 
-"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or, for `new->new` rotate before the result, `Step "notation:apply" no longer reaches its recorded outcome on replay`. None of them changes the cloud, with one exception: in `old->new` rotate, new consumer created, resume rotates the producer again, as the old build recorded its rotation under a step key that this build doesn't replay, and then fails on the consumer's record, which the old execution advanced. That consumer keeps the revoked value until the next deploy. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError`, as the fresh execution took the hold.
+"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or a divergence, when the build does not repeat the steps that the old build recorded. None of them changes the cloud, with one exception: in `old->new` rotate, new consumer created, resume rotates the producer again, as the old build recorded its rotation under a step key that this build doesn't replay, and then fails on the consumer's record, which the old execution advanced. That consumer keeps the revoked value until the next deploy. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError` or a divergence, as the fresh execution took the hold.
 
 No case leaves a revoked secret, a record whose resource is gone, or a key that two records own. Every duplicate is of a type with a provider-assigned key and no `find`. Only the `during the read` duplicate depends on the upgrade: the old build recorded the key after the read, and this build records it before.
 
@@ -370,8 +368,9 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:hold:acquire:<n>` | Compare-and-set that takes the hold in attempt `<n>` |
 | `notation:hold:wait:<n>` | Wait for the holder to change or its lease to end, in attempt `<n>` |
 | `notation:hold:emit:*` | `reconciler.hold.waiting` delivery |
-| `notation:hold:release` | Hold release on completion or failure |
+| `notation:hold:release` | Hold release on completion |
 | `notation:apply` | `step.dag` of the apply graph |
+| `notation:apply:finished` | Record that every node of the apply graph has finished |
 | `notation:apply:list` | State list read for the cascades of the apply graph |
 | `notation:deploy:<id>:*` | The `decide`, `replace-delete` and `apply` nodes of a resource |
 | `notation:deploy:<id>:placeholder:*` | Those nodes, for a cycle's placeholder |
@@ -379,8 +378,6 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:deploy:<id>:replace:dependents:<dependent id>:*` | The `del-for` node of a record that blocks the delete of `<id>` |
 | `notation:destroy:<id>:*` | Declared resource destroy scope |
 | `notation:cleanup` | `step.dag` of the deletes of deploy's cleanup or of destroy |
-| `notation:cleanup:changes` | Hash of the changes by `refresh` and `repair` nodes that deploy's first cleanup followed |
-| `notation:cleanup:<changes>[:*]` | Deploy's cleanup in a redelivery that made other changes than `notation:cleanup:changes` records. Its scopes are `:orphans:*` and `:retired:<id>:*` |
 | `notation:orphans:list` | State list read for deploy's cleanup or destroy |
 | `notation:orphans:<id>:*` | Orphan delete scope |
 | `notation:retired:<id>:*` | Retired instance cleanup scope for code records |
@@ -421,6 +418,8 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `notation:deploy:<id>:obtain:<consumer id>[:full]:*` | The `obtain` node of producer `<id>` for a consumer, or with `:full` for the second phase of a placeholder |
 | `*:credential:<id>:<name>:<n>:rotate` | Attempt `<n>` of an `obtain` node to rotate a credential and hold its value |
 | `notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` nodes of `<consumer id>`'s turn, with a hash of the versions it updates to |
+| `*:round:<n>` | What a `refresh` or `repair` node ran for, in each delivery that rotated again |
+| `*:credential:<id>:<name>:needed` | Whether deploy had no value in memory for a credential that an operation receives |
 | `notation:deploy:<id>:repair:<changes>:*` | The `repair` node of `<id>`, with a hash of the changes by `refresh` and `repair` nodes that it follows |
 | `*:recorded-versions` | The credential versions in a consumer's record, read by a `refresh` node |
 | `*:credential-passed:<name>:passed` | `--credential` env value validation and version |
@@ -451,7 +450,6 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
 | `state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
 | `state:<write>:<id>[:<stage>]:repair:<changes>` | Write by a `repair` node |
-| `state:<write>:<id>[:<stage>]:cleanup:<changes>` | Write by such a cleanup of a redelivery |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 
 Failed create restoration (`state:persist:<id>:restored`) writes `null` when no prior record existed, and `:after-takeover` suffixes nest per takeover.
@@ -613,7 +611,7 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 
 ### Hold Release
 
-`withDeploymentHold` releases the hold under `notation:hold:release` when `body()` completes or throws a terminal error. The release clears `holder` only if it still names this execution, so a run that failed with `DeploymentHoldLostError` leaves the new holder alone. Two cases keep the hold:
+`withDeploymentHold` releases the hold under `notation:hold:release` when `body()` completes. When `body()` throws a terminal error, it calls `lease.release()` outside a step, because durable refuses a new step while recorded steps have not been replayed. The release clears `holder` only if it still names this execution, so a run that failed with `DeploymentHoldLostError` leaves the new holder alone. Two cases keep the hold:
 
 - **Infrastructure error** – When `InfrastructureError.is(error)` is true, `withDeploymentHold` rethrows without releasing so the dispatcher can redeliver under the same hold.
 - **Process stops** – A crashed process never reaches the release step. Its renewals stop, and the lease expires within 60 seconds.
