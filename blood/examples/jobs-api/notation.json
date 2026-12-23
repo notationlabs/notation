@@ -1,0 +1,6 @@
+{
+  "app": "jobs-api",
+  "entry": "jobs_api.infra.main",
+  "defaultStage": "dev",
+  "state": "sqlite"
+}

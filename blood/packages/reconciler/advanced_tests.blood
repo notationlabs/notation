@@ -14,10 +14,11 @@ test "parallel apply: independent branches finish while transitive dependents bl
     //   jobs -> worker_a (jobs fails -> worker_a must be Blocked!)
     //   cache -> worker_b (independent branch -> both MUST Succeed!)
     let decls: Vec<notation.resource.ResourceDecl> = provide { notation.resource.Graph.Collect } {
-        let jobs = notation.aws.sqs.Queue.declare("jobs", notation.aws.sqs.Queue.Config {
-            retry: notation.aws.sqs.RetryPolicy {},
+        let jobs = notation.aws.sqs.Queue.declare(notation.aws.sqs.Queue.Config {
+            id: "jobs",
         })
-        let cache = notation.cloudflare.kv.KvNamespace.declare("cache", notation.cloudflare.kv.KvNamespace.Config {
+        let cache = notation.cloudflare.kv.KvNamespace.declare(notation.cloudflare.kv.KvNamespace.Config {
+            id: "cache",
             title: .Lit("kv-par"),
         })
         let pb_a = notation.resource.params_new()
@@ -47,7 +48,7 @@ test "parallel apply: independent branches finish while transitive dependents bl
         assert res.outcomes.get_cloned("cache") == .Some(.Succeeded)
         assert res.outcomes.get_cloned("worker_b") == .Some(.Succeeded)
         let live = notation.cloud.MockCloudDb.live_keys(cdb)
-        assert live == ["kv:kv-par", "worker:worker_b"]
+        assert live == ["kv:cache:default", "worker:worker_b"]
     }
 }
 
@@ -69,8 +70,8 @@ test "placeholder cycle: Worker and Queue with mutual contribution converge clea
     //   Phase 2: create `api` (reads `jobs.url`)
     //   Phase 3: update `jobs` (full, adds `callback = [api.url]`)
     let decls: Vec<notation.resource.ResourceDecl> = provide { notation.resource.Graph.Collect } {
-        let jobs = notation.aws.sqs.Queue.declare("jobs", notation.aws.sqs.Queue.Config {
-            retry: notation.aws.sqs.RetryPolicy {},
+        let jobs = notation.aws.sqs.Queue.declare(notation.aws.sqs.Queue.Config {
+            id: "jobs",
         })
         let pb = notation.resource.params_new()
         notation.resource.params_put_str(mut pb, "env.JOBS_URL", .Ref(jobs.url.clone()))

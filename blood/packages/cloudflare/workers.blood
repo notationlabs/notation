@@ -39,7 +39,7 @@ pub fn declare_worker_parts(
         entries.insert("entry", .Literal(.Str(entry.clone())))
     }
     let schema = notation.resource.ResourceSchema {
-        resource_type: "cloudflare/workers/script",
+        resource_type: "cloudflare/workers/WorkerScript",
         replace_on: [],
         physical_name_field: .None,
         physical_name_prefix: "",

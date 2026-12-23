@@ -4,6 +4,7 @@ namespace notation.cloudflare.workers
 pub struct WorkerAttrs {
     pub id: str = ""
     pub compatibility_date: str = "2026-10-12"
+    pub url: bool = true
     pub entry: str = ""
     pub env: str = ""
 }

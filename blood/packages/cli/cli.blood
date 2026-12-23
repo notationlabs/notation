@@ -1,7 +1,57 @@
 namespace notation.cli
 
-priv fn print_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("$s\n")?
+@derive(Eq, Show)
+pub enum CliError {
+    Config(notation.core.ConfigError)
+    EntryFailed { entry: str, message: str }
+    Build(notation.build.BuildError)
+    Reconcile(notation.reconciler.ReconcileError)
+    Io(str)
+}
+
+priv struct CliArgs {
+    priv cmd: str
+    priv app_dir: str
+    priv stage_override: Option<str>
+}
+
+priv fn parse_cli_args(raw: Vec<str>) -> CliArgs {
+    let cmd: str = "plan"
+    let cmd_set = false
+    let app_dir: str = "."
+    let stage_override: Option<str> = .None
+
+    let i: u64 = 0
+    while i < raw.len() {
+        let a = raw[i].clone()
+        if a == "--app" && i + 1 < raw.len() {
+            app_dir = raw[i + 1].clone()
+            i += 2
+        } else if a == "--stage" && i + 1 < raw.len() {
+            stage_override = .Some(raw[i + 1].clone())
+            i += 2
+        } else if !a.starts_with("-") && !cmd_set {
+            cmd = move a
+            cmd_set = true
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+
+    CliArgs {
+        cmd: move cmd,
+        app_dir: move app_dir,
+        stage_override: move stage_override,
+    }
+}
+
+priv fn print_line(s: str) needs { std.sys.Stdio } fails { CliError } {
+    try {
+        std.sys.Stdio.write_out("$s\n")?
+    } catch {
+        std.sys.IoError { path, .. } => fail CliError.Io("write stdout $path"),
+    }
 }
 
 /// Prints a formatted deployment plan to stdout.
@@ -9,89 +59,167 @@ pub fn print_plan(
     app: str,
     stage: str,
     entries: Vec<notation.reconciler.PlanEntry>,
-) needs { std.sys.Stdio } fails { std.sys.IoError } {
+) needs { std.sys.Stdio } fails { CliError } {
     print_line("Plan for $app ($stage):")?
     for e in entries {
         print_line("  ${e.id} (${e.resource_type}) -> ${e.decision}")?
     }
 }
 
-/// Collects the resource graph of `jobs_api.infra.app()`.
-pub fn collect_jobs_api() -> Vec<notation.resource.ResourceDecl> {
-    provide { notation.resource.Graph.Collect } {
-        jobs_api.infra.app()
-        notation.resource.Graph.Inspect.snapshot()
+/// Evaluates the configured infra entry point and parses its JSON resource graph.
+pub fn evaluate_entry(
+    entry: str,
+) -> Vec<notation.resource.ResourceDecl> needs { std.sys.Process } fails { CliError } {
+    if entry.ends_with(".ts") || entry.ends_with(".js") || entry.ends_with(".mjs") {
+        fail CliError.EntryFailed {
+            entry: entry.clone(),
+            message: "JS/TS frontend entry evaluation is not wired yet",
+        }
+    }
+
+    let cmd = std.sys.Command {
+        program: "blood",
+        args: ["run", entry.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0u64,
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { path, .. } => fail CliError.EntryFailed {
+            entry: entry.clone(),
+            message: "failed to spawn $path",
+        },
+        std.sys.Nonzero { output, .. } => fail CliError.EntryFailed {
+            entry: entry.clone(),
+            message: output.stderr.trim(),
+        },
+    }
+
+    let raw_json = out.stdout.trim()
+    try {
+        notation.core.decode_graph(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail CliError.EntryFailed {
+            entry: entry.clone(),
+            message: "entry did not emit a valid resource graph JSON array",
+        },
     }
 }
 
-/// CLI entrypoint (`blood run notation.cli.main -- [plan|deploy|demo]`).
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    let args = std.os.args()
-    let cmd: str = if args.len() > 0 { args[0].clone() } else { "demo" }
+priv fn has_runtime_entries(decls: Vec<notation.resource.ResourceDecl>) -> bool {
+    for d in decls {
+        if d.params.get_cloned("entry") is .Some(.Literal(.Str(s))) {
+            if !s.is_empty() {
+                return true
+            }
+        }
+    }
+    false
+}
 
+/// CLI entrypoint (`blood run notation.cli.main -- [plan|deploy|demo] [--app DIR] [--stage STAGE]`).
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    let parsed = parse_cli_args(std.os.args())
     try {
-        run_command(cmd)?
+        run_command(parsed)?
         0u8
     } catch {
-        std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("io error")
+        CliError.Config(e) => {
+            std.sys.Stdio.eprintln("config error: $e")
             1u8
         },
-        notation.build.BuildError.Io(msg) => {
-            std.sys.Stdio.eprintln("build io error: $msg")
+        CliError.EntryFailed { entry, message } => {
+            std.sys.Stdio.eprintln("entry $entry failed: $message")
             1u8
         },
-        notation.build.BuildError.CompileFailed { entry, stderr } => {
-            std.sys.Stdio.eprintln("compile failed for $entry: $stderr")
+        CliError.Build(e) => {
+            std.sys.Stdio.eprintln("build error: $e")
             1u8
         },
-        notation.build.BuildError.InvokeFailed { artifact, stderr } => {
-            std.sys.Stdio.eprintln("invoke failed for $artifact: $stderr")
-            1u8
-        },
-        e => {
+        CliError.Reconcile(e) => {
             std.sys.Stdio.eprintln("reconcile error: $e")
+            1u8
+        },
+        CliError.Io(msg) => {
+            std.sys.Stdio.eprintln("io error: $msg")
             1u8
         },
     }
 }
 
 priv fn run_command(
-    cmd: str,
-) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails {
-    std.sys.IoError,
-    notation.build.BuildError,
-    notation.reconciler.ReconcileError,
-} {
-    let cfg = jobs_api.infra.config()
-    let raw_decls = collect_jobs_api()
+    cli: CliArgs,
+) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let cfg = try {
+        notation.core.load_project_config(cli.app_dir)?
+    } catch {
+        e => fail CliError.Config(e),
+    }
+
+    let stage: str = match cli.stage_override {
+        .Some(s) => {
+            if !notation.core.is_name_safe(s) {
+                fail CliError.Config(.InvalidConfig {
+                    message: "stage \"$s\" is not name-safe",
+                })
+            }
+            s
+        },
+        .None => cfg.default_stage.clone(),
+    }
+
+    let raw_decls = evaluate_entry(cfg.entry)?
 
     let durable_db = notation.durable.DurableDb.new_shared()
     defer notation.durable.DurableDb.close(move durable_db)
     let cloud_db = notation.cloud.MockCloudDb.new_shared()
     defer notation.cloud.MockCloudDb.close(move cloud_db)
 
-    if cmd == "plan" {
+    if cli.cmd == "plan" {
         provide {
             notation.durable.Durable.Memory(durable_db.share()),
             notation.cloud.Cloud.Mock(cloud_db.share()),
             notation.reconciler.Events.Stdio,
         } {
-            let entries = notation.reconciler.plan(raw_decls, true)?
-            print_plan(cfg.app, cfg.default_stage, entries)?
+            let entries = try {
+                notation.reconciler.plan(raw_decls, true)?
+            } catch {
+                e => fail CliError.Reconcile(e),
+            }
+            print_plan(cfg.app, stage, entries)?
         }
         return
     }
 
-    let build_opts = notation.build.BuildOptions {
-        app_dir: "examples/jobs-api",
-        runtime_pkg_name: "jobs_api_runtime",
-        out_dir: ".out/jobs-api",
-    }
-    let (decls, artifacts) = notation.build.build_runtime_modules(raw_decls, build_opts)?
-    print_line("Compiled runtime modules for ${cfg.app}:")?
-    for a in artifacts {
-        print_line("  ${a.id}: ${a.entry} -> ${a.artifact_path} (${a.size_bytes} bytes, ${a.code_hash})")?
+    let decls: Vec<notation.resource.ResourceDecl> = if has_runtime_entries(raw_decls) {
+        let runtime_pkg = match cfg.runtime_pkg {
+            .Some(p) => p,
+            .None => match notation.build.discover_runtime_pkg(cli.app_dir) {
+                .Some(p) => p,
+                .None => fail CliError.Build(.Io("could not find runtime/package.blood in ${cli.app_dir}")),
+            },
+        }
+        let build_opts = notation.build.BuildOptions {
+            app_dir: cli.app_dir.clone(),
+            runtime_pkg_name: move runtime_pkg,
+            out_dir: ".out/${cfg.app}",
+        }
+        let (built_decls, artifacts) = try {
+            notation.build.build_runtime_modules(raw_decls, build_opts)?
+        } catch {
+            e => fail CliError.Build(e),
+        }
+        print_line("Compiled runtime modules for ${cfg.app}:")?
+        for a in artifacts {
+            print_line("  ${a.id}: ${a.entry} -> ${a.artifact_path} (${a.size_bytes} bytes, ${a.code_hash})")?
+        }
+        move built_decls
+    } else {
+        move raw_decls
     }
 
     provide {
@@ -99,30 +227,44 @@ priv fn run_command(
         notation.cloud.Cloud.Mock(cloud_db.share()),
         notation.reconciler.Events.Stdio,
     } {
-        let entries = notation.reconciler.plan(decls, true)?
-        print_plan(cfg.app, cfg.default_stage, entries)?
+        let entries = try {
+            notation.reconciler.plan(decls, true)?
+        } catch {
+            e => fail CliError.Reconcile(e),
+        }
+        print_plan(cfg.app, stage, entries)?
 
-        let summary = notation.reconciler.deploy(decls, true)?
+        let summary = try {
+            notation.reconciler.deploy(decls, true)?
+        } catch {
+            e => fail CliError.Reconcile(e),
+        }
         print_line("Deploy summary: $summary")?
 
-        if cmd == "demo" {
+        if cli.cmd == "demo" {
             if notation.durable.Durable.state_get("api") is .Some(w) {
-                let req_json = std.json.encode(jobs_api.runtime.CreateJobRequest {
-                    job_id: "42",
-                    title: "ship blood backend",
-                })
-                let reply = notation.build.invoke_runtime_binary(w, req_json)?
+                let req_json = "{\"job_id\":\"42\",\"title\":\"ship blood backend\"}"
+                let reply = try {
+                    notation.build.invoke_runtime_binary(w, req_json)?
+                } catch {
+                    e => fail CliError.Build(e),
+                }
                 print_line("api binary reply: $reply")?
             }
             if notation.durable.Durable.state_get("audit-worker") is .Some(aw) {
-                let ev_json = std.json.encode(jobs_api.runtime.AuditEvent {
-                    action: "deploy",
-                    actor: "cli",
-                })
-                let reply = notation.build.invoke_runtime_binary(aw, ev_json)?
+                let ev_json = "{\"action\":\"deploy\",\"actor\":\"cli\"}"
+                let reply = try {
+                    notation.build.invoke_runtime_binary(aw, ev_json)?
+                } catch {
+                    e => fail CliError.Build(e),
+                }
                 print_line("audit-worker binary reply: $reply")?
             }
-            let destroyed = notation.reconciler.destroy()?
+            let destroyed = try {
+                notation.reconciler.destroy()?
+            } catch {
+                e => fail CliError.Reconcile(e),
+            }
             print_line("Destroyed $destroyed resources")?
         }
     }

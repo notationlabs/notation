@@ -23,6 +23,31 @@ pub struct BuildOptions {
     pub out_dir: str
 }
 
+/// Reads `<app_dir>/runtime/package.blood` and extracts the package `name` field.
+pub fn discover_runtime_pkg(
+    app_dir: str,
+) -> Option<str> needs { std.sys.Fs } {
+    let manifest_path = std.path.join(std.path.join(app_dir, "runtime"), "package.blood")
+    let text = try {
+        std.sys.Fs.read_text(manifest_path)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("name:") {
+            let rest_v: view str = trimmed[5..trimmed.len()]
+            let val = rest_v.to_owned().trim()
+            if val.len() >= 2 && val.starts_with("\"") && val.ends_with("\"") {
+                let inner: view str = val[1..val.len() - 1]
+                return .Some(inner.to_owned())
+            }
+        }
+    }
+    .None
+}
+
 priv fn hash_bytes_hex(bytes: [u8]) -> str {
     let h = std.hash.Xxh64.new(0u64)
     h.update(bytes)

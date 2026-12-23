@@ -132,13 +132,13 @@ priv fn remote_key(
     id: str,
     params: Map<str, notation.resource.Value>,
 ) -> str {
-    if resource_type == "aws/sqs/queue" {
+    if resource_type == "aws/sqs/Queue" || resource_type == "aws/sqs/queue" {
         let qname = str_param(params, "queue_name") ?? id.clone()
         return "sqs:$qname"
     }
-    if resource_type == "cloudflare/kv/namespace" {
-        let title = str_param(params, "title") ?? id.clone()
-        return "kv:$title"
+    if resource_type == "cloudflare/kv/KVNamespace" || resource_type == "cloudflare/kv/namespace" {
+        let jur = str_param(params, "jurisdiction") ?? "default"
+        return "kv:$id:$jur"
     }
     "worker:$id"
 }
@@ -150,16 +150,14 @@ priv fn compute_output(
     seq: u64,
 ) -> Map<str, notation.resource.Value> {
     let out: Map<str, notation.resource.Value> = Map.new()
-    if resource_type == "aws/sqs/queue" {
+    if resource_type == "aws/sqs/Queue" || resource_type == "aws/sqs/queue" {
         let qname = str_param(params, "queue_name") ?? id.clone()
         out.insert("queue_name", .Str(qname.clone()))
         out.insert("url", .Str("https://sqs.us-east-1.amazonaws.com/123456789012/$qname"))
         out.insert("arn", .Str("arn:aws:sqs:us-east-1:123456789012:$qname"))
         return out
     }
-    if resource_type == "cloudflare/kv/namespace" {
-        let title = str_param(params, "title") ?? id.clone()
-        out.insert("title", .Str(title))
+    if resource_type == "cloudflare/kv/KVNamespace" || resource_type == "cloudflare/kv/namespace" {
         out.insert("namespace_id", .Str("kv-ns-$seq"))
         return out
     }

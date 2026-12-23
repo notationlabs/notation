@@ -1,0 +1,9 @@
+Package {
+    name: "notation_core"
+    version: "0.1.0"
+    caps: [.Fs, .Stdio]
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
+    ]
+}

@@ -1,0 +1,467 @@
+namespace notation.core
+
+/// Describes how a project loads a secret token for a remote or managed state store.
+@derive(Eq, Show)
+pub enum SecretRef {
+    Env { key: str }
+    Dotenv { path: str, key: str }
+}
+
+/// Selects where the reconciler persists resource state.
+@derive(Eq, Show)
+pub enum StateConfig {
+    Sqlite
+    Memory
+    Stateless
+    Remote { url: str, token: SecretRef }
+    Cloudflare { name: str, token: SecretRef }
+}
+
+/// Holds the parsed contents of a project's `notation.json` file.
+@derive(Eq, Show)
+pub struct ProjectConfig {
+    pub app: str
+    pub entry: str
+    pub default_stage: str
+    pub state: StateConfig
+    pub runtime_pkg: Option<str>
+}
+
+@derive(Eq, Show)
+pub enum ConfigError {
+    NotFound { path: str }
+    Io { path: str }
+    InvalidJson { message: str }
+    InvalidConfig { message: str }
+}
+
+pub fn config_file_name() -> str {
+    "notation.json"
+}
+
+/// Reports whether `value` matches Notation's name-safe rule.
+///
+/// A name-safe value has 1 to 32 ASCII lowercase letters, digits, or single
+/// hyphens, with no leading, trailing, or double hyphen.
+pub fn is_name_safe(value: str) -> bool {
+    let n = value.len()
+    if n == 0 || n > 32 {
+        return false
+    }
+    let prev_hyphen = false
+    for i in 0..n {
+        let b = value.byte(i)
+        let is_lower = b >= 97u8 && b <= 122u8
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_hyphen = b == 45u8
+        if !is_lower && !is_digit && !is_hyphen {
+            return false
+        }
+        if is_hyphen {
+            if i == 0 || i + 1 == n || prev_hyphen {
+                return false
+            }
+            prev_hyphen = true
+        } else {
+            prev_hyphen = false
+        }
+    }
+    true
+}
+
+/// Reports whether `value` is a valid Notation resource ID.
+///
+/// Resource IDs have 1 to 64 ASCII letters, digits, hyphens, or underscores.
+pub fn is_valid_resource_id(value: str) -> bool {
+    let n = value.len()
+    if n == 0 || n > 64 {
+        return false
+    }
+    for i in 0..n {
+        let b = value.byte(i)
+        let is_lower = b >= 97u8 && b <= 122u8
+        let is_upper = b >= 65u8 && b <= 90u8
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_dash = b == 45u8 || b == 95u8
+        if !is_lower && !is_upper && !is_digit && !is_dash {
+            return false
+        }
+    }
+    true
+}
+
+/// Checks that `value` is an HTTPS origin without a path, credentials, or query string.
+pub fn validate_https_origin(value: str) -> str fails { ConfigError } {
+    if !value.starts_with("https://") {
+        fail ConfigError.InvalidConfig {
+            message: "state.url must be an HTTPS origin without a path, credentials or query string",
+        }
+    }
+    let rest_view: view str = value[8..value.len()]
+    let rest: str = rest_view.to_owned()
+    let trimmed: str = if rest.ends_with("/") {
+        let tview: view str = rest[0..rest.len() - 1]
+        tview.to_owned()
+    } else {
+        rest
+    }
+    if trimmed.is_empty()
+        || trimmed.contains("/")
+        || trimmed.contains("?")
+        || trimmed.contains("#")
+        || trimmed.contains("@")
+        || trimmed.contains(" ")
+    {
+        fail ConfigError.InvalidConfig {
+            message: "state.url must be an HTTPS origin without a path, credentials or query string",
+        }
+    }
+    "https://$trimmed"
+}
+
+priv fn parse_secret_ref(c: std.json.Cursor) -> SecretRef fails { ConfigError } {
+    let kind = try { c.kind()? } catch {
+        std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+            message: "state.token must be a JSON object",
+        },
+    }
+    if kind != .Object {
+        fail ConfigError.InvalidConfig {
+            message: "state.token must be a JSON object",
+        }
+    }
+    let token_type = try { c.opt_str("type")? } catch {
+        std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+            message: "state.token.type must be a string",
+        },
+    }
+    match token_type {
+        .Some(t) => {
+            if t == "env" {
+                let key = try { c.opt_str("key")? } catch {
+                    std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                        message: "state.token.key must be a string",
+                    },
+                }
+                match key {
+                    .Some(k) => {
+                        if k.is_empty() {
+                            fail ConfigError.InvalidConfig {
+                                message: "state.token.key must not be empty",
+                            }
+                        }
+                        SecretRef.Env { key: k }
+                    },
+                    .None => fail ConfigError.InvalidConfig {
+                        message: "state.token with type \"env\" requires key",
+                    },
+                }
+            } else if t == "dotenv" {
+                let key = try { c.opt_str("key")? } catch {
+                    std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                        message: "state.token.key must be a string",
+                    },
+                }
+                let path_opt = try { c.opt_str("path")? } catch {
+                    std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                        message: "state.token.path must be a string",
+                    },
+                }
+                let path = path_opt ?? ".env"
+                match key {
+                    .Some(k) => {
+                        if k.is_empty() || path.is_empty() {
+                            fail ConfigError.InvalidConfig {
+                                message: "state.token path and key must not be empty",
+                            }
+                        }
+                        SecretRef.Dotenv { path, key: k }
+                    },
+                    .None => fail ConfigError.InvalidConfig {
+                        message: "state.token with type \"dotenv\" requires key",
+                    },
+                }
+            } else {
+                fail ConfigError.InvalidConfig {
+                    message: "unknown state.token type \"$t\"",
+                }
+            }
+        },
+        .None => fail ConfigError.InvalidConfig {
+            message: "state.token requires a type field (\"env\" or \"dotenv\")",
+        },
+    }
+}
+
+priv fn parse_state(c: std.json.Cursor) -> StateConfig fails { ConfigError } {
+    let kind = try { c.kind()? } catch {
+        std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+            message: "state must be \"sqlite\", \"memory\", false, or a state object",
+        },
+    }
+    match kind {
+        .Str => {
+            let s = try { c.as_str()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "state string could not be decoded",
+                },
+            }
+            if s == "sqlite" {
+                return .Sqlite
+            }
+            if s == "memory" {
+                return .Memory
+            }
+            if s == "none" {
+                return .Stateless
+            }
+            fail ConfigError.InvalidConfig {
+                message: "unknown state \"$s\" (expected \"sqlite\", \"memory\", \"none\", or false)",
+            }
+        },
+        .Bool => {
+            let b = try { c.as_bool()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "state boolean could not be decoded",
+                },
+            }
+            if !b {
+                return .Stateless
+            }
+            fail ConfigError.InvalidConfig {
+                message: "state may be false for stateless mode, not true",
+            }
+        },
+        .Object => {
+            let st_type = try { c.opt_str("type")? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "state.type must be a string",
+                },
+            }
+            let token_cur = try { c.get_field("token")? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "state.token could not be read",
+                },
+            }
+            let token = match token_cur {
+                .Some(tc) => parse_secret_ref(tc)?,
+                .None => fail ConfigError.InvalidConfig {
+                    message: "remote and cloudflare state stores require a token",
+                },
+            }
+            match st_type {
+                .Some(t) => {
+                    if t == "remote" {
+                        let url_opt = try { c.opt_str("url")? } catch {
+                            std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                                message: "state.url must be a string",
+                            },
+                        }
+                        match url_opt {
+                            .Some(raw_url) => {
+                                let origin = validate_https_origin(raw_url)?
+                                return .Remote { url: origin, token }
+                            },
+                            .None => fail ConfigError.InvalidConfig {
+                                message: "remote state store requires url",
+                            },
+                        }
+                    }
+                    if t == "cloudflare" {
+                        let name_opt = try { c.opt_str("name")? } catch {
+                            std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                                message: "state.name must be a string",
+                            },
+                        }
+                        match name_opt {
+                            .Some(name) => {
+                                if name.is_empty() {
+                                    fail ConfigError.InvalidConfig {
+                                        message: "cloudflare state store name must not be empty",
+                                    }
+                                }
+                                return .Cloudflare { name, token }
+                            },
+                            .None => fail ConfigError.InvalidConfig {
+                                message: "cloudflare state store requires name",
+                            },
+                        }
+                    }
+                    fail ConfigError.InvalidConfig {
+                        message: "unknown state.type \"$t\" (expected \"remote\" or \"cloudflare\")",
+                    }
+                },
+                .None => {
+                    // Accept `{ "url": "...", "token": ... }` without a type field to match TS.
+                    let url_opt = try { c.opt_str("url")? } catch {
+                        std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                            message: "state.url must be a string",
+                        },
+                    }
+                    match url_opt {
+                        .Some(raw_url) => {
+                            let origin = validate_https_origin(raw_url)?
+                            return .Remote { url: origin, token }
+                        },
+                        .None => fail ConfigError.InvalidConfig {
+                            message: "state object requires url or type \"cloudflare\"",
+                        },
+                    }
+                },
+            }
+        },
+        _ => fail ConfigError.InvalidConfig {
+            message: "state must be \"sqlite\", \"memory\", false, or a state object",
+        },
+    }
+}
+
+/// Parses and validates a `notation.json` document into a `ProjectConfig`.
+pub fn parse_project_config(json_text: str) -> ProjectConfig fails { ConfigError } {
+    let bytes = std.bytes.of_str(json_text)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let kind = try { root.kind()? } catch {
+        std.json.Bad { .. } => fail ConfigError.InvalidJson {
+            message: "notation.json is not valid JSON",
+        },
+    }
+    if kind != .Object {
+        fail ConfigError.InvalidConfig {
+            message: "notation.json root value must be a JSON object",
+        }
+    }
+
+    let app: Option<str> = .None
+    let entry: Option<str> = .None
+    let default_stage: Option<str> = .None
+    let state: Option<StateConfig> = .None
+    let runtime_pkg: Option<str> = .None
+
+    let iter = root
+    while true {
+        let next = try { iter.next_field()? } catch {
+            std.json.Bad { .. } => fail ConfigError.InvalidJson {
+                message: "notation.json contains malformed fields",
+            },
+        }
+        let field = match next {
+            .Some(f) => f,
+            .None => break,
+        }
+        let key = try { field.key_str()? } catch {
+            std.json.Bad { .. } => fail ConfigError.InvalidJson {
+                message: "notation.json contains an invalid field key",
+            },
+        }
+        if key == "app" {
+            let v = try { field.value.as_str()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "app must be a string",
+                },
+            }
+            app = .Some(v)
+        } else if key == "entry" {
+            let v = try { field.value.as_str()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "entry must be a string",
+                },
+            }
+            entry = .Some(v)
+        } else if key == "defaultStage" {
+            let v = try { field.value.as_str()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "defaultStage must be a string",
+                },
+            }
+            default_stage = .Some(v)
+        } else if key == "state" {
+            state = .Some(parse_state(field.value)?)
+        } else if key == "runtime" {
+            let v = try { field.value.as_str()? } catch {
+                std.json.Bad { .. } => fail ConfigError.InvalidConfig {
+                    message: "runtime must be a string",
+                },
+            }
+            if !v.is_empty() {
+                runtime_pkg = .Some(v)
+            }
+        } else if key == "$$schema" {
+            // Allow standard JSON Schema editor metadata.
+            ()
+        } else {
+            fail ConfigError.InvalidConfig {
+                message: "unknown key \"$key\" in notation.json",
+            }
+        }
+    }
+
+    let app_val = match app {
+        .Some(v) => v,
+        .None => fail ConfigError.InvalidConfig {
+            message: "app is required in notation.json",
+        },
+    }
+    if !is_name_safe(app_val) {
+        fail ConfigError.InvalidConfig {
+            message: "app \"$app_val\" is not name-safe (use 1 to 32 chars from a-z, 0-9, and single hyphens)",
+        }
+    }
+
+    let entry_val = match entry {
+        .Some(v) => v,
+        .None => fail ConfigError.InvalidConfig {
+            message: "entry is required in notation.json",
+        },
+    }
+    if entry_val.is_empty() {
+        fail ConfigError.InvalidConfig {
+            message: "entry must not be empty",
+        }
+    }
+
+    let stage_val = default_stage ?? "dev"
+    if !is_name_safe(stage_val) {
+        fail ConfigError.InvalidConfig {
+            message: "defaultStage \"$stage_val\" is not name-safe",
+        }
+    }
+
+    let state_val = match state {
+        .Some(s) => s,
+        .None => fail ConfigError.InvalidConfig {
+            message: "state is required in notation.json",
+        },
+    }
+
+    ProjectConfig {
+        app: app_val,
+        entry: entry_val,
+        default_stage: stage_val,
+        state: state_val,
+        runtime_pkg,
+    }
+}
+
+/// Reads and parses `<app_dir>/notation.json` from disk.
+pub fn load_project_config(
+    app_dir: str,
+) -> ProjectConfig needs { std.sys.Fs } fails { ConfigError } {
+    let path = std.path.join(app_dir, config_file_name())
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => fail ConfigError.Io { path },
+    }
+    if !exists {
+        fail ConfigError.NotFound { path }
+    }
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail ConfigError.Io { path },
+        std.Malformed { .. } => fail ConfigError.InvalidJson {
+            message: "notation.json is not valid UTF-8",
+        },
+    }
+    parse_project_config(text)?
+}

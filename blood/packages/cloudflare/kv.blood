@@ -2,22 +2,22 @@ namespace notation.cloudflare.kv
 
 /// Cloudflare KV namespace resource schema (mirrors `@notation/cloudflare/kv`).
 ///
-/// Omits `physical_name` so changing `title` uses delete-first replacement.
+/// Title can be updated in place; changing jurisdiction forces delete-first replacement.
 @derive(notation.resource.Resource)
-@notation.resource.Resource(resource_type: "cloudflare/kv/namespace")
+@notation.resource.Resource(resource_type: "cloudflare/kv/KVNamespace")
 pub struct KvNamespace {
-    @notation.resource.Resource(replace: true)
     pub title: str
+    @notation.resource.Resource(replace: true)
+    pub jurisdiction: Option<str>
     @notation.resource.Resource(output: true)
     pub namespace_id: str = ""
 }
 
 /// Declares a Cloudflare KV namespace (mirrors TypeScript `kvNamespace({ id, ... })`).
 pub fn kv_namespace(
-    id: str,
     cfg: KvNamespace.Config,
 ) -> KvNamespace.Handle needs { notation.resource.Graph } {
-    KvNamespace.declare(id, cfg)
+    KvNamespace.declare(cfg)
 }
 
 /// Runtime KV service consumed by Worker handlers.

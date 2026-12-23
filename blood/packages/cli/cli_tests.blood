@@ -1,16 +1,70 @@
 namespace notation.cli_tests
 
-test "jobs-api infra declares expected dependency graph and routes" {
-    let cfg = jobs_api.infra.config()
-    assert cfg.app == "jobs-api"
-    assert cfg.default_stage == "dev"
+priv fn build_variant_stack(
+    timeout: i64,
+    fifo: bool,
+    kv_title: str,
+    kv_jurisdiction: Option<str>,
+    include_audit: bool,
+) -> Vec<notation.resource.ResourceDecl> {
+    provide { notation.resource.Graph.Collect } {
+        let jobs_dlq = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+            id: "jobs-dlq",
+            fifo: .Lit(fifo),
+        })
+        let jobs = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+            id: "jobs",
+            fifo: .Lit(fifo),
+            visibility_timeout: .Lit(timeout),
+            dead_letter_queue: .Some(notation.aws.sqs.DeadLetterQueue.of(jobs_dlq, 3)),
+        })
+        let jur_inp: Option<notation.resource.Input<str>> = match kv_jurisdiction {
+            .Some(j) => .Some(.Lit(j.clone())),
+            .None => .None,
+        }
+        let cache = notation.cloudflare.kv.kv_namespace(notation.cloudflare.kv.KvNamespace.Config {
+            id: "cache",
+            title: .Lit(kv_title.clone()),
+            jurisdiction: move jur_inp,
+        })
+        let audit_uri = notation.resource.text([
+            .Text("sqs-audit://"),
+            jobs.arn.part(),
+            .Text("/events"),
+        ])
 
-    let decls = notation.cli.collect_jobs_api()
-    assert decls.len() == 5
+        let pb_api = notation.resource.params_new()
+        notation.aws.sqs.params_put_queue_binding(mut pb_api, "env.JOBS_QUEUE_URL", jobs)
+        notation.cloudflare.kv.params_put_kv_binding(mut pb_api, "env.CACHE_NS_ID", cache)
+        notation.resource.params_put_str(mut pb_api, "env.JOBS_AUDIT_URI", audit_uri)
+        let api = notation.cloudflare.workers.declare_worker_parts("api", "2026-10-12", "", move pb_api)
+        api.route("POST /jobs")
+        api.route("GET /jobs/:id")
 
+        if include_audit {
+            let audit_q = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+                id: "audit",
+                visibility_timeout: .Lit(60),
+            })
+            let pb_audit = notation.resource.params_new()
+            notation.aws.sqs.params_put_queue_binding(mut pb_audit, "env.AUDIT_QUEUE_URL", audit_q)
+            let _ = notation.cloudflare.workers.declare_worker_parts("audit-worker", "2026-10-12", "", move pb_audit)
+        }
+        notation.resource.Graph.Inspect.snapshot()
+    }
+}
+
+test "dead_letter_queue tracks nested OutputRef dependency and resolves redrive policy" {
+    let decls = build_variant_stack(30, false, "todos-cache", .None, true)
+    assert decls.len() == 6
+
+    let jobs_deps: Vec<str> = []
     let api_deps: Vec<str> = []
     let route_count: u64 = 0
     for d in decls {
+        if d.id == "jobs" {
+            jobs_deps = d.dependency_ids()
+        }
         if d.id == "api" {
             api_deps = d.dependency_ids()
             if d.contributions.get_cloned("routes") is .Some(rs) {
@@ -18,75 +72,54 @@ test "jobs-api infra declares expected dependency graph and routes" {
             }
         }
     }
+    assert jobs_deps == ["jobs-dlq"]
     assert api_deps == ["cache", "jobs"]
     assert route_count == 2
 }
 
-priv fn build_variant_stack(
-    timeout: i64,
-    fifo: bool,
-    kv_title: str,
-    include_audit: bool,
-) -> Vec<notation.resource.ResourceDecl> {
-    provide { notation.resource.Graph.Collect } {
-        let jobs = notation.aws.sqs.queue("jobs", notation.aws.sqs.Queue.Config {
-            visibility_timeout: .Lit(timeout),
-            fifo: .Lit(fifo),
-            retry: notation.aws.sqs.RetryPolicy {},
-        })
-        let cache = notation.cloudflare.kv.kv_namespace("cache", notation.cloudflare.kv.KvNamespace.Config {
-            title: .Lit(kv_title.clone()),
-        })
-        let audit_uri = notation.resource.text([
-            .Text("sqs-audit://"),
-            notation.resource.part(jobs.arn),
-            .Text("/events"),
-        ])
-        let api = jobs_api.runtime.JobsApi.declare(jobs_api.runtime.JobsApi.Inputs {
-            jobs: move jobs,
-            cache: move cache,
-            audit_uri: move audit_uri,
-        })
-        api.route("POST /jobs")
-        if include_audit {
-            let audit_q = notation.aws.sqs.queue("audit", notation.aws.sqs.Queue.Config {
-                visibility_timeout: .Lit(60),
-                retry: notation.aws.sqs.RetryPolicy {},
-            })
-            let _ = jobs_api.runtime.AuditWorker.declare(jobs_api.runtime.AuditWorker.Inputs {
-                audit_queue: move audit_q,
-            })
-        }
-        notation.resource.Graph.Inspect.snapshot()
-    }
-}
-
-test "end-to-end deploy, create-first replace, orphan sweep, and destroy" {
+test "end-to-end deploy, create-first replace, in-place KV rename, orphan sweep, and destroy" {
     let ddb = notation.durable.DurableDb.new_shared()
     defer notation.durable.DurableDb.close(move ddb)
     let cdb = notation.cloud.MockCloudDb.new_shared()
     defer notation.cloud.MockCloudDb.close(move cdb)
 
-    let v1 = notation.cli.collect_jobs_api()
+    let v1 = build_variant_stack(30, false, "todos-cache", .None, true)
     provide {
         notation.durable.Durable.Memory(ddb.share()),
         notation.cloud.Cloud.Mock(cdb.share()),
         notation.reconciler.Events.Silent,
     } {
         let s1 = notation.reconciler.deploy(v1, true)?
-        assert s1.created == 5
+        assert s1.created == 6
 
+        // Verify dead_letter_queue resolved into nested Obj with the DLQ's real ARN.
+        if notation.durable.Durable.state_get("jobs") is .Some(j) {
+            if j.params.get_cloned("dead_letter_queue") is .Some(.Obj(dlq_obj)) {
+                assert dlq_obj.get_cloned("maxReceiveCount") == .Some(.Int(3))
+                if dlq_obj.get_cloned("deadLetterTargetArn") is .Some(.Str(arn)) {
+                    assert arn.starts_with("arn:aws:sqs:us-east-1:123456789012:jobs-dlq-")
+                } else {
+                    assert false
+                }
+            } else {
+                assert false
+            }
+        } else {
+            assert false
+        }
+
+        // Flip fifo (create-first replace on jobs-dlq and jobs), rename KV title (in-place update), drop audit.
         notation.durable.DurableDb.clear_journal(ddb)
-        let v2 = build_variant_stack(30, true, "todos-cache", false)
+        let v2 = build_variant_stack(30, true, "todos-cache-v2", .None, false)
         let s2 = notation.reconciler.deploy(v2, true)?
-        assert s2.replaced == 1
-        assert s2.updated == 1
-        assert s2.retired_swept == 1
+        assert s2.replaced == 2
+        assert s2.updated == 2
+        assert s2.retired_swept == 2
         assert s2.orphans_deleted == 2
 
         notation.durable.DurableDb.clear_journal(ddb)
         let destroyed = notation.reconciler.destroy()?
-        assert destroyed == 3
+        assert destroyed == 4
         assert notation.cloud.MockCloudDb.live_keys(cdb).is_empty()
     }
 }
@@ -106,10 +139,12 @@ test "property: random edits with injected crashes always converge" (seed: u64) 
     let rng: u64 = seed + 1
     let rounds = (lcg_next(mut rng) % 4) + 2
     for _r in 0..rounds {
+        let jur: Option<str> = if (lcg_next(mut rng) % 2) == 1 { .Some("eu") } else { .None }
         let decls = build_variant_stack(
             ((lcg_next(mut rng) % 60) + 10).to_i64(),
             (lcg_next(mut rng) % 2) == 1,
             if (lcg_next(mut rng) % 2) == 1 { "cache-a" } else { "cache-b" },
+            jur,
             (lcg_next(mut rng) % 2) == 1,
         )
         notation.durable.DurableDb.clear_journal(ddb)

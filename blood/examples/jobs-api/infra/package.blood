@@ -1,8 +1,10 @@
 Package {
     name: "jobs_api_infra"
     version: "0.1.0"
-    caps: [.Env]
+    entry: "jobs_api.infra.main"
+    caps: [.Env, .Fs, .Stdio]
     deps: [
+        Dep { name: "notation_core", source: .Path { path: "../../../packages/core" }, caps: [.Fs, .Stdio] }
         Dep { name: "notation_resource", source: .Path { path: "../../../packages/resource" }, caps: [] }
         Dep { name: "notation_aws", source: .Path { path: "../../../packages/aws" }, caps: [.Env] }
         Dep { name: "notation_cloudflare", source: .Path { path: "../../../packages/cloudflare" }, caps: [.Env] }

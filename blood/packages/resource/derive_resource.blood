@@ -6,6 +6,7 @@ pub struct ResourceAttrs {
     pub physical_name: str = ""
     pub replace: bool = false
     pub output: bool = false
+    pub expr: bool = false
 }
 
 @deriver(
@@ -48,6 +49,10 @@ pub struct ResourceAttrs {
         opt_none_input_int,
         opt_none_input_bool,
         empty_str_vec,
+        params_put_opt_json,
+        params_put_expr_val,
+        params_put_opt_expr_val,
+        opt_none_typed,
     ],
 )
 pub trait Resource {}
@@ -60,7 +65,10 @@ priv enum FieldKind {
     OptInt
     OptBool
     StrList
-    NestedJson { def: std.meta.Def }
+    NestedJson { inner_ty: std.meta.Ty }
+    OptNestedJson { inner_ty: std.meta.Ty }
+    NestedExpr { inner_ty: std.meta.Ty }
+    OptNestedExpr { inner_ty: std.meta.Ty }
 }
 
 priv struct ParsedField {
@@ -136,6 +144,7 @@ priv fn classify_field_ty(
     field_name: str,
     ty: std.meta.Ty,
     is_output: bool,
+    is_expr: bool,
 ) -> FieldKind fails { std.meta.Refused } {
     match std.meta.ty_node(s, ty) {
         .Str => .Str,
@@ -144,7 +153,7 @@ priv fn classify_field_ty(
             .I64 => .Int,
             _ => fail std.meta.Refused {
                 field: field_name.clone(),
-                reason: "Resource fields support str, i64, bool, Option<scalar>, Vec<str>, and nested @derive(std.Json) structs",
+                reason: "Resource fields support str, i64, bool, Option<T>, Vec<str>, and nested structs",
             },
         },
         .Named { def, args } => {
@@ -156,13 +165,29 @@ priv fn classify_field_ty(
             }
             let dinfo = std.meta.def_info(s, def)
             if (dinfo.name == "Option" || dinfo.path == "std.Option") && args.len() == 1 {
-                match std.meta.ty_node(s, args[0]) {
+                let inner_ty = args[0]
+                match std.meta.ty_node(s, inner_ty) {
                     .Str => return .OptStr,
                     .Bool => return .OptBool,
                     .Scalar { kind: .I64 } => return .OptInt,
+                    .Named { def: inner_def, .. } => {
+                        let inner_info = std.meta.def_info(s, inner_def)
+                        match inner_info.shape {
+                            .Struct { linear: false, .. } => {
+                                if is_expr {
+                                    return .OptNestedExpr { inner_ty }
+                                }
+                                return .OptNestedJson { inner_ty }
+                            },
+                            _ => fail std.meta.Refused {
+                                field: field_name.clone(),
+                                reason: "Option resource fields support str, i64, bool, or non-linear structs",
+                            },
+                        }
+                    },
                     _ => fail std.meta.Refused {
                         field: field_name.clone(),
-                        reason: "Option resource fields support str, i64, and bool",
+                        reason: "Option resource fields support str, i64, bool, or non-linear structs",
                     },
                 }
             }
@@ -176,7 +201,13 @@ priv fn classify_field_ty(
                 }
             }
             match dinfo.shape {
-                .Struct { linear: false, .. } => .NestedJson { def },
+                .Struct { linear: false, .. } => {
+                    if is_expr {
+                        .NestedExpr { inner_ty: ty }
+                    } else {
+                        .NestedJson { inner_ty: ty }
+                    }
+                },
                 _ => fail std.meta.Refused {
                     field: field_name.clone(),
                     reason: "unsupported Resource field type ${dinfo.path}",
@@ -284,18 +315,29 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
     let u_none_int = s.uses[27]
     let u_none_bool = s.uses[28]
     let u_empty_vec = s.uses[29]
+    let u_put_opt_json = s.uses[30]
+    let u_put_expr_val = s.uses[31]
+    let u_put_opt_expr_val = s.uses[32]
+    let u_none_typed = s.uses[33]
 
     let parsed: Vec<ParsedField> = []
     for f in raw_fields {
+        if f.name == "id" {
+            fail std.meta.Refused {
+                field: "id",
+                reason: "id is reserved and automatically added to Config and Handle",
+            }
+        }
         let is_output = std.meta.attr_bool(f.attrs, "output")?
         let is_replace = std.meta.attr_bool(f.attrs, "replace")?
+        let is_expr = std.meta.attr_bool(f.attrs, "expr")?
         if is_output && is_replace {
             fail std.meta.Refused {
                 field: f.name.clone(),
                 reason: "an output field cannot also be marked replace: true",
             }
         }
-        let kind = classify_field_ty(s, f.name, f.ty, is_output)?
+        let kind = classify_field_ty(s, f.name, f.ty, is_output, is_expr)?
         parsed.push(ParsedField {
             name: f.name.clone(),
             ty: f.ty,
@@ -314,7 +356,10 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
     let graph_ty = std.meta.push_ty(mut b, .Named { def: u_graph, args: [] })
     let pb_ty = std.meta.push_ty(mut b, .Named { def: u_pb_ty, args: [] })
 
-    let config_fields: Vec<std.meta.StructField> = []
+    // `id` is the first field of `<T>.Config`, matching TypeScript `queue({ id, ... })`.
+    let config_fields: Vec<std.meta.StructField> = [
+        std.meta.StructField { name: "id", ty: str_ty, default: .None },
+    ]
     for pf in parsed {
         if !pf.is_output {
             match pf.kind {
@@ -366,11 +411,19 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
                         default: .Some(dflt),
                     })
                 },
-                .NestedJson { .. } => {
+                .NestedJson { .. } | .NestedExpr { .. } => {
                     config_fields.push(std.meta.StructField {
                         name: pf.name.clone(),
                         ty: pf.ty,
                         default: .None,
+                    })
+                },
+                .OptNestedJson { inner_ty } | .OptNestedExpr { inner_ty } => {
+                    let dflt = mk_call_typed(mut b, u_none_typed, [inner_ty], [])
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: pf.ty,
+                        default: .Some(dflt),
                     })
                 },
             }
@@ -438,8 +491,7 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
     let handle_def = std.meta.emitted_def(1u64)
     let schema_fn_def = std.meta.emitted_def(2u64)
 
-    let id_param = std.meta.push_expr(mut b, .Param { index: 0u32 })
-    let cfg_param = std.meta.push_expr(mut b, .Param { index: 1u32 })
+    let cfg_param = std.meta.push_expr(mut b, .Param { index: 0u32 })
 
     let decl_stmts: Vec<std.meta.Expr> = []
     for pf in parsed {
@@ -458,32 +510,38 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
                 .OptInt => decl_stmts.push(mk_call(mut b, u_put_opt_int, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
                 .OptBool => decl_stmts.push(mk_call(mut b, u_put_opt_bool, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
                 .StrList => decl_stmts.push(mk_call(mut b, u_put_str_list, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
-                .NestedJson { .. } => decl_stmts.push(mk_call_typed(mut b, u_put_json, [pf.ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .NestedJson { inner_ty } => decl_stmts.push(mk_call_typed(mut b, u_put_json, [inner_ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .OptNestedJson { inner_ty } => decl_stmts.push(mk_call_typed(mut b, u_put_opt_json, [inner_ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .NestedExpr { inner_ty } => decl_stmts.push(mk_call_typed(mut b, u_put_expr_val, [inner_ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .OptNestedExpr { inner_ty } => decl_stmts.push(mk_call_typed(mut b, u_put_opt_expr_val, [inner_ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
             }
         }
     }
 
+    let id_field_decl = std.meta.push_expr(mut b, .Field { field: "id", base: cfg_param })
     let schema_val = mk_call(mut b, schema_fn_def, [])
     let pb_move_loc = mk_local(mut b, "__pb")
     decl_stmts.push(mk_call(mut b, u_declare_from_parts, [
-        mk_read(id_param),
+        mk_read(id_field_decl),
         mk_move(schema_val),
         mk_move(pb_move_loc),
     ]))
 
-    let id_cloned = mk_call(mut b, u_str_clone, [mk_read(id_param)])
+    let id_field_handle = std.meta.push_expr(mut b, .Field { field: "id", base: cfg_param })
+    let id_cloned = mk_call(mut b, u_str_clone, [mk_read(id_field_handle)])
     let handle_inits: Vec<std.meta.FieldInit> = [
         std.meta.FieldInit { name: "id", value: id_cloned },
     ]
     for pf in parsed {
         if pf.is_output {
+            let id_field_out = std.meta.push_expr(mut b, .Field { field: "id", base: cfg_param })
             let fname_e = mk_str(mut b, pf.name.clone())
             let out_fn = match pf.kind {
                 .Str => u_out_str,
                 .Int => u_out_int,
                 _ => u_out_bool,
             }
-            let out_val = mk_call(mut b, out_fn, [mk_read(id_param), mk_read(fname_e)])
+            let out_val = mk_call(mut b, out_fn, [mk_read(id_field_out), mk_read(fname_e)])
             handle_inits.push(std.meta.FieldInit {
                 name: pf.name.clone(),
                 value: out_val,
@@ -512,7 +570,6 @@ priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails {
     let item_declare = std.meta.Item.Fn {
         name: "${info.name}.declare",
         params: [
-            mk_param_sig("id", str_ty),
             mk_param_sig("cfg", config_ty),
         ],
         return_type: handle_ty,

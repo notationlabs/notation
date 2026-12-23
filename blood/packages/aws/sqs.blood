@@ -1,22 +1,42 @@
 namespace notation.aws.sqs
 
-/// Nested retry policy stored alongside queue parameters.
-@derive(std.Json, Eq, Show, Default)
-pub struct RetryPolicy {
-    pub max_receives: i64 = 3i64
-    pub backoff_secs: i64 = 5i64
+/// Dead-letter queue redrive configuration (mirrors TS `DeadLetterQueueConfig`).
+pub struct DeadLetterQueue {
+    pub queue_arn: notation.resource.Input<str>
+    pub max_receive_count: i64
+}
+
+/// Builds a `DeadLetterQueue` referencing a managed SQS queue handle.
+pub fn DeadLetterQueue.of(dlq: Queue.Handle, max_receive_count: i64) -> DeadLetterQueue {
+    DeadLetterQueue {
+        queue_arn: .Ref(dlq.arn.clone()),
+        max_receive_count,
+    }
+}
+
+impl notation.resource.ToValueExpr for DeadLetterQueue {
+    fn to_value_expr(value: DeadLetterQueue) -> notation.resource.ValueExpr {
+        let fields: Map<str, notation.resource.ValueExpr> = Map.new()
+        fields.insert("deadLetterTargetArn", notation.resource.Input.str_expr(value.queue_arn))
+        fields.insert("maxReceiveCount", .Literal(.Int(value.max_receive_count)))
+        .Obj(move fields)
+    }
 }
 
 /// SQS Queue resource schema (mirrors `@notation/aws/sqs`).
 @derive(notation.resource.Resource)
-@notation.resource.Resource(resource_type: "aws/sqs/queue", physical_name: "queue_name")
+@notation.resource.Resource(resource_type: "aws/sqs/Queue", physical_name: "queue_name")
 pub struct Queue {
-    pub visibility_timeout: i64 = 30i64
     @notation.resource.Resource(replace: true)
     pub fifo: bool = false
-    pub description: Option<str>
-    pub tags: Vec<str>
-    pub retry: RetryPolicy
+    pub visibility_timeout: i64 = 30i64
+    pub message_retention_period: Option<i64>
+    pub delay_seconds: Option<i64>
+    pub receive_message_wait_time: Option<i64>
+    pub maximum_message_size: Option<i64>
+    pub content_based_deduplication: Option<bool>
+    @notation.resource.Resource(expr: true)
+    pub dead_letter_queue: Option<DeadLetterQueue>
     @notation.resource.Resource(output: true)
     pub url: str = ""
     @notation.resource.Resource(output: true)
@@ -25,10 +45,9 @@ pub struct Queue {
 
 /// Declares an SQS queue (mirrors TypeScript `queue({ id, ... })`).
 pub fn queue(
-    id: str,
     cfg: Queue.Config,
 ) -> Queue.Handle needs { notation.resource.Graph } {
-    Queue.declare(id, cfg)
+    Queue.declare(cfg)
 }
 
 /// Runtime SQS service consumed by application handlers.

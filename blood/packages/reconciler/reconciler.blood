@@ -295,6 +295,47 @@ priv fn eval_expr(
             }
             .Str(move out)
         },
+        .List(items) => {
+            let vals: Vec<notation.resource.Value> = []
+            for item in items {
+                let resolved = eval_expr(
+                    resource_id,
+                    item,
+                    outputs,
+                    unknown_ids,
+                    allow_unknown,
+                )?
+                if resolved == .Unknown {
+                    return .Unknown
+                }
+                vals.push(move resolved)
+            }
+            .List(move vals)
+        },
+        .Obj(fields) => {
+            let keys: Vec<str> = []
+            for k in fields.keys_view() {
+                keys.push(k.clone())
+            }
+            keys.sort()
+            let vals: Map<str, notation.resource.Value> = Map.new()
+            for k in keys {
+                if fields.get_cloned(k) is .Some(fe) {
+                    let resolved = eval_expr(
+                        resource_id,
+                        fe,
+                        outputs,
+                        unknown_ids,
+                        allow_unknown,
+                    )?
+                    if resolved == .Unknown {
+                        return .Unknown
+                    }
+                    vals.insert(k.clone(), move resolved)
+                }
+            }
+            .Obj(move vals)
+        },
     }
 }
 

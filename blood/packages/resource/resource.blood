@@ -1,16 +1,5 @@
 namespace notation.resource
 
-/// Project configuration matching TypeScript's `defineConfig({ app, defaultStage })`.
-@derive(Eq, Show)
-pub struct Config {
-    pub app: str
-    pub default_stage: str = "dev"
-}
-
-pub fn define_config(move cfg: Config) -> Config {
-    cfg
-}
-
 /// Serializable value used for resource params, outputs, and persisted state.
 @derive(std.Json, Eq, Show)
 pub enum Value {
@@ -37,6 +26,14 @@ pub enum ValueExpr {
     Literal(Value)
     OutputRef { resource_id: str, field: str }
     Template(Vec<TemplatePart>)
+    List(Vec<ValueExpr>)
+    Obj(Map<str, ValueExpr>)
+}
+
+/// Converts a structured resource config value into a `ValueExpr` while
+/// preserving nested `OutputRef` dependency edges.
+pub trait ToValueExpr {
+    fn to_value_expr(value: Self) -> ValueExpr
 }
 
 /// Typed reference to an output field of another resource.
@@ -53,6 +50,16 @@ pub fn Output.of<T>(resource_id: str, field: str) -> Output<T> {
     Output { resource_id: resource_id.clone(), field: field.clone(), marker: .None }
 }
 
+/// Wraps an `Output<T>` as an `Input<T>.Ref`.
+pub fn Output.as_input<T>(out: Output<T>) -> Input<T> {
+    .Ref(Output.of<T>(out.resource_id, out.field))
+}
+
+/// Wraps an `Output<str>` as a template segment for `notation.resource.text([...])`.
+pub fn Output.part(out: Output<str>) -> TemplatePart {
+    .Output { resource_id: out.resource_id.clone(), field: out.field.clone() }
+}
+
 /// Typed configuration input accepting a literal, an output reference, or a template.
 pub enum Input<T> {
     Lit(T)
@@ -61,14 +68,13 @@ pub enum Input<T> {
 }
 
 /// Joins string literals and `Output<str>` references into a template `Input<str>`.
-/// Mirrors TypeScript Notation's `text\`...\`` tagged template literal.
 pub fn text(move parts: Vec<TemplatePart>) -> Input<str> {
     .Format(move parts)
 }
 
 /// Wraps a typed `Output<str>` as a segment for `notation.resource.text([...])`.
 pub fn part(out: Output<str>) -> TemplatePart {
-    .Output { resource_id: out.resource_id.clone(), field: out.field.clone() }
+    out.part()
 }
 
 pub fn Input.str_expr(inp: Input<str>) -> ValueExpr {
@@ -132,11 +138,11 @@ pub struct GraphState {
     pub index: Map<str, u64>
 }
 
-priv fn graph_state_empty() -> GraphState {
+pub fn GraphState.empty() -> GraphState {
     GraphState { decls: [], index: Map.new() }
 }
 
-priv fn graph_declare(
+pub fn graph_state_declare(
     state: std.sync.Shared<std.sync.Mutex<GraphState>>,
     move decl: ResourceDecl,
 ) {
@@ -148,7 +154,7 @@ priv fn graph_declare(
     }
 }
 
-priv fn graph_contribute(
+pub fn graph_state_contribute(
     state: std.sync.Shared<std.sync.Mutex<GraphState>>,
     target_id: str,
     field: str,
@@ -182,14 +188,14 @@ priv fn graph_snapshot(
 
 pub layer Graph.Collect: Graph, Graph.Inspect {
     let state: std.sync.Shared<std.sync.Mutex<GraphState>> =
-        std.sync.Shared.new_mutex<GraphState>(graph_state_empty())
+        std.sync.Shared.new_mutex<GraphState>(GraphState.empty())
 
     fn declare(move decl: ResourceDecl) {
-        graph_declare(state, move decl)
+        graph_state_declare(state, move decl)
     }
 
     fn contribute(target_id: str, field: str, move item: ValueExpr) {
-        graph_contribute(state, target_id, field, move item)
+        graph_state_contribute(state, target_id, field, move item)
     }
 
     fn snapshot() -> Vec<ResourceDecl> {
@@ -227,6 +233,16 @@ priv fn collect_expr_deps(expr: ValueExpr, mut seen: Set<str>) {
                 if p is .Output { resource_id, .. } {
                     let _ = seen.insert(resource_id.clone())
                 }
+            }
+        },
+        .List(items) => {
+            for item in items {
+                collect_expr_deps(item, mut seen)
+            }
+        },
+        .Obj(entries) => {
+            entries.for_each { _k, v =>
+                collect_expr_deps(v, mut seen)
             }
         },
     }
@@ -286,9 +302,27 @@ pub fn params_put_json<T: std.Json>(mut pb: ParamBuilder, key: str, value: T) {
     pb.entries.insert(key.clone(), .Literal(.Str(move encoded)))
 }
 
+pub fn params_put_opt_json<T: std.Json>(mut pb: ParamBuilder, key: str, value: Option<T>) {
+    if value is .Some(v) {
+        let encoded = std.json.encode(v)
+        pb.entries.insert(key.clone(), .Literal(.Str(move encoded)))
+    }
+}
+
+pub fn params_put_expr_val<T: ToValueExpr>(mut pb: ParamBuilder, key: str, value: T) {
+    pb.entries.insert(key.clone(), ToValueExpr.to_value_expr(value))
+}
+
+pub fn params_put_opt_expr_val<T: ToValueExpr>(mut pb: ParamBuilder, key: str, value: Option<T>) {
+    if value is .Some(v) {
+        pb.entries.insert(key.clone(), ToValueExpr.to_value_expr(v))
+    }
+}
+
 pub fn opt_none_input_str() -> Option<Input<str>> { .None }
 pub fn opt_none_input_int() -> Option<Input<i64>> { .None }
 pub fn opt_none_input_bool() -> Option<Input<bool>> { .None }
+pub fn opt_none_typed<T>() -> Option<T> { .None }
 pub fn empty_str_vec() -> Vec<str> { [] }
 
 pub fn schema_new(resource_type: str, physical_name: str) -> ResourceSchema {

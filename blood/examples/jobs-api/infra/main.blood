@@ -1,33 +1,25 @@
 namespace jobs_api.infra
 
-/// Project configuration (mirrors `notation.config.ts`).
-pub fn config() -> notation.resource.Config {
-    notation.resource.define_config(notation.resource.Config {
-        app: "jobs-api",
-        default_stage: "dev",
-    })
-}
-
-/// Infrastructure graph declaration (mirrors `infra/main.ts` / `infra/orders.ts`).
-///
-/// Notice there is no `main.blood`, no durable DB setup, and no reconciler code
-/// here. The Notation CLI collects this graph, compiles runtime modules, and
-/// reconciles state.
+/// Declares the infrastructure graph for `jobs-api`.
 pub fn app() needs { notation.resource.Graph } {
-    let jobs = notation.aws.sqs.queue("jobs", notation.aws.sqs.Queue.Config {
-        visibility_timeout: .Lit(30),
-        description: .Some(.Lit("primary jobs queue")),
-        tags: ["service:jobs", "managed:notation"],
-        retry: notation.aws.sqs.RetryPolicy { max_receives: 5i64, backoff_secs: 10i64 },
+    let jobs_dlq = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+        id: "jobs-dlq",
     })
 
-    let cache = notation.cloudflare.kv.kv_namespace("cache", notation.cloudflare.kv.KvNamespace.Config {
+    let jobs = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+        id: "jobs",
+        visibility_timeout: .Lit(30),
+        dead_letter_queue: .Some(notation.aws.sqs.DeadLetterQueue.of(jobs_dlq, 3)),
+    })
+
+    let cache = notation.cloudflare.kv.kv_namespace(notation.cloudflare.kv.KvNamespace.Config {
+        id: "cache",
         title: .Lit("todos-cache"),
     })
 
     let audit_uri = notation.resource.text([
         .Text("sqs-audit://"),
-        notation.resource.part(jobs.arn),
+        jobs.arn.part(),
         .Text("/events"),
     ])
 
@@ -40,12 +32,16 @@ pub fn app() needs { notation.resource.Graph } {
     api.route("POST /jobs")
     api.route("GET /jobs/:id")
 
-    let audit_q = notation.aws.sqs.queue("audit", notation.aws.sqs.Queue.Config {
+    let audit_q = notation.aws.sqs.queue(notation.aws.sqs.Queue.Config {
+        id: "audit",
         visibility_timeout: .Lit(60),
-        retry: notation.aws.sqs.RetryPolicy {},
     })
 
     let _audit_w = jobs_api.runtime.AuditWorker.declare(jobs_api.runtime.AuditWorker.Inputs {
         audit_queue: move audit_q,
     })
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { notation.core.Emit } { app() }
 }
