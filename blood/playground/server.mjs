@@ -220,8 +220,9 @@ const routes = {
   "GET /": page("index.html", "text/html"),
   "GET /docs": page("docs.html", "text/html"),
   "GET /style.css": page("style.css", "text/css"),
+  "GET /icons.svg": page("icons.svg", "image/svg+xml"),
   ...Object.fromEntries(
-    ["shared", "graph", "infrastructure", "simulator"].map((name) => [
+    ["shared", "icons", "graph", "infrastructure", "simulator"].map((name) => [
       `GET /${name}.js`,
       page(`${name}.js`, "text/javascript"),
     ]),
@@ -283,7 +284,7 @@ const server = http.createServer(async (request, response) => {
 let changed;
 function watch(dir) {
   fs.watch(dir, { recursive: true }, (_, name) => {
-    if (!/^[^.].*\.(blood|html|css|js|md)$/.test(name ?? "") || name.includes("/.")) return;
+    if (!/^[^.].*\.(blood|html|css|js|svg|md)$/.test(name ?? "") || name.includes("/.")) return;
     clearTimeout(changed);
     changed = setTimeout(refresh, 200);
   });

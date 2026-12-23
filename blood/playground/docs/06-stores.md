@@ -1,4 +1,4 @@
-# Stores
+# :kv: Stores
 
 A Workers KV namespace is a service with the operations `get` and `put`:
 

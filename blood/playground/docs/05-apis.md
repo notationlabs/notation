@@ -1,4 +1,4 @@
-# APIs
+# :api-gateway: APIs
 
 `aws.api` declares an HTTP API in API Gateway. Each route sends requests to a Lambda function:
 

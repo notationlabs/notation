@@ -1,4 +1,5 @@
 import { draw } from "/graph.js";
+import { iconsOf } from "/icons.js";
 
 const MARKS = { create: "+", update: "~", replace: "+/-", "delete-orphan": "-", noop: "" };
 
@@ -17,6 +18,8 @@ export function drawInfrastructure(container, { manifest, deployed, plan }) {
     // A route's group has the ID of its resource, `api-route:<api>:<route>`.
     const title = (r.group?.id ?? r.id).replace(/^api-route:[^:]*:/, "");
     if (!boxes.has(key)) boxes.set(key, { key, title, lines: [] });
+    // A Zip or a File has no icon, so the next resource in the box gives it.
+    boxes.get(key).icons ??= iconsOf(r.type);
     const { decision, replaceOrder } = decisions.get(r.id);
     boxes.get(key).lines.push({
       mark: replaceOrder === "delete-first" ? "-/+" : MARKS[decision],

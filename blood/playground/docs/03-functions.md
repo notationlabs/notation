@@ -4,8 +4,8 @@ A function that runs in the cloud has a derive, which says where it runs:
 
 | Derive | Runs on |
 |---|---|
-| `@derive(aws.Lambda)` | AWS Lambda |
-| `@derive(cloudflare.Worker)` | Cloudflare Workers, on a workers.dev URL |
+| `@derive(aws.Lambda)` | :lambda: AWS Lambda |
+| `@derive(cloudflare.Worker)` | :workers: Cloudflare Workers, on a workers.dev URL |
 
 This one runs on Lambda:
 
@@ -57,7 +57,7 @@ A Lambda function can use queues, and a Worker can use KV stores. `notation plan
 shop.runtime.checkout needs shop.Orders, but the infra code doesn't declare it
 ```
 
-## Lambda options
+## :lambda: Lambda options
 
 To set options, use `lambda_with`:
 
@@ -73,7 +73,7 @@ runtime.ship.lambda_with(.{
 | `timeout` | Seconds | 3 |
 | `memory` | Megabytes | 128 |
 
-## Worker options
+## :workers: Worker options
 
 A Worker always has options, because `compatibility_date` is required. Cloudflare runs the Worker as its runtime behaved on that date. Workers can share the same options:
 

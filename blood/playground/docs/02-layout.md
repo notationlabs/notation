@@ -22,8 +22,8 @@ Blood has no imports. The full name of a function says where it comes from:
 
 | Name | Where it comes from |
 |---|---|
-| `aws.api` | The AWS provider |
-| `cloudflare.WorkerOptions` | The Cloudflare provider |
+| `aws.api` | :aws: The AWS provider |
+| `cloudflare.WorkerOptions` | :cloudflare: The Cloudflare provider |
 | `shop.Orders` | The shop's `shared` folder |
 | `runtime.checkout` | The shop's `runtime` folder |
 | `runtime.views.record` | `runtime/views.blood` |

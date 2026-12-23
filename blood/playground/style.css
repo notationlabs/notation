@@ -26,22 +26,23 @@ main { flex: 1; min-height: 0 }
 #files div:not(:last-child) button { margin-left: 2ch }
 #editor { position: relative; flex: 1; overflow: auto }
 #editor > div { position: relative; min-width: max-content; min-height: 100% }
-#editor pre, #editor textarea { padding: 14px 20px 60px; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
+#editor pre, #editor textarea { padding: 14px 20px 60px 56px; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
 #editor textarea { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text) }
 
 #views { display: flex; gap: 20px; padding: 12px 20px 0; font-size: 14px }
 #graph { flex: 0 0 54%; min-height: 0; padding: 20px; display: grid; place-items: center; border-bottom: 1px solid var(--line) }
 #graph.stale svg { opacity: .35 }
-svg { width: 100%; height: 100%; font: 13px var(--mono) }
+#graph svg { width: 100%; height: 100%; font: 13px var(--mono) }
 .node rect { fill: var(--bg); stroke: var(--text) }
 .node text { fill: var(--text); dominant-baseline: central }
-.node .only { text-anchor: middle }
+.node { color: var(--text) }
 .node .title { font-weight: 600 }
 .create .mark { fill: var(--string) }
 .update .mark, .replace .mark, .delete-orphan text { fill: var(--blood) }
 .delete-orphan text:not(.mark) { text-decoration: line-through }
 .function { cursor: pointer }
 .function rect { fill: var(--text) }
+.function { color: var(--bg) }
 .function text { fill: var(--bg) }
 .node.live rect { stroke: var(--blood); stroke-width: 3 }
 .edge { fill: none; stroke: var(--quiet) }
@@ -59,6 +60,8 @@ svg { width: 100%; height: 100%; font: 13px var(--mono) }
 #prompt { display: flex; margin-top: 14px; white-space: pre }
 #prompt input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: inherit; font: inherit }
 
+.icon { width: 16px; height: 16px; vertical-align: -3px }
+.marks { position: absolute; left: 0; width: 46px; height: 1.6em; display: flex; justify-content: flex-end; align-items: center; gap: 4px; user-select: none }
 .c { color: var(--quiet) } .s { color: var(--string) } .k { color: var(--blood) }
 
 #docs { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 40px; padding: 0 20px; overflow: auto }
@@ -72,6 +75,14 @@ article p, article ul, article table { margin: 12px 0 }
 article ul { padding-left: 20px }
 article a { color: inherit }
 article pre { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); overflow: auto; font: 13px/1.6 var(--mono) }
+article pre.blood { position: relative }
+article pre.blood:has(.icon) { padding-left: 42px }
+article pre.blood:has(.icon + .icon) { padding-left: 62px }
+article .marks { width: 32px }
+article :has(.icon + .icon) > code > .marks { width: 52px }
+article :is(h1, h2, td, p) .icon { margin-right: 8px }
+article h2 .icon { width: 20px; height: 20px; vertical-align: -4px }
+article h1 .icon { width: 24px; height: 24px }
 article code { font: .9em var(--mono) }
 article pre code { font: inherit }
 article th, article td { text-align: left; vertical-align: top; padding: 6px 20px 6px 0; border-bottom: 1px solid var(--line) }

@@ -1,4 +1,5 @@
 import { draw, element } from "/graph.js";
+import { iconsOf } from "/icons.js";
 
 const samples = {
   checkout: '{"id":"1","item":"tea"}',
@@ -31,10 +32,10 @@ export function drawSimulation(container, { manifest }, ask) {
   const links = [];
   for (const { id, type, group, params } of manifest.resources) {
     if (type in functions) {
-      boxes.push({ key: id, title: id.slice(functions[type].length), lines: [], className: "function", round: true });
+      boxes.push({ key: id, title: id.slice(functions[type].length), lines: [], icons: iconsOf(type), className: "function", round: true });
       for (const to of outputsIn([params.Environment, params.Bindings])) links.push({ from: id, to });
     } else if (data.includes(type)) {
-      boxes.push({ key: id, title: group?.id ?? id, lines: [] });
+      boxes.push({ key: id, title: group?.id ?? id, lines: [], icons: iconsOf(type) });
       for (const to of outputsIn(params.RedrivePolicy)) links.push({ from: id, to, className: "dead-letters" });
     } else if (type === "aws/lambda/LambdaEventSourceMapping") {
       links.push({ from: outputsIn(params.EventSourceArn)[0], to: outputsIn(params.FunctionName)[0] });

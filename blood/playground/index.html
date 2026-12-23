@@ -28,6 +28,7 @@
 
 <script type="module">
 import { get, highlight } from "/shared.js";
+import { servicesIn, variablesIn } from "/icons.js";
 import { drawInfrastructure } from "/infrastructure.js";
 import { callTo, drawSimulation, replay } from "/simulator.js";
 
@@ -67,7 +68,9 @@ function showFile() {
 }
 
 function paint() {
-  $("#editor pre").innerHTML = `${highlight(code.value)}\n`;
+  const services = servicesIn(files.map((f) => f.text).join("\n"));
+  const names = new Map([...services, ...variablesIn(code.value)]);
+  $("#editor pre").innerHTML = `${highlight(code.value, names)}\n`;
 }
 
 code.oninput = () => {

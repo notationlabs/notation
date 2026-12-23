@@ -2,6 +2,11 @@ const SVG = "http://www.w3.org/2000/svg";
 const CHAR = 7.9;
 const LINE = 19;
 const GAP = 44;
+const ICON = 16;
+const LOGO = 22;
+// The space around a title: the icon before it, and the logo after it.
+const BEFORE = 12 + ICON + 8;
+const AFTER = 14 + LOGO + 12;
 
 export const element = (name, attributes = {}, ...children) => {
   const node = document.createElementNS(SVG, name);
@@ -43,13 +48,14 @@ function columnsOf(boxes, edges) {
 
 /**
  * Draws `boxes` and the arrows between them. A box is `{ key, title, lines }`,
- * where a line is `{ mark, text, tip, className }`. Returns the drawn boxes by
+ * where a line is `{ mark, text, tip, className }`. It can have `icons`, as
+ * `{ service, provider }`. Returns the drawn boxes by
  * key, and the edges with their paths.
  */
 export function draw(container, boxes, edges) {
   const columns = columnsOf(boxes, edges);
   const size = new Map(boxes.map((box) => [box.key, {
-    width: Math.max(box.title.length, ...box.lines.map((l) => l.text.length + 3.8)) * CHAR + 24,
+    width: Math.max(box.title.length * CHAR + BEFORE + AFTER, ...box.lines.map((l) => (l.text.length + 3.8) * CHAR + 24)),
     height: 34 + (box.lines.length ? box.lines.length * LINE + 6 : 0),
   }]));
   const place = new Map();
@@ -100,7 +106,13 @@ export function draw(container, boxes, edges) {
     const round = box.round ? height / 2 : 0;
     const node = element("g", { class: `node ${box.className ?? ""}` },
       element("rect", { x, y, width, height, rx: round }),
-      element("text", { x: box.lines.length ? x + 12 : x + width / 2, y: y + 17, class: box.lines.length ? "title" : "only" }, box.title));
+      element("text", { x: x + BEFORE, y: y + 17, class: box.lines.length ? "title" : "" }, box.title));
+    if (box.icons) {
+      node.append(
+        element("use", { href: `/icons.svg#${box.icons.service}`, x: x + 12, y: y + 17 - ICON / 2, width: ICON, height: ICON }),
+        element("use", { href: `/icons.svg#${box.icons.provider}`, x: x + width - 12 - LOGO, y: y + 11, width: LOGO, height: 12 }),
+      );
+    }
     box.lines.forEach((line, i) => {
       const at = y + 34 + i * LINE + LINE / 2 - 2;
       node.append(element("g", { class: `line ${line.className ?? ""}` },

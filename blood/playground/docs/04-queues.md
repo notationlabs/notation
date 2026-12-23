@@ -1,4 +1,4 @@
-# Queues
+# :sqs: Queues
 
 An SQS queue is a service with the operation `send`. The type of its parameter is the type of the messages:
 
