@@ -86,19 +86,31 @@ export async function replay(output, print) {
   let running;
   let queue;
   for (const line of output.split("\n")) {
-    print(line || " ");
-    const effect = line.match(/^  (read|write|send) +([^\s/]+)/);
+    print(line || " ", /^  fail /.test(line) ? "bad" : "");
+    const effect = line.match(/^  (read|write|send|retry|move) +([^\s/]+)/);
     if (effect) {
       const [, verb, resource] = effect;
+      if (verb === "retry") {
+        await travel(queue, running, true);
+        continue;
+      }
+      if (verb === "move") {
+        await travel(queue, running, true);
+        running = queue;
+      }
       await travel(running, resource, verb === "read");
       await flash(verb === "read" ? running : resource);
-      if (verb === "send") queue = resource;
+      if (verb === "send" || verb === "move") queue = resource;
+    } else if (/^  fail /.test(line)) {
+      nodes.get(running)?.classList.add("failed");
+      await wait(still.matches ? 0 : 320);
     } else if (/^[\w-]+ /.test(line)) {
       running = functionKey(line.split(" ")[0]);
       if (queue) await travel(queue, running, false);
+      nodes.get(running)?.classList.remove("failed");
       await flash(running);
     }
   }
   await wait(300);
-  for (const node of nodes.values()) node.classList.remove("live");
+  for (const node of nodes.values()) node.classList.remove("live", "failed");
 }

@@ -14,6 +14,9 @@ This page lists what each part of the Blood version replaces.
 | `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
 | `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)` |
 | `env` and `policy` in `$lambda` | The `needs` row of the function |
+| `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
+| `return { batchItemFailures }` | `fail`, in a function that a queue calls |
+| `reportBatchItemFailures: true` | Always on |
 | `timeout` and `memory` in `$lambda` | The options of `lambda_with` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `bindings` in `$worker` | The `needs` row of the function |
@@ -24,6 +27,8 @@ This page lists what each part of the Blood version replaces.
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
 A Lambda function in TypeScript receives a batch of SQS records and decodes each one. In Blood it receives one decoded message.
+
+When an event has the wrong shape, `decode()` throws in TypeScript, so the caller gets a 500 unless the handler catches it. In Blood the caller gets a 400.
 
 ## The same resources
 

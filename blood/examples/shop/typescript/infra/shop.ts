@@ -23,7 +23,11 @@ export const orders = queue({
 const shopApi = api({ id: "shop" });
 router(shopApi).post("/orders", () => checkout);
 
-eventSourceMapping({ source: orders, target: () => ship });
+eventSourceMapping({
+  source: orders,
+  target: () => ship,
+  reportBatchItemFailures: true,
+});
 
 export const counts = new kv.KVNamespace("view-counts", {
   config: { Title: `${app}--${stage}--view-counts` },

@@ -12,6 +12,7 @@ namespace cloudflare
         notation.Reply,
         notation.read_event,
         notation.replied,
+        notation.failed,
         notation.unreadable,
         std.Option,
         Endpoint,

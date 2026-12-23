@@ -45,4 +45,3 @@ pub service Engine {
 
 - The engine.
 - Builds for Lambda and Workers, and the layers that call SQS and KV. So the code, the handler and the runtime have no params in the plan.
-- Functions with a `fails` row. The derive refuses them.

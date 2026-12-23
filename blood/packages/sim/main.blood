@@ -11,15 +11,31 @@ pub enum SimError {
     Failed(str)
 }
 
-/// One function that ran, and what it did.
-pub struct Step {
+/// Who called a function. It decides what happens when the function fails.
+pub enum Caller {
+    /// The `sim` command, for a function that nothing calls over HTTP.
+    User
+    Http
+    Queue { id: str, receives: u64 }
+}
+
+/// A call that is waiting to run.
+pub struct Delivery {
     pub function: str
     pub event: str
+    pub caller: Caller
+}
+
+/// One function that ran, and what it did.
+pub struct Step {
+    pub call: Delivery
     pub outcome: notation.Outcome
+    /// What the queue did with a message that failed.
+    pub after: Option<str>
 }
 
 priv fn show_step(step: Step) -> str {
-    let out = "${step.function} ${step.event}\n"
+    let out = "${step.call.function} ${step.call.event}\n"
     for effect in step.outcome.effects {
         match effect {
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
@@ -27,10 +43,19 @@ priv fn show_step(step: Step) -> str {
             .Send { resource, body } => out.push("  send   $resource $body\n"),
         }
     }
+    let http = step.call.caller is .Http
     match step.outcome.reply {
-        .Some(.Ok(body)) => out.push("  return $body\n"),
-        .Some(.Failed(message)) => out.push("  failed $message\n"),
-        .None => out.push("  failed without a reply\n"),
+        .Some(.Ok(body)) => out.push(if http { "  return 200 $body\n" } else { "  return $body\n" }),
+        .Some(.Failed(failure)) => {
+            out.push("  fail   ${failure.error} ${failure.fields.encode()}\n")
+            if http {
+                out.push("  return ${failure.http_status()} ${failure.http_body()}\n")
+            }
+        },
+        .None => out.push("  fail   without a reply\n"),
+    }
+    if step.after is .Some(line) {
+        out.push("  $line\n")
     }
     out
 }
@@ -78,6 +103,68 @@ priv fn receivers(manifest: notation.Manifest, queue: str) -> Vec<str> {
     names
 }
 
+/// Whether `function` answers HTTP requests.
+priv fn answers_http(manifest: notation.Manifest, function: notation.Function) -> bool {
+    if function.kind == "Worker" {
+        return true
+    }
+    for r in manifest.resources {
+        if r.kind == "aws/apiGateway/LambdaIntegration" && r.depends_on.contains(function.resource) {
+            return true
+        }
+    }
+    false
+}
+
+/// The dead-letter queue of `queue`, and how many times a message is received
+/// before it moves there.
+priv fn dead_letters(manifest: notation.Manifest, queue: str) -> Option<(str, u64)> {
+    for r in manifest.resources {
+        if r.id == queue && r.params.get_view("RedrivePolicy") is .Some(policy) {
+            let targets = notation.outputs_in(policy)
+            if policy.get_view("maxReceiveCount") is .Some(count) && !targets.is_empty() {
+                return .Some((targets[0].clone(), std.num.parse_u64(count.encode()) ?? 1))
+            }
+        }
+    }
+    .None
+}
+
+/// Calls the functions that are mapped to `queue`.
+priv fn deliver(manifest: notation.Manifest, queue: str, event: str, receives: u64, mut waiting: Vec<Delivery>) {
+    for function in receivers(manifest, queue) {
+        waiting.push(Delivery {
+            function: function.clone(),
+            event: event.clone(),
+            caller: .Queue { id: queue.clone(), receives },
+        })
+    }
+}
+
+/// Puts a message that failed back on its queue, or on the dead-letter queue.
+/// Returns what it did.
+priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting: Vec<Delivery>) -> Option<str> {
+    if call.caller is .Queue { id, receives } {
+        return match dead_letters(manifest, id) {
+            .Some((dead, most)) => {
+                if receives < most {
+                    waiting.push(Delivery {
+                        function: call.function.clone(),
+                        event: call.event.clone(),
+                        caller: .Queue { id: id.clone(), receives: receives + 1 },
+                    })
+                    .Some("retry  $id ${receives + 1} of $most")
+                } else {
+                    deliver(manifest, dead, call.event, 1, mut waiting)
+                    .Some("move   $dead ${call.event}")
+                }
+            },
+            .None => .Some("retry  $id until the message expires"),
+        }
+    }
+    .None
+}
+
 /// Runs `function`, then each function that receives a message it sent.
 priv fn call(
     stage: Option<str>,
@@ -94,15 +181,21 @@ priv fn call(
     write_program(manifest)?
     let store = load_store()
     let steps: Vec<Step> = []
-    let waiting: Vec<(str, str)> = [(function.clone(), event.clone())]
+    let caller: Caller = .User
+    for f in manifest.functions {
+        if f.id == function && answers_http(manifest, f) {
+            caller = .Http
+        }
+    }
+    let waiting: Vec<Delivery> = [Delivery { function: function.clone(), event: event.clone(), caller }]
     let next: u64 = 0
     while next < waiting.len() && steps.len() < MAX_STEPS {
-        let (name, body) = waiting[next].clone()
+        let call = waiting[next].clone()
         next += 1
-        if ![f.id.clone() for f in manifest.functions].contains(name) {
-            fail .Failed("there is no function called $name")
+        if ![f.id.clone() for f in manifest.functions].contains(call.function) {
+            fail .Failed("there is no function called ${call.function}")
         }
-        let request = notation.Call { function: name.clone(), event: body.clone(), store: store.clone() }
+        let request = notation.Call { function: call.function.clone(), event: call.event.clone(), store: store.clone() }
         let outcome = try {
             notation.host.ask<notation.Outcome>(notation.host.PROGRAM_DIR, ["NOTATION_CALL=${std.json.encode(request)}"])?
         } catch {
@@ -112,14 +205,11 @@ priv fn call(
             match effect {
                 .Read { .. } => (),
                 .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
-                .Send { resource, body: message } => {
-                    for receiver in receivers(manifest, resource) {
-                        waiting.push((receiver.clone(), message.clone()))
-                    }
-                },
+                .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting),
             }
         }
-        steps.push(Step { function: move name, event: move body, outcome: move outcome })
+        let after: Option<str> = if outcome.reply is .Some(.Ok(_)) { .None } else { return_message(manifest, call, mut waiting) }
+        steps.push(Step { call: move call, outcome: move outcome, after: move after })
     }
     save_store(store)?
     steps

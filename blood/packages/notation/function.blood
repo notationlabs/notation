@@ -9,10 +9,6 @@ pub fn replied<R: std.Json>(result: R) -> Reply {
     .Ok(std.json.encode(result))
 }
 
-pub fn unreadable(event: str) -> Reply {
-    .Failed("the function can't read the event $event")
-}
-
 /// The ID of the function or the service at `path`: its name, after the
 /// namespaces that are inside `runtime`. `shop.runtime.views.count` is
 /// `views-count`, and `shop.FailedOrders` is `failed-orders`.
@@ -85,9 +81,6 @@ pub fn derive_function(
             reason: "a function takes only its event, and names the resources that it uses in `needs`",
         }
     }
-    if !sig.fails.is_empty() {
-        fail std.meta.Refused { field: "", reason: "a function can't have a `fails` row yet" }
-    }
     let event_ty = sig.params[0].ty
 
     let b = std.meta.builder(s)
@@ -111,7 +104,10 @@ pub fn derive_function(
         need_tys.push(std.meta.named_ty(mut b, need))
     }
 
-    // match read_event(event) { .Some(e) => replied(checkout(e)), .None => .. }
+    // match read_event(event) {
+    //     .Some(e) => try { replied(checkout(e)?) } catch { e => failed(e) },
+    //     .None => unreadable(),
+    // }
     let raw = std.meta.param(mut b, 0)
     let event = std.meta.push_expr(mut b, .Call {
         callee: std.meta.declared_use(s, "notation.read_event")?,
@@ -124,6 +120,9 @@ pub fn derive_function(
     let result = std.meta.fn_call(mut b, s.target, [
         std.meta.CallArg { convention: sig.params[0].convention, value: event_e },
     ])
+    if !sig.fails.is_empty() {
+        result = std.meta.push_expr(mut b, .Propagate { value: result })
+    }
     let replied = std.meta.push_expr(mut b, .Call {
         callee: std.meta.declared_use(s, "notation.replied")?,
         type_args: [sig.return_type],
@@ -131,9 +130,7 @@ pub fn derive_function(
         member: "",
         args: [std.meta.read_arg(result)],
     })
-    let unreadable = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.unreadable")?, [
-        std.meta.read_arg(raw),
-    ])
+    let unreadable = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.unreadable")?, [])
     let option = std.meta.declared_use(s, "std.Option")?
     let bind = std.meta.bind_pat(mut b, "__event")
     let some_pat = std.meta.push_pat(mut b, .Variant {
@@ -142,7 +139,8 @@ pub fn derive_function(
         fields: [std.meta.PatField { name: "value", pat: bind }],
     })
     let none_pat = std.meta.push_pat(mut b, .Variant { ty: option, variant: "None", fields: [] })
-    let some_arm = std.meta.arm(mut b, some_pat, replied)
+    let caught = catch_errors(s, mut b, replied, sig.fails)?
+    let some_arm = std.meta.arm(mut b, some_pat, caught)
     let none_arm = std.meta.arm(mut b, none_pat, unreadable)
     let run = std.meta.match_expr(mut b, event, [some_arm, none_arm])
 

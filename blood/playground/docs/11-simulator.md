@@ -8,13 +8,15 @@ The simulator is an experiment. It isn't part of the `notation` CLI, and there i
 $ sim checkout '{"id":"1","item":"tea"}'
 checkout {"id":"1","item":"tea"}
   send   sqs-queue:orders {"id":"1","item":"tea"}
-  return {"item":"tea","status":"accepted"}
+  return 200 {"item":"tea","status":"accepted"}
 
 ship {"id":"1","item":"tea"}
   return {"item":"tea","status":"shipped"}
 ```
 
 It finds the receivers in the infrastructure that you declared. It doesn't need a deploy.
+
+If a function fails, `sim` does what the API or the queue would do. Order a `cake` to get a 409, or a `piano` to see a message fail until it reaches `failed-orders`. Retries run immediately, but on AWS each one waits for the queue's visibility timeout.
 
 To run a function, `sim` writes a small program that provides its services:
 

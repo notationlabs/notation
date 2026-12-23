@@ -4,7 +4,10 @@ namespace shop.runtime
 @derive(aws.Lambda)
 pub fn checkout(
     order: shop.Order,
-) -> shop.Receipt needs { shop.Orders } {
+) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
+    if order.item == "cake" {
+        fail shop.SoldOut { item: order.item.clone() }
+    }
     shop.Orders.send(order)
     shop.Receipt { item: order.item.clone(), status: "accepted" }
 }

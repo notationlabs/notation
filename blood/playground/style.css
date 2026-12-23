@@ -43,6 +43,7 @@ main { flex: 1; min-height: 0 }
 .function { color: var(--bg) }
 .function text { fill: var(--bg) }
 .node.live rect { stroke: var(--blood); stroke-width: 3 }
+.node.failed rect { fill: var(--blood) }
 .edge { fill: none; stroke: var(--quiet) }
 .edge.dead-letters { stroke-dasharray: 4 4 }
 #dot { fill: var(--blood) }

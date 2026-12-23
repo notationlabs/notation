@@ -10,6 +10,7 @@ runtime/ship.blood      a Lambda function
 runtime/views.blood     two Workers
 shared/schema.blood     types, such as Order
 shared/services.blood   the queues and stores
+shared/errors.blood     what can go wrong
 ```
 
 Code in `infra` runs on your machine when you plan or deploy. Code in `runtime` runs in the cloud.

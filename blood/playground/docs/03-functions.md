@@ -41,6 +41,8 @@ pub struct Order {
 }
 ```
 
+A function can also fail. See [Errors](/docs/errors).
+
 ## Services
 
 The event is the only parameter. The queues and stores that a function uses go in `needs`:

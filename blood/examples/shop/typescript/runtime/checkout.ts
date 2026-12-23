@@ -14,6 +14,12 @@ export const checkout = $lambda({
 
 export const handler: LambdaHandler<typeof checkout> = async (event) => {
   const { body: order } = await checkout.decode(event);
+  if (order.item === "cake") {
+    return {
+      statusCode: 409,
+      body: JSON.stringify({ error: "SoldOut", item: order.item }),
+    };
+  }
   await sqs.send(
     new SendMessageCommand({
       QueueUrl: checkout.env().orders,

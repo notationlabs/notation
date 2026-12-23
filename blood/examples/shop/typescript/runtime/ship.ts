@@ -9,8 +9,16 @@ export const ship = $lambda({
 });
 
 export const handler: LambdaHandler<typeof ship> = async (event) => {
+  const batchItemFailures: { itemIdentifier: string }[] = [];
   for (const record of event.Records) {
-    const { body: order } = await ship.decode(record);
-    console.log("shipping", order.item);
+    try {
+      const { body: order } = await ship.decode(record);
+      if (order.item === "piano") throw new Error("TooHeavy");
+      console.log("shipping", order.item);
+    } catch (error) {
+      console.error(error);
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
   }
+  return { batchItemFailures };
 };

@@ -17,13 +17,13 @@ pub enum Effect {
     Send { resource: str, body: str }
 }
 
-@derive(std.Json, Eq)
+@derive(std.Json)
 pub enum Reply {
     Ok(str)
-    Failed(str)
+    Failed(Failure)
 }
 
-@derive(std.Json, Eq)
+@derive(std.Json)
 pub struct Outcome {
     pub reply: Option<Reply>
     pub effects: Vec<Effect>

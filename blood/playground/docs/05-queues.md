@@ -33,6 +33,8 @@ orders.subscribe(runtime.ship.lambda())
 
 The event of `ship` must be an `Order`, because the messages are. Otherwise the infra code doesn't compile.
 
+If `ship` fails, the message goes back to the queue. Lambda sends several messages at once, and only those that failed go back.
+
 ## Dead letters
 
 A message that keeps failing can move to another queue. Here it moves to `failed` after it has been received 3 times:

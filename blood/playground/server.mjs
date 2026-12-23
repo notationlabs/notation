@@ -158,7 +158,7 @@ const HIDDEN = /\.Sim$|\.(derive|declare|sim)_|\.(allow|policy|offer_to_lambda|l
 
 /** The public API, from `blood map`. */
 async function reference() {
-  const patterns = ["aws.*", "cloudflare.*", "notation.App", "notation.Infra"];
+  const patterns = ["aws.*", "cloudflare.*", "notation.App", "notation.Error", "notation.Infra"];
   const groups = await Promise.all(
     patterns.map(async (pattern) => {
       const { stdout } = await run(

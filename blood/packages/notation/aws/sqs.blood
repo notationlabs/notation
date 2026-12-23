@@ -195,9 +195,11 @@ pub fn QueueNode.after<T>(q: QueueNode<T>, receives: u64) -> DeadLetter {
 priv struct MappingParams {
     priv event_source_arn: notation.Output
     priv function_name: notation.Output
+    priv function_response_types: Vec<str>
 }
 
-/// Calls `function` with each message, and lets it read the queue.
+/// Calls `function` with each message, and lets it read the queue. If the
+/// function fails, the message goes back to the queue.
 pub fn QueueNode.subscribe<T>(q: QueueNode<T>, function: Function<T>) needs { Infra } {
     let arn = notation.output(queue_resource(q.id), "QueueArn")
     allow(function.id, ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn)
@@ -208,6 +210,9 @@ pub fn QueueNode.subscribe<T>(q: QueueNode<T>, function: Function<T>) needs { In
         params: notation.params(MappingParams {
             event_source_arn: arn,
             function_name: notation.output(lambda_resource(function.id), "FunctionName"),
+            // Lambda sends several messages at once, but a Blood function takes
+            // one. This returns only the messages that failed to the queue.
+            function_response_types: ["ReportBatchItemFailures"],
         }),
         depends_on: ["${lambda_resource(function.id)}:role-policy"],
         fixed: ["EventSourceArn"],
