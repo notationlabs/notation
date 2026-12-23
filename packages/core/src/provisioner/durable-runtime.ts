@@ -6,6 +6,7 @@ import {
   WorkflowRunner,
   createExecutionObserver,
   type ExecutionRecord,
+  type PrunedExecutionRecord,
   type WorkflowInvoker,
   type WorkflowRouter,
 } from "@notation/durable/runtime";
@@ -268,10 +269,25 @@ export class NodeDurableRuntime {
       router,
       logger: this.#logger,
     });
+    // The durable runtime parks an execution that diverges, so it never ends.
+    const diverged = new AbortController();
     const invoker: WorkflowInvoker = {
       workflowEndEmitter: new EventEmitter(),
-      deliver: (event, { lease, signal }) =>
-        runner.run(event, { lease, signal, logger: this.#logger }),
+      deliver: async (event, { lease, signal }) => {
+        const outcome = await runner.run(event, {
+          lease,
+          signal,
+          logger: this.#logger,
+        });
+        if (outcome.status === "diverged") {
+          diverged.abort(
+            new Error(
+              `Execution ${opts.executionId} stopped, because it did not repeat its recorded steps when it resumed: ${outcome.message}. This is a bug in the workflow. Run ${opts.workflowId} again with a new execution ID.`,
+            ),
+          );
+        }
+        return outcome;
+      },
     };
     const dispatcher = new ExecutionDispatcher(this.#runtime, {
       invoker,
@@ -288,7 +304,7 @@ export class NodeDurableRuntime {
       dispatcher.start();
       const outcome = await createExecutionObserver(this.#runtime.executions, {
         notifier: invoker.workflowEndEmitter,
-      }).wait(opts.executionId);
+      }).wait(opts.executionId, { signal: diverged.signal });
       if (!outcome) {
         throw new Error(`Execution ${opts.executionId} has no record`);
       }
@@ -299,6 +315,10 @@ export class NodeDurableRuntime {
           throw outcome.error;
         case "cancelled":
           throw new WorkflowCancelledError(outcome);
+        case "pruned":
+          throw new Error(
+            `The result of execution ${opts.executionId} was deleted before it could be read`,
+          );
         case "timed-out":
           // Unreachable: the wait has no timeout.
           throw new Error(`Timed out waiting for ${opts.executionId}`);
@@ -309,8 +329,13 @@ export class NodeDurableRuntime {
     }
   }
 
-  /** Reads the execution record, for reporting on a run. */
-  execution(executionId: string): Promise<ExecutionRecord | undefined> {
+  /**
+   * Reads the execution record, for reporting on a run. A pruned execution
+   * has only its ID, its workflow and how it ended.
+   */
+  execution(
+    executionId: string,
+  ): Promise<ExecutionRecord | PrunedExecutionRecord | undefined> {
     return this.#runtime.executions.get(executionId);
   }
 

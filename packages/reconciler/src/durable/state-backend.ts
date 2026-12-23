@@ -1,5 +1,6 @@
 import type { StateNode } from "@notation/state";
 import {
+  appliedStore,
   resourceStateStore,
   toStateNode,
   type ResourceSnapshot,
@@ -49,6 +50,32 @@ export class DurableStateBackend {
         .map((id) => this.#read(id)),
     );
     return snapshots.map(toStateNode).filter((node) => node !== undefined);
+  }
+
+  /**
+   * The rotations that `recordApplied` recorded for the execution. Undefined
+   * while its apply graph has not finished.
+   */
+  async appliedRotations(
+    executionId: string,
+  ): Promise<Record<string, number> | undefined> {
+    const { state } = await this.#client
+      .store(appliedStore, this.deploymentId)
+      .get();
+    return state.executionId === executionId ? state.rotations : undefined;
+  }
+
+  /** Records that every node of the execution's apply graph has finished. */
+  async recordApplied(
+    executionId: string,
+    rotations: Record<string, number>,
+  ): Promise<void> {
+    await this.#client
+      .store(appliedStore, this.deploymentId)
+      .update((draft) => {
+        draft.executionId = executionId;
+        draft.rotations = rotations;
+      });
   }
 
   #read(storeId: string): Promise<ResourceSnapshot> {

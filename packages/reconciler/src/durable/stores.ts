@@ -104,6 +104,19 @@ export const deploymentHoldStore = defineStore(
   { initial: () => ({ holder: null }) },
 );
 
+/**
+ * The last execution whose apply graph finished in a deployment, and how
+ * often it rotated a credential at each `obtain` scope, by step key prefix.
+ */
+export const appliedStore = defineStore(
+  "notation/deployment-applied",
+  v.object({
+    executionId: v.nullable(v.string()),
+    rotations: v.record(v.string(), v.number()),
+  }),
+  { initial: () => ({ executionId: null, rotations: {} }) },
+);
+
 // The schema validates exactly the record operations persist; drift between
 // the two is a type error here. `dependsOn` is optional in the schema only,
 // because a record written before edges were recorded has none.

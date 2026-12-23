@@ -654,8 +654,8 @@ describe("an execution that started before batches", () => {
   // The first delivery runs the chain, as v0.34.0 did, and the process stops
   // after the first rotation. The same execution is then delivered again on
   // this build, which runs the batches: its `obtain` node has other step
-  // keys, so it rotates again, and the refresh nodes update the consumers.
-  it("converges when delivered again with batches after a stop after the first rotation, without creating a resource twice", async () => {
+  // keys, so durable stops the execution, and a new deploy converges.
+  it("stops when delivered again with batches after a stop after the first rotation, and a new deploy converges without creating a resource twice", async () => {
     const scenario = fan(5, {
       forced: ["c1", "c2", "c4"],
       freeLabelled: false,
@@ -688,13 +688,13 @@ describe("an execution that started before batches", () => {
     const second = await deployNext(h, "next");
 
     expect(early(chain.graphs).length).toBeGreaterThan(0);
-    expect(second.error).toBeUndefined();
-    checkOutcome(h, second.error);
+    expect(second.error?.message).toContain("did not reach recorded step");
     for (const id of scenario.forced) {
       expect(countOf([...first.calls, ...second.calls], `create ${id}`)).toBe(
         1,
       );
     }
+    await h.runtime.abandon("next");
     await finish(h);
   });
 });

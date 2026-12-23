@@ -207,15 +207,15 @@ const EXPECTED: Record<
       ["final-record", "before-result"].includes(point) ||
       (name.startsWith("replace/") && point.startsWith("retired-delete")) ||
       name === "rotate/new-consumer-created";
-    const newResumeFails = name === "rotate/before-result";
+    const chainResumeFails = name === "batch/consumer-created";
     const newStaleCompletes =
       point === "before-result" && !name.startsWith("rotate/");
     return [
       name,
       {
         "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
-        "chain->new": "resume=completed fresh=completed stale=failed",
-        "new->new": `resume=${newResumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "new->new": `resume=completed fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
       },
     ];
   }),
@@ -271,11 +271,19 @@ const KNOWN: Record<string, string[]> = Object.fromEntries(
  */
 const CHANGES_BEFORE_FAILURE: Record<string, string[]> = {
   "rotate/new-consumer-created old->new resume": ["rotate p"],
+  // Durable stops this one at its end, after it has done all of its work, as
+  // it did not repeat the steps of the turns of v0.34.0.
+  "batch/consumer-created chain->new resume": [
+    "rotate p",
+    "create e",
+    "update d",
+    "update c",
+  ],
 };
 
 /** The errors with which a process may fail. Any other is a finding. */
 const EXPLICIT =
-  /^(VersionConflict: State version conflict for \w+: expected \d+, got \d+|DeploymentHoldLostError: |Error: Step "notation:apply" no longer reaches its recorded outcome on replay)/;
+  /^(VersionConflict: State version conflict for \w+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: )/;
 
 type Result = {
   outcome: string;

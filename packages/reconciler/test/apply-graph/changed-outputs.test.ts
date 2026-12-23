@@ -485,7 +485,7 @@ describe("a resource that decides while deploy changes a resource that it reads"
 
   it("is not changed when a redelivery takes over a replacement whose read lacks an output", async () => {
     const runtime = start({
-      crashAfterStep: /^state:persist:fn:creating:refresh:/,
+      crashBeforeSettle: /^notation:create:second%2Frefresh.*:fn:/,
     });
     await runtime.deploy("first", declareReplaced(false));
     world.calls.length = 0;
@@ -495,9 +495,6 @@ describe("a resource that decides while deploy changes a resource that it reads"
       runtime.nextProcess("second", declareReplaced(true)),
     ).rejects.toThrow("simulated process crash");
     await runtime.abandon("second");
-    // The create that the process had started reaches the provider.
-    const record = (await runtime.state.get("fn"))!;
-    await (declareReplaced(true)[1] as any).create(record.params);
     const seen: unknown[] = [];
     readWithout("Arn", 2);
 
@@ -860,8 +857,8 @@ describe("a redelivery after a crash in the cleanup", () => {
   /**
    * `reader` takes the revision of `fn` as its key, and the token. `late`
    * moves to another namespace, so it needs a new value of the token, and the
-   * update of `fn` with that value changes the revision. So each delivery
-   * that rotates the token replaces `reader` and retires an instance.
+   * update of `fn` with that value changes the revision. So the deploy
+   * replaces `reader` and retires an instance.
    */
   function declare(moved: boolean, { legacy = false } = {}) {
     const token = new world.Token("token", {});
@@ -929,23 +926,22 @@ describe("a redelivery after a crash in the cleanup", () => {
   }
 
   it.each([
-    [/^notation:cleanup:changes$/, 1],
+    [/^notation:apply:finished$/, 1],
+    [/^notation:apply$/, 1],
     [/^notation:orphans:list$/, 1],
     [/^notation:retired:reader:retired:0:delete:remote:attempt:0$/, 1],
     [/^state:persist:reader:retired:0$/, 1],
     [/^notation:cleanup$/, 1],
-    // The second delivery has its own keys, which end in a hash.
-    [/^state:persist:reader:retired:0(:cleanup:[0-9a-f]+)?$/, 2],
-    [/^notation:cleanup(:[0-9a-f]{16})?$/, 2],
+    [/^(notation:orphans:list|notation:cleanup)$/, 2],
   ])(
-    "deletes the instances that it retires after %s, crash %i, and the next deploy changes nothing",
+    "deletes the retired instances and rotates nothing after %s, crash %i, and the next deploy changes nothing",
     async (key, crashes) => {
       const runtime = await crash(key, { crashes });
       world.calls.length = 0;
 
       await runtime.nextProcess("second", declare(true));
 
-      expect(world.calls).toContain("rotate token");
+      expect(world.calls).not.toContain("rotate token");
       expect(world.revoked()).toEqual([]);
       expect(world.of("reader")).toHaveLength(1);
       expect((await runtime.state.get("reader"))!.retired).toBeUndefined();
@@ -956,7 +952,7 @@ describe("a redelivery after a crash in the cleanup", () => {
   );
 
   it("fails while the provider refuses to delete an instance that it retired, and keeps the instance in state", async () => {
-    const runtime = await crash(/^notation:cleanup$/);
+    const runtime = await crash(/^notation:orphans:list$/);
     world.refused.add("reader");
 
     await expect(runtime.nextProcess("second", declare(true))).rejects.toThrow(
