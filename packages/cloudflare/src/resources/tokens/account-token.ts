@@ -214,7 +214,14 @@ export const AccountToken = accountTokenSchema.defineOperations({
         ...tokenRequest(params),
       });
     } catch (error) {
-      const known = matchError(error, tokens.createAccountToken);
+      const matched = matchError(error, tokens.createAccountToken);
+      // The blueprint says that a call refused with code 1001 may have
+      // applied, as an update can apply in part. A refused create makes no
+      // token.
+      const known =
+        matched?.kind === "invalid input"
+          ? { ...matched, callMayHaveApplied: false }
+          : matched;
       const mapped =
         permissionError(error, known) ??
         mapToStandardCreateError(error, { known });
