@@ -1,0 +1,8 @@
+Package {
+    name: "notation_state"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
+    ]
+}

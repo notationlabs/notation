@@ -1,0 +1,17 @@
+Package {
+    name: "notation_cli"
+    version: "0.1.0"
+    entry: "notation.cli.main"
+    caps: [.Env, .Fs, .Process, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
+        Dep { name: "notation_state", source: .Path { path: "../state" }, caps: [] }
+        Dep { name: "notation_durable", source: .Path { path: "../durable" }, caps: [] }
+        Dep { name: "notation_reconciler", source: .Path { path: "../reconciler" }, caps: [.Env, .Stdio, .Scheduler] }
+        Dep { name: "notation_build", source: .Path { path: "../build" }, caps: [.Env, .Fs, .Process] }
+        Dep { name: "notation_aws", source: .Path { path: "../aws" }, caps: [.Env] }
+        Dep { name: "notation_cloudflare", source: .Path { path: "../cloudflare" }, caps: [.Env] }
+        Dep { name: "jobs_api_infra", source: .Path { path: "../../examples/jobs-api/infra" }, caps: [.Env] }
+        Dep { name: "jobs_api_runtime", source: .Path { path: "../../examples/jobs-api/runtime" }, caps: [.Env] }
+    ]
+}

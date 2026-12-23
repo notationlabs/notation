@@ -1,0 +1,51 @@
+namespace jobs_api.infra
+
+/// Project configuration (mirrors `notation.config.ts`).
+pub fn config() -> notation.resource.Config {
+    notation.resource.define_config(notation.resource.Config {
+        app: "jobs-api",
+        default_stage: "dev",
+    })
+}
+
+/// Infrastructure graph declaration (mirrors `infra/main.ts` / `infra/orders.ts`).
+///
+/// Notice there is no `main.blood`, no durable DB setup, and no reconciler code
+/// here. The Notation CLI collects this graph, compiles runtime modules, and
+/// reconciles state.
+pub fn app() needs { notation.resource.Graph } {
+    let jobs = notation.aws.sqs.queue("jobs", notation.aws.sqs.Queue.Config {
+        visibility_timeout: .Lit(30),
+        description: .Some(.Lit("primary jobs queue")),
+        tags: ["service:jobs", "managed:notation"],
+        retry: notation.aws.sqs.RetryPolicy { max_receives: 5i64, backoff_secs: 10i64 },
+    })
+
+    let cache = notation.cloudflare.kv.kv_namespace("cache", notation.cloudflare.kv.KvNamespace.Config {
+        title: .Lit("todos-cache"),
+    })
+
+    let audit_uri = notation.resource.text([
+        .Text("sqs-audit://"),
+        notation.resource.part(jobs.arn),
+        .Text("/events"),
+    ])
+
+    let api = jobs_api.runtime.JobsApi.declare(jobs_api.runtime.JobsApi.Inputs {
+        jobs: move jobs,
+        cache: move cache,
+        audit_uri: move audit_uri,
+    })
+
+    api.route("POST /jobs")
+    api.route("GET /jobs/:id")
+
+    let audit_q = notation.aws.sqs.queue("audit", notation.aws.sqs.Queue.Config {
+        visibility_timeout: .Lit(60),
+        retry: notation.aws.sqs.RetryPolicy {},
+    })
+
+    let _audit_w = jobs_api.runtime.AuditWorker.declare(jobs_api.runtime.AuditWorker.Inputs {
+        audit_queue: move audit_q,
+    })
+}

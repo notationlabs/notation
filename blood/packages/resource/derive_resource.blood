@@ -1,0 +1,530 @@
+namespace notation.resource
+
+/// Validated attribute schema for `@notation.resource.Resource(...)`.
+pub struct ResourceAttrs {
+    pub resource_type: str = ""
+    pub physical_name: str = ""
+    pub replace: bool = false
+    pub output: bool = false
+}
+
+@deriver(
+    derive_resource,
+    attrs: ResourceAttrs,
+    outputs: [
+        "struct {T}.Config",
+        "struct {T}.Handle",
+        "fn {T}.schema",
+        "fn {T}.declare",
+    ],
+    uses: [
+        Input,
+        Output,
+        ResourceSchema,
+        Graph,
+        ParamBuilder,
+        params_new,
+        params_put_str,
+        params_put_int,
+        params_put_bool,
+        schema_new,
+        schema_add_replace,
+        declare_from_parts,
+        output_of_str,
+        output_of_int,
+        output_of_bool,
+        str_clone,
+        input_lit_str,
+        input_lit_int,
+        input_lit_bool,
+        std.Option,
+        std.Vec,
+        params_put_opt_str,
+        params_put_opt_int,
+        params_put_opt_bool,
+        params_put_str_list,
+        params_put_json,
+        opt_none_input_str,
+        opt_none_input_int,
+        opt_none_input_bool,
+        empty_str_vec,
+    ],
+)
+pub trait Resource {}
+
+priv enum FieldKind {
+    Str
+    Int
+    Bool
+    OptStr
+    OptInt
+    OptBool
+    StrList
+    NestedJson { def: std.meta.Def }
+}
+
+priv struct ParsedField {
+    priv name: str
+    priv ty: std.meta.Ty
+    priv kind: FieldKind
+    priv is_output: bool
+    priv is_replace: bool
+    priv default: std.meta.Default
+}
+
+priv fn mk_call(
+    mut b: std.meta.Builder,
+    callee: std.meta.Def,
+    args: Vec<std.meta.CallArg>,
+) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Call {
+        callee,
+        type_args: [],
+        has_member: false,
+        member: "",
+        args: args.clone(),
+    })
+}
+
+priv fn mk_call_typed(
+    mut b: std.meta.Builder,
+    callee: std.meta.Def,
+    type_args: Vec<std.meta.Ty>,
+    args: Vec<std.meta.CallArg>,
+) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Call {
+        callee,
+        type_args: type_args.clone(),
+        has_member: false,
+        member: "",
+        args: args.clone(),
+    })
+}
+
+priv fn mk_read(e: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { convention: .Read, value: e }
+}
+
+priv fn mk_mut(e: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { convention: .Inout, value: e }
+}
+
+priv fn mk_move(e: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { convention: .Move, value: e }
+}
+
+priv fn mk_str(mut b: std.meta.Builder, s: str) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Str { value: s.clone() })
+}
+
+priv fn mk_local(mut b: std.meta.Builder, name: str) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Local { name: name.clone() })
+}
+
+priv fn mk_param_sig(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+    std.meta.ParamSig {
+        name: name.clone(),
+        ty,
+        convention: .Read,
+        attrs: [],
+        refined: .None,
+    }
+}
+
+priv fn classify_field_ty(
+    s: std.meta.Schema,
+    field_name: str,
+    ty: std.meta.Ty,
+    is_output: bool,
+) -> FieldKind fails { std.meta.Refused } {
+    match std.meta.ty_node(s, ty) {
+        .Str => .Str,
+        .Bool => .Bool,
+        .Scalar { kind } => match kind {
+            .I64 => .Int,
+            _ => fail std.meta.Refused {
+                field: field_name.clone(),
+                reason: "Resource fields support str, i64, bool, Option<scalar>, Vec<str>, and nested @derive(std.Json) structs",
+            },
+        },
+        .Named { def, args } => {
+            if is_output {
+                fail std.meta.Refused {
+                    field: field_name.clone(),
+                    reason: "output fields must be str, i64, or bool",
+                }
+            }
+            let dinfo = std.meta.def_info(s, def)
+            if (dinfo.name == "Option" || dinfo.path == "std.Option") && args.len() == 1 {
+                match std.meta.ty_node(s, args[0]) {
+                    .Str => return .OptStr,
+                    .Bool => return .OptBool,
+                    .Scalar { kind: .I64 } => return .OptInt,
+                    _ => fail std.meta.Refused {
+                        field: field_name.clone(),
+                        reason: "Option resource fields support str, i64, and bool",
+                    },
+                }
+            }
+            if (dinfo.name == "Vec" || dinfo.path == "std.Vec") && args.len() == 1 {
+                if std.meta.ty_node(s, args[0]) is .Str {
+                    return .StrList
+                }
+                fail std.meta.Refused {
+                    field: field_name.clone(),
+                    reason: "Vec resource fields currently support Vec<str>",
+                }
+            }
+            match dinfo.shape {
+                .Struct { linear: false, .. } => .NestedJson { def },
+                _ => fail std.meta.Refused {
+                    field: field_name.clone(),
+                    reason: "unsupported Resource field type ${dinfo.path}",
+                },
+            }
+        },
+        _ => fail std.meta.Refused {
+            field: field_name.clone(),
+            reason: "unsupported Resource field type",
+        },
+    }
+}
+
+priv fn default_input_expr(
+    mut b: std.meta.Builder,
+    u_lit_str: std.meta.Def,
+    u_lit_int: std.meta.Def,
+    u_lit_bool: std.meta.Def,
+    kind: FieldKind,
+    dflt: std.meta.Default,
+) -> Option<std.meta.Expr> {
+    match dflt {
+        .Literal { value } => match value {
+            .Str { value: s } => {
+                let v = std.meta.push_expr(mut b, .Str { value: s.clone() })
+                .Some(mk_call(mut b, u_lit_str, [mk_read(v)]))
+            },
+            .Bool { value: bv } => {
+                let v = std.meta.push_expr(mut b, .Bool { value: bv })
+                .Some(mk_call(mut b, u_lit_bool, [mk_read(v)]))
+            },
+            .I64 { value: n } => {
+                let v = std.meta.push_expr(mut b, .LitI64 { value: n })
+                .Some(mk_call(mut b, u_lit_int, [mk_read(v)]))
+            },
+            .Int { high: _, low } => {
+                if kind is .Int {
+                    let v = std.meta.push_expr(mut b, .LitI64 { value: low.to_i64() })
+                    .Some(mk_call(mut b, u_lit_int, [mk_read(v)]))
+                } else {
+                    .None
+                }
+            },
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+pub fn derive_resource(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        derive_resource_inner(s)?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+priv fn derive_resource_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let raw_fields = match info.shape {
+        .Struct { linear: false, fields } => fields,
+        _ => fail std.meta.Refused {
+            field: "",
+            reason: "Resource can only be derived on a non-linear struct",
+        },
+    }
+
+    let struct_attrs = std.meta.def_attrs(s, s.target)
+    let resource_type = std.meta.attr_str(struct_attrs, "resource_type", "")?
+    if resource_type.is_empty() {
+        fail std.meta.Refused {
+            field: "",
+            reason: "Resource requires @notation.resource.Resource(resource_type: \"...\") on the struct",
+        }
+    }
+    let physical_name = std.meta.attr_str(struct_attrs, "physical_name", "")?
+
+    let u_input = s.uses[0]
+    let u_output = s.uses[1]
+    let u_schema_ty = s.uses[2]
+    let u_graph = s.uses[3]
+    let u_pb_ty = s.uses[4]
+    let u_params_new = s.uses[5]
+    let u_put_str = s.uses[6]
+    let u_put_int = s.uses[7]
+    let u_put_bool = s.uses[8]
+    let u_schema_new = s.uses[9]
+    let u_schema_add_replace = s.uses[10]
+    let u_declare_from_parts = s.uses[11]
+    let u_out_str = s.uses[12]
+    let u_out_int = s.uses[13]
+    let u_out_bool = s.uses[14]
+    let u_str_clone = s.uses[15]
+    let u_lit_str = s.uses[16]
+    let u_lit_int = s.uses[17]
+    let u_lit_bool = s.uses[18]
+    let u_option = s.uses[19]
+    let u_vec = s.uses[20]
+    let u_put_opt_str = s.uses[21]
+    let u_put_opt_int = s.uses[22]
+    let u_put_opt_bool = s.uses[23]
+    let u_put_str_list = s.uses[24]
+    let u_put_json = s.uses[25]
+    let u_none_str = s.uses[26]
+    let u_none_int = s.uses[27]
+    let u_none_bool = s.uses[28]
+    let u_empty_vec = s.uses[29]
+
+    let parsed: Vec<ParsedField> = []
+    for f in raw_fields {
+        let is_output = std.meta.attr_bool(f.attrs, "output")?
+        let is_replace = std.meta.attr_bool(f.attrs, "replace")?
+        if is_output && is_replace {
+            fail std.meta.Refused {
+                field: f.name.clone(),
+                reason: "an output field cannot also be marked replace: true",
+            }
+        }
+        let kind = classify_field_ty(s, f.name, f.ty, is_output)?
+        parsed.push(ParsedField {
+            name: f.name.clone(),
+            ty: f.ty,
+            kind: move kind,
+            is_output,
+            is_replace,
+            default: f.default.clone(),
+        })
+    }
+
+    let b = std.meta.builder(s)
+    let str_ty = std.meta.push_ty(mut b, .Str)
+    let i64_ty = std.meta.push_ty(mut b, .Scalar { kind: .I64 })
+    let bool_ty = std.meta.push_ty(mut b, .Bool)
+    let schema_ty = std.meta.push_ty(mut b, .Named { def: u_schema_ty, args: [] })
+    let graph_ty = std.meta.push_ty(mut b, .Named { def: u_graph, args: [] })
+    let pb_ty = std.meta.push_ty(mut b, .Named { def: u_pb_ty, args: [] })
+
+    let config_fields: Vec<std.meta.StructField> = []
+    for pf in parsed {
+        if !pf.is_output {
+            match pf.kind {
+                .Str | .Int | .Bool => {
+                    let inp_ty = std.meta.push_ty(mut b, .Named { def: u_input, args: [pf.ty] })
+                    let dflt = default_input_expr(mut b, u_lit_str, u_lit_int, u_lit_bool, pf.kind, pf.default)
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: inp_ty,
+                        default: move dflt,
+                    })
+                },
+                .OptStr => {
+                    let inp_ty = std.meta.push_ty(mut b, .Named { def: u_input, args: [str_ty] })
+                    let opt_ty = std.meta.push_ty(mut b, .Named { def: u_option, args: [inp_ty] })
+                    let dflt = mk_call(mut b, u_none_str, [])
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: opt_ty,
+                        default: .Some(dflt),
+                    })
+                },
+                .OptInt => {
+                    let inp_ty = std.meta.push_ty(mut b, .Named { def: u_input, args: [i64_ty] })
+                    let opt_ty = std.meta.push_ty(mut b, .Named { def: u_option, args: [inp_ty] })
+                    let dflt = mk_call(mut b, u_none_int, [])
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: opt_ty,
+                        default: .Some(dflt),
+                    })
+                },
+                .OptBool => {
+                    let inp_ty = std.meta.push_ty(mut b, .Named { def: u_input, args: [bool_ty] })
+                    let opt_ty = std.meta.push_ty(mut b, .Named { def: u_option, args: [inp_ty] })
+                    let dflt = mk_call(mut b, u_none_bool, [])
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: opt_ty,
+                        default: .Some(dflt),
+                    })
+                },
+                .StrList => {
+                    let vec_ty = std.meta.push_ty(mut b, .Named { def: u_vec, args: [str_ty] })
+                    let dflt = mk_call(mut b, u_empty_vec, [])
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: vec_ty,
+                        default: .Some(dflt),
+                    })
+                },
+                .NestedJson { .. } => {
+                    config_fields.push(std.meta.StructField {
+                        name: pf.name.clone(),
+                        ty: pf.ty,
+                        default: .None,
+                    })
+                },
+            }
+        }
+    }
+    let item_config = std.meta.Item.Struct {
+        name: "${info.name}.Config",
+        fields: move config_fields,
+    }
+
+    let handle_fields: Vec<std.meta.StructField> = [
+        std.meta.StructField { name: "id", ty: str_ty },
+    ]
+    for pf in parsed {
+        if pf.is_output {
+            let out_ty = std.meta.push_ty(mut b, .Named { def: u_output, args: [pf.ty] })
+            handle_fields.push(std.meta.StructField {
+                name: pf.name.clone(),
+                ty: out_ty,
+            })
+        }
+    }
+    let item_handle = std.meta.Item.Struct {
+        name: "${info.name}.Handle",
+        fields: move handle_fields,
+    }
+
+    let rt_expr = mk_str(mut b, resource_type)
+    let pn_expr = mk_str(mut b, physical_name)
+    let init_schema = mk_call(mut b, u_schema_new, [mk_read(rt_expr), mk_read(pn_expr)])
+    let schema_stmts: Vec<std.meta.Expr> = []
+    for pf in parsed {
+        if pf.is_replace {
+            let s_loc = mk_local(mut b, "__schema")
+            let fname_e = mk_str(mut b, pf.name.clone())
+            schema_stmts.push(mk_call(mut b, u_schema_add_replace, [
+                mk_mut(s_loc),
+                mk_read(fname_e),
+            ]))
+        }
+    }
+    let schema_tail = mk_local(mut b, "__schema")
+    let schema_block = std.meta.push_expr(mut b, .Block {
+        stmts: move schema_stmts,
+        has_tail: true,
+        tail: schema_tail,
+    })
+    let schema_body = std.meta.push_expr(mut b, .Let {
+        ty: schema_ty,
+        value: init_schema,
+        name: "__schema",
+        body: schema_block,
+    })
+    let item_schema = std.meta.Item.Fn {
+        name: "${info.name}.schema",
+        params: [],
+        return_type: schema_ty,
+        needs: [],
+        overflow: .Default,
+        body: schema_body,
+    }
+
+    let config_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
+    let handle_ty = std.meta.push_ty(mut b, .Emitted { item: 1u64 })
+    let handle_def = std.meta.emitted_def(1u64)
+    let schema_fn_def = std.meta.emitted_def(2u64)
+
+    let id_param = std.meta.push_expr(mut b, .Param { index: 0u32 })
+    let cfg_param = std.meta.push_expr(mut b, .Param { index: 1u32 })
+
+    let decl_stmts: Vec<std.meta.Expr> = []
+    for pf in parsed {
+        if !pf.is_output {
+            let pb_loc = mk_local(mut b, "__pb")
+            let fname_e = mk_str(mut b, pf.name.clone())
+            let field_read = std.meta.push_expr(mut b, .Field {
+                field: pf.name.clone(),
+                base: cfg_param,
+            })
+            match pf.kind {
+                .Str => decl_stmts.push(mk_call(mut b, u_put_str, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .Int => decl_stmts.push(mk_call(mut b, u_put_int, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .Bool => decl_stmts.push(mk_call(mut b, u_put_bool, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .OptStr => decl_stmts.push(mk_call(mut b, u_put_opt_str, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .OptInt => decl_stmts.push(mk_call(mut b, u_put_opt_int, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .OptBool => decl_stmts.push(mk_call(mut b, u_put_opt_bool, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .StrList => decl_stmts.push(mk_call(mut b, u_put_str_list, [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+                .NestedJson { .. } => decl_stmts.push(mk_call_typed(mut b, u_put_json, [pf.ty], [mk_mut(pb_loc), mk_read(fname_e), mk_read(field_read)])),
+            }
+        }
+    }
+
+    let schema_val = mk_call(mut b, schema_fn_def, [])
+    let pb_move_loc = mk_local(mut b, "__pb")
+    decl_stmts.push(mk_call(mut b, u_declare_from_parts, [
+        mk_read(id_param),
+        mk_move(schema_val),
+        mk_move(pb_move_loc),
+    ]))
+
+    let id_cloned = mk_call(mut b, u_str_clone, [mk_read(id_param)])
+    let handle_inits: Vec<std.meta.FieldInit> = [
+        std.meta.FieldInit { name: "id", value: id_cloned },
+    ]
+    for pf in parsed {
+        if pf.is_output {
+            let fname_e = mk_str(mut b, pf.name.clone())
+            let out_fn = match pf.kind {
+                .Str => u_out_str,
+                .Int => u_out_int,
+                _ => u_out_bool,
+            }
+            let out_val = mk_call(mut b, out_fn, [mk_read(id_param), mk_read(fname_e)])
+            handle_inits.push(std.meta.FieldInit {
+                name: pf.name.clone(),
+                value: out_val,
+            })
+        }
+    }
+    let handle_expr = std.meta.push_expr(mut b, .StructInit {
+        ty: handle_def,
+        type_args: [],
+        fields: move handle_inits,
+    })
+
+    let decl_block = std.meta.push_expr(mut b, .Block {
+        stmts: move decl_stmts,
+        has_tail: true,
+        tail: handle_expr,
+    })
+    let init_pb = mk_call(mut b, u_params_new, [])
+    let decl_body = std.meta.push_expr(mut b, .Let {
+        ty: pb_ty,
+        value: init_pb,
+        name: "__pb",
+        body: decl_block,
+    })
+
+    let item_declare = std.meta.Item.Fn {
+        name: "${info.name}.declare",
+        params: [
+            mk_param_sig("id", str_ty),
+            mk_param_sig("cfg", config_ty),
+        ],
+        return_type: handle_ty,
+        needs: [graph_ty],
+        overflow: .Default,
+        body: decl_body,
+    }
+
+    std.meta.items(b, [
+        move item_config,
+        move item_handle,
+        move item_schema,
+        move item_declare,
+    ])
+}

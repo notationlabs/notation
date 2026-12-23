@@ -1,0 +1,305 @@
+namespace notation.cloud
+
+@derive(Eq, Show)
+pub enum CloudError {
+    AlreadyExists { key: str }
+    NotFound { key: str }
+    InvalidConfig { reason: str }
+}
+
+/// Abstract cloud provider service consumed by the reconciler (deploy-time only).
+pub service Cloud {
+    fn create(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+    ) -> Map<str, notation.resource.Value> fails { CloudError }
+
+    fn read(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) -> Option<Map<str, notation.resource.Value>> fails { CloudError }
+
+    fn update(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) -> Map<str, notation.resource.Value> fails { CloudError }
+
+    fn delete(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) fails { CloudError }
+}
+
+@derive(Eq, Show)
+pub struct RemoteObject {
+    pub key: str
+    pub resource_type: str
+    pub params: Map<str, notation.resource.Value>
+    pub output: Map<str, notation.resource.Value>
+}
+
+pub struct MockCloudDb {
+    pub objects: Map<str, RemoteObject>
+    pub call_log: Vec<str>
+    pub next_id: u64
+}
+
+pub fn MockCloudDb.empty() -> MockCloudDb {
+    MockCloudDb {
+        objects: Map.new(),
+        call_log: [],
+        next_id: 0,
+    }
+}
+
+pub fn MockCloudDb.new_shared() -> std.sync.Shared<std.sync.Mutex<MockCloudDb>> {
+    std.sync.Shared.new_mutex<MockCloudDb>(MockCloudDb.empty())
+}
+
+pub fn MockCloudDb.close(move db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>) {
+    std.sync.Shared.release_mutex(move db)
+}
+
+pub fn MockCloudDb.live_keys(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+) -> Vec<str> {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        let keys: Vec<str> = []
+        for k in c.objects.keys_view() {
+            keys.push(k.clone())
+        }
+        keys.sort()
+        keys
+    }
+}
+
+pub fn MockCloudDb.call_log(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+) -> Vec<str> {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        c.call_log.clone()
+    }
+}
+
+pub fn MockCloudDb.clear_log(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+) {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        c.call_log.clear()
+    }
+}
+
+pub fn MockCloudDb.delete_out_of_band(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    key: str,
+) {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        let _ = c.objects.remove(key)
+    }
+}
+
+pub fn MockCloudDb.mutate_param_out_of_band(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    key: str,
+    field: str,
+    move value: notation.resource.Value,
+) {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        if c.objects.get_cloned(key) is .Some(obj) {
+            let next_params = obj.params.clone()
+            next_params.insert(field.clone(), move value)
+            c.objects.insert(key.clone(), RemoteObject { params: move next_params, ..obj })
+        }
+    }
+}
+
+priv fn str_param(params: Map<str, notation.resource.Value>, key: str) -> Option<str> {
+    match params.get_cloned(key) {
+        .Some(.Str(s)) => .Some(s),
+        _ => .None,
+    }
+}
+
+priv fn remote_key(
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+) -> str {
+    if resource_type == "aws/sqs/queue" {
+        let qname = str_param(params, "queue_name") ?? id.clone()
+        return "sqs:$qname"
+    }
+    if resource_type == "cloudflare/kv/namespace" {
+        let title = str_param(params, "title") ?? id.clone()
+        return "kv:$title"
+    }
+    "worker:$id"
+}
+
+priv fn compute_output(
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    seq: u64,
+) -> Map<str, notation.resource.Value> {
+    let out: Map<str, notation.resource.Value> = Map.new()
+    if resource_type == "aws/sqs/queue" {
+        let qname = str_param(params, "queue_name") ?? id.clone()
+        out.insert("queue_name", .Str(qname.clone()))
+        out.insert("url", .Str("https://sqs.us-east-1.amazonaws.com/123456789012/$qname"))
+        out.insert("arn", .Str("arn:aws:sqs:us-east-1:123456789012:$qname"))
+        return out
+    }
+    if resource_type == "cloudflare/kv/namespace" {
+        let title = str_param(params, "title") ?? id.clone()
+        out.insert("title", .Str(title))
+        out.insert("namespace_id", .Str("kv-ns-$seq"))
+        return out
+    }
+    out.insert("url", .Str("https://$id.notation.workers.dev"))
+    out
+}
+
+priv fn mock_create(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+) -> Map<str, notation.resource.Value> fails { CloudError } {
+    let result = std.sync.Shared.with_mutex(db) { mut c =>
+        let key = remote_key(resource_type, id, params)
+        c.call_log.push("create:$key")
+        if c.objects.contains(key) {
+            Result.Err(CloudError.AlreadyExists { key })
+        } else {
+            c.next_id += 1
+            let seq = c.next_id
+            let out = compute_output(resource_type, id, params, seq)
+            let obj = RemoteObject {
+                key: key.clone(),
+                resource_type: resource_type.clone(),
+                params: params.clone(),
+                output: out.clone(),
+            }
+            c.objects.insert(move key, move obj)
+            Result.Ok(move out)
+        }
+    }
+    match move result {
+        .Ok(o) => o,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn mock_read(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    _output: Map<str, notation.resource.Value>,
+) -> Option<Map<str, notation.resource.Value>> {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        let key = remote_key(resource_type, id, params)
+        c.call_log.push("read:$key")
+        match c.objects.get_cloned(key) {
+            .Some(obj) => {
+                let merged = obj.params.clone()
+                obj.output.for_each { k, v =>
+                    merged.insert(k.clone(), v.clone())
+                }
+                .Some(move merged)
+            },
+            .None => .None,
+        }
+    }
+}
+
+priv fn mock_update(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    output: Map<str, notation.resource.Value>,
+) -> Map<str, notation.resource.Value> fails { CloudError } {
+    let result = std.sync.Shared.with_mutex(db) { mut c =>
+        let key = remote_key(resource_type, id, params)
+        c.call_log.push("update:$key")
+        if c.objects.get_cloned(key) is .Some(existing) {
+            let kept_out = existing.output.clone()
+            let updated = RemoteObject {
+                params: params.clone(),
+                output: kept_out.clone(),
+                ..existing
+            }
+            c.objects.insert(move key, move updated)
+            Result.Ok(move kept_out)
+        } else {
+            let _ = output
+            Result.Err(CloudError.NotFound { key })
+        }
+    }
+    match move result {
+        .Ok(o) => o,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn mock_delete(
+    db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    _output: Map<str, notation.resource.Value>,
+) {
+    std.sync.Shared.with_mutex(db) { mut c =>
+        let key = remote_key(resource_type, id, params)
+        c.call_log.push("delete:$key")
+        let _ = c.objects.remove(key)
+    }
+}
+
+pub layer Cloud.Mock(
+    move db: std.sync.Shared<std.sync.Mutex<MockCloudDb>>,
+): Cloud {
+    fn create(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+    ) -> Map<str, notation.resource.Value> fails { CloudError } {
+        mock_create(db, resource_type, id, params)?
+    }
+
+    fn read(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) -> Option<Map<str, notation.resource.Value>> fails { CloudError } {
+        mock_read(db, resource_type, id, params, output)
+    }
+
+    fn update(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) -> Map<str, notation.resource.Value> fails { CloudError } {
+        mock_update(db, resource_type, id, params, output)?
+    }
+
+    fn delete(
+        resource_type: str,
+        id: str,
+        params: Map<str, notation.resource.Value>,
+        output: Map<str, notation.resource.Value>,
+    ) fails { CloudError } {
+        mock_delete(db, resource_type, id, params, output)
+    }
+}

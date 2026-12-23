@@ -1,0 +1,304 @@
+namespace notation.durable
+
+@derive(Eq, Show)
+pub enum DurableError {
+    VersionConflict { id: str, expected: u64, actual: u64 }
+    Crashed { at_write: u64, op: str }
+    BadJournal { key: str }
+}
+
+/// Controls whether `Durable.CrashAfter` fails before or after persisting a write.
+@derive(Copy, Eq, Show)
+pub enum CrashTiming {
+    BeforeWrite
+    AfterWrite
+}
+
+/// Shared backing store for the in-memory durable engine across redeliveries.
+pub struct DurableDb {
+    pub journal: Map<str, str>
+    pub state: Map<str, notation.state.StateNode>
+    pub seq: u64
+    pub total_writes: u64
+}
+
+pub fn DurableDb.empty() -> DurableDb {
+    DurableDb {
+        journal: Map.new(),
+        state: Map.new(),
+        seq: 0,
+        total_writes: 0,
+    }
+}
+
+pub fn DurableDb.new_shared() -> std.sync.Shared<std.sync.Mutex<DurableDb>> {
+    std.sync.Shared.new_mutex<DurableDb>(DurableDb.empty())
+}
+
+pub fn DurableDb.close(move db: std.sync.Shared<std.sync.Mutex<DurableDb>>) {
+    std.sync.Shared.release_mutex(move db)
+}
+
+pub fn DurableDb.clear_journal(db: std.sync.Shared<std.sync.Mutex<DurableDb>>) {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.journal = Map.new()
+    }
+}
+
+pub fn DurableDb.snapshot_state(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+) -> Map<str, notation.state.StateNode> {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.state.clone()
+    }
+}
+
+pub fn DurableDb.total_writes(db: std.sync.Shared<std.sync.Mutex<DurableDb>>) -> u64 {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.total_writes
+    }
+}
+
+/// Durable execution service combining a JSON step journal and CAS-versioned state store.
+pub service Durable {
+    fn step_get(key: str) -> Option<str>
+    fn step_put(key: str, value: str) fails { DurableError }
+    fn state_get(id: str) -> Option<notation.state.StateNode>
+    fn state_list() -> Vec<notation.state.StateNode>
+    fn state_put(
+        id: str,
+        expected_version: u64,
+        move node: notation.state.StateNode,
+    ) -> notation.state.StateNode fails { DurableError }
+    fn state_delete(id: str, expected_version: u64) fails { DurableError }
+    fn next_seq() -> u64
+}
+
+priv fn db_step_get(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+    key: str,
+) -> Option<str> {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.journal.get_cloned(key)
+    }
+}
+
+priv fn db_step_put(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+    key: str,
+    value: str,
+) {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.journal.insert(key.clone(), value.clone())
+        d.total_writes += 1
+    }
+}
+
+priv fn db_state_get(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+    id: str,
+) -> Option<notation.state.StateNode> {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.state.get_cloned(id)
+    }
+}
+
+priv fn db_state_list(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+) -> Vec<notation.state.StateNode> {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        let keys: Vec<str> = []
+        for k in d.state.keys_view() {
+            keys.push(k.clone())
+        }
+        keys.sort()
+        let out: Vec<notation.state.StateNode> = []
+        for k in keys {
+            if d.state.get_cloned(k) is .Some(n) {
+                out.push(move n)
+            }
+        }
+        out
+    }
+}
+
+priv fn db_state_put(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+    id: str,
+    expected_version: u64,
+    move node: notation.state.StateNode,
+) -> notation.state.StateNode fails { DurableError } {
+    let result = std.sync.Shared.with_mutex(db) { mut d =>
+        let actual: u64 = match d.state.get_view(id) {
+            .Some(existing) => existing.version,
+            .None => 0,
+        }
+        if actual != expected_version {
+            Result.Err(DurableError.VersionConflict {
+                id: id.clone(),
+                expected: expected_version,
+                actual,
+            })
+        } else {
+            let next_node = notation.state.StateNode {
+                version: actual + 1,
+                ..node
+            }
+            let ret = next_node.clone()
+            d.state.insert(id.clone(), move next_node)
+            d.total_writes += 1
+            Result.Ok(move ret)
+        }
+    }
+    match move result {
+        .Ok(n) => n,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn db_state_delete(
+    db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+    id: str,
+    expected_version: u64,
+) fails { DurableError } {
+    let result = std.sync.Shared.with_mutex(db) { mut d =>
+        let actual: u64 = match d.state.get_view(id) {
+            .Some(existing) => existing.version,
+            .None => 0,
+        }
+        if actual != expected_version {
+            Result.Err(DurableError.VersionConflict {
+                id: id.clone(),
+                expected: expected_version,
+                actual,
+            })
+        } else {
+            let _ = d.state.remove(id)
+            d.total_writes += 1
+            Result.Ok(())
+        }
+    }
+    match move result {
+        .Ok(_) => (),
+        .Err(e) => fail e,
+    }
+}
+
+priv fn db_next_seq(db: std.sync.Shared<std.sync.Mutex<DurableDb>>) -> u64 {
+    std.sync.Shared.with_mutex(db) { mut d =>
+        d.seq += 1
+        d.seq
+    }
+}
+
+pub layer Durable.Memory(
+    move db: std.sync.Shared<std.sync.Mutex<DurableDb>>,
+): Durable {
+    fn step_get(key: str) -> Option<str> {
+        db_step_get(db, key)
+    }
+    fn step_put(key: str, value: str) fails { DurableError } {
+        db_step_put(db, key, value)
+    }
+    fn state_get(id: str) -> Option<notation.state.StateNode> {
+        db_state_get(db, id)
+    }
+    fn state_list() -> Vec<notation.state.StateNode> {
+        db_state_list(db)
+    }
+    fn state_put(
+        id: str,
+        expected_version: u64,
+        move node: notation.state.StateNode,
+    ) -> notation.state.StateNode fails { DurableError } {
+        db_state_put(db, id, expected_version, move node)?
+    }
+    fn state_delete(id: str, expected_version: u64) fails { DurableError } {
+        db_state_delete(db, id, expected_version)?
+    }
+    fn next_seq() -> u64 {
+        db_next_seq(db)
+    }
+}
+
+@derive(Copy)
+pub struct CrashCounter {
+    pub count: u64
+}
+
+priv fn bump_crash_counter(
+    ctr: std.sync.Shared<std.sync.Mutex<CrashCounter>>,
+) -> u64 {
+    std.sync.Shared.with_mutex(ctr) { mut c =>
+        c.count += 1
+        c.count
+    }
+}
+
+/// Forwarding layer that injects a crash on the `limit`-th durable write.
+pub layer Durable.CrashAfter(
+    limit: u64,
+    timing: CrashTiming,
+): Durable needs { Durable } {
+    let ctr: std.sync.Shared<std.sync.Mutex<CrashCounter>> =
+        std.sync.Shared.new_mutex<CrashCounter>(CrashCounter { count: 0 })
+
+    fn step_put(key: str, value: str) fails { DurableError } {
+        let n = bump_crash_counter(ctr)
+        if n == limit && timing == .BeforeWrite {
+            fail DurableError.Crashed { at_write: n, op: "step_put:$key" }
+        }
+        Durable.step_put(key, value)?
+        if n == limit && timing == .AfterWrite {
+            fail DurableError.Crashed { at_write: n, op: "step_put:$key" }
+        }
+    }
+
+    fn state_put(
+        id: str,
+        expected_version: u64,
+        move node: notation.state.StateNode,
+    ) -> notation.state.StateNode fails { DurableError } {
+        let n = bump_crash_counter(ctr)
+        if n == limit && timing == .BeforeWrite {
+            fail DurableError.Crashed { at_write: n, op: "state_put:$id" }
+        }
+        let saved = Durable.state_put(id, expected_version, move node)?
+        if n == limit && timing == .AfterWrite {
+            fail DurableError.Crashed { at_write: n, op: "state_put:$id" }
+        }
+        saved
+    }
+
+    fn state_delete(id: str, expected_version: u64) fails { DurableError } {
+        let n = bump_crash_counter(ctr)
+        if n == limit && timing == .BeforeWrite {
+            fail DurableError.Crashed { at_write: n, op: "state_delete:$id" }
+        }
+        Durable.state_delete(id, expected_version)?
+        if n == limit && timing == .AfterWrite {
+            fail DurableError.Crashed { at_write: n, op: "state_delete:$id" }
+        }
+    }
+
+    ..
+}
+
+/// Executes an infallible step once and replays its JSON output on redelivery.
+pub fn step_run_ok<T: std.Json>(
+    key: str,
+    work: () -> T,
+) -> T needs { Durable } fails { DurableError } {
+    if Durable.step_get(key) is .Some(raw) {
+        let decoded = try {
+            std.json.decode<T>(raw)?
+        } catch {
+            std.json.Bad { .. } => fail DurableError.BadJournal { key: key.clone() },
+        }
+        return decoded
+    }
+    let val = work()
+    let encoded = std.json.encode(val)
+    Durable.step_put(key, encoded)?
+    val
+}

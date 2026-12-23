@@ -1,0 +1,57 @@
+namespace notation.cloudflare.workers
+
+/// Handle returned when declaring a Cloudflare Worker.
+pub struct WorkerHandle {
+    pub id: str
+    pub url: notation.resource.Output<str>
+}
+
+/// Contributes a route string onto the Worker resource.
+pub fn WorkerHandle.route(
+    w: WorkerHandle,
+    method_path: str,
+) needs { notation.resource.Graph } {
+    notation.resource.Graph.contribute(
+        w.id,
+        "routes",
+        .Literal(.Str(method_path.clone())),
+    )
+}
+
+pub fn env_require(
+    name: str,
+) -> str needs { std.sys.Env } fails { notation.resource.MissingEnv } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v,
+        .None => fail notation.resource.MissingEnv { name: name.clone() },
+    }
+}
+
+pub fn declare_worker_parts(
+    id: str,
+    compatibility_date: str,
+    entry: str,
+    move pb: notation.resource.ParamBuilder,
+) -> WorkerHandle needs { notation.resource.Graph } {
+    let entries = move pb.entries
+    entries.insert("compatibility_date", .Literal(.Str(compatibility_date.clone())))
+    if !entry.is_empty() {
+        entries.insert("entry", .Literal(.Str(entry.clone())))
+    }
+    let schema = notation.resource.ResourceSchema {
+        resource_type: "cloudflare/workers/script",
+        replace_on: [],
+        physical_name_field: .None,
+        physical_name_prefix: "",
+    }
+    notation.resource.Graph.declare(notation.resource.ResourceDecl {
+        id: id.clone(),
+        schema: move schema,
+        params: move entries,
+        contributions: Map.new(),
+    })
+    WorkerHandle {
+        id: id.clone(),
+        url: notation.resource.Output.of<str>(id, "url"),
+    }
+}

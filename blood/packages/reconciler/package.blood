@@ -1,0 +1,16 @@
+Package {
+    name: "notation_reconciler"
+    version: "0.1.0"
+    caps: [.Env, .Stdio, .Scheduler]
+    test_caps: [.Env, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
+        Dep { name: "notation_state", source: .Path { path: "../state" }, caps: [] }
+        Dep { name: "notation_durable", source: .Path { path: "../durable" }, caps: [] }
+        Dep { name: "notation_aws", source: .Path { path: "../aws" }, caps: [.Env] }
+        Dep { name: "notation_cloudflare", source: .Path { path: "../cloudflare" }, caps: [.Env] }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

@@ -1,0 +1,1017 @@
+namespace notation.reconciler
+
+@derive(Eq, Show)
+pub enum ReconcileError {
+    Cycle { ids: Vec<str> }
+    UnknownDependency { resource_id: str, target_id: str }
+    MissingOutput { resource_id: str, target_id: str, field: str }
+    Durable(notation.durable.DurableError)
+    Cloud(notation.cloud.CloudError)
+}
+
+@derive(Copy, Eq, Show)
+pub enum ReplaceOrder {
+    CreateFirst
+    DeleteFirst
+}
+
+@derive(Eq, Show)
+pub enum PlanDecision {
+    Create
+    AdoptCreating
+    Update { changed_fields: Vec<str> }
+    Replace { order: ReplaceOrder, fields: Vec<str> }
+    DriftRecreate
+    DriftUpdate { changed_fields: Vec<str> }
+    DeleteRetired { count: u64 }
+    DeleteOrphan
+    Noop
+}
+
+@derive(Eq, Show)
+pub struct PlanEntry {
+    pub id: str
+    pub resource_type: str
+    pub decision: PlanDecision
+}
+
+@derive(Copy, Eq, Show)
+pub struct DeploySummary {
+    pub created: u64
+    pub adopted: u64
+    pub updated: u64
+    pub replaced: u64
+    pub retired_swept: u64
+    pub orphans_deleted: u64
+    pub noops: u64
+}
+
+/// Optional event sink service so CLI can print progress and tests can record events.
+pub service Events default Events.Silent {
+    fn emit(line: str)
+}
+
+pub layer Events.Silent: Events {
+    fn emit(_line: str) {}
+}
+
+pub layer Events.Stdio: Events needs { std.sys.Stdio } {
+    fn emit(line: str) {
+        let _ = try std.sys.Stdio.write_out("  [reconciler] $line\n")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Topological sorting & cycle detection
+// ---------------------------------------------------------------------------
+
+/// Topologically sort resource declarations so dependencies run before dependents.
+/// Ties are broken lexicographically by resource ID for deterministic execution.
+pub fn topo_sort(
+    decls: Vec<notation.resource.ResourceDecl>,
+) -> Vec<notation.resource.ResourceDecl> fails { ReconcileError } {
+    let by_id: Map<str, notation.resource.ResourceDecl> = Map.new()
+    for d in decls {
+        by_id.insert(d.id.clone(), d.clone())
+    }
+
+    let in_degree: Map<str, u64> = Map.new()
+    let dependents: Map<str, Vec<str>> = Map.new()
+
+    for d in decls {
+        in_degree.insert(d.id.clone(), 0)
+        dependents.insert(d.id.clone(), [])
+    }
+
+    for d in decls {
+        let deps = d.dependency_ids()
+        for dep in deps {
+            if !by_id.contains(dep) {
+                fail ReconcileError.UnknownDependency {
+                    resource_id: d.id.clone(),
+                    target_id: dep.clone(),
+                }
+            }
+            let cur = in_degree.lookup(d.id) ?? 0
+            in_degree.insert(d.id.clone(), cur + 1)
+            let list = dependents.get_cloned(dep) ?? []
+            list.push(d.id.clone())
+            dependents.insert(dep.clone(), move list)
+        }
+    }
+
+    let ready: Vec<str> = []
+    for d in decls {
+        if (in_degree.lookup(d.id) ?? 0) == 0 {
+            ready.push(d.id.clone())
+        }
+    }
+    ready.sort()
+
+    let ordered: Vec<notation.resource.ResourceDecl> = []
+    while !ready.is_empty() {
+        // Pop lexicographically smallest ready ID.
+        let id = ready[0].clone()
+        let next_ready: Vec<str> = []
+        for i in 1..ready.len() {
+            next_ready.push(ready[i].clone())
+        }
+        ready = move next_ready
+
+        if by_id.get_cloned(id) is .Some(decl) {
+            ordered.push(move decl)
+        }
+
+        let kids = dependents.get_cloned(id) ?? []
+        for kid in kids {
+            let deg = in_degree.lookup(kid) ?? 0
+            if deg > 0 {
+                let next_deg = deg - 1
+                in_degree.insert(kid.clone(), next_deg)
+                if next_deg == 0 {
+                    ready.push(kid.clone())
+                    ready.sort()
+                }
+            }
+        }
+    }
+
+    if ordered.len() < decls.len() {
+        let stuck: Vec<str> = []
+        for d in decls {
+            if (in_degree.lookup(d.id) ?? 0) > 0 {
+                stuck.push(d.id.clone())
+            }
+        }
+        stuck.sort()
+        fail ReconcileError.Cycle { ids: move stuck }
+    }
+
+    ordered
+}
+
+/// Sort persisted state nodes in reverse dependency order (dependents first)
+/// for safe orphan deletion and destroy.
+pub fn reverse_state_order(
+    nodes: Vec<notation.state.StateNode>,
+) -> Vec<notation.state.StateNode> {
+    let by_id: Map<str, notation.state.StateNode> = Map.new()
+    let in_degree: Map<str, u64> = Map.new()
+    let deps_of: Map<str, Vec<str>> = Map.new()
+
+    for n in nodes {
+        by_id.insert(n.id.clone(), n.clone())
+        in_degree.insert(n.id.clone(), 0)
+        deps_of.insert(n.id.clone(), [])
+    }
+
+    // In deletion order, if A depends on B, A must be deleted BEFORE B.
+    // So edge is A -> B (B waits for A).
+    for n in nodes {
+        for dep in n.depends_on {
+            if by_id.contains(dep) {
+                let deg = in_degree.lookup(dep) ?? 0
+                in_degree.insert(dep.clone(), deg + 1)
+                let list = deps_of.get_cloned(n.id) ?? []
+                list.push(dep.clone())
+                deps_of.insert(n.id.clone(), move list)
+            }
+        }
+    }
+
+    let ready: Vec<str> = []
+    for n in nodes {
+        if (in_degree.lookup(n.id) ?? 0) == 0 {
+            ready.push(n.id.clone())
+        }
+    }
+    ready.sort()
+
+    let ordered: Vec<notation.state.StateNode> = []
+    let emitted: Set<str> = Set.new()
+    while !ready.is_empty() {
+        let id = ready[0].clone()
+        let next_ready: Vec<str> = []
+        for i in 1..ready.len() {
+            next_ready.push(ready[i].clone())
+        }
+        ready = move next_ready
+
+        if by_id.get_cloned(id) is .Some(node) {
+            let _ = emitted.insert(id.clone())
+            ordered.push(move node)
+        }
+
+        let targets = deps_of.get_cloned(id) ?? []
+        for t in targets {
+            let deg = in_degree.lookup(t) ?? 0
+            if deg > 0 {
+                let next_deg = deg - 1
+                in_degree.insert(t.clone(), next_deg)
+                if next_deg == 0 {
+                    ready.push(t.clone())
+                    ready.sort()
+                }
+            }
+        }
+    }
+
+    // Fallback for any cyclic persisted records so destroy never stalls.
+    for n in nodes {
+        if !emitted.contains(n.id) {
+            ordered.push(n.clone())
+        }
+    }
+    ordered
+}
+
+// ---------------------------------------------------------------------------
+// Expression resolution & diffing
+// ---------------------------------------------------------------------------
+
+priv fn eval_expr(
+    resource_id: str,
+    expr: notation.resource.ValueExpr,
+    outputs: Map<str, Map<str, notation.resource.Value>>,
+    unknown_ids: Set<str>,
+    allow_unknown: bool,
+) -> notation.resource.Value fails { ReconcileError } {
+    match expr {
+        .Literal(v) => v.clone(),
+        .OutputRef { resource_id: target, field } => {
+            if allow_unknown && unknown_ids.contains(target) {
+                return .Unknown
+            }
+            let target_out = match outputs.get_cloned(target) {
+                .Some(m) => m,
+                .None => {
+                    if allow_unknown {
+                        return .Unknown
+                    }
+                    fail ReconcileError.MissingOutput {
+                        resource_id: resource_id.clone(),
+                        target_id: target.clone(),
+                        field: field.clone(),
+                    }
+                },
+            }
+            match target_out.get_cloned(field) {
+                .Some(v) => v,
+                .None => {
+                    if allow_unknown {
+                        .Unknown
+                    } else {
+                        fail ReconcileError.MissingOutput {
+                            resource_id: resource_id.clone(),
+                            target_id: target.clone(),
+                            field: field.clone(),
+                        }
+                    }
+                },
+            }
+        },
+        .Template(parts) => {
+            let out: str = ""
+            for p in parts {
+                match p {
+                    .Text(s) => out.push(s),
+                    .Output { resource_id: target, field } => {
+                        let resolved = eval_expr(
+                            resource_id,
+                            .OutputRef { resource_id: target.clone(), field: field.clone() },
+                            outputs,
+                            unknown_ids,
+                            allow_unknown,
+                        )?
+                        match resolved {
+                            .Unknown => return .Unknown,
+                            .Str(s) => out.push(s),
+                            .Int(n) => std.text.push_i64(mut out, n),
+                            .Bool(b) => out.push(if b { "true" } else { "false" }),
+                            _ => out.push(std.json.encode(resolved)),
+                        }
+                    },
+                }
+            }
+            .Str(move out)
+        },
+    }
+}
+
+priv fn resolve_params(
+    decl: notation.resource.ResourceDecl,
+    outputs: Map<str, Map<str, notation.resource.Value>>,
+    unknown_ids: Set<str>,
+    allow_unknown: bool,
+) -> Map<str, notation.resource.Value> fails { ReconcileError } {
+    let resolved: Map<str, notation.resource.Value> = Map.new()
+
+    // Collect param keys in sorted order for deterministic resolution.
+    let keys: Vec<str> = []
+    for k in decl.params.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+
+    for k in keys {
+        if decl.params.get_cloned(k) is .Some(expr) {
+            let val = eval_expr(decl.id, expr, outputs, unknown_ids, allow_unknown)?
+            resolved.insert(k.clone(), move val)
+        }
+    }
+
+    // Resolve contributions into list params.
+    let ckeys: Vec<str> = []
+    for k in decl.contributions.keys_view() {
+        ckeys.push(k.clone())
+    }
+    ckeys.sort()
+
+    for k in ckeys {
+        if decl.contributions.get_cloned(k) is .Some(exprs) {
+            let items: Vec<notation.resource.Value> = []
+            for expr in exprs {
+                let v = eval_expr(decl.id, expr, outputs, unknown_ids, allow_unknown)?
+                items.push(move v)
+            }
+            resolved.insert(k.clone(), .List(move items))
+        }
+    }
+
+    resolved
+}
+
+/// Compare desired params against recorded params (ignoring the generated
+/// physical name field, which is managed by the reconciler).
+priv fn diff_params(
+    desired: Map<str, notation.resource.Value>,
+    recorded: Map<str, notation.resource.Value>,
+    physical_name_field: Option<str>,
+) -> Vec<str> {
+    let all_keys: Set<str> = Set.new()
+    for k in desired.keys_view() {
+        let _ = all_keys.insert(k.clone())
+    }
+    for k in recorded.keys_view() {
+        let _ = all_keys.insert(k.clone())
+    }
+    let changed: Vec<str> = []
+    for k in all_keys.items_view() {
+        let skip = match physical_name_field {
+            .Some(pf) => k == pf,
+            .None => false,
+        }
+        if !skip {
+            let d = desired.get_cloned(k)
+            let r = recorded.get_cloned(k)
+            if d != r {
+                changed.push(k.clone())
+            }
+        }
+    }
+    changed.sort()
+    changed
+}
+
+priv fn find_replace_fields(
+    changed: Vec<str>,
+    replace_on: Vec<str>,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in changed {
+        if replace_on.contains(f) {
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+priv fn replace_order_for(schema: notation.resource.ResourceSchema) -> ReplaceOrder {
+    match schema.physical_name_field {
+        .Some(_) => .CreateFirst,
+        .None => .DeleteFirst,
+    }
+}
+
+priv fn decide_for_resource(
+    decl: notation.resource.ResourceDecl,
+    desired: Map<str, notation.resource.Value>,
+    existing: Option<notation.state.StateNode>,
+    drift_detection: bool,
+) -> PlanDecision needs { notation.cloud.Cloud } fails { ReconcileError } {
+    let rec = match existing {
+        .None => return .Create,
+        .Some(r) => r,
+    }
+
+    if rec.last_operation == .Creating {
+        return .AdoptCreating
+    }
+
+    // Optional live drift read against cloud provider.
+    let mut_drift_changed: Vec<str> = []
+    if drift_detection {
+        let remote = try {
+            notation.cloud.Cloud.read(
+                decl.schema.resource_type,
+                decl.id,
+                rec.params,
+                rec.output,
+            )?
+        } catch {
+            e => fail ReconcileError.Cloud(move e),
+        }
+        match remote {
+            .None => return .DriftRecreate,
+            .Some(remote_map) => {
+                // Check whether any recorded param drifted on the remote side.
+                for k in desired.keys_view() {
+                    let skip = match decl.schema.physical_name_field {
+                        .Some(pf) => k == pf,
+                        .None => false,
+                    }
+                    if !skip {
+                        let d_val = desired.get_cloned(k)
+                        let rem_val = remote_map.get_cloned(k)
+                        if d_val != rem_val {
+                            mut_drift_changed.push(k.clone())
+                        }
+                    }
+                }
+                mut_drift_changed.sort()
+            },
+        }
+    }
+
+    let changed = diff_params(desired, rec.params, decl.schema.physical_name_field)
+    if !changed.is_empty() {
+        let rep = find_replace_fields(changed, decl.schema.replace_on)
+        if !rep.is_empty() {
+            return .Replace {
+                order: replace_order_for(decl.schema),
+                fields: move rep,
+            }
+        }
+        return .Update { changed_fields: move changed }
+    }
+
+    if !mut_drift_changed.is_empty() {
+        let rep = find_replace_fields(mut_drift_changed, decl.schema.replace_on)
+        if !rep.is_empty() {
+            return .Replace {
+                order: replace_order_for(decl.schema),
+                fields: move rep,
+            }
+        }
+        return .DriftUpdate { changed_fields: move mut_drift_changed }
+    }
+
+    .Noop
+}
+
+// ---------------------------------------------------------------------------
+// Planner
+// ---------------------------------------------------------------------------
+
+pub fn plan(
+    decls: Vec<notation.resource.ResourceDecl>,
+    drift_detection: bool,
+) -> Vec<PlanEntry> needs { notation.durable.Durable, notation.cloud.Cloud } fails { ReconcileError } {
+    let ordered = topo_sort(decls)?
+    let existing_list = notation.durable.Durable.state_list()
+    let existing_map: Map<str, notation.state.StateNode> = Map.new()
+    let known_outputs: Map<str, Map<str, notation.resource.Value>> = Map.new()
+    for n in existing_list {
+        known_outputs.insert(n.id.clone(), n.output.clone())
+        existing_map.insert(n.id.clone(), n.clone())
+    }
+
+    let unknown_ids: Set<str> = Set.new()
+    let declared_ids: Set<str> = Set.new()
+    let entries: Vec<PlanEntry> = []
+
+    for decl in ordered {
+        let _ = declared_ids.insert(decl.id.clone())
+        let desired = resolve_params(decl, known_outputs, unknown_ids, true)?
+        let existing = existing_map.get_cloned(decl.id)
+        let decision = decide_for_resource(decl, desired, existing, drift_detection)?
+
+        let will_change_identity = match decision {
+            .Create | .AdoptCreating | .DriftRecreate | .Replace { .. } => true,
+            _ => false,
+        }
+        if will_change_identity {
+            let _ = unknown_ids.insert(decl.id.clone())
+        }
+
+        entries.push(PlanEntry {
+            id: decl.id.clone(),
+            resource_type: decl.schema.resource_type.clone(),
+            decision: move decision,
+        })
+
+        if existing is .Some(rec) && !rec.retired.is_empty() {
+            entries.push(PlanEntry {
+                id: decl.id.clone(),
+                resource_type: decl.schema.resource_type.clone(),
+                decision: .DeleteRetired { count: rec.retired.len() },
+            })
+        }
+    }
+
+    // Orphans in reverse dependency order.
+    let orphans: Vec<notation.state.StateNode> = []
+    for n in existing_list {
+        if !declared_ids.contains(n.id) {
+            orphans.push(n.clone())
+        }
+    }
+    let ordered_orphans = reverse_state_order(orphans)
+    for o in ordered_orphans {
+        entries.push(PlanEntry {
+            id: o.id.clone(),
+            resource_type: o.resource_type.clone(),
+            decision: .DeleteOrphan,
+        })
+    }
+
+    entries
+}
+
+// ---------------------------------------------------------------------------
+// Durable Apply & Destroy
+// ---------------------------------------------------------------------------
+
+priv fn with_physical_name(
+    params: Map<str, notation.resource.Value>,
+    schema: notation.resource.ResourceSchema,
+    step_key: str,
+) -> Map<str, notation.resource.Value> needs { notation.durable.Durable } fails { ReconcileError } {
+    let out = params.clone()
+    if schema.physical_name_field is .Some(field) {
+        let prefix = schema.physical_name_prefix.clone()
+        let name = try {
+            notation.durable.step_run_ok<str>(step_key) { =>
+                let tok = notation.durable.Durable.next_seq()
+                "$prefix$tok"
+            }?
+        } catch {
+            e => fail ReconcileError.Durable(move e),
+        }
+        out.insert(field.clone(), .Str(move name))
+    }
+    out
+}
+
+priv fn keep_physical_name(
+    params: Map<str, notation.resource.Value>,
+    recorded: Map<str, notation.resource.Value>,
+    schema: notation.resource.ResourceSchema,
+) -> Map<str, notation.resource.Value> {
+    let out = params.clone()
+    if schema.physical_name_field is .Some(field) {
+        if recorded.get_cloned(field) is .Some(v) {
+            out.insert(field.clone(), move v)
+        }
+    }
+    out
+}
+
+priv fn durable_cloud_step<T: std.Json>(
+    step_key: str,
+    work: () -> Result<T, notation.cloud.CloudError>,
+) -> T needs { notation.durable.Durable } fails { ReconcileError } {
+    if notation.durable.Durable.step_get(step_key) is .Some(raw) {
+        let decoded = try {
+            std.json.decode<T>(raw)?
+        } catch {
+            std.json.Bad { .. } =>
+                fail ReconcileError.Durable(.BadJournal { key: step_key.clone() }),
+        }
+        return decoded
+    }
+    let val = match work() {
+        .Ok(v) => v,
+        .Err(e) => fail ReconcileError.Cloud(move e),
+    }
+    let encoded = std.json.encode(val)
+    try {
+        notation.durable.Durable.step_put(step_key, encoded)?
+    } catch {
+        e => fail ReconcileError.Durable(move e),
+    }
+    val
+}
+
+priv fn durable_cloud_create(
+    step_key: str,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+) -> Map<str, notation.resource.Value> needs { notation.durable.Durable, notation.cloud.Cloud } fails { ReconcileError } {
+    durable_cloud_step<Map<str, notation.resource.Value>>(step_key) { =>
+        try notation.cloud.Cloud.create(resource_type, id, params)
+    }?
+}
+
+priv fn durable_cloud_read(
+    step_key: str,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    output: Map<str, notation.resource.Value>,
+) -> Option<Map<str, notation.resource.Value>> needs { notation.durable.Durable, notation.cloud.Cloud } fails { ReconcileError } {
+    durable_cloud_step<Option<Map<str, notation.resource.Value>>>(step_key) { =>
+        try notation.cloud.Cloud.read(resource_type, id, params, output)
+    }?
+}
+
+priv fn durable_cloud_update(
+    step_key: str,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    output: Map<str, notation.resource.Value>,
+) -> Map<str, notation.resource.Value> needs { notation.durable.Durable, notation.cloud.Cloud } fails { ReconcileError } {
+    durable_cloud_step<Map<str, notation.resource.Value>>(step_key) { =>
+        try notation.cloud.Cloud.update(resource_type, id, params, output)
+    }?
+}
+
+priv fn durable_cloud_delete(
+    step_key: str,
+    resource_type: str,
+    id: str,
+    params: Map<str, notation.resource.Value>,
+    output: Map<str, notation.resource.Value>,
+) needs { notation.durable.Durable, notation.cloud.Cloud } fails { ReconcileError } {
+    let _ = durable_cloud_step<bool>(step_key) { =>
+        try {
+            notation.cloud.Cloud.delete(resource_type, id, params, output)?
+            true
+        }
+    }?
+}
+
+priv fn durable_state_put(
+    id: str,
+    expected_version: u64,
+    move node: notation.state.StateNode,
+) -> notation.state.StateNode needs { notation.durable.Durable } fails { ReconcileError } {
+    try {
+        notation.durable.Durable.state_put(id, expected_version, move node)?
+    } catch {
+        e => fail ReconcileError.Durable(move e),
+    }
+}
+
+priv fn durable_state_delete(
+    id: str,
+    expected_version: u64,
+) needs { notation.durable.Durable } fails { ReconcileError } {
+    try {
+        notation.durable.Durable.state_delete(id, expected_version)?
+    } catch {
+        e => fail ReconcileError.Durable(move e),
+    }
+}
+
+/// Two-phase crash-safe create:
+/// 1. Write `StateNode` with `last_operation = .Creating` BEFORE calling Cloud.create
+/// 2. Create remote resource inside a journaled step
+/// 3. Commit final `StateNode` with `last_operation = .Create` and outputs
+priv fn perform_two_phase_create(
+    decl: notation.resource.ResourceDecl,
+    desired: Map<str, notation.resource.Value>,
+    deps: Vec<str>,
+    expected_version: u64,
+    step_prefix: str,
+) -> notation.state.StateNode needs { notation.durable.Durable, notation.cloud.Cloud, Events } fails { ReconcileError } {
+    let full_params = with_physical_name(desired, decl.schema, "$step_prefix:phys_name")?
+    Events.emit("create ${decl.id} (${decl.schema.resource_type})")
+
+    let creating = notation.state.StateNode {
+        version: expected_version,
+        id: decl.id.clone(),
+        resource_type: decl.schema.resource_type.clone(),
+        params: full_params.clone(),
+        output: Map.new(),
+        depends_on: deps.clone(),
+        last_operation: .Creating,
+        retired: [],
+    }
+    let saved_creating = durable_state_put(decl.id, expected_version, move creating)?
+
+    let output = durable_cloud_create(
+        "$step_prefix:create",
+        decl.schema.resource_type,
+        decl.id,
+        full_params,
+    )?
+
+    let done_node = notation.state.StateNode {
+        version: saved_creating.version,
+        id: decl.id.clone(),
+        resource_type: decl.schema.resource_type.clone(),
+        params: move full_params,
+        output: move output,
+        depends_on: deps.clone(),
+        last_operation: .Create,
+        retired: [],
+    }
+    durable_state_put(decl.id, saved_creating.version, move done_node)?
+}
+
+/// Recover a resource whose previous deploy crashed while `last_operation == .Creating`.
+/// Reads the cloud first: if the remote resource already exists, adopt it without
+/// duplicating the create call; otherwise finish creating it.
+priv fn perform_adopt_creating(
+    decl: notation.resource.ResourceDecl,
+    rec: notation.state.StateNode,
+    deps: Vec<str>,
+) -> notation.state.StateNode needs { notation.durable.Durable, notation.cloud.Cloud, Events } fails { ReconcileError } {
+    Events.emit("recover creating ${decl.id}")
+    let probed = durable_cloud_read(
+        "res:${decl.id}:adopt_read",
+        decl.schema.resource_type,
+        decl.id,
+        rec.params,
+        rec.output,
+    )?
+
+    let output = match probed {
+        .Some(remote_out) => {
+            Events.emit("adopted existing ${decl.id} from cloud")
+            remote_out
+        },
+        .None => {
+            Events.emit("finishing create for ${decl.id}")
+            durable_cloud_create(
+                "res:${decl.id}:adopt_create",
+                decl.schema.resource_type,
+                decl.id,
+                rec.params,
+            )?
+        },
+    }
+
+    let done_node = notation.state.StateNode {
+        version: rec.version,
+        id: decl.id.clone(),
+        resource_type: decl.schema.resource_type.clone(),
+        params: rec.params.clone(),
+        output: move output,
+        depends_on: deps.clone(),
+        last_operation: .Create,
+        retired: rec.retired.clone(),
+    }
+    durable_state_put(decl.id, rec.version, move done_node)?
+}
+
+/// Deploy the declared graph durably, then sweep retired instances and orphans.
+pub fn deploy(
+    decls: Vec<notation.resource.ResourceDecl>,
+    drift_detection: bool,
+) -> DeploySummary needs { notation.durable.Durable, notation.cloud.Cloud, Events } fails { ReconcileError } {
+    let ordered = topo_sort(decls)?
+    let outputs: Map<str, Map<str, notation.resource.Value>> = Map.new()
+    for n in notation.durable.Durable.state_list() {
+        outputs.insert(n.id.clone(), n.output.clone())
+    }
+
+    let declared_ids: Set<str> = Set.new()
+    let empty_unknown: Set<str> = Set.new()
+
+    let created: u64 = 0
+    let adopted: u64 = 0
+    let updated: u64 = 0
+    let replaced: u64 = 0
+    let retired_swept: u64 = 0
+    let orphans_deleted: u64 = 0
+    let noops: u64 = 0
+
+    for decl in ordered {
+        let _ = declared_ids.insert(decl.id.clone())
+        let deps = decl.dependency_ids()
+        let desired = resolve_params(decl, outputs, empty_unknown, false)?
+        let existing = notation.durable.Durable.state_get(decl.id)
+        let decision = decide_for_resource(decl, desired, existing, drift_detection)?
+
+        match decision {
+            .Create => {
+                let saved = perform_two_phase_create(decl, desired, deps, 0, "res:${decl.id}")?
+                outputs.insert(decl.id.clone(), saved.output.clone())
+                created += 1
+            },
+            .AdoptCreating => {
+                if existing is .Some(rec) {
+                    let saved = perform_adopt_creating(decl, rec, deps)?
+                    outputs.insert(decl.id.clone(), saved.output.clone())
+                    adopted += 1
+                }
+            },
+            .DriftRecreate => {
+                let ver: u64 = match existing {
+                    .Some(rec) => rec.version,
+                    .None => 0,
+                }
+                Events.emit("drift-recreate ${decl.id}")
+                let saved = perform_two_phase_create(decl, desired, deps, ver, "res:${decl.id}:recreate")?
+                outputs.insert(decl.id.clone(), saved.output.clone())
+                created += 1
+            },
+            .Update { .. } | .DriftUpdate { .. } => {
+                if existing is .Some(rec) {
+                    let full_params = keep_physical_name(desired, rec.params, decl.schema)
+                    Events.emit("update ${decl.id}")
+                    let out = durable_cloud_update(
+                        "res:${decl.id}:update",
+                        decl.schema.resource_type,
+                        decl.id,
+                        full_params,
+                        rec.output,
+                    )?
+                    let next_node = notation.state.StateNode {
+                        version: rec.version,
+                        id: decl.id.clone(),
+                        resource_type: decl.schema.resource_type.clone(),
+                        params: move full_params,
+                        output: out.clone(),
+                        depends_on: move deps,
+                        last_operation: .Update,
+                        retired: rec.retired.clone(),
+                    }
+                    let _ = durable_state_put(decl.id, rec.version, move next_node)?
+                    outputs.insert(decl.id.clone(), move out)
+                    updated += 1
+                }
+            },
+            .Replace { order, .. } => {
+                if existing is .Some(rec) {
+                    match order {
+                        .CreateFirst => {
+                            // Create replacement with a new physical name first, retire old
+                            // instance, let dependents update, and sweep retired at the end.
+                            let full_params = with_physical_name(
+                                desired,
+                                decl.schema,
+                                "res:${decl.id}:replace_phys_name",
+                            )?
+                            Events.emit("create-first replace ${decl.id}")
+                            // If a prior delivery crashed right after Cloud.create succeeded
+                            // (before the step journal landed), the generated physical name
+                            // was already journaled, so read-or-create adopts it cleanly.
+                            let new_out = durable_cloud_step<Map<str, notation.resource.Value>>(
+                                "res:${decl.id}:replace_create",
+                            ) { =>
+                                try {
+                                    let existing_remote = notation.cloud.Cloud.read(
+                                        decl.schema.resource_type,
+                                        decl.id,
+                                        full_params,
+                                        Map.new(),
+                                    )?
+                                    match existing_remote {
+                                        .Some(out) => out,
+                                        .None => notation.cloud.Cloud.create(
+                                            decl.schema.resource_type,
+                                            decl.id,
+                                            full_params,
+                                        )?,
+                                    }
+                                }
+                            }?
+                            let retired = rec.retired.clone()
+                            retired.push(notation.state.RetiredInstance {
+                                params: rec.params.clone(),
+                                output: rec.output.clone(),
+                                depends_on: rec.depends_on.clone(),
+                            })
+                            let next_node = notation.state.StateNode {
+                                version: rec.version,
+                                id: decl.id.clone(),
+                                resource_type: decl.schema.resource_type.clone(),
+                                params: move full_params,
+                                output: new_out.clone(),
+                                depends_on: move deps,
+                                last_operation: .Create,
+                                retired: move retired,
+                            }
+                            let _ = durable_state_put(decl.id, rec.version, move next_node)?
+                            outputs.insert(decl.id.clone(), move new_out)
+                            replaced += 1
+                        },
+                        .DeleteFirst => {
+                            Events.emit("delete-first replace ${decl.id}")
+                            durable_cloud_delete(
+                                "res:${decl.id}:replace_delete",
+                                decl.schema.resource_type,
+                                decl.id,
+                                rec.params,
+                                rec.output,
+                            )?
+                            durable_state_delete(decl.id, rec.version)?
+                            let saved = perform_two_phase_create(
+                                decl,
+                                desired,
+                                deps,
+                                0,
+                                "res:${decl.id}:replace_new",
+                            )?
+                            outputs.insert(decl.id.clone(), saved.output.clone())
+                            replaced += 1
+                        },
+                    }
+                }
+            },
+            .Noop | .DeleteRetired { .. } | .DeleteOrphan => {
+                noops += 1
+            },
+        }
+    }
+
+    // Sweep retired instances now that all dependents have switched to replacements.
+    let all_state = reverse_state_order(notation.durable.Durable.state_list())
+    for node in all_state {
+        if !node.retired.is_empty() {
+            let i: u64 = 0
+            for inst in node.retired {
+                Events.emit("sweep retired ${node.id}#$i")
+                durable_cloud_delete(
+                    "sweep:${node.id}:retired:$i",
+                    node.resource_type,
+                    node.id,
+                    inst.params,
+                    inst.output,
+                )?
+                retired_swept += 1
+                i += 1
+            }
+            let node_id = node.id.clone()
+            let node_ver = node.version
+            let owned_node = node.clone()
+            let cleared = notation.state.StateNode {
+                retired: [],
+                ..owned_node
+            }
+            let _ = durable_state_put(node_id, node_ver, move cleared)?
+        }
+    }
+
+    // Sweep orphan resources no longer declared in code, dependents first.
+    let post_state = reverse_state_order(notation.durable.Durable.state_list())
+    for node in post_state {
+        if !declared_ids.contains(node.id) {
+            Events.emit("delete orphan ${node.id}")
+            durable_cloud_delete(
+                "orphan:${node.id}:delete",
+                node.resource_type,
+                node.id,
+                node.params,
+                node.output,
+            )?
+            durable_state_delete(node.id, node.version)?
+            orphans_deleted += 1
+        }
+    }
+
+    DeploySummary {
+        created,
+        adopted,
+        updated,
+        replaced,
+        retired_swept,
+        orphans_deleted,
+        noops,
+    }
+}
+
+/// Destroy every resource in state, dependents first, including any retired instances.
+pub fn destroy() -> u64 needs { notation.durable.Durable, notation.cloud.Cloud, Events } fails { ReconcileError } {
+    let nodes = reverse_state_order(notation.durable.Durable.state_list())
+    let deleted: u64 = 0
+    for node in nodes {
+        let i: u64 = 0
+        for inst in node.retired {
+            durable_cloud_delete(
+                "destroy:${node.id}:retired:$i",
+                node.resource_type,
+                node.id,
+                inst.params,
+                inst.output,
+            )?
+            i += 1
+        }
+        Events.emit("destroy ${node.id}")
+        durable_cloud_delete(
+            "destroy:${node.id}:delete",
+            node.resource_type,
+            node.id,
+            node.params,
+            node.output,
+        )?
+        durable_state_delete(node.id, node.version)?
+        deleted += 1
+    }
+    deleted
+}

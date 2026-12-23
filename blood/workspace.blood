@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "packages/*",
+        "examples/jobs-api/runtime",
+        "examples/jobs-api/infra",
+        "examples/jobs-api/entries/*",
+    ]
+}

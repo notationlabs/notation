@@ -1,0 +1,332 @@
+namespace notation.reconciler_advanced_tests
+
+// ---------------------------------------------------------------------------
+// 1. Parallel DAG execution + partial-failure blocking (`Tasks.Deterministic`)
+// ---------------------------------------------------------------------------
+
+test "parallel apply: independent branches finish while transitive dependents block" {
+    let ddb = notation.durable.DurableDb.new_shared()
+    defer notation.durable.DurableDb.close(move ddb)
+    let cdb = notation.cloud.MockCloudDb.new_shared()
+    defer notation.cloud.MockCloudDb.close(move cdb)
+
+    // Graph:
+    //   jobs -> worker_a (jobs fails -> worker_a must be Blocked!)
+    //   cache -> worker_b (independent branch -> both MUST Succeed!)
+    let decls: Vec<notation.resource.ResourceDecl> = provide { notation.resource.Graph.Collect } {
+        let jobs = notation.aws.sqs.Queue.declare("jobs", notation.aws.sqs.Queue.Config {
+            retry: notation.aws.sqs.RetryPolicy {},
+        })
+        let cache = notation.cloudflare.kv.KvNamespace.declare("cache", notation.cloudflare.kv.KvNamespace.Config {
+            title: .Lit("kv-par"),
+        })
+        let pb_a = notation.resource.params_new()
+        notation.resource.params_put_str(mut pb_a, "env.Q", .Ref(jobs.url.clone()))
+        let _ = notation.cloudflare.workers.declare_worker_parts("worker_a", "2026-10-12", "", move pb_a)
+
+        let pb_b = notation.resource.params_new()
+        notation.resource.params_put_str(mut pb_b, "env.KV", .Ref(cache.namespace_id.clone()))
+        let _ = notation.cloudflare.workers.declare_worker_parts("worker_b", "2026-10-12", "", move pb_b)
+
+        notation.resource.Graph.Inspect.snapshot()
+    }
+
+    let fail_ids: Set<str> = Set.new()
+    let _ = fail_ids.insert("jobs")
+
+    provide {
+        std.tasks.Tasks.Deterministic,
+        notation.durable.Durable.Memory(ddb.share()),
+        notation.cloud.Cloud.Mock(cdb.share()),
+        notation.reconciler.Events.Silent,
+    } {
+        let res = notation.reconciler.deploy_parallel(decls, 4, fail_ids)?
+        assert res.waves == 2
+        assert res.outcomes.get_cloned("jobs") is .Some(.Failed { .. })
+        assert res.outcomes.get_cloned("worker_a") == .Some(.Blocked { after: ["jobs"] })
+        assert res.outcomes.get_cloned("cache") == .Some(.Succeeded)
+        assert res.outcomes.get_cloned("worker_b") == .Some(.Succeeded)
+        let live = notation.cloud.MockCloudDb.live_keys(cdb)
+        assert live == ["kv:kv-par", "worker:worker_b"]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Contribution cycle broken via placeholder -> full phases
+// ---------------------------------------------------------------------------
+
+test "placeholder cycle: Worker and Queue with mutual contribution converge cleanly" {
+    let ddb = notation.durable.DurableDb.new_shared()
+    defer notation.durable.DurableDb.close(move ddb)
+    let cdb = notation.cloud.MockCloudDb.new_shared()
+    defer notation.cloud.MockCloudDb.close(move cdb)
+
+    // Cycle:
+    //   `api` (Worker) -> depends on `jobs.url` via its config params
+    //   `jobs` (Queue) -> receives a contribution `"callback"` referencing `api.url`!
+    // Stripping `jobs`'s contributions breaks the cycle:
+    //   Phase 1: create `jobs` (placeholder, no callback)
+    //   Phase 2: create `api` (reads `jobs.url`)
+    //   Phase 3: update `jobs` (full, adds `callback = [api.url]`)
+    let decls: Vec<notation.resource.ResourceDecl> = provide { notation.resource.Graph.Collect } {
+        let jobs = notation.aws.sqs.Queue.declare("jobs", notation.aws.sqs.Queue.Config {
+            retry: notation.aws.sqs.RetryPolicy {},
+        })
+        let pb = notation.resource.params_new()
+        notation.resource.params_put_str(mut pb, "env.JOBS_URL", .Ref(jobs.url.clone()))
+        let api = notation.cloudflare.workers.declare_worker_parts("api", "2026-10-12", "", move pb)
+        // Mutual contribution creating a cycle back to `jobs`!
+        notation.resource.Graph.contribute(
+            jobs.id,
+            "callbacks",
+            .OutputRef { resource_id: api.id.clone(), field: "url" },
+        )
+        notation.resource.Graph.Inspect.snapshot()
+    }
+
+    // Raw topo_sort refuses the cycle.
+    assert (try notation.reconciler.topo_sort(decls)) is .Err(.Cycle { .. })
+
+    provide {
+        notation.durable.Durable.Memory(ddb.share()),
+        notation.cloud.Cloud.Mock(cdb.share()),
+        notation.reconciler.Events.Silent,
+    } {
+        let s = notation.reconciler.deploy_with_placeholders(decls)?
+        assert s.created == 2
+        assert s.updated == 1
+
+        // Verify `jobs` now has the resolved `api.url` in its `callbacks` param!
+        let jobs_node = notation.durable.Durable.state_get("jobs")
+        if jobs_node is .Some(jn) {
+            assert jn.params.get_cloned("callbacks") == .Some(.List([.Str("https://api.notation.workers.dev")]))
+        } else {
+            assert false
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Credential minting, rotation (`obtain`), and consumer `refresh`
+// ---------------------------------------------------------------------------
+
+test "credentials: rotating producer credential refreshes all lagging consumers" {
+    let ddb = notation.durable.DurableDb.new_shared()
+    defer notation.durable.DurableDb.close(move ddb)
+    let cdb = notation.cloud.MockCloudDb.new_shared()
+    defer notation.cloud.MockCloudDb.close(move cdb)
+
+    let decls: Vec<notation.resource.ResourceDecl> = provide { notation.resource.Graph.Collect } {
+        let pb_a = notation.resource.params_new()
+        notation.resource.params_put_str(mut pb_a, "env.API_TOKEN", .Lit("secret-auth-v1"))
+        let _ = notation.cloudflare.workers.declare_worker_parts("svc_a", "2026-10-12", "", move pb_a)
+
+        let pb_b = notation.resource.params_new()
+        notation.resource.params_put_str(mut pb_b, "env.API_TOKEN", .Lit("secret-auth-v1"))
+        let _ = notation.cloudflare.workers.declare_worker_parts("svc_b", "2026-10-12", "", move pb_b)
+
+        notation.resource.Graph.Inspect.snapshot()
+    }
+
+    provide {
+        notation.durable.Durable.Memory(ddb.share()),
+        notation.cloud.Cloud.Mock(cdb.share()),
+        notation.reconciler.Events.Silent,
+    } {
+        let _ = notation.reconciler.deploy(decls, false)?
+        let cred = notation.reconciler.CredentialState {
+            producer_id: "auth",
+            version: 1,
+            value: "secret-auth-v1",
+        }
+        let (next_cred, refreshed) = notation.reconciler.rotate_credential_and_refresh(
+            cred,
+            ["svc_a", "svc_b"],
+            "env.API_TOKEN",
+        )?
+        assert next_cred.version == 2
+        assert refreshed == 2
+
+        // Both consumers converged onto v2 in persisted state.
+        if notation.durable.Durable.state_get("svc_a") is .Some(a) {
+            assert a.params.get_cloned("env.API_TOKEN") == .Some(.Str("secret-auth-v2"))
+        } else {
+            assert false
+        }
+        if notation.durable.Durable.state_get("svc_b") is .Some(b) {
+            assert b.params.get_cloned("env.API_TOKEN") == .Some(.Str("secret-auth-v2"))
+        } else {
+            assert false
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. `pkg/verify` Exhaustive Finite-State Model Check of Create-First Replace
+//    with Crash Injection at Every Intermediate State + Mutation Gate!
+// ---------------------------------------------------------------------------
+
+/// Compact finite state for exhaustive model checking of create-first replace
+/// of Queue (`q_old` -> `q_new`) with dependent Worker (`w`) and arbitrary crashes.
+///
+/// - `q_old_live`: whether the old physical queue exists in the cloud
+/// - `q_new_live`: whether the replacement physical queue exists in the cloud
+/// - `state_switched`: whether durable state committed `q_new` + `retired = [q_old]`
+/// - `worker_target`: 0 = none, 1 = points to q_old, 2 = points to q_new
+/// - `phase`: 0 = initial (v1 live), 1 = replacing, 2 = converged (v2 live)
+@derive(Eq, Ord, Hash, Copy)
+pub struct ReplaceModelState {
+    pub q_old_live: bool
+    pub q_new_live: bool
+    pub state_switched: bool
+    pub worker_target: u8
+    pub phase: u8
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum ReplaceAct {
+    StartReplace
+    CreateNewQueue
+    CommitStateSwitch
+    UpdateWorkerToNew
+    SweepRetiredOld
+    CrashAndRedeliver
+}
+
+@derive(Copy)
+pub struct SafeReplaceModel {}
+
+/// Deliberately buggy variant that allows sweeping `q_old` BEFORE updating the Worker!
+@derive(Copy)
+pub struct PrematureSweepModel {}
+
+priv fn replace_act_name(a: ReplaceAct) -> str {
+    match a {
+        .StartReplace => "start_replace",
+        .CreateNewQueue => "create_new_queue",
+        .CommitStateSwitch => "commit_state_switch",
+        .UpdateWorkerToNew => "update_worker_to_new",
+        .SweepRetiredOld => "sweep_retired_old",
+        .CrashAndRedeliver => "crash_and_redeliver",
+    }
+}
+
+impl verify.Named<ReplaceAct> for SafeReplaceModel {
+    fn action_name(_m: Self, a: ReplaceAct) -> str { replace_act_name(a) }
+}
+
+impl verify.Named<ReplaceAct> for PrematureSweepModel {
+    fn action_name(_m: Self, a: ReplaceAct) -> str { replace_act_name(a) }
+}
+
+priv fn check_replace_invariants(s: ReplaceModelState, mut broken: Vec<verify.FailureId>) {
+    // Safety 1: Worker must NEVER reference a deleted physical queue!
+    if s.worker_target == 1 && !s.q_old_live {
+        broken.push(verify.FailureId.invariant("worker", verify.FailureKind.Custom("dangling-ref-to-deleted-old-queue")))
+    }
+    if s.worker_target == 2 && !s.q_new_live {
+        broken.push(verify.FailureId.invariant("worker", verify.FailureKind.Custom("dangling-ref-to-missing-new-queue")))
+    }
+    // Safety 2: Once converged, old retired queue must be gone and Worker must use q_new!
+    if s.phase == 2 && (s.q_old_live || !s.q_new_live || s.worker_target != 2) {
+        broken.push(verify.FailureId.invariant("reconciler", verify.FailureKind.Custom("converged-with-leak-or-stale-worker")))
+    }
+}
+
+priv fn safe_actions(s: ReplaceModelState, mut out: Vec<ReplaceAct>) {
+    if s.phase == 0 {
+        out.push(.StartReplace)
+        return
+    }
+    if s.phase == 1 {
+        if !s.q_new_live {
+            out.push(.CreateNewQueue)
+        } else if !s.state_switched {
+            out.push(.CommitStateSwitch)
+        } else if s.worker_target != 2 {
+            out.push(.UpdateWorkerToNew)
+        } else if s.q_old_live {
+            out.push(.SweepRetiredOld)
+        }
+        // Crash can happen at ANY point during replace!
+        out.push(.CrashAndRedeliver)
+    }
+}
+
+priv fn safe_step(s: ReplaceModelState, a: ReplaceAct) -> Option<ReplaceModelState> {
+    match a {
+        .StartReplace => if s.phase == 0 { .Some(ReplaceModelState { phase: 1, ..s }) } else { .None },
+        .CreateNewQueue => if s.phase == 1 && !s.q_new_live { .Some(ReplaceModelState { q_new_live: true, ..s }) } else { .None },
+        .CommitStateSwitch => if s.phase == 1 && s.q_new_live && !s.state_switched {
+            .Some(ReplaceModelState { state_switched: true, ..s })
+        } else { .None },
+        .UpdateWorkerToNew => if s.phase == 1 && s.state_switched && s.worker_target != 2 {
+            .Some(ReplaceModelState { worker_target: 2, ..s })
+        } else { .None },
+        .SweepRetiredOld => if s.phase == 1 && s.state_switched && s.worker_target == 2 && s.q_old_live {
+            .Some(ReplaceModelState { q_old_live: false, phase: 2, ..s })
+        } else { .None },
+        // Redelivery preserves persisted cloud + durable state and retries from there.
+        .CrashAndRedeliver => if s.phase == 1 { .Some(s) } else { .None },
+    }
+}
+
+impl verify.Model<ReplaceModelState, ReplaceAct> for SafeReplaceModel {
+    fn init(_m: Self, mut out: Vec<ReplaceModelState>) {
+        out.push(ReplaceModelState {
+            q_old_live: true,
+            q_new_live: false,
+            state_switched: false,
+            worker_target: 1,
+            phase: 0,
+        })
+    }
+    fn actions(_m: Self, s: ReplaceModelState, mut out: Vec<ReplaceAct>) { safe_actions(s, mut out) }
+    fn step(_m: Self, s: ReplaceModelState, a: ReplaceAct) -> Option<ReplaceModelState> { safe_step(s, a) }
+    fn check(_m: Self, s: ReplaceModelState, mut broken: Vec<verify.FailureId>) { check_replace_invariants(s, mut broken) }
+}
+
+impl verify.Model<ReplaceModelState, ReplaceAct> for PrematureSweepModel {
+    fn init(_m: Self, mut out: Vec<ReplaceModelState>) {
+        out.push(ReplaceModelState {
+            q_old_live: true,
+            q_new_live: false,
+            state_switched: false,
+            worker_target: 1,
+            phase: 0,
+        })
+    }
+    fn actions(_m: Self, s: ReplaceModelState, mut out: Vec<ReplaceAct>) {
+        safe_actions(s, mut out)
+        // BUG: allows sweeping q_old as soon as state_switched, before worker updates!
+        if s.phase == 1 && s.state_switched && s.q_old_live && s.worker_target == 1 {
+            out.push(.SweepRetiredOld)
+        }
+    }
+    fn step(_m: Self, s: ReplaceModelState, a: ReplaceAct) -> Option<ReplaceModelState> {
+        match a {
+            .SweepRetiredOld => if s.phase == 1 && s.state_switched && s.q_old_live {
+                let next_phase: u8 = if s.worker_target == 2 { 2 } else { 1 }
+                .Some(ReplaceModelState { q_old_live: false, phase: next_phase, ..s })
+            } else { .None },
+            _ => safe_step(s, a),
+        }
+    }
+    fn check(_m: Self, s: ReplaceModelState, mut broken: Vec<verify.FailureId>) { check_replace_invariants(s, mut broken) }
+}
+
+test "pkg/verify: exhaustive model check proves create-first replace safety and catches premature sweep" {
+    let safe_spec = verify.spec<SafeReplaceModel, ReplaceModelState, ReplaceAct>(SafeReplaceModel {})
+    let safe_explored = safe_spec.try_explore(verify.ExploreOptions {
+        name: "create-first-replace-safety",
+    })
+    safe_explored.verdict.assert_proved()
+
+    // Mutation gate: prove the exact same invariants catch a broken reconciler that
+    // deletes the retired queue before updating the dependent Worker!
+    let broken_spec = verify.spec<PrematureSweepModel, ReplaceModelState, ReplaceAct>(PrematureSweepModel {})
+    let broken_explored = broken_spec.try_explore(verify.ExploreOptions {
+        name: "premature-sweep-mutant",
+    })
+    assert broken_explored.verdict is .Violated { .. }
+}

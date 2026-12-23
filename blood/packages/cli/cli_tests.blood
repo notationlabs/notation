@@ -1,0 +1,146 @@
+namespace notation.cli_tests
+
+test "jobs-api infra declares expected dependency graph and routes" {
+    let cfg = jobs_api.infra.config()
+    assert cfg.app == "jobs-api"
+    assert cfg.default_stage == "dev"
+
+    let decls = notation.cli.collect_jobs_api()
+    assert decls.len() == 5
+
+    let api_deps: Vec<str> = []
+    let route_count: u64 = 0
+    for d in decls {
+        if d.id == "api" {
+            api_deps = d.dependency_ids()
+            if d.contributions.get_cloned("routes") is .Some(rs) {
+                route_count = rs.len()
+            }
+        }
+    }
+    assert api_deps == ["cache", "jobs"]
+    assert route_count == 2
+}
+
+priv fn build_variant_stack(
+    timeout: i64,
+    fifo: bool,
+    kv_title: str,
+    include_audit: bool,
+) -> Vec<notation.resource.ResourceDecl> {
+    provide { notation.resource.Graph.Collect } {
+        let jobs = notation.aws.sqs.queue("jobs", notation.aws.sqs.Queue.Config {
+            visibility_timeout: .Lit(timeout),
+            fifo: .Lit(fifo),
+            retry: notation.aws.sqs.RetryPolicy {},
+        })
+        let cache = notation.cloudflare.kv.kv_namespace("cache", notation.cloudflare.kv.KvNamespace.Config {
+            title: .Lit(kv_title.clone()),
+        })
+        let audit_uri = notation.resource.text([
+            .Text("sqs-audit://"),
+            notation.resource.part(jobs.arn),
+            .Text("/events"),
+        ])
+        let api = jobs_api.runtime.JobsApi.declare(jobs_api.runtime.JobsApi.Inputs {
+            jobs: move jobs,
+            cache: move cache,
+            audit_uri: move audit_uri,
+        })
+        api.route("POST /jobs")
+        if include_audit {
+            let audit_q = notation.aws.sqs.queue("audit", notation.aws.sqs.Queue.Config {
+                visibility_timeout: .Lit(60),
+                retry: notation.aws.sqs.RetryPolicy {},
+            })
+            let _ = jobs_api.runtime.AuditWorker.declare(jobs_api.runtime.AuditWorker.Inputs {
+                audit_queue: move audit_q,
+            })
+        }
+        notation.resource.Graph.Inspect.snapshot()
+    }
+}
+
+test "end-to-end deploy, create-first replace, orphan sweep, and destroy" {
+    let ddb = notation.durable.DurableDb.new_shared()
+    defer notation.durable.DurableDb.close(move ddb)
+    let cdb = notation.cloud.MockCloudDb.new_shared()
+    defer notation.cloud.MockCloudDb.close(move cdb)
+
+    let v1 = notation.cli.collect_jobs_api()
+    provide {
+        notation.durable.Durable.Memory(ddb.share()),
+        notation.cloud.Cloud.Mock(cdb.share()),
+        notation.reconciler.Events.Silent,
+    } {
+        let s1 = notation.reconciler.deploy(v1, true)?
+        assert s1.created == 5
+
+        notation.durable.DurableDb.clear_journal(ddb)
+        let v2 = build_variant_stack(30, true, "todos-cache", false)
+        let s2 = notation.reconciler.deploy(v2, true)?
+        assert s2.replaced == 1
+        assert s2.updated == 1
+        assert s2.retired_swept == 1
+        assert s2.orphans_deleted == 2
+
+        notation.durable.DurableDb.clear_journal(ddb)
+        let destroyed = notation.reconciler.destroy()?
+        assert destroyed == 3
+        assert notation.cloud.MockCloudDb.live_keys(cdb).is_empty()
+    }
+}
+
+@overflow(wrap)
+priv fn lcg_next(mut state: u64) -> u64 {
+    state = state * 6364136223846793005u64 + 1442695040888963407u64
+    state >> 33
+}
+
+test "property: random edits with injected crashes always converge" (seed: u64) {
+    let ddb = notation.durable.DurableDb.new_shared()
+    defer notation.durable.DurableDb.close(move ddb)
+    let cdb = notation.cloud.MockCloudDb.new_shared()
+    defer notation.cloud.MockCloudDb.close(move cdb)
+
+    let rng: u64 = seed + 1
+    let rounds = (lcg_next(mut rng) % 4) + 2
+    for _r in 0..rounds {
+        let decls = build_variant_stack(
+            ((lcg_next(mut rng) % 60) + 10).to_i64(),
+            (lcg_next(mut rng) % 2) == 1,
+            if (lcg_next(mut rng) % 2) == 1 { "cache-a" } else { "cache-b" },
+            (lcg_next(mut rng) % 2) == 1,
+        )
+        notation.durable.DurableDb.clear_journal(ddb)
+
+        let crash_step = (lcg_next(mut rng) % 8) + 1
+        let timing: notation.durable.CrashTiming = if (lcg_next(mut rng) % 2) == 1 {
+            .BeforeWrite
+        } else {
+            .AfterWrite
+        }
+
+        provide {
+            notation.durable.Durable.Memory(ddb.share()),
+            notation.durable.Durable.CrashAfter(crash_step, timing),
+            notation.cloud.Cloud.Mock(cdb.share()),
+            notation.reconciler.Events.Silent,
+        } {
+            let _ = try notation.reconciler.deploy(decls, true)
+        }
+
+        provide {
+            notation.durable.Durable.Memory(ddb.share()),
+            notation.cloud.Cloud.Mock(cdb.share()),
+            notation.reconciler.Events.Silent,
+        } {
+            let _ = notation.reconciler.deploy(decls, true)?
+            assert notation.cloud.MockCloudDb.live_keys(cdb).len() == decls.len()
+            let p = notation.reconciler.plan(decls, true)?
+            for e in p {
+                assert e.decision == .Noop
+            }
+        }
+    }
+}

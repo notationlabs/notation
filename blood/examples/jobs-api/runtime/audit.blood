@@ -1,0 +1,39 @@
+namespace jobs_api.runtime
+
+@derive(std.Json, Eq, Show)
+pub struct AuditEvent {
+    pub action: str
+    pub actor: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AuditAck {
+    pub recorded: bool
+    pub message_id: str
+}
+
+pub fn handle_audit_wasm_json(envelope_json: str) -> str fails { std.json.Bad } {
+    let ev = std.json.decode<AuditEvent>(envelope_json)?
+    std.json.encode(AuditAck { recorded: true, message_id: "audit:${ev.actor}:${ev.action}" })
+}
+
+pub fn handle_audit_raw(
+    raw_json: str,
+) -> str needs { std.sys.Env, notation.aws.sqs.Sqs, notation.cloudflare.kv.Kv } fails { notation.resource.MissingEnv, std.json.Bad } {
+    let ev = std.json.decode<AuditEvent>(raw_json)?
+    let worker = AuditWorker.from_env()?
+    let msg_id = worker.audit_queue.send("${ev.actor}:${ev.action}")
+    std.json.encode(AuditAck { recorded: true, message_id: move msg_id })
+}
+
+@derive(notation.cloudflare.workers.Worker, std.Json, Eq, Show)
+@notation.cloudflare.workers.Worker(
+    id: "audit-worker",
+    compatibility_date: "2026-10-12",
+    handle: handle_audit_wasm_json,
+    entry: "jobs_api.runtime.handle_audit_raw",
+)
+pub struct AuditWorker {
+    @notation.cloudflare.workers.Worker(env: "AUDIT_QUEUE_URL")
+    pub audit_queue: notation.aws.sqs.QueueBinding
+}

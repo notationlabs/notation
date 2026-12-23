@@ -1,0 +1,33 @@
+namespace notation.state
+
+/// Persisted lifecycle stage of a resource record (mirrors `@notation/state`).
+///
+/// `Creating` is written before calling the provider create API so a redelivery
+/// after a crash can probe and adopt an already-created remote resource.
+@derive(std.Json, Copy, Eq, Show)
+pub enum LastOperation {
+    Creating
+    Create
+    Update
+}
+
+/// Physical instance superseded by a create-first replacement and awaiting sweep.
+@derive(std.Json, Eq, Show)
+pub struct RetiredInstance {
+    pub params: Map<str, notation.resource.Value>
+    pub output: Map<str, notation.resource.Value>
+    pub depends_on: Vec<str>
+}
+
+/// Versioned state record for one deployed resource.
+@derive(std.Json, Eq, Show)
+pub struct StateNode {
+    pub version: u64
+    pub id: str
+    pub resource_type: str
+    pub params: Map<str, notation.resource.Value>
+    pub output: Map<str, notation.resource.Value>
+    pub depends_on: Vec<str>
+    pub last_operation: LastOperation
+    pub retired: Vec<RetiredInstance>
+}

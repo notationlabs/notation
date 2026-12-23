@@ -1,0 +1,96 @@
+namespace notation.cloudflare.kv
+
+/// Cloudflare KV namespace resource schema (mirrors `@notation/cloudflare/kv`).
+///
+/// Omits `physical_name` so changing `title` uses delete-first replacement.
+@derive(notation.resource.Resource)
+@notation.resource.Resource(resource_type: "cloudflare/kv/namespace")
+pub struct KvNamespace {
+    @notation.resource.Resource(replace: true)
+    pub title: str
+    @notation.resource.Resource(output: true)
+    pub namespace_id: str = ""
+}
+
+/// Declares a Cloudflare KV namespace (mirrors TypeScript `kvNamespace({ id, ... })`).
+pub fn kv_namespace(
+    id: str,
+    cfg: KvNamespace.Config,
+) -> KvNamespace.Handle needs { notation.resource.Graph } {
+    KvNamespace.declare(id, cfg)
+}
+
+/// Runtime KV service consumed by Worker handlers.
+pub service Kv {
+    fn get(ns_id: str, key: str) -> Option<str>
+    fn put(ns_id: str, key: str, value: str)
+}
+
+/// Typed runtime binding for a Cloudflare KV namespace.
+@derive(std.Json, Eq, Show)
+pub struct KvBinding {
+    pub namespace_id: str
+}
+
+pub fn KvBinding.from_env_var(
+    name: str,
+) -> KvBinding needs { std.sys.Env } fails { notation.resource.MissingEnv } {
+    match std.sys.Env.var(name) {
+        .Some(v) => KvBinding { namespace_id: v },
+        .None => fail notation.resource.MissingEnv { name: name.clone() },
+    }
+}
+
+pub fn KvBinding.get(b: KvBinding, key: str) -> Option<str> needs { Kv } {
+    Kv.get(b.namespace_id, key)
+}
+
+pub fn KvBinding.put(b: KvBinding, key: str, value: str) needs { Kv } {
+    Kv.put(b.namespace_id, key, value)
+}
+
+pub fn params_put_kv_binding(
+    mut pb: notation.resource.ParamBuilder,
+    key: str,
+    handle: KvNamespace.Handle,
+) {
+    notation.resource.params_put_str(mut pb, key, .Ref(handle.namespace_id.clone()))
+}
+
+pub struct KvMemState {
+    pub entries: Map<str, str>
+}
+
+priv fn kv_mem_get(
+    state: std.sync.Shared<std.sync.Mutex<KvMemState>>,
+    ns_id: str,
+    key: str,
+) -> Option<str> {
+    std.sync.Shared.with_mutex(state) { mut m =>
+        m.entries.get_cloned("$ns_id:$key")
+    }
+}
+
+priv fn kv_mem_put(
+    state: std.sync.Shared<std.sync.Mutex<KvMemState>>,
+    ns_id: str,
+    key: str,
+    value: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut m =>
+        m.entries.insert("$ns_id:$key", value.clone())
+    }
+}
+
+pub layer Kv.Memory: Kv {
+    let state: std.sync.Shared<std.sync.Mutex<KvMemState>> =
+        std.sync.Shared.new_mutex<KvMemState>(KvMemState { entries: Map.new() })
+
+    fn get(ns_id: str, key: str) -> Option<str> {
+        kv_mem_get(state, ns_id, key)
+    }
+
+    fn put(ns_id: str, key: str, value: str) {
+        kv_mem_put(state, ns_id, key, value)
+    }
+}

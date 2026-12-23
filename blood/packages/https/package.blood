@@ -1,0 +1,12 @@
+Package {
+    name: "notation_https"
+    version: "0.1.0"
+    entry: "notation.https.main"
+    ffi: Ffi {
+        symbols: ["notation_curl_get"]
+        common: Link {
+            c_sources: ["curl_bridge.c"]
+            libs: ["curl"]
+        }
+    }
+}
