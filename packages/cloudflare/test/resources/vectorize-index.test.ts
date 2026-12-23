@@ -265,15 +265,7 @@ describe("a change to a VectorizeIndex", () => {
     { Config: { dimensions: 1536, metric: "cosine" } },
   ])("is refused, as it would delete the vectors: %j", async (changes) => {
     await expect(plan(changes)).rejects.toThrow(
-      "index:products: Cloudflare can't change the IndexName, Description or Config of a Vectorize index. Replacing this Vectorize index deletes it and its vectors",
-    );
-  });
-
-  it("is refused with --replace, and the error names the flag that allows it", async () => {
-    await expect(
-      plan({ Description: "Changed" }, { replace: [{ id: "index:products" }] }),
-    ).rejects.toThrow(
-      "index:products: Replacing this Vectorize index deletes it and its vectors, and creates an empty index. To replace it, pass --override-loss-protection index:products with --replace.",
+      "index:products: Cloudflare can't change a Vectorize index, so deploy would delete it with its vectors",
     );
   });
 

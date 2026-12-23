@@ -118,7 +118,7 @@ async function indexExists(key: VectorizeIndexKey): Promise<boolean> {
 }
 
 const alreadyExists = (key: VectorizeIndexKey) =>
-  `A Vectorize index named ${key.IndexName} already exists in the Cloudflare account ${key.AccountId}. Give this index another name, or delete the existing index and deploy again.`;
+  `A Vectorize index named ${key.IndexName} already exists in the Cloudflare account ${key.AccountId}. Give this index another name.`;
 
 /**
  * A Vectorize index, which stores vectors and finds the ones nearest to a
@@ -152,11 +152,9 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
     }
   },
 
-  // The read leaves out the description and the config. Both are immutable,
-  // and drift in an immutable field plans a replace without calling
-  // `rejectChange`. They can only differ when the index was deleted and
-  // created again outside notation, and the replace would delete the vectors
-  // of that index.
+  // The read leaves out the description and the config. Drift in an immutable
+  // field plans a replace without calling `rejectChange`, which would delete
+  // the vectors of an index that was created again outside notation.
   read: async (key) => {
     if (!(await indexExists(key))) {
       throw new ResourceNotFoundError("Vectorize index was not found");
@@ -174,15 +172,10 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
     }
   },
 
-  rejectChange: (_previous, _desired, { replace, requested }) => {
-    if (!replace) return undefined;
-    const loss =
-      "Replacing this Vectorize index deletes it and its vectors, and creates an empty index.";
-    // Plan and deploy add how to allow a replace that `--replace` requests.
-    return requested
-      ? loss
-      : `Cloudflare can't change the IndexName, Description or Config of a Vectorize index. ${loss} To keep the vectors, undo the change, or declare another index with a new ID and name. To replace the index, pass its ID to \`notation plan\` with both --replace and --override-loss-protection.`;
-  },
+  rejectChange: (_previous, _desired, { replace }) =>
+    replace
+      ? "Cloudflare can't change a Vectorize index, so deploy would delete it with its vectors and create an empty one. To keep the vectors, undo the change, or declare another index with a new ID and name. To replace the index anyway, run `notation plan` with --replace and --override-loss-protection."
+      : undefined,
 
   deriveParams: () => ({ AccountId: accountId() }),
 });

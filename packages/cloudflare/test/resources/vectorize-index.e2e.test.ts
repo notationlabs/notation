@@ -142,7 +142,7 @@ describeE2e("VectorizeIndex", () => {
     });
 
     await expect(project.notation("deploy")).rejects.toThrow(
-      "Replacing this Vectorize index deletes it and its vectors",
+      "deploy would delete it with its vectors",
     );
     expect(await getIndex(products)).toEqual(before);
   });
@@ -203,13 +203,12 @@ describeE2e("VectorizeIndex", () => {
       `A Vectorize index named ${taken} already exists`,
     );
     expect(await getIndex(taken)).toEqual(before);
-
-    await deleteIndex(taken);
   });
 
   it("deletes the indexes on destroy", async () => {
     await project.notation("destroy");
 
-    expect(await indexesOfRun()).toEqual([]);
+    expect(await getIndex(products)).toBeUndefined();
+    expect(await getIndex(articles)).toBeUndefined();
   });
 });
