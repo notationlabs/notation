@@ -1,9 +1,0 @@
-Package {
-    name: "notation_cloudflare"
-    version: "0.1.0"
-    caps: [.Env]
-    deps: [
-        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
-        Dep { name: "notation_aws", source: .Path { path: "../aws" }, caps: [.Env] }
-    ]
-}

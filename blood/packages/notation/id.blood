@@ -1,0 +1,27 @@
+namespace notation
+
+/// The ID of a resource, 1 to 64 letters, digits, hyphens or underscores.
+///
+/// `Id` is `Copy`, so a handle such as `aws.sqs.Queue` can be passed to
+/// several functions without `.clone()`.
+@derive(Copy)
+pub struct Id {
+    priv bytes: [u8; 64]
+    priv len: u64
+}
+
+pub fn Id.new(text: str) -> Id requires text.len() > 0 && text.len() <= 64 {
+    let bytes: [u8; 64] = [0u8; 64]
+    for i in 0..text.len() {
+        bytes[i] = text.byte(i)
+    }
+    Id { bytes, len: text.len() }
+}
+
+pub fn Id.text(id: Id) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..id.len {
+        out.push_byte(id.bytes[i])
+    }
+    out.to_str() ?? ""
+}

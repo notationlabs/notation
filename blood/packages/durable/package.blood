@@ -1,9 +1,0 @@
-Package {
-    name: "notation_durable"
-    version: "0.1.0"
-    caps: []
-    deps: [
-        Dep { name: "notation_resource", source: .Path { path: "../resource" }, caps: [] }
-        Dep { name: "notation_state", source: .Path { path: "../state" }, caps: [] }
-    ]
-}

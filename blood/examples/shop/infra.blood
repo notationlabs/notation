@@ -1,0 +1,21 @@
+namespace shop
+
+pub fn infra() needs { notation.Infra } {
+    let failed = aws.queue<Order>(.{ id: "failed-orders" })
+    let orders = aws.queue<Order>(.{
+        id: "orders",
+        visibility_timeout: 60,
+        dead_letter: .Some(failed.after(3)),
+    })
+    let receipts = cloudflare.kv<Receipt>(.{ id: "receipts" })
+
+    let api = checkout.deploy(.{ orders, receipts })
+    api.route("POST /orders")
+
+    let shipper = ship.deploy(.{ receipts })
+    orders.subscribe(shipper)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    provide { notation.Infra.Program(notation.App { name: "shop" }) } { infra() }
+}

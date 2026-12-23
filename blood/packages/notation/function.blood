@@ -1,0 +1,180 @@
+namespace notation
+
+/// A resource that a function can take as a parameter.
+pub trait Binding {
+    fn binding_id(binding: Self) -> Id
+}
+
+/// Declares the function `name`. Generated `deploy` functions call this.
+pub fn declare_function(name: str, kind: str, needs: str) -> Id needs { Infra } {
+    Infra.declare(Resource {
+        id: name.clone(),
+        kind: kind.clone(),
+        props: [Prop { name: "needs", value: .Text(needs.clone()) }],
+    })
+    Id.new(name)
+}
+
+pub fn link_binding<B: Binding>(function: Id, binding: B) needs { Infra } {
+    Infra.link(function, Binding.binding_id(binding), .Uses)
+}
+
+/// The event for `function`, when it is the one being called. Replies with an
+/// error when the event isn't an `E`.
+pub fn take_event<E: std.Json>(function: Id) -> Option<E> needs { Infra } {
+    let raw = match Infra.event(function) {
+        .Some(raw) => raw,
+        .None => return .None,
+    }
+    try {
+        .Some(std.json.decode<E>(raw)?)
+    } catch {
+        std.json.Bad { .. } => {
+            Infra.reply(.Failed("${function.text()} can't read the event $raw"))
+            .None
+        },
+    }
+}
+
+pub fn finish<R: std.Json>(result: R) needs { Infra } {
+    Infra.reply(.Ok(std.json.encode(result)))
+}
+
+/// Writes `<fn>.With` and `<fn>.deploy` for a handler function.
+///
+/// The last parameter of the function is its event. The other parameters are
+/// bindings, which become the fields of `With`. `kind` names the resource, and
+/// `ref_path` is the handle that `deploy` returns.
+pub fn derive_function(
+    s: std.meta.Schema,
+    kind: str,
+    ref_path: str,
+) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let sig = match info.shape {
+        .Fn { sig, .. } => sig,
+        _ => fail std.meta.Refused { field: "", reason: "this derive goes on a function" },
+    }
+    if sig.params.is_empty() {
+        fail std.meta.Refused { field: "", reason: "the last parameter must be the event" }
+    }
+    if !sig.fails.is_empty() {
+        fail std.meta.Refused { field: "", reason: "a handler can't have a `fails` row yet" }
+    }
+    let event_ty = sig.params[sig.params.len() - 1].ty
+    let binding_count = sig.params.len() - 1
+
+    let b = std.meta.builder(s)
+    let id_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Id")?)
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let ref_def = std.meta.declared_use(s, ref_path)?
+    let ref_ty = std.meta.push_ty(mut b, .Named { def: ref_def, args: [event_ty] })
+    let with_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
+
+    let fields: Vec<std.meta.StructField> = []
+    for i in 0..binding_count {
+        fields.push(std.meta.StructField { name: sig.params[i].name.clone(), ty: sig.params[i].ty })
+    }
+
+    // The provided layers record what the handler does.
+    let need_names: Vec<str> = []
+    let layers: Vec<std.meta.ProvideItem> = []
+    for need in sig.needs {
+        let path = std.meta.def_info(s, need).path.clone()
+        let layer = try { std.meta.declared_use(s, "$path.Local")? } catch {
+            std.meta.Refused { .. } => fail std.meta.Refused {
+                field: "",
+                reason: "a handler can't use the service $path",
+            },
+        }
+        let layer_e = std.meta.push_expr(mut b, .Def { target: layer })
+        layers.push(.Service { service: need, layer: layer_e })
+        need_names.push(move path)
+    }
+
+    // checkout(with.orders, with.receipts, __event)
+    let with_e = std.meta.param(mut b, 0)
+    let args: Vec<std.meta.CallArg> = []
+    for i in 0..binding_count {
+        let field = std.meta.field_expr(mut b, with_e, sig.params[i].name)
+        args.push(std.meta.CallArg { convention: sig.params[i].convention, value: field })
+    }
+    let event_e = std.meta.local(mut b, "__event")
+    args.push(std.meta.CallArg { convention: sig.params[binding_count].convention, value: event_e })
+    let handled = std.meta.fn_call(mut b, s.target, args)
+    let finish = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.finish")?,
+        type_args: [sig.return_type],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(handled)],
+    })
+    let run = if layers.is_empty() {
+        finish
+    } else {
+        std.meta.push_expr(mut b, .ProvideItems { items: move layers, body: finish })
+    }
+
+    let id_e = std.meta.local(mut b, "__id")
+    let taken = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.take_event")?,
+        type_args: [event_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e)],
+    })
+    let option = std.meta.declared_use(s, "std.Option")?
+    let bind = std.meta.bind_pat(mut b, "__event")
+    let some_pat = std.meta.push_pat(mut b, .Variant {
+        ty: option,
+        variant: "Some",
+        fields: [std.meta.PatField { name: "value", pat: bind }],
+    })
+    let none_pat = std.meta.push_pat(mut b, .Variant { ty: option, variant: "None", fields: [] })
+    let nothing = std.meta.unit(mut b)
+    let some_arm = std.meta.arm(mut b, some_pat, run)
+    let none_arm = std.meta.arm(mut b, none_pat, nothing)
+    let call_if_asked = std.meta.match_expr(mut b, taken, [some_arm, none_arm])
+
+    let stmts: Vec<std.meta.Expr> = []
+    let link_fn = std.meta.declared_use(s, "notation.link_binding")?
+    for i in 0..binding_count {
+        let field = std.meta.field_expr(mut b, with_e, sig.params[i].name)
+        stmts.push(std.meta.push_expr(mut b, .Call {
+            callee: link_fn,
+            type_args: [sig.params[i].ty],
+            has_member: false,
+            member: "",
+            args: [std.meta.read_arg(id_e), std.meta.read_arg(field)],
+        }))
+    }
+    stmts.push(call_if_asked)
+    let handle = std.meta.push_expr(mut b, .StructInit {
+        ty: ref_def,
+        type_args: [event_ty],
+        fields: [std.meta.FieldInit { name: "id", value: id_e }],
+    })
+    let block = std.meta.block_tail(mut b, stmts, handle)
+
+    let name_e = std.meta.str_lit(mut b, info.name)
+    let kind_e = std.meta.str_lit(mut b, kind)
+    let needs_e = std.meta.str_lit(mut b, std.text.join(need_names, ", "))
+    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.declare_function")?, [
+        std.meta.read_arg(name_e),
+        std.meta.read_arg(kind_e),
+        std.meta.read_arg(needs_e),
+    ])
+    let body = std.meta.let_expr(mut b, "__id", id_ty, declared, block)
+
+    std.meta.items(b, [
+        .Struct { name: "${info.name}.With", fields: move fields },
+        .Fn {
+            name: "${info.name}.deploy",
+            params: [std.meta.ParamSig { name: "with", ty: with_ty, convention: .Read, attrs: [], refined: .None }],
+            return_type: ref_ty,
+            needs: [infra_ty],
+            overflow: .Default,
+            body,
+        },
+    ])
+}

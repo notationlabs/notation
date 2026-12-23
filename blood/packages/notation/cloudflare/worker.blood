@@ -1,0 +1,44 @@
+namespace cloudflare
+
+/// Makes a function deployable as a Cloudflare Worker.
+@deriver(
+    derive_worker,
+    outputs: ["struct {T}.With", "fn {T}.deploy"],
+    uses: [
+        notation.Id,
+        notation.Infra,
+        notation.declare_function,
+        notation.link_binding,
+        notation.take_event,
+        notation.finish,
+        std.Option,
+        Endpoint,
+        aws.Queue.Send,
+        aws.Queue.Send.Local,
+        Kv.Read,
+        Kv.Read.Local,
+        Kv.Write,
+        Kv.Write.Local,
+    ],
+)
+pub trait Worker {}
+
+/// A deployed Worker that takes requests of type `E`.
+@derive(Copy)
+pub struct Endpoint<E> {
+    pub id: notation.Id
+    pub event: Option<fn(E) -> ()> = .None
+}
+
+/// Sends requests that match `pattern`, such as `POST /orders`, to the Worker.
+pub fn Endpoint.route<E>(worker: Endpoint<E>, pattern: str) needs { notation.Infra } {
+    notation.Infra.set(worker.id, notation.Prop { name: "route", value: .Text(pattern.clone()) })
+}
+
+pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, "cloudflare.Worker", "cloudflare.Endpoint")?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

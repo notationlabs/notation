@@ -1,0 +1,57 @@
+namespace cloudflare
+
+/// A Workers KV namespace whose values are `T`.
+@derive(Copy)
+pub struct Kv<T> {
+    pub id: notation.Id
+    priv value: Option<fn(T) -> ()> = .None
+}
+
+pub struct KvOptions {
+    pub id: str
+}
+
+/// Declares a Workers KV namespace.
+pub fn kv<T>(options: KvOptions) -> Kv<T> needs { notation.Infra } {
+    notation.Infra.declare(notation.Resource { id: options.id.clone(), kind: "cloudflare.Kv" })
+    Kv { id: notation.Id.new(options.id) }
+}
+
+/// Permission to read values.
+pub service Kv.Read {
+    fn read(store: notation.Id, key: str) -> Option<str>
+}
+
+/// Permission to write values.
+pub service Kv.Write {
+    fn write(store: notation.Id, key: str, value: str)
+}
+
+/// Returns `.None` when there is no value for `key`, or when it isn't a `T`.
+pub fn Kv.get<T: std.Json>(store: Kv<T>, key: str) -> Option<T> needs { Kv.Read } {
+    match Kv.Read.read(store.id, key) {
+        .Some(raw) => (try std.json.decode<T>(raw)).ok(),
+        .None => .None,
+    }
+}
+
+pub fn Kv.put<T: std.Json>(store: Kv<T>, key: str, value: T) needs { Kv.Write } {
+    Kv.Write.write(store.id, key, std.json.encode(value))
+}
+
+pub layer Kv.Read.Local: Kv.Read needs { notation.Infra } {
+    fn read(store: notation.Id, key: str) -> Option<str> {
+        notation.Infra.effect(.Read { resource: store.text(), key: key.clone() })
+        notation.Infra.stored(store, key)
+    }
+}
+
+pub layer Kv.Write.Local: Kv.Write needs { notation.Infra } {
+    fn write(store: notation.Id, key: str, value: str) {
+        notation.Infra.effect(.Write { resource: store.text(), key: key.clone(), value: value.clone() })
+    }
+}
+
+impl<T> notation.Binding for Kv<T> {
+    fn binding_id(binding: Kv<T>) -> notation.Id { binding.id }
+}

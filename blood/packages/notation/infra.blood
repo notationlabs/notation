@@ -1,0 +1,126 @@
+namespace notation
+
+/// Collects the resources that infra code declares.
+///
+/// Code that declares resources writes `needs { notation.Infra }`. The
+/// operations after `stage` are for provider packages.
+pub service Infra {
+    /// The stage being deployed, such as `dev`.
+    fn stage() -> str
+    fn declare(move resource: Resource)
+    fn link(from: Id, to: Id, kind: LinkKind)
+    /// Adds a value to a resource that is already declared.
+    fn set(id: Id, move prop: Prop)
+    /// The event to run `function` with, when it is the one being called.
+    fn event(function: Id) -> Option<str>
+    fn reply(move reply: Reply)
+    fn effect(move effect: Effect)
+    /// The value that the store holds for `key`.
+    fn stored(store: Id, key: str) -> Option<str>
+}
+
+priv struct Run {
+    priv manifest: Manifest
+    priv call: Option<Call>
+    priv reply: Option<Reply>
+    priv effects: Vec<Effect>
+}
+
+priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env } {
+    let call: Option<Call> = match std.sys.Env.var("NOTATION_CALL") {
+        .Some(raw) => (try std.json.decode<Call>(raw)).ok(),
+        .None => .None,
+    }
+    std.sync.Shared.new_mutex<Run>(Run {
+        manifest: Manifest {
+            app: app.name.clone(),
+            stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
+            resources: [],
+            links: [],
+        },
+        call: move call,
+        reply: .None,
+        effects: [],
+    })
+}
+
+priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {
+    let answer = std.sync.Shared.with_mutex(shared) { mut run =>
+        let outcome: Option<Outcome> = match run.reply.clone() {
+            .Some(reply) => .Some(Outcome { reply, effects: run.effects.clone() }),
+            .None => .None,
+        }
+        Answer { manifest: run.manifest.clone(), outcome: move outcome }
+    }
+    std.sync.Shared.release_mutex(move shared)
+    try {
+        std.sys.Stdio.write_out("${std.json.encode(answer)}\n")?
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the manifest"),
+    }
+}
+
+/// Runs infra code as a program that prints an `Answer` as JSON.
+pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<Run>> = run_open(app)
+    defer run_close(move run)
+
+    fn stage() -> str {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.stage.clone() }
+    }
+
+    fn declare(move resource: Resource) {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.resources.push(move resource) }
+    }
+
+    fn link(from: Id, to: Id, kind: LinkKind) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            r.manifest.links.push(Link { from: from.text(), to: to.text(), kind })
+        }
+    }
+
+    fn set(id: Id, move prop: Prop) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let name = id.text()
+            for resource in mut r.manifest.resources {
+                if resource.id == name {
+                    resource.props.push(prop.clone())
+                }
+            }
+        }
+    }
+
+    fn event(function: Id) -> Option<str> {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            match r.call.clone() {
+                .Some(call) if call.function == function.text() => .Some(call.event.clone()),
+                _ => .None,
+            }
+        }
+    }
+
+    fn reply(move reply: Reply) {
+        std.sync.Shared.with_mutex(run) { mut r => r.reply = .Some(move reply) }
+    }
+
+    fn effect(move effect: Effect) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            // A later read in the same call sees the value.
+            if effect is .Write { resource, key, value } && r.call.clone() is .Some(call) {
+                let store = call.store.clone()
+                store.insert("$resource/$key", value.clone())
+                r.call = .Some(Call { store: move store, ..call })
+            }
+            r.effects.push(move effect)
+        }
+    }
+
+    fn stored(store: Id, key: str) -> Option<str> {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            match r.call.clone() {
+                .Some(call) => call.store.get_cloned("${store.text()}/$key"),
+                .None => .None,
+            }
+        }
+    }
+}

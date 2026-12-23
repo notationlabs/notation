@@ -1,0 +1,90 @@
+namespace notation
+
+/// The app's config. `main` passes it to `Infra.Program`.
+@derive(std.Json, Eq, Show)
+pub struct App {
+    pub name: str
+    pub default_stage: str = "dev"
+}
+
+/// Everything that an infra program declares.
+@derive(std.Json, Eq, Show)
+pub struct Manifest {
+    pub app: str
+    pub stage: str
+    pub resources: Vec<Resource>
+    pub links: Vec<Link>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Resource {
+    pub id: str
+    pub kind: str
+    pub props: Vec<Prop> = []
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Prop {
+    pub name: str
+    pub value: Value
+}
+
+@derive(std.Json, Eq, Show)
+pub enum Value {
+    Text(str)
+    Number(i64)
+    Flag(bool)
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum LinkKind {
+    /// `from` is a function that takes `to` as a parameter.
+    Uses
+    /// `from` calls the function `to` with each message.
+    Delivers
+    /// `from` moves messages that keep failing to `to`.
+    DeadLetters
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Link {
+    pub from: str
+    pub to: str
+    pub kind: LinkKind
+}
+
+/// A request to run one function of the app. `store` is what the key-value
+/// stores hold, by `<store id>/<key>`.
+@derive(std.Json, Eq, Show)
+pub struct Call {
+    pub function: str
+    pub event: str
+    pub store: Map<str, str>
+}
+
+/// Something that a function did to a resource while it ran.
+@derive(std.Json, Eq, Show)
+pub enum Effect {
+    Read { resource: str, key: str }
+    Write { resource: str, key: str, value: str }
+    Send { resource: str, body: str }
+}
+
+@derive(std.Json, Eq, Show)
+pub enum Reply {
+    Ok(str)
+    Failed(str)
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Outcome {
+    pub reply: Reply
+    pub effects: Vec<Effect>
+}
+
+/// What an infra program prints. `outcome` is set when it was given a `Call`.
+@derive(std.Json, Eq, Show)
+pub struct Answer {
+    pub manifest: Manifest
+    pub outcome: Option<Outcome>
+}

@@ -1,0 +1,71 @@
+namespace aws
+
+/// An SQS queue whose messages are `T`.
+@derive(Copy)
+pub struct Queue<T> {
+    pub id: notation.Id
+    priv message: Option<fn(T) -> ()> = .None
+}
+
+pub struct QueueOptions {
+    pub id: str
+    pub fifo: bool = false
+    /// Seconds that a received message stays hidden from other consumers.
+    pub visibility_timeout: i64 = 30
+    /// Where messages that keep failing go, as `failed.after(3)`.
+    pub dead_letter: Option<DeadLetter> = .None
+}
+
+@derive(Copy)
+pub struct DeadLetter {
+    pub queue: notation.Id
+    pub receives: i64
+}
+
+/// Declares an SQS queue.
+pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { notation.Infra } {
+    let id = notation.Id.new(options.id)
+    notation.Infra.declare(notation.Resource {
+        id: options.id.clone(),
+        kind: "aws.Queue",
+        props: [
+            notation.Prop { name: "fifo", value: .Flag(options.fifo) },
+            notation.Prop { name: "visibility_timeout", value: .Number(options.visibility_timeout) },
+        ],
+    })
+    if options.dead_letter is .Some(dead) {
+        notation.Infra.set(id, notation.Prop { name: "max_receives", value: .Number(dead.receives) })
+        notation.Infra.link(id, dead.queue, .DeadLetters)
+    }
+    Queue { id }
+}
+
+/// Makes this queue the dead-letter queue of another one. A message moves here
+/// after it has been received `receives` times.
+pub fn Queue.after<T>(q: Queue<T>, receives: i64) -> DeadLetter {
+    DeadLetter { queue: q.id, receives }
+}
+
+/// Calls `function` with each message.
+pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { notation.Infra } {
+    notation.Infra.link(q.id, function.id, .Delivers)
+}
+
+/// Permission to send messages.
+pub service Queue.Send {
+    fn send(queue: notation.Id, body: str)
+}
+
+pub fn Queue.send<T: std.Json>(q: Queue<T>, message: T) needs { Queue.Send } {
+    Queue.Send.send(q.id, std.json.encode(message))
+}
+
+pub layer Queue.Send.Local: Queue.Send needs { notation.Infra } {
+    fn send(queue: notation.Id, body: str) {
+        notation.Infra.effect(.Send { resource: queue.text(), body: body.clone() })
+    }
+}
+
+impl<T> notation.Binding for Queue<T> {
+    fn binding_id(binding: Queue<T>) -> notation.Id { binding.id }
+}

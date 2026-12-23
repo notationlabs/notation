@@ -1,0 +1,37 @@
+namespace shop
+
+@derive(std.Json)
+pub struct Order {
+    pub id: str
+    pub item: str
+}
+
+@derive(std.Json)
+pub struct Receipt {
+    pub item: str
+    pub status: str
+}
+
+/// Takes an order and puts it on the queue.
+@derive(cloudflare.Worker)
+pub fn checkout(
+    orders: aws.Queue<Order>,
+    receipts: cloudflare.Kv<Receipt>,
+    order: Order,
+) -> Receipt needs { aws.Queue.Send, cloudflare.Kv.Write } {
+    let receipt = Receipt { item: order.item.clone(), status: "accepted" }
+    receipts.put(order.id, receipt)
+    orders.send(order)
+    receipt
+}
+
+/// Ships each order from the queue.
+@derive(aws.Lambda)
+pub fn ship(
+    receipts: cloudflare.Kv<Receipt>,
+    order: Order,
+) -> Receipt needs { cloudflare.Kv.Write } {
+    let receipt = Receipt { item: order.item.clone(), status: "shipped" }
+    receipts.put(order.id, receipt)
+    receipt
+}

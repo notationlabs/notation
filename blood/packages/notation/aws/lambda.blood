@@ -1,0 +1,39 @@
+namespace aws
+
+/// Makes a function deployable as an AWS Lambda function.
+@deriver(
+    derive_lambda,
+    outputs: ["struct {T}.With", "fn {T}.deploy"],
+    uses: [
+        notation.Id,
+        notation.Infra,
+        notation.declare_function,
+        notation.link_binding,
+        notation.take_event,
+        notation.finish,
+        std.Option,
+        Function,
+        aws.Queue.Send,
+        aws.Queue.Send.Local,
+        cloudflare.Kv.Read,
+        cloudflare.Kv.Read.Local,
+        cloudflare.Kv.Write,
+        cloudflare.Kv.Write.Local,
+    ],
+)
+pub trait Lambda {}
+
+/// A deployed Lambda function that takes events of type `E`.
+@derive(Copy)
+pub struct Function<E> {
+    pub id: notation.Id
+    pub event: Option<fn(E) -> ()> = .None
+}
+
+pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, "aws.Lambda", "aws.Function")?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
