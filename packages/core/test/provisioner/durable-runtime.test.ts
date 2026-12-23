@@ -296,6 +296,32 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
+  it("rejects when a resumed execution does not repeat its recorded steps", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-diverged-"));
+    let deliveries = 0;
+    const deploy = workflow(async function* (step) {
+      deliveries += 1;
+      if (deliveries === 1) yield* step.run("only-once", () => null);
+      yield* step.delay("wait", 50);
+      yield* step.run("after", () => null);
+    });
+    const runtime = new NodeDurableRuntime({
+      deployment: testDeployment("diverged"),
+      databasePath: path.join(directory, "workflows.db"),
+    });
+    try {
+      await expect(
+        runtime.run(createWorkflowRouter({ deploy }), {
+          workflowId: "deploy",
+          executionId: "diverged",
+        }),
+      ).rejects.toThrow('did not reach recorded step "only-once"');
+    } finally {
+      runtime.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("saves params with the execution and gives them to its delivery", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-params-"));
     const seen: unknown[] = [];

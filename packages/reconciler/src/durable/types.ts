@@ -51,4 +51,12 @@ export type DeployContext = DurableDeployOptions & {
    * source that `canPrefetch` accepts runs.
    */
   getPrefetched: () => Promise<PrefetchedValues>;
+  /**
+   * Set when an earlier delivery finished the apply graph: how often it
+   * rotated at each `obtain` scope. Its nodes then only replay, and no
+   * operation needs the value of a credential.
+   */
+  applied?: Record<string, number>;
+  /** How often this delivery rotated or replayed a rotation at each scope. */
+  rotations: Map<string, number>;
 };

@@ -325,7 +325,10 @@ export async function* withDeploymentHold(
     yield* body(guardStep(step, lease));
   } catch (error) {
     if (InfrastructureError.is(error)) throw error;
-    yield* releaseDeploymentHold(hold, opts.executionId);
+    // Not a step: a resumed execution can fail before it has replayed all of
+    // its recorded steps. Durable would then stop it at a new step, and
+    // report that step in place of this error.
+    await lease.release();
     throw error;
   }
   yield* releaseDeploymentHold(hold, opts.executionId);

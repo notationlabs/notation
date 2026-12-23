@@ -84,6 +84,8 @@ export function createRuntime(
     ),
     stores: processes.wrap(sqliteRuntime.stores),
     joins: processes.wrap(sqliteRuntime.joins),
+    requireStepKeys: sqliteRuntime.requireStepKeys,
+    prune: (options) => sqliteRuntime.prune(options),
   };
   const storeClient = runtime.stores;
   const state = new durable.DurableStateBackend(storeClient, deploymentId);
@@ -180,6 +182,8 @@ export function createRuntime(
     }
     await runtime.executions.acknowledge({ lease, outcome });
     if (outcome.status === "failed") throw outcome.error;
+    // `NodeDurableRuntime.run` also rejects for a parked execution.
+    if (outcome.status === "diverged") throw new Error(outcome.message);
     return outcome;
   }
 
@@ -233,6 +237,14 @@ class CrashAfterWriteHeap implements HeapClient {
     return this.inner.readStep(params);
   }
 
+  readHistory(params: Parameters<HeapClient["readHistory"]>[0]) {
+    return this.inner.readHistory(params);
+  }
+
+  deleteSteps(params: Parameters<HeapClient["deleteSteps"]>[0]) {
+    return this.inner.deleteSteps(params);
+  }
+
   recordCancellation(params: Parameters<HeapClient["recordCancellation"]>[0]) {
     return this.inner.recordCancellation(params);
   }
@@ -262,6 +274,8 @@ function failSettle(
     begin: (request) => inner.begin(request),
     watch: (request) => inner.watch(request),
     getEffect: (effectId) => inner.getEffect(effectId),
+    deleteWaitersForExecution: (executionId) =>
+      inner.deleteWaitersForExecution(executionId),
     settle(request) {
       settles += 1;
       if (settles !== nth) return inner.settle(request);

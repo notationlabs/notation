@@ -13,6 +13,7 @@ import { scrubError } from "@notation/utils";
 import {
   getCredentialVersion,
   holdCredential,
+  holdsCredential,
   recordSecretStrings,
 } from "../credentials";
 import { emitErrorEvent, emitLifecycleEvent } from "../operations";
@@ -109,7 +110,8 @@ export async function* reconcileSource(
  * version of its credential, which does not change. Nothing records the
  * value. The source's output holds the params and the revision that deploy
  * reconciled it with, so a redelivery, which replays the reconcile, loads
- * the same value.
+ * the same value. A redelivery that still has the value in memory only
+ * replays the events.
  */
 export async function* loadSourceCredential(
   step: DurableStepRunner,
@@ -128,18 +130,20 @@ export async function* loadSourceCredential(
   const event = { resource: source, emit: durableEmitter(step, opts.emit) };
   yield* emitLifecycleEvent(event, "load", "start", { credential: name });
   try {
-    const value = await source.loadCredential(
-      sourceState(source, source.output as Record<string, unknown>),
-      await sourceContext(opts, source),
-    );
-    if (value === undefined) {
-      throw new Error(
-        `The load of ${source.id} (${source.type}) returned no value`,
+    if (!opts.applied && !holdsCredential(version)) {
+      const value = await source.loadCredential(
+        sourceState(source, source.output as Record<string, unknown>),
+        await sourceContext(opts, source),
       );
+      if (value === undefined) {
+        throw new Error(
+          `The load of ${source.id} (${source.type}) returned no value`,
+        );
+      }
+      recordSecretStrings(value);
+      await validateValues(source, { [name]: value }, "load");
+      holdCredential(value, version);
     }
-    recordSecretStrings(value);
-    await validateValues(source, { [name]: value }, "load");
-    holdCredential(value, version);
   } catch (error) {
     const scrubbed = scrubError(error);
     yield* emitErrorEvent(event, "load", scrubbed, { credential: name });
