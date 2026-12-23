@@ -2,7 +2,7 @@ namespace notation
 
 /// Collects the resources that infra code declares.
 ///
-/// Code that declares resources writes `needs { notation.Infra }`. The
+/// Infra code gets this from the `Infra` of a provider, such as `aws.Infra`. The
 /// operations after `stage` are for provider packages, and the ones from
 /// `event` on do nothing unless `sim` runs the program.
 pub service Infra {

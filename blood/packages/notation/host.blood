@@ -8,12 +8,14 @@ pub struct ProgramError {
     pub message: str
 }
 
-/// Runs the infra program of the package in the working directory.
+/// Runs the infra program of the package in the working directory. `env` has
+/// more variables for it, as `NAME=value`.
 pub fn ask(
     stage: Option<str>,
     call: Option<notation.Call>,
+    env: Vec<str> = [],
 ) -> notation.Answer needs { std.sys.Process } fails { ProgramError } {
-    let args: Vec<str> = []
+    let args = env.clone()
     if stage is .Some(name) {
         args.push("NOTATION_STAGE=$name")
     }

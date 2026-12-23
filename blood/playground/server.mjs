@@ -20,11 +20,33 @@ const ORIGINALS = path.join(COPY, "originals");
 const RUN_LIMIT_MS = 60_000;
 
 const run = promisify(execFile);
-const env = { ...process.env, PATH: `${OUT}:${process.env.PATH}` };
+const env = {
+  // The fake engine makes no cloud calls, so the account doesn't have to exist.
+  CLOUDFLARE_ACCOUNT_ID: "playground",
+  ...process.env,
+  PATH: `${OUT}:${process.env.PATH}`,
+};
 
-// Blood keeps its cache in a folder called `.blood`.
-const bloodFiles = (dir) =>
-  fs.readdirSync(dir).filter((name) => /^[^.].*\.blood$/.test(name)).sort();
+/** The paths of the Blood files in `dir`, those in folders first. */
+const bloodFiles = (dir, prefix = "") => {
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    // Blood keeps its cache in a folder called `.blood`.
+    .filter((entry) => !entry.name.startsWith("."))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+  return [
+    ...entries
+      .filter((entry) => entry.isDirectory() && entry.name !== "node_modules")
+      .flatMap(({ name }) => bloodFiles(path.join(dir, name), `${prefix}${name}/`)),
+    ...entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".blood"))
+      .map(({ name }) => prefix + name),
+  ];
+};
+const write = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
 const read = (file) =>
   fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
 
@@ -41,15 +63,23 @@ function sync({ reset = false } = {}) {
     path.join(COPY, "workspace.blood"),
     'Workspace {\n    members: ["packages/*", "examples/*"]\n}\n',
   );
-  for (const name of bloodFiles(SOURCE)) {
+  const names = bloodFiles(SOURCE);
+  // Remove a file that the shop no longer has, unless it was edited.
+  for (const name of bloodFiles(SHOP)) {
+    if (names.includes(name)) continue;
+    if (reset || read(path.join(SHOP, name)) === read(path.join(ORIGINALS, name))) {
+      fs.rmSync(path.join(SHOP, name));
+    }
+  }
+  for (const name of names) {
     const source = read(path.join(SOURCE, name));
     const mine = read(path.join(SHOP, name));
     const original = read(path.join(ORIGINALS, name));
     // Keep a file that was edited in the page.
     if (reset || mine === undefined || mine === original) {
-      fs.writeFileSync(path.join(SHOP, name), source);
+      write(path.join(SHOP, name), source);
     }
-    fs.writeFileSync(path.join(ORIGINALS, name), source);
+    write(path.join(ORIGINALS, name), source);
   }
   if (reset) fs.rmSync(path.join(SHOP, ".notation"), { recursive: true, force: true });
 }
@@ -126,7 +156,7 @@ function queue(job) {
   return result;
 }
 
-const HIDDEN = /\.Local$|\.(derive|declare|bind)_|\.(Binding|Bound|Grant|allow|set_env|lambda_resource)\b|^notation\.Infra\./;
+const HIDDEN = /\.Local$|\.(derive|declare|bind)_|\.(Binding|Bound|Grant|allow|set_env|lambda_resource)\b|\.(Infra|Provider)\.|\.Provider$/;
 
 /** The public API, from `blood map`. */
 async function reference() {

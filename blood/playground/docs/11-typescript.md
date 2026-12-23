@@ -9,21 +9,23 @@ This page lists what each part of the Blood version replaces.
 | `queue({ id, schema: Order })` | `aws.queue<Order>(.{ id })` |
 | `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `dead_letter: .Some(failed.after(3))` |
 | `api({ id })` | `aws.api(.{ id })` |
-| `router(api).post("/orders", () => checkout)` | `api.post("/orders", checkout.lambda(..))` |
-| `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(ship.lambda(..))` |
+| `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
+| `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | `cloudflare.kv<u64>(.{ id })`, titled `<app>--<stage>--<id>` |
 | `$lambda({ id, event, env, policy })` and `handler` | A function with `@derive(aws.Lambda)` |
 | `timeout` and `memory` in `$lambda` | The second argument of `lambda_with` |
 | `$worker({ id, bindings })` and the default export | A function with `@derive(cloudflare.Worker)` |
-| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `views.worker` |
+| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `.worker` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
+| `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
+| One declaration in each `runtime` module | A `runtime` file can have several functions |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
 A Lambda function in TypeScript receives a batch of SQS records and decodes each one. In Blood it receives one decoded message.
 
 ## The same resources
 
-`examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 22 resources, with the same types, IDs and dependencies. This prints where their plans differ:
+`examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 25 resources, with the same types, IDs and dependencies. This prints where their plans differ:
 
 ```sh
 node examples/shop/typescript/compare.mjs
@@ -37,4 +39,5 @@ node examples/shop/typescript/compare.mjs
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
 - **Planning:** drift detection, `--replace` and credentials.
+- **Protected resources:** TypeScript refuses to replace a KV namespace, because that would delete its keys. Blood plans the replacement.
 - **Checks on options:** for example, TypeScript refuses a FIFO dead-letter queue on a standard queue.

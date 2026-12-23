@@ -38,7 +38,7 @@ Planning shop:dev
 -/+ replace aws/lambda/LambdaEventSourceMapping sqs-mapping:orders:ship (delete, then create)
     EventSourceArn unknown, may force replacement
 
-Plan: 0 to create, 3 to update, 3 to replace, 0 to recreate, 0 to delete, 16 unchanged.
+Plan: 0 to create, 3 to update, 3 to replace, 0 to recreate, 0 to delete, 19 unchanged.
 ```
 
 SQS can't turn an existing queue into a FIFO queue, so both queues are replaced. The other resources refer to the ARN or the URL of `orders`, and the new queue has new ones.

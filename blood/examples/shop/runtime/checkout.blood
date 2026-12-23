@@ -1,0 +1,11 @@
+namespace shop.runtime
+
+/// Takes an order and puts it on the queue.
+@derive(aws.Lambda)
+pub fn checkout(
+    orders: aws.Queue<shop.Order>,
+    order: shop.Order,
+) -> shop.Receipt needs { aws.Queue.Send } {
+    orders.send(order)
+    shop.Receipt { item: order.item.clone(), status: "accepted" }
+}

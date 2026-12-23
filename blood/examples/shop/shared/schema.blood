@@ -1,0 +1,18 @@
+namespace shop
+
+@derive(std.Json)
+pub struct Order {
+    pub id: str
+    pub item: str
+}
+
+@derive(std.Json)
+pub struct Receipt {
+    pub item: str
+    pub status: str
+}
+
+@derive(std.Json)
+pub struct Visit {
+    pub page: str
+}

@@ -44,6 +44,7 @@ const nodes = (program, args, options) =>
 const typescript = nodes("node", [cli, ...plan], { cwd: COPY, env });
 const blood = nodes(path.join(BLOOD, ".out/notation"), plan, {
   cwd: path.dirname(HERE),
+  env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID },
 });
 
 const missing = new Map();

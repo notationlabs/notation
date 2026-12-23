@@ -44,18 +44,23 @@ const post = async (url, value = {}) => {
 
 const code = $("#editor textarea");
 let files = [];
-let current = sessionStorage[`file:${location.pathname}`] ?? (simulating ? "shop.blood" : "infra.blood");
+let current = sessionStorage[`file:${location.pathname}`] ?? (simulating ? "runtime/checkout.blood" : "infra/shop.blood");
 let typing;
 
 function showFile() {
   const file = files.find((f) => f.name === current) ?? files[0];
   current = sessionStorage[`file:${location.pathname}`] = file.name;
-  $("#files").replaceChildren(...files.map((f) => {
-    const button = document.createElement("button");
-    button.textContent = f.name;
-    button.className = f === file ? "on" : "";
-    button.onclick = () => { current = f.name; showFile(); };
-    return button;
+  const folders = Map.groupBy(files, (f) => f.name.split("/").slice(0, -1).join("/"));
+  $("#files").replaceChildren(...[...folders].map(([folder, inside]) => {
+    const group = document.createElement("div");
+    group.append(folder, ...inside.map((f) => {
+      const button = document.createElement("button");
+      button.textContent = f.name.split("/").at(-1);
+      button.className = f === file ? "on" : "";
+      button.onclick = () => { current = f.name; showFile(); };
+      return button;
+    }));
+    return group;
   }));
   code.value = file.text;
   paint();

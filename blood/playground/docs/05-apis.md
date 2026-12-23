@@ -4,13 +4,13 @@
 
 ```blood
 let api = aws.api(.{ id: "shop" })
-api.post("/orders", checkout.lambda(.{ orders }))
+api.post("/orders", runtime.checkout.lambda(.{ orders }))
 ```
 
 The methods are `get`, `post`, `put`, `patch` and `delete`. A function can have several routes:
 
 ```blood
-let todos = list.lambda(.{})
+let todos = runtime.list.lambda(.{})
 api.get("/todos", todos)
 api.get("/todos/count", todos)
 ```

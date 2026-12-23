@@ -48,7 +48,7 @@ priv fn queue_resource(id: notation.Id) -> str {
 }
 
 /// Declares an SQS queue.
-pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { notation.Infra } {
+pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { Infra } {
     let id = notation.Id.new(options.id)
     let redrive: Option<RedrivePolicy> = match options.dead_letter {
         .Some(dead) => .Some(RedrivePolicy {
@@ -86,7 +86,7 @@ priv struct MappingParams {
 }
 
 /// Calls `function` with each message, and lets it read the queue.
-pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { notation.Infra } {
+pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { Infra } {
     let arn = notation.output(queue_resource(q.id), "QueueArn")
     allow(function.id, ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn)
     notation.Infra.declare(notation.Resource {

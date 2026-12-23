@@ -7,11 +7,11 @@ This Lambda function takes an order and puts it on a queue:
 ```blood
 @derive(aws.Lambda)
 pub fn checkout(
-    orders: aws.Queue<Order>,
-    order: Order,
-) -> Receipt needs { aws.Queue.Send } {
+    orders: aws.Queue<shop.Order>,
+    order: shop.Order,
+) -> shop.Receipt needs { aws.Queue.Send } {
     orders.send(order)
-    Receipt { item: order.item.clone(), status: "accepted" }
+    shop.Receipt { item: order.item.clone(), status: "accepted" }
 }
 ```
 
@@ -25,10 +25,10 @@ Notation reads the signature:
 This function declares the infrastructure. It has a queue, an HTTP API, and the Lambda function that connects them:
 
 ```blood
-pub fn infra() needs { notation.Infra } {
+pub fn infra() needs { aws.Infra } {
     let orders = aws.queue<Order>(.{ id: "orders" })
     let api = aws.api(.{ id: "shop" })
-    api.post("/orders", checkout.lambda(.{ orders }))
+    api.post("/orders", runtime.checkout.lambda(.{ orders }))
 }
 ```
 

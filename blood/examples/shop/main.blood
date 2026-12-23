@@ -1,0 +1,12 @@
+namespace shop
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { cloudflare.NoAccount } {
+    let app = notation.App { name: "shop", default_stage: "dev" }
+    provide {
+        aws.Provider.Program,
+        cloudflare.Provider.Program,
+        notation.Infra.Program(app),
+    } {
+        infra()
+    }
+}

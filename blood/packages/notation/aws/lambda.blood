@@ -13,6 +13,7 @@ namespace aws
         notation.finish,
         std.Option,
         Function,
+        Provider,
         LambdaOptions,
         LambdaOptions.default,
         bind_lambda,
@@ -49,6 +50,7 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
             declare: "aws.declare_lambda",
             bind: "aws.bind_lambda",
             handle: "aws.Function",
+            provider: "aws.Provider",
             options: "aws.LambdaOptions",
             default_options: .Some("aws.LambdaOptions.default"),
         })?
@@ -83,7 +85,7 @@ pub fn bind_lambda<B: Binding>(
     name: str,
     needs_row: str,
     binding: B,
-) needs { notation.Infra } {
+) needs { Infra } {
     let bound = Binding.bound(binding)
     set_env(function, name, bound.env)
     let needed = needs_row.split(" ")
@@ -144,7 +146,7 @@ priv struct LogGroupParams {
 }
 
 /// Allows the function `actions` on `target`, an ARN.
-pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) needs { notation.Infra } {
+pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) needs { Infra } {
     let policy = Policy {
         version: "2012-10-17",
         statement: [Statement {
@@ -161,7 +163,7 @@ pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) n
 }
 
 /// Sets the environment variable `name` of the function.
-pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs { notation.Infra } {
+pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs { Infra } {
     let variables: Map<str, notation.Output> = Map.new()
     variables.insert(name.clone(), value.clone())
     let environment: Map<str, Map<str, notation.Output>> = Map.new()
@@ -174,7 +176,7 @@ pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs {
 ///
 /// The code, handler and runtime have no params yet, as they depend on how a
 /// Blood function is built for Lambda.
-pub fn declare_lambda(name: str, options: LambdaOptions) -> notation.Id needs { notation.Infra } {
+pub fn declare_lambda(name: str, options: LambdaOptions) -> notation.Id needs { Infra } {
     let id = notation.Id.new(name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })

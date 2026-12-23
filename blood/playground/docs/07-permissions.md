@@ -20,10 +20,10 @@ A Worker's KV binding always allows reads and writes, so for a Worker only the c
 
 ## Infra code can't touch data
 
-Infra code and functions both use the value `orders`. Infra code needs `notation.Infra`, and it doesn't have `aws.Queue.Send`. So this doesn't compile:
+Infra code and functions both use the value `orders`. Infra code needs `aws.Infra`, and it doesn't have `aws.Queue.Send`. So this doesn't compile:
 
 ```blood
-pub fn infra() needs { notation.Infra } {
+pub fn infra() needs { aws.Infra } {
     let orders = aws.queue<Order>(.{ id: "orders" })
     orders.send(order)
 }

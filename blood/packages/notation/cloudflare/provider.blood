@@ -1,0 +1,33 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/api/client.ts
+
+/// Infra code that declares Cloudflare resources writes
+/// `needs { cloudflare.Infra }`.
+pub bundle Infra = { notation.Infra, Provider }
+
+pub service Provider {
+    fn account_id() -> str
+}
+
+pub struct NoAccount {
+    pub message: str
+}
+
+/// Reads the account from `CLOUDFLARE_ACCOUNT_ID`.
+pub layer Provider.Program: Provider needs { std.sys.Env } fails { NoAccount } {
+    let account: str = read_account()?
+
+    fn account_id() -> str {
+        account.clone()
+    }
+}
+
+priv fn read_account() -> str needs { std.sys.Env } fails { NoAccount } {
+    match std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") {
+        .Some(id) => id,
+        .None => fail NoAccount {
+            message: "Set CLOUDFLARE_ACCOUNT_ID to the ID of the Cloudflare account to deploy to.",
+        },
+    }
+}

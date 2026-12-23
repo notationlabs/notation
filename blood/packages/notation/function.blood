@@ -32,6 +32,8 @@ pub struct FunctionNode {
     pub bind: str
     /// The type that the generated function returns.
     pub handle: str
+    /// The service that every node of the provider needs.
+    pub provider: str
     /// The type of the options.
     pub options: str
     /// Returns the default options. Without it, the options are required.
@@ -67,6 +69,7 @@ pub fn derive_function(
     let b = std.meta.builder(s)
     let id_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Id")?)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.provider)?)
     let ref_def = std.meta.declared_use(s, node.handle)?
     let ref_ty = std.meta.push_ty(mut b, .Named { def: ref_def, args: [event_ty] })
     let bindings_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
@@ -181,7 +184,7 @@ pub fn derive_function(
             },
             params: [read_param("bindings", bindings_ty), read_param("options", options_ty)],
             return_type: ref_ty,
-            needs: [infra_ty],
+            needs: [infra_ty, provider_ty],
             overflow: .Default,
             body: std.meta.let_expr(mut b, "__id", id_ty, declared, block),
         },
@@ -196,7 +199,7 @@ pub fn derive_function(
             name: "${info.name}.${node.name}",
             params: [read_param("bindings", bindings_ty)],
             return_type: ref_ty,
-            needs: [infra_ty],
+            needs: [infra_ty, provider_ty],
             overflow: .Default,
             body: std.meta.let_expr(mut b, "__id", id_ty, declared_plain, block),
         })

@@ -14,6 +14,7 @@ namespace cloudflare
         notation.finish,
         std.Option,
         Endpoint,
+        Provider,
         WorkerOptions,
         bind_worker,
         declare_worker,
@@ -53,6 +54,7 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
             declare: "cloudflare.declare_worker",
             bind: "cloudflare.bind_worker",
             handle: "cloudflare.Endpoint",
+            provider: "cloudflare.Provider",
             options: "cloudflare.WorkerOptions",
         })?
     } catch {
@@ -73,7 +75,7 @@ pub fn bind_worker<B: Binding>(
     name: str,
     needs_row: str,
     binding: B,
-) needs { notation.Infra } {
+) needs { Infra } {
     let entries: Vec<std.json.Value> = [Binding.entry(name, binding)]
     notation.Infra.contribute("worker:${worker.text()}", "Bindings", notation.value(entries))
 }
@@ -83,7 +85,7 @@ pub fn bind_worker<B: Binding>(
 ///
 /// The code has no params yet, as those depend on how a Blood function is built
 /// for Workers.
-pub fn declare_worker(name: str, options: WorkerOptions) -> notation.Id needs { notation.Infra } {
+pub fn declare_worker(name: str, options: WorkerOptions) -> notation.Id needs { Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
         id: "worker:$name:code",

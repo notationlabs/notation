@@ -5,7 +5,8 @@ import { kv } from "@notation/cloudflare/resources";
 import { deployment } from "@notation/core";
 import { checkout } from "runtime/checkout";
 import { ship } from "runtime/ship";
-import "runtime/views";
+import "runtime/count";
+import "runtime/record";
 import { Order } from "shared/schema";
 
 const { app, stage } = deployment();

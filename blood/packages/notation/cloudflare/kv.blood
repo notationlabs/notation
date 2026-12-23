@@ -17,16 +17,19 @@ pub struct KvOptions {
 @std.Json(rename_all: "PascalCase")
 priv struct NamespaceParams {
     priv title: str
+    priv account_id: str
 }
 
 /// Declares a Workers KV namespace, titled `<app>--<stage>--<id>`.
-pub fn kv<T>(options: KvOptions) -> Kv<T> needs { notation.Infra } {
+pub fn kv<T>(options: KvOptions) -> Kv<T> needs { Infra } {
     notation.Infra.declare(notation.Resource {
         id: options.id.clone(),
         kind: "cloudflare/kv/KVNamespace",
         params: notation.params(NamespaceParams {
             title: "${notation.Infra.app()}--${notation.Infra.stage()}--${options.id}",
+            account_id: Provider.account_id(),
         }),
+        fixed: ["AccountId"],
     })
     Kv { id: notation.Id.new(options.id) }
 }

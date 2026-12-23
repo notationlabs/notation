@@ -42,7 +42,7 @@ priv struct RouteParams {
 }
 
 /// Declares an HTTP API, with a default stage that deploys each change.
-pub fn api(options: ApiOptions) -> Api needs { notation.Infra } {
+pub fn api(options: ApiOptions) -> Api needs { Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "API Gateway", id: options.id.clone() })
     notation.Infra.declare(notation.Resource {
         id: "api:${options.id}",
@@ -63,27 +63,27 @@ pub fn api(options: ApiOptions) -> Api needs { notation.Infra } {
     Api { id: notation.Id.new(options.id) }
 }
 
-pub fn Api.get<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+pub fn Api.get<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "GET", path, function.id)
 }
 
-pub fn Api.post<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+pub fn Api.post<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "POST", path, function.id)
 }
 
-pub fn Api.put<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+pub fn Api.put<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "PUT", path, function.id)
 }
 
-pub fn Api.patch<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+pub fn Api.patch<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "PATCH", path, function.id)
 }
 
-pub fn Api.delete<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+pub fn Api.delete<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "DELETE", path, function.id)
 }
 
-priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { notation.Infra } {
+priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { Infra } {
     let api_id = api.id.text()
     let name = function.text()
     let api_resource = "api:$api_id"

@@ -90,12 +90,13 @@ priv fn call(
     while next < waiting.len() && steps.len() < MAX_STEPS {
         let (name, body) = waiting[next].clone()
         next += 1
+        // The sim makes no cloud calls, so it doesn't ask for a real account.
         let answer = try {
             notation.host.ask(stage, .Some(notation.Call {
                 function: name.clone(),
                 event: body.clone(),
                 store: store.clone(),
-            }))?
+            }), ["CLOUDFLARE_ACCOUNT_ID=sim"])?
         } catch {
             notation.host.ProgramError { message } => fail .Failed(message),
         }
