@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Notation docs</title>
+<link rel="stylesheet" href="/style.css">
+
+<nav><a href="/">Playground</a><a href="/docs" class="on">Docs</a></nav>
+
+<main id="docs"><div id="pages"></div><article></article></main>
+
+<script type="module">
+import { escape, get, highlight } from "/shared.js";
+
+const $ = (selector) => document.querySelector(selector);
+function inline(text) {
+  return escape(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\((\/[^)]+)\)/g, '<a href="$2">$1</a>');
+}
+
+function markdown(text) {
+  return text.trim().split(/(^```[\s\S]*?^```$)|\n{2,}/m).filter((b) => b?.trim()).map((block) => {
+    block = block.trim();
+    const fence = block.match(/^```(\w*)\n([\s\S]*?)\n?```$/);
+    if (fence) return `<pre tabindex="0"><code>${fence[1] === "blood" ? highlight(fence[2]) : escape(fence[2])}</code></pre>`;
+    const heading = block.match(/^(#+) (.*)/);
+    if (heading) return `<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`;
+    if (block.startsWith("- ")) return `<ul>${block.slice(2).split("\n- ").map((i) => `<li>${inline(i)}</li>`).join("")}</ul>`;
+    if (block.startsWith("|")) {
+      const rows = block.split("\n").filter((r) => !/^[|\s-]+$/.test(r)).map((r) => r.slice(1, -1).split("|").map((c) => inline(c.trim())));
+      const row = (cells, tag) => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join("")}</tr>`;
+      return `<table>${row(rows[0], "th")}${rows.slice(1).map((r) => row(r, "td")).join("")}</table>`;
+    }
+    return `<p>${inline(block)}</p>`;
+  }).join("");
+}
+
+const title = (text) => text.match(/^# (.*)/)[1];
+
+async function showDocs(slug) {
+  const pages = await get("/pages");
+  const page = pages.find((p) => p.slug === slug) ?? (slug === "reference" ? undefined : pages[0]);
+  const list = [...pages.map((p) => [p.slug, title(p.text)]), ["reference", "Reference"]];
+  $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" class="${s === (page?.slug ?? slug) ? "on" : ""}">${escape(name)}</a>`).join("");
+  $("article").innerHTML = page ? markdown(page.text) : await referencePage();
+}
+
+async function referencePage() {
+  const items = await get("/reference");
+  const groups = Object.groupBy(items, (item) => item.name.split(".")[0]);
+  return `<h1>Reference</h1>${Object.entries(groups).map(([name, list]) =>
+    `<h2>${escape(name)}</h2>${list.map((i) => `<pre tabindex="0"><code>${i.doc ? `<span class="c">/// ${escape(i.doc)}</span>\n` : ""}${highlight(i.sig)}</code></pre>`).join("")}`).join("")}`;
+}
+
+showDocs(location.pathname.split("/")[2]);
+</script>
+</html>

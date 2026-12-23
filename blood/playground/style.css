@@ -1,0 +1,76 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #111);
+  --text: light-dark(#1a1a1a, #ddd);
+  --quiet: light-dark(#767676, #8b8b8b);
+  --line: light-dark(#e4e4e4, #2b2b2b);
+  --blood: light-dark(#b3001b, #ff5c6c);
+  --string: light-dark(#1f6f43, #7cc79a);
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; margin: 0 }
+body { height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, sans-serif }
+button { all: unset; cursor: pointer }
+button:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--blood); outline-offset: 3px }
+nav { display: flex; gap: 20px; padding: 10px 20px; border-bottom: 1px solid var(--line) }
+nav a, #files button { color: var(--quiet); text-decoration: none }
+nav a.on, #files .on { color: var(--text) }
+main { flex: 1; min-height: 0 }
+
+#play { display: grid; grid-template-columns: 1fr 1fr }
+#left, #right { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+#left { border-right: 1px solid var(--line) }
+#files { display: flex; gap: 20px; padding: 12px 20px 8px; font: 13px var(--mono) }
+#editor { position: relative; flex: 1; overflow: auto }
+#editor > div { position: relative; min-width: max-content; min-height: 100% }
+#editor pre, #editor textarea { padding: 6px 20px 60px; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
+#editor textarea { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text) }
+
+#graph { flex: 0 0 44%; min-height: 0; padding: 20px; border-bottom: 1px solid var(--line) }
+#graph.stale svg { opacity: .35 }
+svg { width: 100%; height: 100%; font: 13px var(--mono) }
+.node rect { fill: var(--bg); stroke: var(--text) }
+.node text { fill: var(--text); text-anchor: middle; dominant-baseline: central }
+.function { cursor: pointer }
+.function rect { fill: var(--text) }
+.function text { fill: var(--bg) }
+.node.live rect { stroke: var(--blood); stroke-width: 3 }
+.edge { fill: none; stroke: var(--quiet) }
+.edge.DeadLetters { stroke-dasharray: 4 4 }
+#dot { fill: var(--blood) }
+
+#terminal { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px; font: 13px/1.6 var(--mono) }
+#log { white-space: pre-wrap; overflow-wrap: anywhere }
+#log .command { margin-top: 14px }
+#log .command:first-child { margin-top: 0 }
+#log .command::before, #prompt::before { content: "$ "; color: var(--quiet) }
+#log .bad, #problem { color: var(--blood) }
+#problem { flex: 0 0 44%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+#problem:empty, #problem:not(:empty) + #graph { display: none }
+#prompt { display: flex; margin-top: 14px; white-space: pre }
+#prompt input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: inherit; font: inherit }
+
+.c { color: var(--quiet) } .s { color: var(--string) } .k { color: var(--blood) }
+
+#docs { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 40px; padding: 0 20px; overflow: auto }
+#pages { position: sticky; top: 0; align-self: start; padding: 32px 0; display: grid; gap: 6px }
+#pages a { color: var(--quiet); text-decoration: none }
+#pages a.on { color: var(--text) }
+article { padding: 28px 0 100px }
+article h1 { font-size: 26px; line-height: 1.3; margin-bottom: 16px }
+article h2 { font-size: 18px; margin: 36px 0 10px }
+article p, article ul, article table { margin: 12px 0 }
+article ul { padding-left: 20px }
+article a { color: inherit }
+article pre { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); overflow: auto; font: 13px/1.6 var(--mono) }
+article code { font: .9em var(--mono) }
+article pre code { font: inherit }
+article th, article td { text-align: left; vertical-align: top; padding: 6px 20px 6px 0; border-bottom: 1px solid var(--line) }
+article table { border-collapse: collapse; width: 100% }
+
+@media (max-width: 800px) {
+  #play, #docs { display: block; overflow: auto }
+  #left { height: 60dvh; border: 0; border-bottom: 1px solid var(--line) }
+  #right { height: 90dvh }
+  #pages { position: static; padding: 20px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px }
+}

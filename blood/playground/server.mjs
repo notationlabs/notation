@@ -1,0 +1,258 @@
+// Serves the playground and the docs, and reloads the page when Blood code,
+// the docs or the page change. Run it with `node blood/playground/server.mjs`.
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const PORT = 4700;
+const HOST = `localhost:${PORT}`;
+const HERE = import.meta.dirname;
+const BLOOD = path.dirname(HERE);
+const OUT = path.join(BLOOD, ".out");
+// The page edits a copy of the shop in its own workspace, so code that doesn't
+// compile there can't break `blood check` in the repo.
+const COPY = path.join(OUT, "playground");
+const SHOP = path.join(COPY, "examples/shop");
+const SOURCE = path.join(BLOOD, "examples/shop");
+const ORIGINALS = path.join(COPY, "originals");
+const RUN_LIMIT_MS = 60_000;
+
+const run = promisify(execFile);
+const env = { ...process.env, PATH: `${OUT}:${process.env.PATH}` };
+
+// Blood keeps its cache in a folder called `.blood`.
+const bloodFiles = (dir) =>
+  fs.readdirSync(dir).filter((name) => /^[^.].*\.blood$/.test(name)).sort();
+const read = (file) =>
+  fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+
+function sync({ reset = false } = {}) {
+  fs.rmSync(path.join(COPY, "packages"), { recursive: true, force: true });
+  fs.cpSync(
+    path.join(BLOOD, "packages/notation"),
+    path.join(COPY, "packages/notation"),
+    { recursive: true },
+  );
+  fs.mkdirSync(SHOP, { recursive: true });
+  fs.mkdirSync(ORIGINALS, { recursive: true });
+  fs.writeFileSync(
+    path.join(COPY, "workspace.blood"),
+    'Workspace {\n    members: ["packages/*", "examples/*"]\n}\n',
+  );
+  for (const name of bloodFiles(SOURCE)) {
+    const source = read(path.join(SOURCE, name));
+    const mine = read(path.join(SHOP, name));
+    const original = read(path.join(ORIGINALS, name));
+    // Keep a file that was edited in the page.
+    if (reset || mine === undefined || mine === original) {
+      fs.writeFileSync(path.join(SHOP, name), source);
+    }
+    fs.writeFileSync(path.join(ORIGINALS, name), source);
+  }
+  if (reset) fs.rmSync(path.join(SHOP, ".notation"), { recursive: true, force: true });
+}
+
+async function buildCli() {
+  await run("blood", ["build", "notation.cli.main", "-o", ".out/notation"], {
+    cwd: BLOOD,
+  });
+}
+
+const files = () =>
+  bloodFiles(SHOP)
+    .filter((name) => name !== "package.blood")
+    .map((name) => ({ name, text: read(path.join(SHOP, name)) }));
+
+/** Splits a command into words. Single and double quotes group words. */
+function words(command) {
+  return [...command.matchAll(/(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"])+/g)].map(
+    ([word]) =>
+      word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) =>
+        single ?? double.replace(/\\(["\\])/g, "$1"),
+      ),
+  );
+}
+
+function execute(command) {
+  const [program, ...args] = words(command);
+  if (program !== "notation" && program !== "blood") {
+    return { code: 127, output: "The playground runs notation and blood." };
+  }
+  return new Promise((resolve) => {
+    // Its own process group, so that the time limit also stops the children.
+    const child = spawn(program, args, { cwd: SHOP, env, detached: true });
+    let output = "";
+    child.stdin.end();
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    const timer = setTimeout(() => {
+      output += `\nStopped after ${RUN_LIMIT_MS / 1000} seconds.`;
+      process.kill(-child.pid, "SIGKILL");
+    }, RUN_LIMIT_MS);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve({ code: 1, output: error.message });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, output: output.trimEnd() });
+    });
+  });
+}
+
+/** Runs one job at a time, because each one reads or writes the shop's files. */
+let last = Promise.resolve();
+function queue(job) {
+  const result = last.then(job);
+  last = result.catch(() => {});
+  return result;
+}
+
+const HIDDEN = /\.Local$|\.derive_|^notation\.(Binding|Infra\.)/;
+
+/** The public API, from `blood map`. */
+async function reference() {
+  const patterns = ["aws.*", "cloudflare.*", "notation.App", "notation.Infra"];
+  const groups = await Promise.all(
+    patterns.map(async (pattern) => {
+      const { stdout } = await run(
+        "blood",
+        ["map", "--json", "--sig", "--docs", pattern],
+        { cwd: BLOOD, maxBuffer: 1 << 24 },
+      );
+      return JSON.parse(stdout).sigs.filter(
+        (item) =>
+          item.visibility === "pub" &&
+          item.kind !== "impl" &&
+          !HIDDEN.test(item.name) &&
+          (pattern.endsWith("*") || item.name === pattern),
+      );
+    }),
+  );
+  return Promise.all(
+    groups.flat().map(async ({ name, kind, sig, doc }) => {
+      const whole = kind === "service" || /Options$|\.App$/.test(name);
+      return { name, sig: whole ? await definition(name) : sig, doc };
+    }),
+  );
+}
+
+async function definition(name) {
+  const { stdout } = await run("blood", ["show", name], { cwd: BLOOD });
+  const lines = stdout
+    .split("\n")
+    .filter((line) => /^\s*\d+ \| /.test(line))
+    .map((line) => line.replace(/^\s*\d+ \| /, ""));
+  const start = lines.findIndex((line) => line.startsWith("pub "));
+  return lines.slice(start).join("\n").trimEnd();
+}
+
+const docs = () =>
+  fs
+    .readdirSync(path.join(HERE, "docs"))
+    .filter((name) => name.endsWith(".md"))
+    .sort()
+    .map((name) => ({
+      slug: name.replace(/^\d+-|\.md$/g, ""),
+      text: read(path.join(HERE, "docs", name)),
+    }));
+
+const pages = new Set();
+
+async function body(request) {
+  let text = "";
+  for await (const chunk of request) text += chunk;
+  return JSON.parse(text);
+}
+
+const page = (name, type) => (_, response) => {
+  response.setHeader("content-type", `${type}; charset=utf-8`);
+  response.end(read(path.join(HERE, name)));
+};
+
+const routes = {
+  "GET /": page("index.html", "text/html"),
+  "GET /docs": page("docs.html", "text/html"),
+  "GET /style.css": page("style.css", "text/css"),
+  "GET /shared.js": page("shared.js", "text/javascript"),
+  "GET /files": () => files(),
+  "GET /pages": () => docs(),
+  "GET /reference": () => reference(),
+  "GET /changes": (request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write("retry: 500\n\n");
+    pages.add(response);
+    request.on("close", () => pages.delete(response));
+  },
+  "POST /plan": async (request) => {
+    const edited = await body(request);
+    return queue(() => {
+      const known = new Set(files().map((file) => file.name));
+      for (const { name, text } of edited) {
+        if (known.has(name)) fs.writeFileSync(path.join(SHOP, name), text);
+      }
+      return execute("notation plan --json");
+    });
+  },
+  "POST /run": async (request) => {
+    const { command } = await body(request);
+    return queue(() => execute(command));
+  },
+  "POST /reset": () =>
+    queue(() => {
+      sync({ reset: true });
+      return files();
+    }),
+};
+
+const server = http.createServer(async (request, response) => {
+  // The server runs code, so it answers only its own page. The host check
+  // stops DNS rebinding, and the origin check stops other sites.
+  const { host, origin } = request.headers;
+  const url = request.url.replace(/^\/docs\/[\w-]+$/, "/docs");
+  const route = routes[`${request.method} ${url}`];
+  if (host !== HOST || (request.method === "POST" && origin !== `http://${HOST}`)) {
+    response.writeHead(403).end();
+    return;
+  }
+  if (!route) {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    const result = await route(request, response);
+    if (result === undefined) return;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify(result));
+  } catch (error) {
+    response.writeHead(500).end(String(error.stderr || error.message));
+  }
+});
+
+let changed;
+function watch(dir) {
+  fs.watch(dir, { recursive: true }, (_, name) => {
+    if (!/^[^.].*\.(blood|html|css|js|md)$/.test(name ?? "") || name.includes("/.")) return;
+    clearTimeout(changed);
+    changed = setTimeout(refresh, 200);
+  });
+}
+
+function refresh() {
+  return queue(async () => {
+    sync();
+    try {
+      await buildCli();
+    } catch (error) {
+      console.error(String(error.stdout || error.message));
+    }
+    for (const open of pages) open.write("data: changed\n\n");
+  });
+}
+
+sync();
+await buildCli();
+for (const dir of ["packages", "examples", "playground"]) watch(path.join(BLOOD, dir));
+server.listen(PORT, "localhost", () => console.log(`http://${HOST}`));

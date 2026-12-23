@@ -90,7 +90,5 @@ Thumbs.db
 # blood
 .blood
 blood/.out
-blood/examples/*/entries
-blood/examples/*/.out
 
 .explainers
