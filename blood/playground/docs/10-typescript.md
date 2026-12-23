@@ -14,6 +14,7 @@ This page lists what each part of the Blood version replaces.
 | `new kv.KVNamespace(id, { config: { Title } })` | `cloudflare.kv<u64>(.{ id })`, titled `<app>--<stage>--<id>` |
 | `$lambda({ id, event, env, policy })` and `handler` | A function with `@derive(aws.Lambda)` |
 | `$worker({ id, bindings })` and the default export | A function with `@derive(cloudflare.Worker)` |
+| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `deploy` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
@@ -30,11 +31,9 @@ node examples/shop/typescript/compare.mjs
 ## Not in Blood yet
 
 - **Lambda options:** `timeout`, `memory`, `concurrency`, and the batch options of a queue mapping.
-- **Worker options:** `compatibilityDate`, `url: false`, `observability`, and bindings other than KV.
+- **Worker options:** `compatibilityFlags`, `url: false`, `observability`, and bindings other than KV.
 - **Queue options:** all except `fifo`, `visibility_timeout` and `dead_letter`.
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
 - **Planning:** drift detection, `--replace` and credentials.
 - **Checks on options:** for example, TypeScript refuses a FIFO dead-letter queue on a standard queue.
-
-`compatibilityDate` is required in TypeScript, so Blood needs a place for it. Attributes on functions can't take arguments in Blood yet, so `@cloudflare.Worker(compatibility_date: ..)` isn't possible today.

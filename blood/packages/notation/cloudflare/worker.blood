@@ -13,6 +13,7 @@ namespace cloudflare
         notation.finish,
         std.Option,
         Endpoint,
+        WorkerOptions,
         bind_worker,
         declare_worker,
         Kv.Read,
@@ -30,6 +31,17 @@ pub struct Endpoint<E> {
     pub event: Option<fn(E) -> ()> = .None
 }
 
+pub struct WorkerOptions {
+    /// Cloudflare runs the Worker as its runtime behaved on this date.
+    pub compatibility_date: std.time.Date
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ScriptParams {
+    priv compatibility_date: str
+}
+
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
     if std.meta.def_info(s, s.target).name.contains("_") {
         return .Refuse { field: "", reason: "a Worker's name can't have an underscore" }
@@ -40,6 +52,7 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
             "cloudflare.declare_worker",
             "cloudflare.bind_worker",
             "cloudflare.Endpoint",
+            .Some("cloudflare.WorkerOptions"),
         )?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -67,9 +80,9 @@ pub fn bind_worker<B: Binding>(
 /// Declares a Worker, with its code and its workers.dev URL. Generated `deploy`
 /// functions call this.
 ///
-/// The code and the compatibility date have no params yet, as they depend on
-/// how a Blood function is built for Workers.
-pub fn declare_worker(name: str) -> notation.Id needs { notation.Infra } {
+/// The code has no params yet, as those depend on how a Blood function is built
+/// for Workers.
+pub fn declare_worker(name: str, options: WorkerOptions) -> notation.Id needs { notation.Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
         id: "worker:$name:code",
@@ -81,7 +94,9 @@ pub fn declare_worker(name: str) -> notation.Id needs { notation.Infra } {
         id: "worker:$name",
         kind: "cloudflare/workers/WorkerScript",
         group: group.clone(),
-        params: Map.new(),
+        params: notation.params(ScriptParams {
+            compatibility_date: std.time.format_date(options.compatibility_date),
+        }),
         depends_on: ["worker:$name:code"],
         generated_name: true,
     })

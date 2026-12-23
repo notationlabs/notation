@@ -28,11 +28,15 @@ pub fn finish<R: std.Json>(result: R) needs { Infra } {
 ///
 /// `declare_path` is the function that declares the resources, `bind_path` the
 /// one that binds a parameter, and `ref_path` the handle that `deploy` returns.
+///
+/// With an `options_path`, `deploy` takes a second argument of that type, and
+/// passes it to `declare_path`.
 pub fn derive_function(
     s: std.meta.Schema,
     declare_path: str,
     bind_path: str,
     ref_path: str,
+    options_path: Option<str>,
 ) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
     let sig = match info.shape {
@@ -148,20 +152,29 @@ pub fn derive_function(
     let block = std.meta.block_tail(mut b, stmts, handle)
 
     let name_e = std.meta.str_lit(mut b, info.name)
-    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, declare_path)?, [
-        std.meta.read_arg(name_e),
-    ])
+    let declare_args: Vec<std.meta.CallArg> = [std.meta.read_arg(name_e)]
+    let params: Vec<std.meta.ParamSig> = [read_param("with", with_ty)]
+    if options_path is .Some(path) {
+        let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, path)?)
+        params.push(read_param("options", options_ty))
+        declare_args.push(std.meta.read_arg(std.meta.param(mut b, 1)))
+    }
+    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, declare_path)?, declare_args)
     let body = std.meta.let_expr(mut b, "__id", id_ty, declared, block)
 
     std.meta.items(b, [
         .Struct { name: "${info.name}.With", fields: move fields },
         .Fn {
             name: "${info.name}.deploy",
-            params: [std.meta.ParamSig { name: "with", ty: with_ty, convention: .Read, attrs: [], refined: .None }],
+            params: move params,
             return_type: ref_ty,
             needs: [infra_ty],
             overflow: .Default,
             body,
         },
     ])
+}
+
+priv fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+    std.meta.ParamSig { name: name.clone(), ty, convention: .Read, attrs: [], refined: .None }
 }

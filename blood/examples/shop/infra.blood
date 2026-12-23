@@ -11,7 +11,9 @@ pub fn infra() needs { notation.Infra } {
     let counts = cloudflare.kv<u64>(.{ id: "view-counts" })
 
     api.post("/orders", checkout.deploy(.{ orders }))
-    views.deploy(.{ counts })
+    views.deploy(.{ counts }, .{
+        compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    })
     orders.subscribe(ship.deploy(.{}))
 }
 

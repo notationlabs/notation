@@ -38,9 +38,25 @@ pub fn views(
 ```
 
 ```blood
-views.deploy(.{ counts })
+views.deploy(.{ counts }, .{
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+})
 ```
 
 If you leave out `counts`, or pass a store of another type, the infra code doesn't compile.
 
 A Lambda function takes AWS resources, and a Worker takes Cloudflare resources. A Lambda function with a `cloudflare.Kv` parameter doesn't compile.
+
+## Worker options
+
+The second argument of a Worker's `deploy` is a `cloudflare.WorkerOptions`. Its `compatibility_date` is required, and Cloudflare runs the Worker as its runtime behaved on that date. If you leave the date out, the infra code doesn't compile.
+
+Workers can share the same options:
+
+```blood
+let options = cloudflare.WorkerOptions {
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+}
+views.deploy(.{ counts }, options)
+search.deploy(.{}, options)
+```

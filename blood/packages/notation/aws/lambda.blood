@@ -30,7 +30,7 @@ pub struct Function<E> {
 
 pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
-        notation.derive_function(s, "aws.declare_lambda", "aws.bind_lambda", "aws.Function")?
+        notation.derive_function(s, "aws.declare_lambda", "aws.bind_lambda", "aws.Function", .None)?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }
