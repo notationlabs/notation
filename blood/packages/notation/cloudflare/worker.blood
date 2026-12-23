@@ -6,7 +6,7 @@ namespace cloudflare
 /// URL.
 @deriver(
     derive_worker,
-    outputs: ["struct {T}.With", "fn {T}.worker"],
+    outputs: ["struct {T}.Bindings", "fn {T}.worker"],
     uses: [
         notation.Id,
         notation.Infra,
@@ -48,14 +48,13 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
         return .Refuse { field: "", reason: "a Worker's name can't have an underscore" }
     }
     try {
-        notation.derive_function(
-            s,
-            "worker",
-            "cloudflare.declare_worker",
-            "cloudflare.bind_worker",
-            "cloudflare.Endpoint",
-            .Some("cloudflare.WorkerOptions"),
-        )?
+        notation.derive_function(s, .{
+            name: "worker",
+            declare: "cloudflare.declare_worker",
+            bind: "cloudflare.bind_worker",
+            handle: "cloudflare.Endpoint",
+            options: "cloudflare.WorkerOptions",
+        })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }

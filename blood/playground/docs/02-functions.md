@@ -47,6 +47,19 @@ If you leave out `counts`, or pass a store of another type, the infra code doesn
 
 A Lambda function takes AWS resources, and a Worker takes Cloudflare resources. A Lambda function with a `cloudflare.Kv` parameter doesn't compile.
 
+## Lambda options
+
+To set options, declare the function with `lambda_with`:
+
+```blood
+ship.lambda_with(.{}, .{ timeout: .Some(30), memory: .Some(256) })
+```
+
+| Option | Unit | Lambda's default |
+|---|---|---|
+| `timeout` | Seconds | 3 |
+| `memory` | Megabytes | 128 |
+
 ## Worker options
 
 The second argument of `views.worker` is a `cloudflare.WorkerOptions`. Its `compatibility_date` is required, and Cloudflare runs the Worker as its runtime behaved on that date. If you leave the date out, the infra code doesn't compile.

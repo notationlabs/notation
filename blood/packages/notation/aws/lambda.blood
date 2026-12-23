@@ -5,7 +5,7 @@ namespace aws
 /// Lets infra code declare a function as an AWS Lambda function.
 @deriver(
     derive_lambda,
-    outputs: ["struct {T}.With", "fn {T}.lambda"],
+    outputs: ["struct {T}.Bindings", "fn {T}.lambda", "fn {T}.lambda_with"],
     uses: [
         notation.Id,
         notation.Infra,
@@ -13,6 +13,8 @@ namespace aws
         notation.finish,
         std.Option,
         Function,
+        LambdaOptions,
+        LambdaOptions.default,
         bind_lambda,
         declare_lambda,
         Queue.Send,
@@ -28,16 +30,28 @@ pub struct Function<E> {
     pub event: Option<fn(E) -> ()> = .None
 }
 
+@derive(Copy)
+pub struct LambdaOptions {
+    /// Seconds that the function may run for each event. Lambda's default is 3.
+    pub timeout: Option<u64> = .None
+    /// Megabytes of memory. Lambda's default is 128.
+    pub memory: Option<u64> = .None
+}
+
+pub fn LambdaOptions.default() -> LambdaOptions {
+    LambdaOptions {}
+}
+
 pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
-        notation.derive_function(
-            s,
-            "lambda",
-            "aws.declare_lambda",
-            "aws.bind_lambda",
-            "aws.Function",
-            .None,
-        )?
+        notation.derive_function(s, .{
+            name: "lambda",
+            declare: "aws.declare_lambda",
+            bind: "aws.bind_lambda",
+            handle: "aws.Function",
+            options: "aws.LambdaOptions",
+            default_options: .Some("aws.LambdaOptions.default"),
+        })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }
@@ -63,7 +77,7 @@ pub struct Grant {
 }
 
 /// Binds the parameter `name` of a function whose `needs` row is `needs_row`.
-/// Generated `<fn>.lambda` functions call this.
+/// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
 pub fn bind_lambda<B: Binding>(
     function: notation.Id,
     name: str,
@@ -109,6 +123,10 @@ priv struct Statement {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct FunctionParams {
+    @std.Json(omit_empty)
+    priv timeout: Option<u64>
+    @std.Json(omit_empty)
+    priv memory_size: Option<u64>
     priv logging_config: LoggingConfig
 }
 
@@ -152,11 +170,11 @@ pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs {
 }
 
 /// Declares a Lambda function, with its role, policy, log group and code.
-/// Generated `<fn>.lambda` functions call this.
+/// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
 ///
 /// The code, handler and runtime have no params yet, as they depend on how a
 /// Blood function is built for Lambda.
-pub fn declare_lambda(name: str) -> notation.Id needs { notation.Infra } {
+pub fn declare_lambda(name: str, options: LambdaOptions) -> notation.Id needs { notation.Infra } {
     let id = notation.Id.new(name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
@@ -204,6 +222,8 @@ pub fn declare_lambda(name: str) -> notation.Id needs { notation.Infra } {
         kind: "aws/lambda/LambdaFunction",
         group: group.clone(),
         params: notation.params(FunctionParams {
+            timeout: options.timeout,
+            memory_size: options.memory,
             logging_config: LoggingConfig { log_format: "Text", log_group },
         }),
         depends_on: ["$function:role", "$function:zip", "$function:role-policy"],

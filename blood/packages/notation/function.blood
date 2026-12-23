@@ -21,25 +21,34 @@ pub fn finish<R: std.Json>(result: R) needs { Infra } {
     Infra.reply(.Ok(std.json.encode(result)))
 }
 
-/// Writes `<fn>.With` and `<fn>.<node>` for a handler function. Infra code calls
-/// `<fn>.<node>` to declare the function, such as `checkout.lambda(..)`.
+/// A kind of node that a function can be in the infrastructure graph. The
+/// fields other than `name` are paths, which the deriver lists in `uses`.
+pub struct FunctionNode {
+    /// The name of the generated function, such as `lambda`.
+    pub name: str
+    /// Declares the resources. It takes the function's name and the options.
+    pub declare: str
+    /// Binds a parameter of the function.
+    pub bind: str
+    /// The type that the generated function returns.
+    pub handle: str
+    /// The type of the options.
+    pub options: str
+    /// Returns the default options. Without it, the options are required.
+    pub default_options: Option<str> = .None
+}
+
+/// Writes `<fn>.Bindings` and `<fn>.<node>` for a handler function. Infra code
+/// calls `<fn>.<node>` to declare the function, such as `checkout.lambda(..)`.
 ///
-/// The last parameter of the function is its event. The other parameters are
-/// bindings, which become the fields of `With`.
+/// The last parameter of the function is its event. The other parameters
+/// become the fields of `Bindings`.
 ///
-/// `declare_path` is the function that declares the resources, `bind_path` the
-/// one that binds a parameter, and `ref_path` the handle that `<fn>.<node>`
-/// returns.
-///
-/// With an `options_path`, `<fn>.<node>` takes a second argument of that type,
-/// and passes it to `declare_path`.
+/// `<fn>.<node>` takes the bindings and the options. If the options have
+/// defaults, it takes only the bindings, and `<fn>.<node>_with` takes both.
 pub fn derive_function(
     s: std.meta.Schema,
-    node: str,
-    declare_path: str,
-    bind_path: str,
-    ref_path: str,
-    options_path: Option<str>,
+    node: FunctionNode,
 ) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
     let sig = match info.shape {
@@ -58,9 +67,9 @@ pub fn derive_function(
     let b = std.meta.builder(s)
     let id_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Id")?)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
-    let ref_def = std.meta.declared_use(s, ref_path)?
+    let ref_def = std.meta.declared_use(s, node.handle)?
     let ref_ty = std.meta.push_ty(mut b, .Named { def: ref_def, args: [event_ty] })
-    let with_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
+    let bindings_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
 
     let fields: Vec<std.meta.StructField> = []
     for i in 0..binding_count {
@@ -83,11 +92,11 @@ pub fn derive_function(
         need_names.push(move path)
     }
 
-    // checkout(with.orders, with.receipts, __event)
-    let with_e = std.meta.param(mut b, 0)
+    // checkout(bindings.orders, __event)
+    let bindings_e = std.meta.param(mut b, 0)
     let args: Vec<std.meta.CallArg> = []
     for i in 0..binding_count {
-        let field = std.meta.field_expr(mut b, with_e, sig.params[i].name)
+        let field = std.meta.field_expr(mut b, bindings_e, sig.params[i].name)
         args.push(std.meta.CallArg { convention: sig.params[i].convention, value: field })
     }
     let event_e = std.meta.local(mut b, "__event")
@@ -128,10 +137,10 @@ pub fn derive_function(
     let call_if_asked = std.meta.match_expr(mut b, taken, [some_arm, none_arm])
 
     let stmts: Vec<std.meta.Expr> = []
-    let bind_fn = std.meta.declared_use(s, bind_path)?
+    let bind_fn = std.meta.declared_use(s, node.bind)?
     let needs_e = std.meta.str_lit(mut b, std.text.join(need_names, " "))
     for i in 0..binding_count {
-        let field = std.meta.field_expr(mut b, with_e, sig.params[i].name)
+        let field = std.meta.field_expr(mut b, bindings_e, sig.params[i].name)
         let param_e = std.meta.str_lit(mut b, sig.params[i].name)
         stmts.push(std.meta.push_expr(mut b, .Call {
             callee: bind_fn,
@@ -155,27 +164,44 @@ pub fn derive_function(
     let block = std.meta.block_tail(mut b, stmts, handle)
 
     let name_e = std.meta.str_lit(mut b, info.name)
-    let declare_args: Vec<std.meta.CallArg> = [std.meta.read_arg(name_e)]
-    let params: Vec<std.meta.ParamSig> = [read_param("with", with_ty)]
-    if options_path is .Some(path) {
-        let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, path)?)
-        params.push(read_param("options", options_ty))
-        declare_args.push(std.meta.read_arg(std.meta.param(mut b, 1)))
-    }
-    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, declare_path)?, declare_args)
-    let body = std.meta.let_expr(mut b, "__id", id_ty, declared, block)
-
-    std.meta.items(b, [
-        .Struct { name: "${info.name}.With", fields: move fields },
+    let declare_fn = std.meta.declared_use(s, node.declare)?
+    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
+    let options_e = std.meta.param(mut b, 1)
+    let declared = std.meta.fn_call(mut b, declare_fn, [
+        std.meta.read_arg(name_e),
+        std.meta.read_arg(options_e),
+    ])
+    let items: Vec<std.meta.Item> = [
+        .Struct { name: "${info.name}.Bindings", fields: move fields },
         .Fn {
-            name: "${info.name}.$node",
-            params: move params,
+            name: if node.default_options.is_some() {
+                "${info.name}.${node.name}_with"
+            } else {
+                "${info.name}.${node.name}"
+            },
+            params: [read_param("bindings", bindings_ty), read_param("options", options_ty)],
             return_type: ref_ty,
             needs: [infra_ty],
             overflow: .Default,
-            body,
+            body: std.meta.let_expr(mut b, "__id", id_ty, declared, block),
         },
-    ])
+    ]
+    if node.default_options is .Some(path) {
+        let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, path)?, [])
+        let declared_plain = std.meta.fn_call(mut b, declare_fn, [
+            std.meta.read_arg(name_e),
+            std.meta.read_arg(defaults),
+        ])
+        items.push(.Fn {
+            name: "${info.name}.${node.name}",
+            params: [read_param("bindings", bindings_ty)],
+            return_type: ref_ty,
+            needs: [infra_ty],
+            overflow: .Default,
+            body: std.meta.let_expr(mut b, "__id", id_ty, declared_plain, block),
+        })
+    }
+    std.meta.items(b, items)
 }
 
 priv fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {

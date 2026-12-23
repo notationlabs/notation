@@ -14,7 +14,7 @@ pub fn infra() needs { notation.Infra } {
     views.worker(.{ counts }, .{
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     })
-    orders.subscribe(ship.lambda(.{}))
+    orders.subscribe(ship.lambda_with(.{}, .{ timeout: .Some(30), memory: .Some(256) }))
 }
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {

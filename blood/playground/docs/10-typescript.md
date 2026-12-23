@@ -13,6 +13,7 @@ This page lists what each part of the Blood version replaces.
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | `cloudflare.kv<u64>(.{ id })`, titled `<app>--<stage>--<id>` |
 | `$lambda({ id, event, env, policy })` and `handler` | A function with `@derive(aws.Lambda)` |
+| `timeout` and `memory` in `$lambda` | The second argument of `lambda_with` |
 | `$worker({ id, bindings })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `views.worker` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
@@ -30,7 +31,7 @@ node examples/shop/typescript/compare.mjs
 
 ## Not in Blood yet
 
-- **Lambda options:** `timeout`, `memory`, `concurrency`, and the batch options of a queue mapping.
+- **Lambda options:** `concurrency`, and the batch options of a queue mapping.
 - **Worker options:** `compatibilityFlags`, `url: false`, `observability`, and bindings other than KV.
 - **Queue options:** all except `fifo`, `visibility_timeout` and `dead_letter`.
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.

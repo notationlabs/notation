@@ -3,6 +3,8 @@ import { Order } from "shared/schema";
 
 export const ship = $lambda({
   id: "ship",
+  timeout: 30,
+  memory: 256,
   event: () => sqs.schema(Order),
 });
 
