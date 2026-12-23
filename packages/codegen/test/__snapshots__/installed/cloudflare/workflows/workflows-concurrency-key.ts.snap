@@ -1,0 +1,231 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConcurrencyKeyInput,
+  UpdateConcurrencyKeyInput,
+  GetConcurrencyKeyOutput,
+} from "@notation/blueprints-cloudflare/workflows";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workflows } from "src/api/workflows";
+
+export type WorkflowsConcurrencyKeyKey = {
+  AccountId: string;
+  ConcurrencyKeyId: string;
+};
+
+export type WorkflowsConcurrencyKeyCreateParams = {
+  AccountId: string;
+  ConcurrencyKeyName: string;
+  Limit: number;
+  Grouped?: boolean;
+};
+
+export type WorkflowsConcurrencyKeyUpdateParams = {
+  Limit: number;
+};
+
+export type WorkflowsConcurrencyKeyReadResult = {
+  CreatedOn?: string;
+  ReferencingWorkflows?: v.InferOutput<
+    (typeof workflowsConcurrencyKeyItems)["ReferencingWorkflows"]["value"]
+  >;
+};
+
+export type WorkflowsConcurrencyKeySchema = {
+  Key: WorkflowsConcurrencyKeyKey;
+  CreateParams: WorkflowsConcurrencyKeyCreateParams;
+  UpdateParams: WorkflowsConcurrencyKeyUpdateParams;
+  ReadResult: WorkflowsConcurrencyKeyReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ConcurrencyKeyId.
+// TODO: depend on cloudflare/workflows/workflow, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workflows/version, which has no resource in the
+//   package yet.
+const workflowsConcurrencyKey = resource<WorkflowsConcurrencyKeySchema>({
+  type: "cloudflare/workflows/WorkflowsConcurrencyKey",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workflowsConcurrencyKeyItems = {
+  // TODO: The model omits the account ID from each result. Only the list could
+  //   be checked for a successful response.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** Cloudflare account ID. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A UUID.
+  /**
+   * Cloudflare-assigned key UUID.
+   *
+   * Constraint: A UUID.
+   */
+  ConcurrencyKeyId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters. Unique within the account.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: An empty string.
+  /**
+   * Name used in step configuration.
+   *
+   * Constraint: 1 to 255 characters. Unique within the account.
+   */
+  ConcurrencyKeyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: A positive safe integer.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: Zero.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: A negative limit such as -1.
+  /**
+   * Maximum number of simultaneous steps for this key or group.
+   *
+   * Constraint: A positive safe integer.
+   */
+  Limit: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Cloudflare fixes the grouping mode when the key is created. Each
+  //   group has a separate limit.
+  /** With grouping enabled, each step supplies a key and a group. */
+  Grouped: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Workflows that reference the key in their latest version. */
+  ReferencingWorkflows: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        workflow_name: v.optional(v.string()),
+        version_id: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkflowsConcurrencyKeyCreateParams,
+): CreateConcurrencyKeyInput => ({
+  account_id: params.AccountId,
+  name: params.ConcurrencyKeyName,
+  limit: params.Limit,
+  grouped: params.Grouped,
+});
+
+const updateRequest = (
+  key: WorkflowsConcurrencyKeyKey,
+  params: WorkflowsConcurrencyKeyUpdateParams,
+): UpdateConcurrencyKeyInput => ({
+  account_id: key.AccountId,
+  key_id: key.ConcurrencyKeyId,
+  limit: params.Limit,
+});
+
+const keyRequest = (key: WorkflowsConcurrencyKeyKey) => ({
+  account_id: key.AccountId,
+  key_id: key.ConcurrencyKeyId,
+});
+
+const readParams = (output: GetConcurrencyKeyOutput) => ({
+  ConcurrencyKeyName: output.name,
+  Limit: output.limit,
+  Grouped: output.grouped,
+  CreatedOn: output.created_on,
+  ReferencingWorkflows: output.referencing_workflows,
+});
+
+/**
+ * An account-wide limit on simultaneous steps that name the key. A grouped key
+ * applies the limit separately to each group.
+ *
+ * Follows the blueprint `cloudflare/workflows/concurrency-key` at version 1.0.0.
+ */
+export const WorkflowsConcurrencyKey = workflowsConcurrencyKey
+  .defineSchema(workflowsConcurrencyKeyItems)
+  .defineOperations({
+    // TODO: Creation, grouping defaults and duplicate-name responses could not
+    //   be verified.
+    create: async (params) => {
+      try {
+        const output = await workflows.createConcurrencyKey(
+          createRequest(params),
+        );
+        return { ConcurrencyKeyId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetConcurrencyKeyOutput | undefined;
+      try {
+        output = await workflows.getConcurrencyKey(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.getConcurrencyKey);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "WorkflowsConcurrencyKey was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: The effect of a limit change on running steps was not tested.
+    update: async (key, _patch, params) => {
+      try {
+        await workflows.updateConcurrencyKey(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: After deletion the key disappears immediately. Steps already using
+    //   it keep their slots until they finish, including when a key of the same
+    //   name is created again.
+    // TODO: Deleting a referenced key and reusing a key name with live holders
+    //   remain untested.
+    delete: async (key) => {
+      try {
+        await workflows.deleteConcurrencyKey(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.deleteConcurrencyKey);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkflowsConcurrencyKeyInstance = InstanceType<
+  typeof WorkflowsConcurrencyKey
+>;

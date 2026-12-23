@@ -1,0 +1,213 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  UpsertEnvironmentVariablesInput,
+  ListEnvironmentVariablesOutput,
+} from "@notation/blueprints-cloudflare/workers-builds";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersBuilds } from "src/api/workers-builds";
+
+export type WorkersBuildsEnvironmentVariablesKey = {
+  AccountId: string;
+  TriggerUuid: string;
+};
+
+export type WorkersBuildsEnvironmentVariablesCreateParams = {
+  AccountId: string;
+  TriggerUuid: string;
+  Variables?: v.InferOutput<
+    (typeof workersBuildsEnvironmentVariablesItems)["Variables"]["value"]
+  >;
+};
+
+export type WorkersBuildsEnvironmentVariablesUpdateParams = {
+  Variables?: v.InferOutput<
+    (typeof workersBuildsEnvironmentVariablesItems)["Variables"]["value"]
+  >;
+};
+
+export type WorkersBuildsEnvironmentVariablesReadResult = {};
+
+export type WorkersBuildsEnvironmentVariablesSchema = {
+  Key: WorkersBuildsEnvironmentVariablesKey;
+  CreateParams: WorkersBuildsEnvironmentVariablesCreateParams;
+  UpdateParams: WorkersBuildsEnvironmentVariablesUpdateParams;
+  ReadResult: WorkersBuildsEnvironmentVariablesReadResult;
+};
+
+// TODO: The calls add, list and delete the variables of a trigger by name, in
+//   one map. A variable has no ID of its own.
+// TODO: The variables of the production trigger are also
+//   `production_settings.environment_variables` of the Worker build
+//   configuration, where an update can change them too.
+// TODO: depend on cloudflare/workers-builds/trigger, which has no resource in
+//   the package yet.
+const workersBuildsEnvironmentVariables =
+  resource<WorkersBuildsEnvironmentVariablesSchema>({
+    type: "cloudflare/workers-builds/WorkersBuildsEnvironmentVariables",
+    provider: "@notation/cloudflare/resources",
+  });
+
+const workersBuildsEnvironmentVariablesItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The trigger. */
+  TriggerUuid: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Names start with a letter or underscore and have only letters,
+  //   digits and underscores.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables
+  //   with 12002 invalid input: A name that starts with a digit, such as `1A`.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables
+  //   with 12002 invalid input: `null` in place of a variable.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: The delete takes one name and removes that variable.
+  // TODO: variables[].value: check: At most 5000 characters. The error message
+  //   says bytes, but 5000 two-byte characters are accepted.
+  // TODO: variables[].value: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables
+  //   with 12036 invalid input: More than 5000 characters.
+  // TODO: variables[].value: Reads give `null` for a secret.
+  // TODO: variables[].is_secret: An upsert can turn a plain variable into a
+  //   secret.
+  // TODO: variables[].created_on: an output inside an input value, left out.
+  /**
+   * The variables, by name.
+   *
+   * Constraint: Names start with a letter or underscore and have only letters, digits and underscores.
+   */
+  Variables: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * The value. Reads give `null` for a secret.
+         *
+         * Constraint: At most 5000 characters. The error message says bytes, but 5000 two-byte characters are accepted.
+         */
+        value: v.optional(v.string()),
+        /** Whether reads hide the value. Builds still get it. */
+        is_secret: v.boolean(),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersBuildsEnvironmentVariablesCreateParams,
+): UpsertEnvironmentVariablesInput => ({
+  account_id: params.AccountId,
+  trigger_uuid: params.TriggerUuid,
+  body: params.Variables,
+});
+
+const updateRequest = (
+  key: WorkersBuildsEnvironmentVariablesKey,
+  params: WorkersBuildsEnvironmentVariablesUpdateParams,
+): UpsertEnvironmentVariablesInput => ({
+  account_id: key.AccountId,
+  trigger_uuid: key.TriggerUuid,
+  body: params.Variables,
+});
+
+const keyRequest = (key: WorkersBuildsEnvironmentVariablesKey) => ({
+  account_id: key.AccountId,
+  trigger_uuid: key.TriggerUuid,
+});
+
+const readParams = (output: ListEnvironmentVariablesOutput) => ({
+  Variables: output.result,
+});
+
+/**
+ * The variables and secrets that a trigger's builds get.
+ *
+ * Follows the blueprint `cloudflare/workers-builds/environment-variables` at version 1.0.0.
+ */
+export const WorkersBuildsEnvironmentVariables =
+  workersBuildsEnvironmentVariables
+    .defineSchema(workersBuildsEnvironmentVariablesItems)
+    .defineOperations({
+      create: async (params) => {
+        try {
+          await workersBuilds.upsertEnvironmentVariables(createRequest(params));
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: ListEnvironmentVariablesOutput | undefined;
+        try {
+          output = await workersBuilds.listEnvironmentVariables(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            workersBuilds.listEnvironmentVariables,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "WorkersBuildsEnvironmentVariables was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        try {
+          await workersBuilds.upsertEnvironmentVariables(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: make DELETE
+      //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables/{environment_variable_key}
+      //   only when for each variable.
+      // TODO: the request of DELETE
+      //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables/{environment_variable_key}
+      //   leaves out environment_variable_key, which no field maps, though DELETE
+      //   /accounts/{account_id}/builds/triggers/{trigger_uuid}/environment_variables/{environment_variable_key}
+      //   requires it. The name of the variable to delete.
+      delete: async (key) => {
+        try {
+          await workersBuilds.deleteEnvironmentVariable(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            workersBuilds.deleteEnvironmentVariable,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type WorkersBuildsEnvironmentVariablesInstance = InstanceType<
+  typeof WorkersBuildsEnvironmentVariables
+>;

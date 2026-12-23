@@ -1,0 +1,170 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApplicationCaInput,
+  GetApplicationCaOutput,
+} from "@notation/blueprints-cloudflare/access";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { access } from "src/api/access";
+
+export type AccessApplicationCaKey = {
+  AccountId: string;
+  AppId: string;
+};
+
+export type AccessApplicationCaCreateParams = {
+  AccountId: string;
+  AppId: string;
+};
+
+export type AccessApplicationCaUpdateParams = {};
+
+export type AccessApplicationCaReadResult = {
+  ApplicationCaId?: string;
+  Aud?: string;
+  PublicKey?: string;
+};
+
+export type AccessApplicationCaSchema = {
+  Key: AccessApplicationCaKey;
+  CreateParams: AccessApplicationCaCreateParams;
+  UpdateParams: AccessApplicationCaUpdateParams;
+  ReadResult: AccessApplicationCaReadResult;
+};
+
+// TODO: An application of every type can have a CA.
+// TODO: An application has at most one CA. Its `id` changes when it is deleted
+//   and created again. A PUT of the application keeps it.
+// TODO: depend on cloudflare/access/application, which has no resource in the
+//   package yet.
+const accessApplicationCa = resource<AccessApplicationCaSchema>({
+  type: "cloudflare/access/AccessApplicationCa",
+  provider: "@notation/cloudflare/resources",
+});
+
+const accessApplicationCaItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the application. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/access/application doesn't exist, Cloudflare
+  //   refuses the call with 11021 not found.
+  /** The application that the CA is for. */
+  AppId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The UUID that Cloudflare gives the CA. */
+  ApplicationCaId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The `aud` of the application. Use it to find the application of a CA in the list. */
+  Aud: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A new CA for the application has another key, so the servers must
+  //   trust the new one.
+  /** The public key of the CA as an OpenSSH line, `ecdsa-sha2-nistp256 {key} open-ssh-ca@cloudflareaccess.org`. An SSH server trusts it with `TrustedUserCAKeys`. */
+  PublicKey: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AccessApplicationCaCreateParams,
+): CreateApplicationCaInput => ({
+  account_id: params.AccountId,
+  app_id: params.AppId,
+});
+
+const keyRequest = (key: AccessApplicationCaKey) => ({
+  account_id: key.AccountId,
+  app_id: key.AppId,
+});
+
+const readParams = (output: GetApplicationCaOutput) => ({
+  ApplicationCaId: output.id,
+  Aud: output.aud,
+  PublicKey: output.public_key,
+});
+
+/**
+ * A key pair with which Access signs short-lived SSH certificates for the
+ * visitors of one application.
+ *
+ * Follows the blueprint `cloudflare/access/application-ca` at version 1.0.0.
+ */
+export const AccessApplicationCa = accessApplicationCa
+  .defineSchema(accessApplicationCaItems)
+  .defineOperations({
+    // TODO: POST /zones/{zone_id}/access/apps/{app_id}/ca can make the step
+    //   instead of POST /accounts/{account_id}/access/apps/{app_id}/ca.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "unknown", with 12118
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await access.createApplicationCa(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GET /zones/{zone_id}/access/apps/{app_id}/ca can make the step
+    //   instead of GET /accounts/{account_id}/access/apps/{app_id}/ca.
+    read: async (key) => {
+      let output: GetApplicationCaOutput | undefined;
+      try {
+        output = await access.getApplicationCa(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.getApplicationCa);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AccessApplicationCa was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: DELETE /zones/{zone_id}/access/apps/{app_id}/ca can make the step
+    //   instead of DELETE /accounts/{account_id}/access/apps/{app_id}/ca.
+    // TODO: When an application has a CA, the DELETE of the application can
+    //   fail with status 500 and code 10001, and the DELETE of the CA with status
+    //   500 and code 12055. The CA then stays. In one probe, 35 of 90 DELETEs of
+    //   a new CA failed. Send the DELETE again after a second. The second one
+    //   succeeded nearly always. Rarely, every DELETE fails for up to an hour,
+    //   and then succeeds.
+    delete: async (key) => {
+      try {
+        await access.deleteApplicationCa(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.deleteApplicationCa);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AccessApplicationCaInstance = InstanceType<
+  typeof AccessApplicationCa
+>;

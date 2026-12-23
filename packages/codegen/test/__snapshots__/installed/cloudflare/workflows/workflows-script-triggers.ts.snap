@@ -1,0 +1,209 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  ReplaceScriptTriggersInput,
+  GetScriptTriggersOutput,
+} from "@notation/blueprints-cloudflare/workflows";
+import { values } from "@notation/blueprints-cloudflare/workflows/script-triggers";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workflows } from "src/api/workflows";
+
+export type WorkflowsScriptTriggersKey = {
+  AccountId: string;
+  ScriptName: string;
+};
+
+export type WorkflowsScriptTriggersCreateParams = {
+  AccountId: string;
+  ScriptName: string;
+  Triggers: v.InferOutput<
+    (typeof workflowsScriptTriggersItems)["Triggers"]["value"]
+  >;
+};
+
+export type WorkflowsScriptTriggersUpdateParams = {
+  Triggers: v.InferOutput<
+    (typeof workflowsScriptTriggersItems)["Triggers"]["value"]
+  >;
+};
+
+export type WorkflowsScriptTriggersReadResult = {};
+
+export type WorkflowsScriptTriggersSchema = {
+  Key: WorkflowsScriptTriggersKey;
+  CreateParams: WorkflowsScriptTriggersCreateParams;
+  UpdateParams: WorkflowsScriptTriggersUpdateParams;
+  ReadResult: WorkflowsScriptTriggersReadResult;
+};
+
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workflows/workflow, which has no resource in the
+//   package yet.
+const workflowsScriptTriggers = resource<WorkflowsScriptTriggersSchema>({
+  type: "cloudflare/workflows/WorkflowsScriptTriggers",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workflowsScriptTriggersItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** Cloudflare account ID. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare accepts
+  //   the call.
+  // TODO: The script that owns a declaration may differ from the Worker hosting
+  //   its target.
+  /** Worker script that owns this collection. */
+  ScriptName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Delivery through both filtered and unfiltered declarations remains
+  //   unverified.
+  // TODO: triggers[].type: check: A nonempty event type.
+  // TODO: triggers[].type: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: An unknown event type such as invalid.
+  // TODO: triggers[].filter: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: An unknown filter key on cf.artifacts.repo.created.
+  // TODO: triggers[].filter: The request model gives the filter an empty object
+  //   by default.
+  // TODO: triggers[].targets: check: 1 to 100 destinations per declaration.
+  // TODO: triggers[].targets: Cloudflare refuses in every call that sets it
+  //   with 10002 invalid input: An empty array.
+  // TODO: triggers[].targets: Adding a second target under the same filter and
+  //   event type kept both destinations in one declaration.
+  // TODO: triggers[].targets[].type: Cloudflare refuses in every call that sets
+  //   it with 10002 invalid input: A queue target.
+  // TODO: triggers[].targets[].script_name: check: 1 to 255 characters.
+  // TODO: triggers[].targets[].script_name: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A script that does not host the
+  //   target workflow.
+  // TODO: triggers[].targets[].workflow_name: check: 1 to 255 characters in the
+  //   target schema.
+  // TODO: triggers[].targets[].workflow_name: when the
+  //   cloudflare/workflows/workflow doesn't exist, Cloudflare refuses the call
+  //   with 10200 not found.
+  /** Default: `[]`. */
+  Triggers: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** Constraint: A nonempty event type. */
+        type: v.string(),
+        /** Source filters. The model permits strings of up to 1,024 characters, numbers and booleans. */
+        filter: v.optional(v.record(v.string(), v.unknown())),
+        /** Constraint: 1 to 100 destinations per declaration. */
+        targets: v.array(
+          v.object({
+            type: v.picklist(values["triggers[].targets[].type"]),
+            /** Constraint: 1 to 255 characters. */
+            script_name: v.string(),
+            /** Constraint: 1 to 255 characters in the target schema. */
+            workflow_name: v.string(),
+          }),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkflowsScriptTriggersCreateParams,
+): ReplaceScriptTriggersInput => ({
+  account_id: params.AccountId,
+  script_name: params.ScriptName,
+  body: params.Triggers,
+});
+
+const updateRequest = (
+  key: WorkflowsScriptTriggersKey,
+  params: WorkflowsScriptTriggersUpdateParams,
+): ReplaceScriptTriggersInput => ({
+  account_id: key.AccountId,
+  script_name: key.ScriptName,
+  body: params.Triggers ?? [],
+});
+
+const keyRequest = (key: WorkflowsScriptTriggersKey) => ({
+  account_id: key.AccountId,
+  script_name: key.ScriptName,
+});
+
+const readParams = (output: GetScriptTriggersOutput) => ({
+  Triggers: output.triggers,
+});
+
+/**
+ * The event declarations owned by a Worker script, with filters and target
+ * workflows.
+ *
+ * Follows the blueprint `cloudflare/workflows/script-triggers` at version 1.0.1.
+ */
+export const WorkflowsScriptTriggers = workflowsScriptTriggers
+  .defineSchema(workflowsScriptTriggersItems)
+  .defineOperations({
+    // TODO: PATCH /accounts/{account_id}/triggers/{script_name} can make the
+    //   step instead of PUT /accounts/{account_id}/triggers/{script_name}.
+    create: async (params) => {
+      try {
+        await workflows.replaceScriptTriggers(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GET returns the script name and an empty list when no declarations
+    //   exist, including for an absent script.
+    // TODO: The trigger operations list internal Workers permissions. The
+    //   minimum API token grants are unknown.
+    read: async (key) => {
+      let output: GetScriptTriggersOutput | undefined;
+      try {
+        output = await workflows.getScriptTriggers(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "WorkflowsScriptTriggers was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/triggers/{script_name} can make the
+    //   step instead of PUT /accounts/{account_id}/triggers/{script_name}.
+    // TODO: A missing target rejected the whole request. A read after either
+    //   failed write still returned only the original declaration.
+    update: async (key, _patch, params) => {
+      try {
+        await workflows.replaceScriptTriggers(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The count is the number of removed targets. One declaration with
+    //   two targets returned two. A repeat deletion returned zero.
+    delete: async (key) => {
+      try {
+        await workflows.deleteScriptTriggers(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type WorkflowsScriptTriggersInstance = InstanceType<
+  typeof WorkflowsScriptTriggers
+>;

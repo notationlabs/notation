@@ -1,0 +1,436 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutWorkflowInput,
+  GetWorkflowOutput,
+} from "@notation/blueprints-cloudflare/workflows";
+import { values } from "@notation/blueprints-cloudflare/workflows/workflow";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workflows } from "src/api/workflows";
+
+export type WorkflowsWorkflowKey = {
+  AccountId: string;
+  WorkflowName: string;
+};
+
+export type WorkflowsWorkflowCreateParams = {
+  AccountId: string;
+  WorkflowName: string;
+  ScriptName: string;
+  ClassName: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  Schedules?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["Schedules"]["value"]
+  >;
+  Limits?: v.InferOutput<(typeof workflowsWorkflowItems)["Limits"]["value"]>;
+  Concurrency?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["Concurrency"]["value"]
+  >;
+  DefaultRetention?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["DefaultRetention"]["value"]
+  >;
+};
+
+export type WorkflowsWorkflowUpdateParams = {
+  ScriptName: string;
+  ClassName: string;
+  Schedules?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["Schedules"]["value"]
+  >;
+  Limits?: v.InferOutput<(typeof workflowsWorkflowItems)["Limits"]["value"]>;
+  Concurrency?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["Concurrency"]["value"]
+  >;
+  DefaultRetention?: v.InferOutput<
+    (typeof workflowsWorkflowItems)["DefaultRetention"]["value"]
+  >;
+};
+
+export type WorkflowsWorkflowReadResult = {
+  WorkflowId?: string;
+  VersionId?: string;
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  TriggeredOn?: string;
+  Instances?: Record<string, number>;
+  ScriptDeleted?: boolean;
+  IsDeleted?: number;
+  TerminatorRunning?: number;
+};
+
+export type WorkflowsWorkflowSchema = {
+  Key: WorkflowsWorkflowKey;
+  CreateParams: WorkflowsWorkflowCreateParams;
+  UpdateParams: WorkflowsWorkflowUpdateParams;
+  ReadResult: WorkflowsWorkflowReadResult;
+};
+
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workflows/version, which has no resource in the
+//   package yet.
+const workflowsWorkflow = resource<WorkflowsWorkflowSchema>({
+  type: "cloudflare/workflows/WorkflowsWorkflow",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workflowsWorkflowItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** Cloudflare account ID. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 ASCII letters, digits, underscores or hyphens. The
+  //   first character cannot be a hyphen.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: A name longer than 64 characters.
+  /**
+   * Workflow name within the account.
+   *
+   * Constraint: 1 to 64 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen.
+   */
+  WorkflowName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The same workflow kept this value across repeated PUTs, a class
+  //   change and a switch to a different Worker.
+  /** Cloudflare-assigned workflow UUID. */
+  WorkflowId: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: An empty string.
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
+  //   the call with 10001 unknown.
+  // TODO: After a Worker rename, an instance finished on the same version.
+  //   Workflow detail and search picked up the new name without another PUT.
+  // TODO: A workflow cannot use a script in a Workers for Platforms namespace.
+  /**
+   * Worker that exports the entrypoint.
+   *
+   * Constraint: 1 to 255 characters.
+   */
+  ScriptName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: An empty string.
+  // TODO: PUT stores the class name even when the named export is missing from
+  //   the Worker.
+  /**
+   * Name of the WorkflowEntrypoint export.
+   *
+   * Constraint: 1 to 255 characters.
+   */
+  ClassName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: PUT /accounts/{account_id}/workflows/{workflow_name} sends it, and
+  //   the update leaves it out, since PUT
+  //   /accounts/{account_id}/workflows/{workflow_name} doesn't change it.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: An unknown jurisdiction such as xx.
+  // TODO: Cloudflare refuses in every call that sets it with 10209 refused:
+  //   Adding a jurisdiction to an existing workflow or changing it to another
+  //   region.
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: JSON null.
+  // TODO: On subsequent PUTs, omitting the jurisdiction or repeating the
+  //   original value preserves it.
+  /**
+   * Region restriction on instance execution and storage. The settings themselves are stored outside this restriction.
+   *
+   * Default: the read leaves it out.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: Cloudflare refuses two entries with the same cron, with 10002 invalid
+  //   input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Omitting schedules from PUT also clears all cron expressions. GET and
+  //   list omit schedules after clearing.
+  // TODO: schedules[].cron: check: 1 to 256 characters.
+  // TODO: schedules[].cron: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: An invalid cron expression such as bad.
+  // TODO: schedules[].next_instance: an output inside an input value, left out.
+  // TODO: schedules[].next_instance: The ID joins the cron expression and the
+  //   planned UTC minute in epoch milliseconds with a hyphen. After this instance
+  //   completed, the same schedule eventually named a later minute.
+  /**
+   * Cron triggers that launch instances.
+   *
+   * Default: the read leaves it out.
+   */
+  Schedules: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * UTC cron expression.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        cron: v.string(),
+      }),
+    ),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: JSON null.
+  // TODO: An empty limits object also restores the plan default for steps.
+  // TODO: A sleep and one step.do succeeded with a step cap of one. Cloudflare
+  //   excludes sleeps from this limit.
+  // TODO: limits.steps: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: Zero or 25,001 on the tested paid account.
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  Limits: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Maximum steps per instance. */
+      steps: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: JSON null.
+  // TODO: An empty concurrency object also removes the per-workflow cap. The
+  //   account limit still applies.
+  // TODO: Waiting and paused instances do not count toward the concurrency
+  //   limit. On Workers Paid each cron firing has an hour outside the regular
+  //   cap. When that hour runs out, the instance joins the normal queue.
+  // TODO: concurrency.limit: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: Zero or 50,001 on the tested paid account.
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  Concurrency: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Maximum number of concurrently running instances of this workflow. */
+      limit: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: JSON null.
+  // TODO: Both account durations were 30 days. With an empty retention object
+  //   the new version reported 30 days for each duration. With a single override
+  //   the omitted duration also matched 30 days.
+  // TODO: default_retention.success_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: 31 days on the tested paid account.
+  // TODO: default_retention.success_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: Zero milliseconds or 0 seconds.
+  // TODO: default_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A duration without a number and
+  //   unit, such as tomorrow.
+  // TODO: default_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A negative millisecond count such as
+  //   -1.
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  DefaultRetention: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Retention after completion or termination. Send milliseconds or a duration such as 5 minutes. */
+      success_retention: v.optional(v.unknown()),
+      /** Retention after failure. Send milliseconds or a duration such as 5 minutes. */
+      error_retention: v.optional(v.unknown()),
+    }),
+  },
+  // TODO: An unchanged Worker and identical PUT reuse the version. Changing the
+  //   class, host, schedules or execution settings produced a new version.
+  //   Reissue PUT after deploying new Worker code to publish that code as a
+  //   workflow version.
+  // TODO: A new version can appear in history before new launches use it. Check
+  //   version_id in the launch receipt when the distinction matters.
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  /** Workflow version selected by this PUT. */
+  VersionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The same workflow kept this value across repeated PUTs, a class
+  //   change and a switch to a different Worker.
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: An update receipt contains the previous modification time. GET and
+  //   list show a later value even after an identical PUT.
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: After three API launches, this timestamp matched created_on of the
+  //   newest listed instance. Poll if the summary has not caught up.
+  /** Most recent recorded launch time. */
+  TriggeredOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The counts can lag behind individual instance reads. The map includes
+  //   unknown as well as the execution statuses.
+  /** Instance counts by status. */
+  Instances: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(v.string(), v.pipe(v.number(), v.integer())),
+  },
+  ScriptDeleted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  IsDeleted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
+  //   it.
+  TerminatorRunning: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkflowsWorkflowCreateParams,
+): PutWorkflowInput => ({
+  account_id: params.AccountId,
+  workflow_name: params.WorkflowName,
+  script_name: params.ScriptName,
+  class_name: params.ClassName,
+  jurisdiction: params.Jurisdiction,
+  schedules: params.Schedules,
+  limits: params.Limits,
+  concurrency: params.Concurrency,
+  default_retention: params.DefaultRetention,
+});
+
+const updateRequest = (
+  key: WorkflowsWorkflowKey,
+  params: WorkflowsWorkflowUpdateParams,
+): PutWorkflowInput => ({
+  account_id: key.AccountId,
+  workflow_name: key.WorkflowName,
+  script_name: params.ScriptName,
+  class_name: params.ClassName,
+  schedules: params.Schedules ?? [],
+  limits: params.Limits,
+  concurrency: params.Concurrency,
+  default_retention: params.DefaultRetention,
+});
+
+const keyRequest = (key: WorkflowsWorkflowKey) => ({
+  account_id: key.AccountId,
+  workflow_name: key.WorkflowName,
+});
+
+const readParams = (output: GetWorkflowOutput) => ({
+  WorkflowId: output.id,
+  ScriptName: output.script_name,
+  ClassName: output.class_name,
+  Jurisdiction: output.jurisdiction,
+  Schedules: output.schedules,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+  TriggeredOn: output.triggered_on,
+  Instances: output.instances,
+  ScriptDeleted: output.script_deleted,
+});
+
+/**
+ * A named Worker entrypoint that runs durable instances with versioned limits,
+ * retention and schedules.
+ *
+ * Follows the blueprint `cloudflare/workflows/workflow` at version 1.0.1.
+ */
+export const WorkflowsWorkflow = workflowsWorkflow
+  .defineSchema(workflowsWorkflowItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    create: async (params) => {
+      try {
+        await workflows.putWorkflow(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetWorkflowOutput | undefined;
+      try {
+        output = await workflows.getWorkflow(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.getWorkflow);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkflowsWorkflow was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PUT /accounts/{account_id}/workflows/{workflow_name}
+    //   leaves out jurisdiction, since the param is immutable, and PUT
+    //   /accounts/{account_id}/workflows/{workflow_name} doesn't change it.
+    update: async (key, _patch, params) => {
+      try {
+        await workflows.putWorkflow(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting the workflow leaves the Worker and its version deployed.
+    // TODO: Workflow deletion can precede removal of child state. Immediately
+    //   after deletion, the old version was still listed and the previous
+    //   instance was still readable.
+    delete: async (key) => {
+      try {
+        await workflows.deleteWorkflow(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.deleteWorkflow);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkflowsWorkflowInstance = InstanceType<typeof WorkflowsWorkflow>;

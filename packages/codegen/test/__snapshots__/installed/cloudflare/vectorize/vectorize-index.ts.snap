@@ -1,0 +1,282 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateIndexInput,
+  GetIndexOutput,
+} from "@notation/blueprints-cloudflare/vectorize";
+import { values } from "@notation/blueprints-cloudflare/vectorize/index";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { vectorize } from "src/api/vectorize";
+
+export type VectorizeIndexKey = {
+  AccountId: string;
+  IndexName: string;
+};
+
+export type VectorizeIndexCreateParams = {
+  AccountId: string;
+  IndexName: string;
+  Description?: string;
+  Config: v.InferOutput<(typeof vectorizeIndexItems)["Config"]["value"]>;
+};
+
+export type VectorizeIndexUpdateParams = {};
+
+export type VectorizeIndexReadResult = {
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  VectorCount?: number;
+  ProcessedUpToMutation?: string;
+  ProcessedUpToDatetime?: string;
+};
+
+export type VectorizeIndexSchema = {
+  Key: VectorizeIndexKey;
+  CreateParams: VectorizeIndexCreateParams;
+  UpdateParams: VectorizeIndexUpdateParams;
+  ReadResult: VectorizeIndexReadResult;
+};
+
+// TODO: After reusing a name, check that index info shows the new dimensions, a
+//   zero vector count and no prior mutation progress before relying on it.
+// TODO: config.dimensions: optional, since the validator can't check that it is
+//   required when config.preset is unset.
+// TODO: config.metric: optional, since the validator can't check that it is
+//   required when config.preset is unset.
+const vectorizeIndex = resource<VectorizeIndexSchema>({
+  type: "cloudflare/vectorize/VectorizeIndex",
+  provider: "@notation/cloudflare/resources",
+});
+
+const vectorizeIndexItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the index. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Cloudflare specifies ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$. An
+  //   interior underscore is valid.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3001 invalid input:
+  //   Uppercase letters, a period, a leading digit, a trailing hyphen or a single
+  //   character.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3001 invalid input: 65
+  //   ASCII characters.
+  /**
+   * The index name within the account.
+   *
+   * Constraint: Cloudflare specifies ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$. An interior underscore is valid.
+   */
+  IndexName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare trims spaces from both ends of the description.
+  // TODO: Cloudflare answers PUT and PATCH requests for an index with status
+  //   405. Replace the index to change its description.
+  /**
+   * A description of the index.
+   *
+   * Default: ``.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input: {}.
+  // TODO: Changing the configuration requires replacing the index.
+  // TODO: config.dimensions: check: From 32 to 1,536. Cloudflare supports only
+  //   some sizes in this range. It accepted 36 and refused 1532, so being a
+  //   multiple of four is not enough.
+  // TODO: config.dimensions: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input: 31 or
+  //   1537.
+  // TODO: config.dimensions: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input: 33, 34
+  //   or 1532.
+  // TODO: config.dimensions: required when config.preset is unset, which the
+  //   schema may not check.
+  // TODO: config.metric: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input: l1.
+  // TODO: config.metric: required when config.preset is unset, which the schema
+  //   may not check.
+  // TODO: config.metric: Closer matches have higher cosine and dot-product
+  //   scores and lower euclidean scores. The dot-product score is the dot product
+  //   itself. Cloudflare's guide describes it as negative, with lower scores for
+  //   closer matches.
+  // TODO: config.preset: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input:
+  //   invalid.
+  // TODO: config.preset: Cloudflare uses the preset even when the request
+  //   includes conflicting dimensions and a metric. The BGE small, base and large
+  //   presets use 384, 768 and 1024 dimensions respectively. The OpenAI preset
+  //   uses 1536 and the Cohere preset uses 768.
+  /** The vector format and distance metric. */
+  Config: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /**
+       * The number of components in each vector.
+       *
+       * Constraint: From 32 to 1,536. Cloudflare supports only some sizes in this range. It accepted 36 and refused 1532, so being a multiple of four is not enough.
+       *
+       * Default: chosen by the provider.
+       */
+      dimensions: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The distance function for similarity search.
+       *
+       * Default: `cosine`.
+       */
+      metric: v.optional(v.picklist(values["config.metric"])),
+      /**
+       * An embedding model that determines the dimensions and metric.
+       *
+       * Default: the read leaves it out.
+       */
+      preset: v.optional(v.picklist(values["config.preset"])),
+    }),
+  },
+  /** When Cloudflare created the index. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The timestamp stays the same after Cloudflare processes a vector
+  //   insert and a metadata index create.
+  /** When Cloudflare last modified the index. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET /accounts/{account_id}/vectorize/v2/indexes/{index_name} doesn't
+  //   return it.
+  /**
+   * The number of vectors in the processed index.
+   *
+   * Default: `0`.
+   */
+  VectorCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: With no other writers, compare the last queued mutation ID with this
+  //   value, then check the affected data. Cloudflare can process multiple
+  //   requests together, so a reader can miss an intermediate ID.
+  // TODO: GET /accounts/{account_id}/vectorize/v2/indexes/{index_name} doesn't
+  //   return it.
+  /**
+   * The ID of the last mutation in the most recently processed batch.
+   *
+   * Default: the read leaves it out.
+   */
+  ProcessedUpToMutation: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET /accounts/{account_id}/vectorize/v2/indexes/{index_name} doesn't
+  //   return it.
+  /**
+   * The timestamp through which Cloudflare has processed mutations.
+   *
+   * Default: the read leaves it out.
+   */
+  ProcessedUpToDatetime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: VectorizeIndexCreateParams,
+): CreateIndexInput => ({
+  account_id: params.AccountId,
+  name: params.IndexName,
+  description: params.Description,
+  config: params.Config,
+});
+
+const keyRequest = (key: VectorizeIndexKey) => ({
+  account_id: key.AccountId,
+  index_name: key.IndexName,
+});
+
+const readParams = (output: GetIndexOutput) => ({
+  Description: output.description,
+  Config: output.config,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+});
+
+/**
+ * A collection of vectors with a fixed dimension count and distance metric.
+ *
+ * Follows the blueprint `cloudflare/vectorize/index` at version 1.1.0.
+ */
+export const VectorizeIndex = vectorizeIndex
+  .defineSchema(vectorizeIndexItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 3002
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await vectorize.createIndex(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GET /accounts/{account_id}/vectorize/v2/indexes/{index_name},
+    //   make GET /accounts/{account_id}/vectorize/v2/indexes/{index_name}/info
+    //   when Read the vector count or mutation progress.
+    read: async (key) => {
+      let output: GetIndexOutput | undefined;
+      try {
+        output = await vectorize.getIndex(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, vectorize.getIndex);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("VectorizeIndex was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      try {
+        await vectorize.deleteIndex(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, vectorize.deleteIndex);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type VectorizeIndexInstance = InstanceType<typeof VectorizeIndex>;

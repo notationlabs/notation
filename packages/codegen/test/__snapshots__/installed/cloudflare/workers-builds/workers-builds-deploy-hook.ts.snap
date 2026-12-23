@@ -1,0 +1,246 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDeployHookInput,
+  UpdateDeployHookInput,
+  GetDeployHookOutput,
+} from "@notation/blueprints-cloudflare/workers-builds";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersBuilds } from "src/api/workers-builds";
+
+export type WorkersBuildsDeployHookKey = {
+  AccountId: string;
+  ExternalScriptId: string;
+  DeployHookUuid: string;
+};
+
+export type WorkersBuildsDeployHookCreateParams = {
+  AccountId: string;
+  ExternalScriptId: string;
+  DeployHookName: string;
+  Branch: string;
+};
+
+export type WorkersBuildsDeployHookUpdateParams = {
+  DeployHookName: string;
+  Branch: string;
+};
+
+export type WorkersBuildsDeployHookReadResult = {
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  LatestBuild?: v.InferOutput<
+    (typeof workersBuildsDeployHookItems)["LatestBuild"]["value"]
+  >;
+};
+
+export type WorkersBuildsDeployHookSchema = {
+  Key: WorkersBuildsDeployHookKey;
+  CreateParams: WorkersBuildsDeployHookCreateParams;
+  UpdateParams: WorkersBuildsDeployHookUpdateParams;
+  ReadResult: WorkersBuildsDeployHookReadResult;
+};
+
+// TODO: The calls take the Worker's name or tag as `script_name`. Answers give
+//   the tag as `external_script_id`.
+// TODO: The UUID alone starts a build, with no token, so treat it as a secret.
+// TODO: A read under another Worker answers not found.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns DeployHookUuid.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const workersBuildsDeployHook = resource<WorkersBuildsDeployHookSchema>({
+  type: "cloudflare/workers-builds/WorkersBuildsDeployHook",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersBuildsDeployHookItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
+  //   the call with 12050 not found.
+  // TODO: derive ExternalScriptId, or leave it a param that the user sets.
+  /** The Worker's tag. Requests can send its name instead. */
+  ExternalScriptId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Checked across an update.
+  /** The hook's ID, a UUID, which is also its secret. */
+  DeployHookUuid: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 58 characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks with 12002
+  //   invalid input: An empty name, or one of 59 characters or more.
+  /**
+   * The hook's name, unique for the Worker.
+   *
+   * Constraint: 1 to 58 characters.
+   */
+  DeployHookName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks, PUT
+  //   /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks/{deploy_hook_uuid}
+  //   with 12002 invalid input: An empty name, or one of 257 characters or more.
+  /**
+   * The branch that the hook builds.
+   *
+   * Constraint: 1 to 256 characters.
+   */
+  Branch: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** When the hook was made. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the hook last changed. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks/{deploy_hook_uuid}
+  //   doesn't return it.
+  /**
+   * When the hook last started a build. `null` before that.
+   *
+   * Default: `null`.
+   */
+  LatestBuild: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** When the build was made. */
+      created_on: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersBuildsDeployHookCreateParams,
+): CreateDeployHookInput => ({
+  account_id: params.AccountId,
+  script_name: params.ExternalScriptId,
+  deploy_hook_name: params.DeployHookName,
+  branch: params.Branch,
+});
+
+const updateRequest = (
+  key: WorkersBuildsDeployHookKey,
+  params: WorkersBuildsDeployHookUpdateParams,
+): UpdateDeployHookInput => ({
+  account_id: key.AccountId,
+  script_name: key.ExternalScriptId,
+  deploy_hook_uuid: key.DeployHookUuid,
+  deploy_hook_name: params.DeployHookName,
+  branch: params.Branch,
+});
+
+const keyRequest = (key: WorkersBuildsDeployHookKey) => ({
+  account_id: key.AccountId,
+  script_name: key.ExternalScriptId,
+  deploy_hook_uuid: key.DeployHookUuid,
+});
+
+const readParams = (output: GetDeployHookOutput) => ({
+  DeployHookName: output.deploy_hook_name,
+  Branch: output.branch,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+});
+
+/**
+ * A URL that starts a build of one branch of a Worker when anything sends a
+ * POST to it.
+ *
+ * Follows the blueprint `cloudflare/workers-builds/deploy-hook` at version 1.0.0.
+ */
+export const WorkersBuildsDeployHook = workersBuildsDeployHook
+  .defineSchema(workersBuildsDeployHookItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 12049
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await workersBuilds.createDeployHook(
+          createRequest(params),
+        );
+        return { DeployHookUuid: output.deploy_hook_uuid };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDeployHookOutput | undefined;
+      try {
+        output = await workersBuilds.getDeployHook(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.getDeployHook);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "WorkersBuildsDeployHook was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await workersBuilds.updateDeployHook(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A deleted hook's URL answers not found.
+    delete: async (key) => {
+      try {
+        await workersBuilds.deleteDeployHook(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.deleteDeployHook);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersBuildsDeployHookInstance = InstanceType<
+  typeof WorkersBuildsDeployHook
+>;

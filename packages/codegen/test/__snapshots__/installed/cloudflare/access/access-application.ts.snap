@@ -1,0 +1,1262 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApplicationInput,
+  UpdateApplicationInput,
+  GetApplicationOutput,
+} from "@notation/blueprints-cloudflare/access";
+import { values } from "@notation/blueprints-cloudflare/access/application";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { access } from "src/api/access";
+
+export type AccessApplicationKey = {
+  AccountId: string;
+  ApplicationId: string;
+};
+
+export type AccessApplicationCreateParams = {
+  AccountId: string;
+  ApplicationName?: string;
+  Type: (typeof values)["type"][number];
+  Domain?: string;
+  Destinations?: v.InferOutput<
+    (typeof accessApplicationItems)["Destinations"]["value"]
+  >;
+  SelfHostedDomains?: Array<string>;
+  Policies?: v.InferOutput<
+    (typeof accessApplicationItems)["Policies"]["value"]
+  >;
+  SessionDuration?: string;
+  AllowedIdps?: Array<string>;
+  AutoRedirectToIdentity?: boolean;
+  Tags?: Array<string>;
+  AppLauncherVisible?: boolean;
+  LogoUrl?: string;
+  CustomDenyMessage?: string;
+  CustomDenyUrl?: string;
+  CustomNonIdentityDenyUrl?: string;
+  CustomPages?: Array<string>;
+  CorsHeaders?: v.InferOutput<
+    (typeof accessApplicationItems)["CorsHeaders"]["value"]
+  >;
+  OptionsPreflightBypass?: boolean;
+  ServiceAuth401Redirect?: boolean;
+  ReadServiceTokensFromHeader?: string;
+  EnableBindingCookie?: boolean;
+  HttpOnlyCookieAttribute?: boolean;
+  SameSiteCookieAttribute?: (typeof values)["same_site_cookie_attribute"][number];
+  PathCookieAttribute?: boolean;
+  EagerRedirectCookieSetting?: boolean;
+  AllowIframe?: boolean;
+  SkipInterstitial?: boolean;
+  OauthConfiguration?: v.InferOutput<
+    (typeof accessApplicationItems)["OauthConfiguration"]["value"]
+  >;
+  TargetCriteria?: v.InferOutput<
+    (typeof accessApplicationItems)["TargetCriteria"]["value"]
+  >;
+  SaasApp?: v.InferOutput<(typeof accessApplicationItems)["SaasApp"]["value"]>;
+  ScimConfig?: v.InferOutput<
+    (typeof accessApplicationItems)["ScimConfig"]["value"]
+  >;
+  MfaConfig?: v.InferOutput<
+    (typeof accessApplicationItems)["MfaConfig"]["value"]
+  >;
+  AllowAuthenticateViaWarp?: boolean;
+  AssertionAlg?: (typeof values)["assertion_alg"][number];
+  UseClientlessIsolationAppLauncherUrl?: boolean;
+};
+
+export type AccessApplicationUpdateParams = {
+  ApplicationName?: string;
+  Type: (typeof values)["type"][number];
+  Domain?: string;
+  Destinations?: v.InferOutput<
+    (typeof accessApplicationItems)["Destinations"]["value"]
+  >;
+  SelfHostedDomains?: Array<string>;
+  Policies?: v.InferOutput<
+    (typeof accessApplicationItems)["Policies"]["value"]
+  >;
+  SessionDuration?: string;
+  AllowedIdps?: Array<string>;
+  AutoRedirectToIdentity?: boolean;
+  Tags?: Array<string>;
+  AppLauncherVisible?: boolean;
+  LogoUrl?: string;
+  CustomDenyMessage?: string;
+  CustomDenyUrl?: string;
+  CustomNonIdentityDenyUrl?: string;
+  CustomPages?: Array<string>;
+  CorsHeaders?: v.InferOutput<
+    (typeof accessApplicationItems)["CorsHeaders"]["value"]
+  >;
+  OptionsPreflightBypass?: boolean;
+  ServiceAuth401Redirect?: boolean;
+  ReadServiceTokensFromHeader?: string;
+  EnableBindingCookie?: boolean;
+  HttpOnlyCookieAttribute?: boolean;
+  SameSiteCookieAttribute?: (typeof values)["same_site_cookie_attribute"][number];
+  PathCookieAttribute?: boolean;
+  EagerRedirectCookieSetting?: boolean;
+  AllowIframe?: boolean;
+  SkipInterstitial?: boolean;
+  OauthConfiguration?: v.InferOutput<
+    (typeof accessApplicationItems)["OauthConfiguration"]["value"]
+  >;
+  TargetCriteria?: v.InferOutput<
+    (typeof accessApplicationItems)["TargetCriteria"]["value"]
+  >;
+  SaasApp?: v.InferOutput<(typeof accessApplicationItems)["SaasApp"]["value"]>;
+  ScimConfig?: v.InferOutput<
+    (typeof accessApplicationItems)["ScimConfig"]["value"]
+  >;
+  MfaConfig?: v.InferOutput<
+    (typeof accessApplicationItems)["MfaConfig"]["value"]
+  >;
+  AllowAuthenticateViaWarp?: boolean;
+  AssertionAlg?: (typeof values)["assertion_alg"][number];
+  UseClientlessIsolationAppLauncherUrl?: boolean;
+};
+
+export type AccessApplicationReadResult = {
+  Uid?: string;
+  Aud?: string;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+};
+
+export type AccessApplicationSchema = {
+  Key: AccessApplicationKey;
+  CreateParams: AccessApplicationCreateParams;
+  UpdateParams: AccessApplicationUpdateParams;
+  ReadResult: AccessApplicationReadResult;
+};
+
+// TODO: The calls under `/zones/{zone_id}` and `/accounts/{account_id}` address
+//   the same applications with the same IDs. The zone's calls reach those whose
+//   hostnames are all in the zone, except the types `rdp` and `mcp`, which the
+//   zone's create refuses with 400 and code 12130. A token that has the
+//   permission only on a zone must use them: the account's calls refuse it, and
+//   the account's lists are empty for it.
+// TODO: A hostname and path belong to one application that protects them, which
+//   makes a retried create safe for an application with a `domain`: the second
+//   one is refused. A retry for a type without a hostname, such as `saas` or
+//   `bookmark`, makes another application. A `bookmark` can have the `domain` of
+//   another application, so look one up with `exact` and check the `type`.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ApplicationId.
+// TODO: depend on cloudflare/access/policy, which has no resource in the
+//   package yet.
+const accessApplication = resource<AccessApplicationSchema>({
+  type: "cloudflare/access/AccessApplication",
+  provider: "@notation/cloudflare/resources",
+});
+
+const accessApplicationItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the application. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GET, `revoke_tokens`, `user_policy_checks`, and the calls that read,
+  //   list and create policies, or read and create the CA, also take the `aud` as
+  //   `{app_id}`. PUT, also of a policy, and the settings calls take it only
+  //   through the account. No DELETE call takes it.
+  // TODO: A PUT that changes the name, the hostname or the type keeps it.
+  /** The UUID that Cloudflare gives the application. */
+  ApplicationId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The same value as `id`. */
+  Uid: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 64 hexadecimal digits.
+  // TODO: A PUT that changes the name, the hostname or the type keeps it. A new
+  //   application for the same hostname gets another one.
+  /**
+   * The audience tag. The JWT that Access sends to the origin has it as `aud`, and the origin checks it.
+   *
+   * Constraint: 64 hexadecimal digits.
+   */
+  Aud: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: required when type is saas or bookmark or mcp or proxy_endpoint,
+  //   which the schema may not check.
+  // TODO: Names are not unique.
+  // TODO: When no name, or an empty one, is sent, a type with a hostname is
+  //   named after its `domain`, and an infrastructure application has an empty
+  //   name. A PUT without a name does the same and drops the old name.
+  /** The name of the application. */
+  ApplicationName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: another value.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/access/apps/{app_id}, PUT
+  //   /zones/{zone_id}/access/apps/{app_id} with 12130 invalid input: in a PUT,
+  //   `saas` for an application of another type, or another type for a `saas`
+  //   application.
+  // TODO: Members that the type does not take are ignored without an error.
+  //   Compare the answer with the request to see that each member was stored.
+  // TODO: A PUT can change the type. The id, the aud and the policies stay, and
+  //   the members that the new type does not take are dropped.
+  // TODO: A change to `infrastructure` also keeps reusable policies and
+  //   policies without `connection_rules.ssh`, which a request for an
+  //   infrastructure application can't have.
+  // TODO: `app_launcher`, `warp` and `biso` are the App Launcher, device
+  //   enrolment and Clientless Web Isolation applications, of which an account
+  //   has one each. Their own members, such as `landing_page_design`,
+  //   `footer_links` and `bg_color`, are in the API model.
+  // TODO: `end_user` is for customers of the account, and needs
+  //   `user_populations` and `oauth_configuration`. It takes no policies of its
+  //   own. `dash_sso` is made by Cloudflare for single sign-on to the dashboard.
+  /** What kind of application Access protects. The type decides which other members are stored. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.type),
+  },
+  // TODO: Cloudflare refuses when type is self_hosted or ssh or vnc or rdp in
+  //   at least one of the calls that set it with 12130 invalid input: a hostname
+  //   that is not in a zone of the account, such as one of `workers.dev`, or one
+  //   with a port or capital letters.
+  // TODO: Cloudflare refuses when type is self_hosted or ssh or vnc or rdp in
+  //   at least one of the calls that set it with 12130 invalid input: two `*` in
+  //   one label.
+  // TODO: Cloudflare refuses when type is self_hosted or ssh or vnc or rdp in
+  //   at least one of the calls that set it with 12130 invalid input: a hostname
+  //   that is not one of the `destinations` or `self_hosted_domains`.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/access/apps, POST
+  //   /zones/{zone_id}/access/apps with 11010 already exists: a hostname and path
+  //   of another application.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/access/apps/{app_id}, PUT
+  //   /zones/{zone_id}/access/apps/{app_id} with 12132 already exists: a hostname
+  //   and path of another application, in a PUT.
+  // TODO: It is stored as sent, with a scheme, trailing slash or query string.
+  //   A path covers the paths below it.
+  // TODO: A `*` matches any characters, also `/`. `{host}/open*` covers
+  //   `/open`, `/opened` and `/open/a`, and `{host}/open/*` covers what is below
+  //   `/open/` but not `/open`. An application for a longer path, or for the
+  //   whole hostname, is applied before one that matches with a `*`.
+  // TODO: When only `destinations` or `self_hosted_domains` is sent, the first
+  //   public one becomes the `domain`.
+  // TODO: For `saas`, Cloudflare sets it to the login URL of the application
+  //   and ignores what is sent. A `bookmark` takes any URL, also one that another
+  //   application has, and a `proxy_endpoint` a Gateway proxy endpoint.
+  // TODO: An application with only private, Worker or MCP server destinations
+  //   has no `domain`, nor has an infrastructure application.
+  // TODO: An application on a path is applied before one on the hostname,
+  //   whatever their policies.
+  /** The hostname, and optionally the path, that the application protects. The App Launcher links to it. */
+  Domain: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: `domain`, `self_hosted_domains` and the public `destinations` are the
+  //   same list. Send one of them; the reads return all three.
+  // TODO: A destination that is listed twice is kept once.
+  // TODO: `all_workers` and `all_preview_workers` protect every Worker, or
+  //   every Preview, of the account. An account can have one of each.
+  // TODO: destinations[].type: Cloudflare refuses in at least one of the calls
+  //   that set it with 12130 invalid input: another value.
+  // TODO: destinations[].worker_id: Cloudflare refuses in at least one of the
+  //   calls that set it with 12130 invalid input: a value that is not the tag of
+  //   a Worker.
+  // TODO: destinations[].mcp_server_id: A server that does not exist is
+  //   accepted.
+  // TODO: destinations[].overrides: check: At most 25 for a destination.
+  // TODO: destinations[].overrides: An override opens the path that it names
+  //   and not the paths below it. The GET returns it as sent.
+  // TODO: destinations[].overrides[].path_pattern: check: At most 512
+  //   characters.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** What the application protects. */
+  Destinations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The kind of destination. */
+        type: v.optional(v.picklist(values["destinations[].type"])),
+        /** The hostname and path of a `public` destination. */
+        uri: v.optional(v.string()),
+        /** The hostname of a `private` destination. */
+        hostname: v.optional(v.string()),
+        /** The address range of a `private` destination. */
+        cidr: v.optional(v.string()),
+        /** The port or ports of a `private` destination, such as `443` or `8000-8100`. */
+        port_range: v.optional(v.string()),
+        /** The protocol of a `private` destination. Both when it is left out. */
+        l4_protocol: v.optional(
+          v.picklist(values["destinations[].l4_protocol"]),
+        ),
+        /** The virtual network of a `private` destination. */
+        vnet_id: v.optional(v.string()),
+        /** The tag of the Worker of a `worker` or `preview_worker` destination, as `GET /accounts/{account_id}/workers/scripts` returns it. */
+        worker_id: v.optional(v.string()),
+        /** The MCP server of a `via_mcp_server_portal` destination. */
+        mcp_server_id: v.optional(v.string()),
+        /**
+         * Paths of the destination that are open to everyone.
+         *
+         * Constraint: At most 25 for a destination.
+         */
+        overrides: v.optional(
+          v.array(
+            v.object({
+              /**
+               * The path, from `/`.
+               *
+               * Constraint: At most 512 characters.
+               */
+              path_pattern: v.optional(v.string()),
+              /** What happens to a request that matches. */
+              behavior: v.optional(
+                v.picklist(values["destinations[].overrides[].behavior"]),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or
+  //   mcp_portal.
+  /** The public hostnames and paths. The API model calls it deprecated since 21 November 2025, and it still works. */
+  SelfHostedDomains: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: the ID of no policy, or of a policy that belongs to
+  //   another application.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: the same policy twice.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: two entries with the same `precedence`.
+  // TODO: Cloudflare refuses when type is infrastructure in at least one of the
+  //   calls that set it with 12130 invalid input: a reusable policy, a `decision`
+  //   other than `allow`, a policy without `connection_rules.ssh`, or the rule
+  //   `everyone`.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: `non_identity` policies are applied before `allow` and `deny`
+  //   policies, whatever their precedence. A match of `exclude` or a miss of
+  //   `require` stops a policy from matching, and `bypass` opens the hostname. A
+  //   change to a reusable policy reaches each application that uses it within
+  //   seconds.
+  // TODO: The entry can also be the ID as a string. The client's types take the
+  //   object.
+  // TODO: A PUT without `policies` keeps them. A PUT with a list replaces it:
+  //   the application's own policies that it leaves out are deleted, and reusable
+  //   ones are only unlinked.
+  // TODO: An entry without an `id` makes a new policy with a new ID in every
+  //   PUT, and deletes the one that the last PUT made. Send the `id` that the
+  //   last answer gave to change it in place.
+  // TODO: An entry with an `id` and other members replaces the application's
+  //   own policy. Members that it leaves out, such as `approval_required`, are
+  //   removed. An entry with only the `id` keeps the policy as it is. For a
+  //   reusable policy, the other members of the entry are ignored.
+  // TODO: Reusable policies and the application's own can be mixed in one list,
+  //   though the API model says that they can't.
+  // TODO: Without policies the application lets nobody in.
+  // TODO: policies[].id: when the cloudflare/access/policy doesn't exist,
+  //   Cloudflare refuses the call with 12130 invalid input.
+  // TODO: policies[].precedence: Of two `non_identity` policies that match, the
+  //   one with the lowest precedence is applied.
+  // TODO: policies[].precedence: Without it, an entry gets the precedence of
+  //   the one before it plus 1, and the first one 1. Values that are sent can
+  //   have gaps. Each application has its own precedence for a reusable policy.
+  // TODO: policies[].connection_rules: In `ssh`, `capabilities` says what the
+  //   visitor can do. A member that is left out of it is `false`, and an object
+  //   without a `true` one is refused.
+  // TODO: policies[].isolation_required: Cloudflare refuses in at least one of
+  //   the calls that set it with 12130 invalid input: `true` in an account
+  //   without Clientless Web Isolation.
+  // TODO: policies[].mfa_config: Cloudflare refuses in at least one of the
+  //   calls that set it with 12130 invalid input: any configuration, when the
+  //   organization allows no authenticator.
+  // TODO: policies[].policy_resolution_account_id: Cloudflare refuses in at
+  //   least one of the calls that set it with 12130 invalid input: an account
+  //   that the organization does not trust, including its own.
+  // TODO: policies[].reusable: an output inside an input value, left out.
+  // TODO: policies[].uid: an output inside an input value, left out.
+  // TODO: policies[].created_at: an output inside an input value, left out.
+  // TODO: policies[].updated_at: an output inside an input value, left out.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /**
+   * The policies of the application. An entry is the ID of a reusable policy, an object with its `id`, or the members of a policy that only this application has.
+   *
+   * Default: `[]`.
+   */
+  Policies: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the policy. */
+        id: v.optional(v.string()),
+        /** The place of the policy. Access evaluates the lowest first, within the groups that the policy's `decision` gives. */
+        precedence: v.optional(v.pipe(v.number(), v.integer())),
+        /** The name of the policy. */
+        name: v.optional(v.string()),
+        /** As the `decision` of a policy. */
+        decision: v.optional(v.picklist(values["policies[].decision"])),
+        /** As the `include` of a policy. */
+        include: v.optional(v.array(v.unknown())),
+        /** As the `exclude` of a policy. */
+        exclude: v.optional(v.array(v.unknown())),
+        /** As the `require` of a policy. */
+        require: v.optional(v.array(v.unknown())),
+        /** As the `session_duration` of a policy. */
+        session_duration: v.optional(v.string()),
+        /** As the `connection_rules` of a policy. */
+        connection_rules: v.optional(v.unknown()),
+        /** As the `purpose_justification_required` of a policy. */
+        purpose_justification_required: v.optional(v.boolean()),
+        /** As the `purpose_justification_prompt` of a policy. */
+        purpose_justification_prompt: v.optional(v.string()),
+        /** As the `approval_required` of a policy. */
+        approval_required: v.optional(v.boolean()),
+        /** As the `approval_groups` of a policy. */
+        approval_groups: v.optional(v.array(v.unknown())),
+        /** As the `isolation_required` of a policy. */
+        isolation_required: v.optional(v.boolean()),
+        /** As the `mfa_config` of a policy. */
+        mfa_config: v.optional(v.unknown()),
+        /** As the `policy_resolution_account_id` of a policy. */
+        policy_resolution_account_id: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: A duration with the units `ns`, `us`, `ms`, `s`, `m` and `h`,
+  //   such as `2h45m`.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: a string that is not a duration.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or proxy_endpoint or infrastructure.
+  // TODO: A policy with its own `session_duration` replaces it.
+  /**
+   * How long a session lasts before the visitor must log in again.
+   *
+   * Constraint: A duration with the units `ns`, `us`, `ms`, `s`, `m` and `h`, such as `2h45m`.
+   *
+   * Default: `"24h"`.
+   */
+  SessionDuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: the ID of no identity provider.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or proxy_endpoint.
+  /**
+   * The identity providers that a visitor can choose. All of them when it is empty.
+   *
+   * Default: `[]`.
+   */
+  AllowedIdps: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: `true` without exactly one entry in `allowed_idps`.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or proxy_endpoint.
+  /**
+   * Whether a visitor skips the choice of the identity provider.
+   *
+   * Default: `false`.
+   */
+  AutoRedirectToIdentity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: the name of no tag.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or bookmark or proxy_endpoint.
+  // TODO: Deleting a tag removes it from the application.
+  /**
+   * The names of the tags that the App Launcher filters by.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or saas
+  //   or bookmark.
+  /**
+   * Whether the App Launcher shows the application.
+   *
+   * Default: `true`.
+   */
+  AppLauncherVisible: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or bookmark.
+  /**
+   * The logo in the App Launcher.
+   *
+   * Default: the read leaves it out.
+   */
+  LogoUrl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas.
+  /**
+   * What a visitor that is refused reads.
+   *
+   * Default: the read leaves it out.
+   */
+  CustomDenyMessage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or proxy_endpoint.
+  /**
+   * Where a visitor goes when a rule about their identity refuses them.
+   *
+   * Default: the read leaves it out.
+   */
+  CustomDenyUrl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal or saas or proxy_endpoint.
+  /**
+   * Where a visitor goes when another rule refuses them.
+   *
+   * Default: the read leaves it out.
+   */
+  CustomNonIdentityDenyUrl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: the ID of no custom page.
+  // TODO: The ID of a custom page is stored.
+  // TODO: An empty list is accepted, and the reads leave the member out.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** The custom pages of the application. */
+  CustomPages: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: `allow_all_origins`, `allow_all_methods` and `allow_all_headers` can
+  //   be sent without the lists.
+  // TODO: cors_headers.max_age: check: -1 to 86400.
+  /**
+   * How Access answers CORS preflight requests.
+   *
+   * Default: the read leaves it out.
+   */
+  CorsHeaders: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The origins. */
+      allowed_origins: v.optional(v.array(v.string())),
+      /** The methods. */
+      allowed_methods: v.optional(v.array(v.string())),
+      /** The headers. */
+      allowed_headers: v.optional(v.array(v.string())),
+      /** Allows all origins. */
+      allow_all_origins: v.optional(v.boolean()),
+      /** Allows all methods. */
+      allow_all_methods: v.optional(v.boolean()),
+      /** Allows all headers. */
+      allow_all_headers: v.optional(v.boolean()),
+      /** Allows cookies and credentials. */
+      allow_credentials: v.optional(v.boolean()),
+      /**
+       * How many seconds a browser keeps the answer.
+       *
+       * Constraint: -1 to 86400.
+       */
+      max_age: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: `true` with `cors_headers`.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: An OPTIONS request with the headers `Origin` and
+  //   `Access-Control-Request-Method` then reaches the origin without a JWT.
+  //   Other OPTIONS requests do not. It has no effect while the application has
+  //   no policies.
+  /**
+   * Whether CORS preflight requests skip Access.
+   *
+   * Default: `false`.
+   */
+  OptionsPreflightBypass: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: It matters when every policy is `non_identity`. Without it the answer
+  //   is 403, and with it 401.
+  // TODO: With strict service token authentication, a setting of the
+  //   organization, the answer is always 401 or 403.
+  /**
+   * Whether a request that a service token policy refuses answers 401.
+   *
+   * Default: the read leaves it out.
+   */
+  ServiceAuth401Redirect: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: a name other than `Authorization`.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  /**
+   * A header that can have the ID and the secret of a service token as JSON, instead of the two `CF-Access-Client` headers.
+   *
+   * Default: the read leaves it out.
+   */
+  ReadServiceTokensFromHeader: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  /**
+   * Whether a second cookie binds the session to the browser.
+   *
+   * Default: `false`.
+   */
+  EnableBindingCookie: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  /**
+   * Whether the session cookie is HttpOnly.
+   *
+   * Default: `true`.
+   */
+  HttpOnlyCookieAttribute: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: another value.
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  /**
+   * The SameSite attribute of the session cookie.
+   *
+   * Default: the read leaves it out.
+   */
+  SameSiteCookieAttribute: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.same_site_cookie_attribute),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  /**
+   * Whether the cookie is limited to the path of the application.
+   *
+   * Default: the read leaves it out.
+   */
+  PathCookieAttribute: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: A PUT without it keeps the value. Send `true` to go back to the
+  //   default.
+  /**
+   * Whether a login sets the cookie on every hostname of the application.
+   *
+   * Default: `true`.
+   */
+  EagerRedirectCookieSetting: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: The reads leave it out until it is set. The settings calls always
+  //   return it.
+  /**
+   * Whether the login page can be shown in an iframe.
+   *
+   * Default: the read leaves it out.
+   */
+  AllowIframe: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: The reads leave it out until it is set. The settings calls always
+  //   return it.
+  /**
+   * Whether cloudflared logs in without a confirmation page.
+   *
+   * Default: the read leaves it out.
+   */
+  SkipInterstitial: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when type is self_hosted or ssh or vnc or rdp or mcp or
+  //   mcp_portal.
+  // TODO: oauth_configuration.dynamic_client_registration: When it is left out,
+  //   registration is on for redirect URIs on localhost and 127.0.0.1.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /**
+   * Makes Access the OAuth authorization server of the application. Cloudflare calls it beta.
+   *
+   * Default: the read leaves it out.
+   */
+  OauthConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether it is on. */
+      enabled: v.optional(v.boolean()),
+      /** Which clients can register themselves. */
+      dynamic_client_registration: v.optional(
+        v.object({
+          /** Whether clients can register. */
+          enabled: v.optional(v.boolean()),
+          /** Allows redirect URIs on localhost. */
+          allow_any_on_localhost: v.optional(v.boolean()),
+          /** Allows redirect URIs on 127.0.0.1. */
+          allow_any_on_loopback: v.optional(v.boolean()),
+          /** The other redirect URIs that are allowed. */
+          allowed_uris: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** How long the tokens last. */
+      grant: v.optional(
+        v.object({
+          /** The lifetime of an access token. */
+          access_token_lifetime: v.optional(v.string()),
+          /** The length of the OAuth session. */
+          session_duration: v.optional(v.string()),
+        }),
+      ),
+      /** The device authorization grant. */
+      device_authorization: v.optional(
+        v.object({
+          /** Whether it is on. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: Cloudflare refuses when type is self_hosted or ssh or vnc or mcp or
+  //   mcp_portal in at least one of the calls that set it with 12130 invalid
+  //   input: any value.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: an entry without `target_attributes` or `include`, or
+  //   with both.
+  // TODO: required when type is infrastructure, which the schema may not check.
+  // TODO: accepted only when type is rdp or infrastructure.
+  // TODO: A hostname that no target has is accepted.
+  // TODO: target_criteria[].protocol: Cloudflare refuses when type is
+  //   infrastructure in at least one of the calls that set it with 12130 invalid
+  //   input: another value.
+  // TODO: target_criteria[].include: An entry has either `target_attributes` or
+  //   `include`. `require` and `exclude` need `include`.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** Which infrastructure targets the application is for. */
+  TargetCriteria: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The port on the targets. */
+        port: v.optional(v.pipe(v.number(), v.integer())),
+        /** `SSH` for an infrastructure application and `RDP` for an rdp one. */
+        protocol: v.optional(v.picklist(values["target_criteria[].protocol"])),
+        /** The attributes of the targets, each with a list of values, such as `{ "hostname": ["db-1"] }`. The API model calls it deprecated and prefers `include`, `require` and `exclude`. */
+        target_attributes: v.optional(v.record(v.string(), v.unknown())),
+        /** Takes a target that matches one of the selectors. It has `target_attributes`, `tags` or both. */
+        include: v.optional(
+          v.object({
+            /** Attributes, each with a list of values. */
+            target_attributes: v.optional(v.record(v.string(), v.unknown())),
+            /** Tags of the targets, each with a list of values. */
+            tags: v.optional(v.record(v.string(), v.unknown())),
+          }),
+        ),
+        /** Takes only targets that match all of the selectors. It has `target_attributes`, `tags` or both. */
+        require: v.optional(
+          v.object({
+            /** Attributes, each with a list of values. */
+            target_attributes: v.optional(v.record(v.string(), v.unknown())),
+            /** Tags of the targets, each with a list of values. */
+            tags: v.optional(v.record(v.string(), v.unknown())),
+          }),
+        ),
+        /** Leaves out targets that match one of the selectors. It has `target_attributes`, `tags` or both. */
+        exclude: v.optional(
+          v.object({
+            /** Attributes, each with a list of values. */
+            target_attributes: v.optional(v.record(v.string(), v.unknown())),
+            /** Tags of the targets, each with a list of values. */
+            tags: v.optional(v.record(v.string(), v.unknown())),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: required when type is saas, which the schema may not check.
+  // TODO: accepted only when type is saas.
+  // TODO: saas_app.auth_type: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/access/apps/{app_id}, PUT
+  //   /zones/{zone_id}/access/apps/{app_id} with 12130 invalid input: in a PUT,
+  //   the other protocol.
+  // TODO: saas_app.sp_entity_id: Two applications can have the same one.
+  // TODO: saas_app.grant_types: Cloudflare refuses in at least one of the calls
+  //   that set it with 12130 invalid input: another grant.
+  // TODO: saas_app.scopes: Cloudflare refuses in at least one of the calls that
+  //   set it with 12130 invalid input: a list without `openid`.
+  // TODO: saas_app.access_token_lifetime: Cloudflare refuses in at least one of
+  //   the calls that set it with 12130 invalid input: a lifetime in seconds, such
+  //   as `1s`.
+  // TODO: saas_app.client_id: an output inside an input value, left out.
+  // TODO: saas_app.client_secret: an output inside an input value, left out.
+  // TODO: saas_app.client_secret: Only the POST that creates the application
+  //   returns it. The reads and a PUT leave it out, also after a PUT that changes
+  //   the configuration. An application of another type or protocol can't be
+  //   changed into an OIDC one, so no PUT makes a secret.
+  // TODO: saas_app.sso_endpoint: an output inside an input value, left out.
+  // TODO: saas_app.idp_entity_id: an output inside an input value, left out.
+  // TODO: saas_app.public_key: an output inside an input value, left out.
+  // TODO: saas_app.setup_complete: an output inside an input value, left out.
+  // TODO: saas_app.created_at: an output inside an input value, left out.
+  // TODO: saas_app.updated_at: an output inside an input value, left out.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** How a SaaS application logs in through Access. */
+  SaasApp: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The protocol. `saml` when it is left out.
+       *
+       * Default: `"saml"`.
+       */
+      auth_type: v.optional(v.picklist(values["saas_app.auth_type"])),
+      /** SAML: the entity ID of the service provider. */
+      sp_entity_id: v.optional(v.string()),
+      /** SAML: where the service provider takes the assertion. */
+      consumer_service_url: v.optional(v.string()),
+      /**
+       * SAML: what identifies the user.
+       *
+       * Default: `"id"`.
+       */
+      name_id_format: v.optional(v.picklist(values["saas_app.name_id_format"])),
+      /** SAML: where a login that starts at Access ends. */
+      default_relay_state: v.optional(v.string()),
+      /** SAML: a JSONata expression that makes the name ID. */
+      name_id_transform_jsonata: v.optional(v.string()),
+      /** SAML: a JSONata expression that makes the attributes. */
+      saml_attribute_transform_jsonata: v.optional(v.string()),
+      /** SAML: attributes of the assertion, with `name`, `name_format`, `friendly_name`, `required` and `source`. */
+      custom_attributes: v.optional(v.array(v.unknown())),
+      /** OIDC: where Cloudflare can send the codes and tokens. */
+      redirect_uris: v.optional(v.array(v.string())),
+      /**
+       * OIDC: `authorization_code`, `authorization_code_with_pkce`, `refresh_tokens`, `hybrid` and `implicit`.
+       *
+       * Default: `["authorization_code"]`.
+       */
+      grant_types: v.optional(v.array(v.string())),
+      /**
+       * OIDC: `openid`, `email`, `profile` and `groups`.
+       *
+       * Default: `["openid","email","profile","groups"]`.
+       */
+      scopes: v.optional(v.array(v.string())),
+      /** OIDC: where the tile in the App Launcher goes. */
+      app_launcher_url: v.optional(v.string()),
+      /**
+       * OIDC: the lifetime of an access token, in `m` or `h`.
+       *
+       * Default: `"5m"`.
+       */
+      access_token_lifetime: v.optional(v.string()),
+      /** OIDC: refresh tokens. */
+      refresh_token_options: v.optional(
+        v.object({
+          /** The lifetime, in `m`, `h` or `d`. */
+          lifetime: v.optional(v.string()),
+        }),
+      ),
+      /** OIDC: claims of the token, with `name`, `required`, `scope` and `source`. */
+      custom_claims: v.optional(v.array(v.unknown())),
+      /** OIDC: which groups are returned. */
+      group_filter_regex: v.optional(v.string()),
+      /** OIDC: whether PKCE replaces the client secret. */
+      allow_pkce_without_client_secret: v.optional(v.boolean()),
+      /** OIDC: which tokens the authorization endpoint returns. */
+      hybrid_and_implicit_options: v.optional(v.unknown()),
+    }),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: any configuration, in an account without the feature.
+  // TODO: The configuration is stored. Its `authentication` has a password,
+  //   token or client secret.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** Provisions the users and groups of an identity provider to the application with SCIM. Cloudflare calls it a closed beta. */
+  ScimConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether provisioning is on. */
+      enabled: v.optional(v.boolean()),
+      /** The base URI of the SCIM API of the application. */
+      remote_uri: v.optional(v.string()),
+      /** The identity provider that the users come from. */
+      idp_uid: v.optional(v.string()),
+      /** Whether a deleted user is deactivated and not deleted. */
+      deactivate_on_delete: v.optional(v.boolean()),
+      /** How Access logs in to the SCIM API, with a `scheme` and its credentials. */
+      authentication: v.optional(v.unknown()),
+      /** Changes to the users and groups before they are sent. */
+      mappings: v.optional(v.array(v.unknown())),
+    }),
+  },
+  // TODO: The configuration is stored and replaces the one of the organization.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** The second factor that Access itself asks for. */
+  MfaConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** `totp`, `biometrics` and `security_key`. An infrastructure application takes `piv_key` and `ssh_fido2_key`. */
+      allowed_authenticators: v.optional(v.array(v.string())),
+      /** Turns the second factor off. */
+      mfa_disabled: v.optional(v.boolean()),
+      /** How long the second factor is remembered. */
+      session_duration: v.optional(v.string()),
+    }),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: any value, while the organization has no session
+  //   duration for the Cloudflare One Client.
+  // TODO: With a session duration for the Cloudflare One Client in the
+  //   organization, the value is stored and replaces the one of the organization.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** Whether a session of the Cloudflare One Client counts as a login. */
+  AllowAuthenticateViaWarp: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: any value, also `RS256`, in an account without
+  //   post-quantum signing keys.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** The algorithm that signs the JWT for the origin. */
+  AssertionAlg: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.assertion_alg),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: `true` without a policy that requires isolation.
+  // TODO: `true` is stored for an application with a policy that requires
+  //   isolation.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
+  /** Whether the App Launcher opens the application in an isolated browser. */
+  UseClientlessIsolationAppLauncherUrl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** When the application was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Every PUT and settings call that succeeds sets it, also one that
+  //   changes nothing. The calls on the application's policies, CA and sessions
+  //   keep it.
+  /** When the application was last changed. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AccessApplicationCreateParams,
+): CreateApplicationInput => ({
+  account_id: params.AccountId,
+  name: params.ApplicationName,
+  type: params.Type,
+  domain: params.Domain,
+  destinations: params.Destinations,
+  self_hosted_domains: params.SelfHostedDomains,
+  policies: params.Policies,
+  session_duration: params.SessionDuration,
+  allowed_idps: params.AllowedIdps,
+  auto_redirect_to_identity: params.AutoRedirectToIdentity,
+  tags: params.Tags,
+  app_launcher_visible: params.AppLauncherVisible,
+  logo_url: params.LogoUrl,
+  custom_deny_message: params.CustomDenyMessage,
+  custom_deny_url: params.CustomDenyUrl,
+  custom_non_identity_deny_url: params.CustomNonIdentityDenyUrl,
+  custom_pages: params.CustomPages,
+  cors_headers: params.CorsHeaders,
+  options_preflight_bypass: params.OptionsPreflightBypass,
+  service_auth_401_redirect: params.ServiceAuth401Redirect,
+  read_service_tokens_from_header: params.ReadServiceTokensFromHeader,
+  enable_binding_cookie: params.EnableBindingCookie,
+  http_only_cookie_attribute: params.HttpOnlyCookieAttribute,
+  same_site_cookie_attribute: params.SameSiteCookieAttribute,
+  path_cookie_attribute: params.PathCookieAttribute,
+  eager_redirect_cookie_setting: params.EagerRedirectCookieSetting,
+  allow_iframe: params.AllowIframe,
+  skip_interstitial: params.SkipInterstitial,
+  oauth_configuration: params.OauthConfiguration,
+  target_criteria: params.TargetCriteria,
+  saas_app: params.SaasApp,
+  scim_config: params.ScimConfig,
+  mfa_config: params.MfaConfig,
+  allow_authenticate_via_warp: params.AllowAuthenticateViaWarp,
+  assertion_alg: params.AssertionAlg,
+  use_clientless_isolation_app_launcher_url:
+    params.UseClientlessIsolationAppLauncherUrl,
+});
+
+const updateRequest = (
+  key: AccessApplicationKey,
+  params: AccessApplicationUpdateParams,
+): UpdateApplicationInput => ({
+  account_id: key.AccountId,
+  app_id: key.ApplicationId,
+  name: params.ApplicationName,
+  type: params.Type,
+  domain: params.Domain,
+  destinations: params.Destinations,
+  self_hosted_domains: params.SelfHostedDomains,
+  policies: params.Policies ?? [],
+  session_duration: params.SessionDuration,
+  allowed_idps: params.AllowedIdps,
+  auto_redirect_to_identity: params.AutoRedirectToIdentity,
+  tags: params.Tags,
+  app_launcher_visible: params.AppLauncherVisible,
+  logo_url: params.LogoUrl,
+  custom_deny_message: params.CustomDenyMessage,
+  custom_deny_url: params.CustomDenyUrl,
+  custom_non_identity_deny_url: params.CustomNonIdentityDenyUrl,
+  custom_pages: params.CustomPages,
+  cors_headers: params.CorsHeaders,
+  options_preflight_bypass: params.OptionsPreflightBypass,
+  service_auth_401_redirect: params.ServiceAuth401Redirect,
+  read_service_tokens_from_header: params.ReadServiceTokensFromHeader,
+  enable_binding_cookie: params.EnableBindingCookie,
+  http_only_cookie_attribute: params.HttpOnlyCookieAttribute,
+  same_site_cookie_attribute: params.SameSiteCookieAttribute,
+  path_cookie_attribute: params.PathCookieAttribute,
+  eager_redirect_cookie_setting: params.EagerRedirectCookieSetting,
+  allow_iframe: params.AllowIframe,
+  skip_interstitial: params.SkipInterstitial,
+  oauth_configuration: params.OauthConfiguration,
+  target_criteria: params.TargetCriteria,
+  saas_app: params.SaasApp,
+  scim_config: params.ScimConfig,
+  mfa_config: params.MfaConfig,
+  allow_authenticate_via_warp: params.AllowAuthenticateViaWarp,
+  assertion_alg: params.AssertionAlg,
+  use_clientless_isolation_app_launcher_url:
+    params.UseClientlessIsolationAppLauncherUrl,
+});
+
+const keyRequest = (key: AccessApplicationKey) => ({
+  account_id: key.AccountId,
+  app_id: key.ApplicationId,
+});
+
+const readParams = (output: GetApplicationOutput) => ({
+  Uid: output.uid,
+  Aud: output.aud,
+  ApplicationName: output.name,
+  Type: output.type,
+  Domain: output.domain,
+  SelfHostedDomains: output.self_hosted_domains,
+  SessionDuration: output.session_duration,
+  AllowedIdps: output.allowed_idps,
+  AutoRedirectToIdentity: output.auto_redirect_to_identity,
+  Tags: output.tags,
+  AppLauncherVisible: output.app_launcher_visible,
+  LogoUrl: output.logo_url,
+  CustomDenyMessage: output.custom_deny_message,
+  CustomDenyUrl: output.custom_deny_url,
+  CustomNonIdentityDenyUrl: output.custom_non_identity_deny_url,
+  CorsHeaders: output.cors_headers,
+  OptionsPreflightBypass: output.options_preflight_bypass,
+  ServiceAuth401Redirect: output.service_auth_401_redirect,
+  ReadServiceTokensFromHeader: output.read_service_tokens_from_header,
+  EnableBindingCookie: output.enable_binding_cookie,
+  HttpOnlyCookieAttribute: output.http_only_cookie_attribute,
+  SameSiteCookieAttribute: output.same_site_cookie_attribute,
+  PathCookieAttribute: output.path_cookie_attribute,
+  EagerRedirectCookieSetting: output.eager_redirect_cookie_setting,
+  AllowIframe: output.allow_iframe,
+  SkipInterstitial: output.skip_interstitial,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+});
+
+/**
+ * What Cloudflare Access protects: a hostname, a SaaS login, a private address,
+ * a Worker or an infrastructure target, with the policies that decide who gets
+ * in.
+ *
+ * Follows the blueprint `cloudflare/access/application` at version 1.0.0.
+ */
+export const AccessApplication = accessApplication
+  .defineSchema(accessApplicationItems)
+  .defineOperations({
+    // TODO: POST /zones/{zone_id}/access/apps can make the step instead of POST
+    //   /accounts/{account_id}/access/apps.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 11010
+    //   already exists.
+    // TODO: The edge protects the hostname within seconds of the answer. Until
+    //   then requests reach the origin without a login.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await access.createApplication(createRequest(params));
+        return { ApplicationId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GET /zones/{zone_id}/access/apps/{app_id} can make the step instead
+    //   of GET /accounts/{account_id}/access/apps/{app_id}.
+    read: async (key) => {
+      let output: GetApplicationOutput | undefined;
+      try {
+        output = await access.getApplication(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.getApplication);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AccessApplication was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT /zones/{zone_id}/access/apps/{app_id} can make the step instead
+    //   of PUT /accounts/{account_id}/access/apps/{app_id}.
+    // TODO: make PUT /accounts/{account_id}/access/apps/{app_id} only when a
+    //   member changes.
+    // TODO: after PUT /accounts/{account_id}/access/apps/{app_id}, make PATCH
+    //   /accounts/{account_id}/access/apps/{app_id}/settings or PATCH
+    //   /zones/{zone_id}/access/apps/{app_id}/settings or PUT
+    //   /accounts/{account_id}/access/apps/{app_id}/settings or PUT
+    //   /zones/{zone_id}/access/apps/{app_id}/settings when only allow_iframe or
+    //   skip_interstitial change.
+    update: async (key, _patch, params) => {
+      try {
+        await access.updateApplication(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DELETE /zones/{zone_id}/access/apps/{app_id} can make the step
+    //   instead of DELETE /accounts/{account_id}/access/apps/{app_id}.
+    // TODO: When an application has a CA, the DELETE of the application can
+    //   fail with status 500 and code 10001, and the DELETE of the CA with status
+    //   500 and code 12055. The CA then stays. In one probe, 35 of 90 DELETEs of
+    //   a new CA failed. Send the DELETE again after a second. The second one
+    //   succeeded nearly always. Rarely, every DELETE fails for up to an hour,
+    //   and then succeeds.
+    // TODO: The delete also deletes the application's own policies and its CA.
+    //   The edge lets everyone reach the origin within seconds.
+    delete: async (key) => {
+      try {
+        await access.deleteApplication(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.deleteApplication);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AccessApplicationInstance = InstanceType<typeof AccessApplication>;

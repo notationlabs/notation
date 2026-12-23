@@ -190,6 +190,9 @@ const tokensAccountTokenItems = {
   // TODO: policies[].resources: Cloudflare refuses in POST
   //   /accounts/{account_id}/tokens with 1001 invalid input:
   //   `com.cloudflare.api.account.zone.*` as a key, not nested under the account.
+  // TODO: policies[].resources: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/tokens/{token_id} with 1001 invalid input: an empty
+  //   map as the value of a key, in a PUT.
   // TODO: policies[].resources: A value is either `*` or a map of resource
   //   names, as in `{ "com.cloudflare.api.account.<account id>": {
   //   "com.cloudflare.api.account.zone.*": "*" } }`, which grants the policy on
@@ -305,8 +308,10 @@ const tokensAccountTokenItems = {
   //   same as none.
   // TODO: The time is returned as sent.
   // TODO: A create with an `expires_on` in the past succeeds. It answers the
-  //   token with `status` `expired` and a value. GET then fails with 404 and code
-  //   1003, and the list leaves the token out, also with `include_expired=true`.
+  //   token with `status` `expired` and a value. When the time is a minute ago,
+  //   GET returns the token and the list has it with `include_expired=true`. When
+  //   it is years ago, GET fails with 404 and code 1003, and the list never has
+  //   it.
   // TODO: Within seconds after `expires_on` passes, Cloudflare refuses the
   //   value with 401 and code 10000, and GET reports `status` `expired`. The
   //   default list then leaves the token out.
@@ -483,7 +488,7 @@ const readParams = (output: GetAccountTokenOutput) => ({
  * groups on resources, and a secret value that authenticates calls to
  * Cloudflare's API.
  *
- * Follows the blueprint `cloudflare/tokens/account-token` at version 2.7.0.
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.9.0.
  */
 export const TokensAccountToken = tokensAccountToken
   .defineSchema(tokensAccountTokenItems)

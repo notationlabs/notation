@@ -1,0 +1,400 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTriggerInput,
+  UpdateTriggerInput,
+  ListTriggersOutput,
+} from "@notation/blueprints-cloudflare/workers-builds";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersBuilds } from "src/api/workers-builds";
+
+export type WorkersBuildsTriggerKey = {
+  AccountId: string;
+  TriggerUuid: string;
+};
+
+export type WorkersBuildsTriggerCreateParams = {
+  AccountId: string;
+  ExternalScriptId: string;
+  RepoConnectionUuid: string;
+  TriggerName: string;
+  BranchIncludes: Array<string>;
+  BranchExcludes: Array<string>;
+  BuildCommand: string;
+  DeployCommand: string;
+  RootDirectory: string;
+  PathIncludes: Array<string>;
+  PathExcludes: Array<string>;
+  BuildTokenUuid: string;
+  BuildCachingEnabled?: boolean;
+};
+
+export type WorkersBuildsTriggerUpdateParams = {
+  TriggerName: string;
+  BranchIncludes: Array<string>;
+  BranchExcludes: Array<string>;
+  BuildCommand: string;
+  DeployCommand: string;
+  RootDirectory: string;
+  PathIncludes: Array<string>;
+  PathExcludes: Array<string>;
+  BuildTokenUuid: string;
+  BuildCachingEnabled?: boolean;
+};
+
+export type WorkersBuildsTriggerReadResult = {
+  RepoConnection?: v.InferOutput<
+    (typeof workersBuildsTriggerItems)["RepoConnection"]["value"]
+  >;
+  BuildTokenName?: string;
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  DeletedOn?: string;
+};
+
+export type WorkersBuildsTriggerSchema = {
+  Key: WorkersBuildsTriggerKey;
+  CreateParams: WorkersBuildsTriggerCreateParams;
+  UpdateParams: WorkersBuildsTriggerUpdateParams;
+  ReadResult: WorkersBuildsTriggerReadResult;
+};
+
+// TODO: There is no call that reads one trigger. Find it in the list of its
+//   Worker.
+// TODO: A Worker build configuration makes the Worker's production trigger,
+//   named after the Worker's tag. Each Preview has its own trigger, named after
+//   the branch, whose `external_script_id` is the Preview's ID. That trigger is
+//   not in the list of the Worker.
+// TODO: A Worker can have its production trigger and one more trigger that
+//   builds every other branch, which is the legacy way to build branches before
+//   Previews. Its settings are the configuration's `previews_base_config` until a
+//   migration deletes it.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns TriggerUuid.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workers-builds/build-token, which has no resource
+//   in the package yet.
+// TODO: depend on cloudflare/workers-builds/repo-connection, which has no
+//   resource in the package yet.
+const workersBuildsTrigger = resource<WorkersBuildsTriggerSchema>({
+  type: "cloudflare/workers-builds/WorkersBuildsTrigger",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersBuildsTriggerItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Checked across an update.
+  /** The trigger's ID, a UUID. */
+  TriggerUuid: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare accepts
+  //   the call.
+  // TODO: An update with other settings ignores it. Sent alone, it is refused.
+  /** The tag of the Worker, or the ID of the Preview, that the trigger builds. */
+  ExternalScriptId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers-builds/repo-connection doesn't exist,
+  //   Cloudflare refuses the call with 12011 not found.
+  // TODO: Reads give the connection as `repo_connection`.
+  // TODO: An update with other settings ignores it. Sent alone, it is refused.
+  // TODO: GET
+  //   /accounts/{account_id}/builds/workers/{external_script_id}/triggers doesn't
+  //   return it.
+  /** The repository connection that builds clone. */
+  RepoConnectionUuid: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The repository connection. */
+  RepoConnection: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The repository connection's ID. */
+      repo_connection_uuid: v.optional(v.string()),
+      /** The Git provider, such as `github` or `cloudflare_artifacts`. */
+      provider_type: v.optional(v.string()),
+      /** The provider's ID of the repository's owner. */
+      provider_account_id: v.optional(v.string()),
+      /** The name of the repository's owner. */
+      provider_account_name: v.optional(v.string()),
+      /** The provider's ID of the repository. */
+      repo_id: v.optional(v.string()),
+      /** The repository's name. */
+      repo_name: v.optional(v.string()),
+      /** The grant of a `gitlab_internal` or `origin` repository, otherwise `null`. */
+      grant_id: v.optional(v.string()),
+      /** When the connection was made. */
+      created_on: v.optional(v.string()),
+      /** When the connection last changed. */
+      modified_on: v.optional(v.string()),
+      /** `null` for a connection that exists. */
+      deleted_on: v.optional(v.string()),
+    }),
+  },
+  // TODO: Triggers of one Worker can have the same name.
+  /** The trigger's name. */
+  TriggerName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: Each name has 1 to 256 characters.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/builds/triggers,
+  //   PATCH /accounts/{account_id}/builds/triggers/{trigger_uuid} with 12002
+  //   invalid input: An empty name, or one of 257 characters or more.
+  // TODO: A trigger takes one branch name, the production trigger, or `["*"]`
+  //   with `branch_excludes` naming branches, the legacy trigger for other
+  //   branches. Patterns such as `feature/*` and lists of branches are refused,
+  //   and an update can't turn one kind into the other.
+  /**
+   * Branches that start builds.
+   *
+   * Constraint: Each name has 1 to 256 characters.
+   */
+  BranchIncludes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  /** Branches that don't start builds. */
+  BranchExcludes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  /** Command that builds the Worker. */
+  BuildCommand: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Command that deploys the Worker. */
+  DeployCommand: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Directory in which the commands run. */
+  RootDirectory: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/builds/triggers/{trigger_uuid} with 12002 invalid
+  //   input: [].
+  // TODO: Neither path filter skipped a push to a Cloudflare Artifacts
+  //   repository: each push started a build, whatever paths it changed.
+  //   Cloudflare documents that the filters skip pushes.
+  // TODO: For a GitHub repository, a push that changes only paths outside
+  //   `path_includes`, or only paths in `path_excludes`, starts no build.
+  // TODO: Whether the filters skip pushes to a GitLab repository was not
+  //   tested.
+  // TODO: An update replaces the list, and keeps it when the request leaves it
+  //   out. `path_excludes` can be set to `[]`.
+  /** Changed paths that start a build, for a GitHub repository. */
+  PathIncludes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  /** Changed paths that don't start a build, for a GitHub repository. See `path_includes`. */
+  PathExcludes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  // TODO: when the cloudflare/workers-builds/build-token doesn't exist,
+  //   Cloudflare refuses the call.
+  /** The build token that builds use. */
+  BuildTokenUuid: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: A Worker build configuration turns caching on by default instead.
+  // TODO: A build caches dependencies only when the project has a lockfile,
+  //   such as `package-lock.json`. Later builds restore them.
+  /**
+   * Whether builds reuse cached dependencies and build output.
+   *
+   * Default: `false`.
+   */
+  BuildCachingEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The name of the build token. */
+  BuildTokenName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the trigger was made. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the trigger last changed. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** `null` for a trigger that exists. */
+  DeletedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersBuildsTriggerCreateParams,
+): CreateTriggerInput => ({
+  account_id: params.AccountId,
+  trigger_name: params.TriggerName,
+  external_script_id: params.ExternalScriptId,
+  repo_connection_uuid: params.RepoConnectionUuid,
+  build_token_uuid: params.BuildTokenUuid,
+  build_command: params.BuildCommand,
+  deploy_command: params.DeployCommand,
+  root_directory: params.RootDirectory,
+  branch_includes: params.BranchIncludes,
+  branch_excludes: params.BranchExcludes,
+  path_includes: params.PathIncludes,
+  path_excludes: params.PathExcludes,
+  build_caching_enabled: params.BuildCachingEnabled,
+});
+
+const updateRequest = (
+  key: WorkersBuildsTriggerKey,
+  params: WorkersBuildsTriggerUpdateParams,
+): UpdateTriggerInput => ({
+  account_id: key.AccountId,
+  trigger_uuid: key.TriggerUuid,
+  trigger_name: params.TriggerName,
+  build_token_uuid: params.BuildTokenUuid,
+  build_command: params.BuildCommand,
+  deploy_command: params.DeployCommand,
+  root_directory: params.RootDirectory,
+  branch_includes: params.BranchIncludes,
+  branch_excludes: params.BranchExcludes,
+  path_includes: params.PathIncludes,
+  path_excludes: params.PathExcludes,
+  build_caching_enabled: params.BuildCachingEnabled,
+});
+
+const readRequest = (key: WorkersBuildsTriggerKey) => ({
+  account_id: key.AccountId,
+});
+
+const deleteRequest = (key: WorkersBuildsTriggerKey) => ({
+  account_id: key.AccountId,
+  trigger_uuid: key.TriggerUuid,
+});
+
+const readParams = (output: ListTriggersOutput[number]) => ({
+  ExternalScriptId: output.external_script_id,
+  RepoConnection: output.repo_connection,
+  TriggerName: output.trigger_name,
+  BranchIncludes: output.branch_includes,
+  BranchExcludes: output.branch_excludes,
+  BuildCommand: output.build_command,
+  DeployCommand: output.deploy_command,
+  RootDirectory: output.root_directory,
+  PathIncludes: output.path_includes,
+  PathExcludes: output.path_excludes,
+  BuildTokenUuid: output.build_token_uuid,
+  BuildCachingEnabled: output.build_caching_enabled,
+  BuildTokenName: output.build_token_name,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+  DeletedOn: output.deleted_on,
+});
+
+/**
+ * Which branches and paths of a repository build a Worker or a Preview, and how
+ * the build runs.
+ *
+ * Follows the blueprint `cloudflare/workers-builds/trigger` at version 1.0.0.
+ */
+export const WorkersBuildsTrigger = workersBuildsTrigger
+  .defineSchema(workersBuildsTriggerItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await workersBuilds.createTrigger(createRequest(params));
+        return { TriggerUuid: output.trigger_uuid };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET
+    //   /accounts/{account_id}/builds/workers/{external_script_id}/triggers
+    //   leaves out external_script_id, since the request is built from the key.
+    read: async (key) => {
+      let output: ListTriggersOutput | undefined;
+      try {
+        output = await workersBuilds.listTriggers(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.find(
+        (entry) => entry.trigger_uuid === key.TriggerUuid,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("WorkersBuildsTrigger was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await workersBuilds.updateTrigger(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await workersBuilds.deleteTrigger(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.deleteTrigger);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersBuildsTriggerInstance = InstanceType<
+  typeof WorkersBuildsTrigger
+>;

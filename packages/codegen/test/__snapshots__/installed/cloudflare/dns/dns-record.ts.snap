@@ -1,0 +1,679 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRecordInput,
+  UpdateRecordInput,
+  GetRecordOutput,
+} from "@notation/blueprints-cloudflare/dns";
+import { values } from "@notation/blueprints-cloudflare/dns/record";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { dns } from "src/api/dns";
+
+export type DNSRecordKey = {
+  ZoneId: string;
+  RecordId: string;
+};
+
+export type DNSRecordCreateParams = {
+  ZoneId: string;
+  Type: (typeof values)["type"][number];
+  RecordName: string;
+  Content?: string;
+  Data?: v.InferOutput<(typeof dnsRecordItems)["Data"]["value"]>;
+  Priority?: number;
+  Ttl?: number;
+  Proxied?: boolean;
+  Comment?: string;
+  Tags?: Array<string>;
+  Settings?: v.InferOutput<(typeof dnsRecordItems)["Settings"]["value"]>;
+  PrivateRouting?: boolean;
+};
+
+export type DNSRecordUpdateParams = {
+  Type: (typeof values)["type"][number];
+  RecordName: string;
+  Content?: string;
+  Data?: v.InferOutput<(typeof dnsRecordItems)["Data"]["value"]>;
+  Priority?: number;
+  Ttl?: number;
+  Proxied?: boolean;
+  Comment?: string;
+  Tags?: Array<string>;
+  Settings?: v.InferOutput<(typeof dnsRecordItems)["Settings"]["value"]>;
+  PrivateRouting?: boolean;
+};
+
+export type DNSRecordReadResult = {
+  Proxiable?: boolean;
+  CommentModifiedOn?: string;
+  Meta?: v.InferOutput<(typeof dnsRecordItems)["Meta"]["value"]>;
+  CreatedOn?: string;
+  ModifiedOn?: string;
+};
+
+export type DNSRecordSchema = {
+  Key: DNSRecordKey;
+  CreateParams: DNSRecordCreateParams;
+  UpdateParams: DNSRecordUpdateParams;
+  ReadResult: DNSRecordReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns RecordId.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/workers-routing/custom-domain, which has no
+//   resource in the package yet.
+const dnsRecord = resource<DNSRecordSchema>({
+  type: "cloudflare/dns/DNSRecord",
+  provider: "@notation/cloudflare/resources",
+});
+
+const dnsRecordItems = {
+  // TODO: derive ZoneId, or leave it a param that the user sets.
+  /** The record's zone. It is a path parameter of every call. */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The calls that the tests make between the reads: PATCH and PUT, with
+  //   changes of the name, the type and the content.
+  /** The record's identifier. */
+  RecordId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9002 invalid input:
+  //   another type.
+  // TODO: A PATCH or a PUT can change the type. The response then has a message
+  //   that says that this is deprecated.
+  /** The record's type. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.type),
+  },
+  // TODO: check: At most 255 characters, with at most 63 in each label. `*` as
+  //   the first label makes a wildcard.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9000 invalid input: a
+  //   name with a label of more than 63 characters, or with a space.
+  // TODO: A name without the zone's name at its end gets it. So a name in
+  //   another zone isn't refused: `a.example.com` becomes `a.example.com.{zone}`.
+  // TODO: The name is stored in lower case and in Punycode, without a dot at
+  //   its end. A list or a later read has to look for the stored name.
+  /**
+   * The whole name, with the zone.
+   *
+   * Constraint: At most 255 characters, with at most 63 in each label. `*` as the first label makes a wildcard.
+   */
+  RecordName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9005 invalid input: in an
+  //   A record, a value that isn't an IPv4 address.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9007
+  //   invalid input: an empty TXT record.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9015
+  //   invalid input: a TXT record of more than 4096 bytes in the wire format,
+  //   which has another byte for every 255 characters: 4081 characters without
+  //   quotes.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9039
+  //   invalid input: in a CNAME record, its own name.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9003 invalid input: in a
+  //   proxied A record, a private address such as `10.0.0.1`.
+  // TODO: required when type is A or AAAA or CNAME or MX or NS or OPENPGPKEY or
+  //   PTR or TXT, which the schema may not check.
+  // TODO: A host name is stored in lower case without a dot at its end, and an
+  //   IPv6 address in its short form.
+  // TODO: A TXT record is stored as it is sent, with quotes or without them. A
+  //   text sent without quotes is read back without them.
+  // TODO: A PATCH of a TXT record with an empty string doesn't change the
+  //   content.
+  /** The record's value, such as an IP address or a host name. Cloudflare builds it from `data` for a type that has `data`. */
+  Content: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when type is CAA or CERT or DNSKEY or DS or HTTPS or LOC or
+  //   NAPTR or SMIMEA or SRV or SSHFP or SVCB or TLSA or URI, which the schema
+  //   may not check.
+  // TODO: Cloudflare builds the `content` of a CAA record from `data`, and
+  //   ignores the `content` that a request sends. Other structured types weren't
+  //   tested with both.
+  // TODO: A PATCH of a CAA record can change some members of `data`, and keeps
+  //   those that it omits. A PUT needs them all. Other types weren't tested.
+  // TODO: An A record ignores `data`.
+  // TODO: A DNSKEY record that is accepted wasn't tested.
+  // TODO: data.tag: Another tag is accepted.
+  // TODO: data.priority: check: From 0 to 65535.
+  // TODO: data.weight: check: From 0 to 65535.
+  // TODO: data.port: check: From 0 to 65535.
+  // TODO: data.algorithm: check: From 0 to 255.
+  // TODO: data.key_tag: check: From 0 to 65535.
+  // TODO: data.protocol: check: From 0 to 255.
+  // TODO: data.digest: It is stored in upper case.
+  // TODO: data.digest_type: check: From 0 to 255.
+  // TODO: data.fingerprint: It is stored in upper case.
+  // TODO: data.usage: check: From 0 to 255.
+  // TODO: data.selector: check: From 0 to 255.
+  // TODO: data.matching_type: check: From 0 to 255.
+  // TODO: data.order: check: From 0 to 65535.
+  // TODO: data.preference: check: From 0 to 65535.
+  // TODO: data.replacement: It is stored with a dot at its end.
+  // TODO: data.lat_degrees: check: From 0 to 90.
+  // TODO: data.lat_minutes: check: From 0 to 59.
+  // TODO: data.lat_seconds: check: From 0 to 59.999.
+  // TODO: data.long_degrees: check: From 0 to 180.
+  // TODO: data.long_minutes: check: From 0 to 59.
+  // TODO: data.long_seconds: check: From 0 to 59.999.
+  // TODO: data.altitude: check: From -100000 to 42849672.95.
+  // TODO: data.size: check: From 0 to 90000000.
+  // TODO: data.precision_horz: check: From 0 to 90000000.
+  // TODO: data.precision_vert: check: From 0 to 90000000.
+  /** The parts of a record of a structured type. */
+  Data: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The record's flags: a number in a CAA or DNSKEY record, and a string in a NAPTR record. For CAA, DNSKEY and NAPTR records. */
+      flags: v.optional(v.unknown()),
+      /** The property, such as `issue`, `issuewild` or `iodef`. For CAA records. */
+      tag: v.optional(v.string()),
+      /** The property's value, or the service parameters, such as `alpn="h3,h2"`. For CAA, HTTPS and SVCB records. */
+      value: v.optional(v.string()),
+      /**
+       * The priority. Lower is preferred. For SRV, HTTPS and SVCB records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      priority: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The weight among records of the same priority. For SRV and URI records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      weight: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The service's port. For SRV records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      port: v.optional(v.pipe(v.number(), v.integer())),
+      /** The host name, or the URI of a URI record. For SRV, URI, HTTPS and SVCB records. */
+      target: v.optional(v.string()),
+      /**
+       * The algorithm's number. For CERT, DNSKEY, DS and SSHFP records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      algorithm: v.optional(v.pipe(v.number(), v.integer())),
+      /** The certificate, in Base64 for CERT and in hexadecimal for the others. For CERT, SMIMEA and TLSA records. */
+      certificate: v.optional(v.string()),
+      /**
+       * The key's tag. For CERT and DS records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      key_tag: v.optional(v.pipe(v.number(), v.integer())),
+      /** The certificate's or the fingerprint's type. For CERT and SSHFP records. */
+      type: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The protocol, which is 3. For DNSKEY records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      protocol: v.optional(v.pipe(v.number(), v.integer())),
+      /** The public key, in Base64. For DNSKEY records. */
+      public_key: v.optional(v.string()),
+      /** The key's digest, in hexadecimal. For DS records. */
+      digest: v.optional(v.string()),
+      /**
+       * The digest's algorithm. For DS records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      digest_type: v.optional(v.pipe(v.number(), v.integer())),
+      /** The key's fingerprint, in hexadecimal. For SSHFP records. */
+      fingerprint: v.optional(v.string()),
+      /**
+       * How the certificate is used. For SMIMEA and TLSA records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      usage: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * What part of the certificate is matched. For SMIMEA and TLSA records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      selector: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * How the certificate is matched. For SMIMEA and TLSA records.
+       *
+       * Constraint: From 0 to 255.
+       */
+      matching_type: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The order in which records are used. For NAPTR records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      order: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The preference among records of the same order. For NAPTR records.
+       *
+       * Constraint: From 0 to 65535.
+       */
+      preference: v.optional(v.pipe(v.number(), v.integer())),
+      /** The service. For NAPTR records. */
+      service: v.optional(v.string()),
+      /** The substitution. For NAPTR records. */
+      regex: v.optional(v.string()),
+      /** The replacement name. For NAPTR records. */
+      replacement: v.optional(v.string()),
+      /**
+       * Degrees of latitude. For LOC records.
+       *
+       * Constraint: From 0 to 90.
+       */
+      lat_degrees: v.optional(v.number()),
+      /**
+       * Minutes of latitude. For LOC records.
+       *
+       * Constraint: From 0 to 59.
+       */
+      lat_minutes: v.optional(v.number()),
+      /**
+       * Seconds of latitude. For LOC records.
+       *
+       * Constraint: From 0 to 59.999.
+       */
+      lat_seconds: v.optional(v.number()),
+      /**
+       * Degrees of longitude. For LOC records.
+       *
+       * Constraint: From 0 to 180.
+       */
+      long_degrees: v.optional(v.number()),
+      /**
+       * Minutes of longitude. For LOC records.
+       *
+       * Constraint: From 0 to 59.
+       */
+      long_minutes: v.optional(v.number()),
+      /**
+       * Seconds of longitude. For LOC records.
+       *
+       * Constraint: From 0 to 59.999.
+       */
+      long_seconds: v.optional(v.number()),
+      /**
+       * Altitude in metres. For LOC records.
+       *
+       * Constraint: From -100000 to 42849672.95.
+       */
+      altitude: v.optional(v.number()),
+      /**
+       * Size in metres. For LOC records.
+       *
+       * Constraint: From 0 to 90000000.
+       */
+      size: v.optional(v.number()),
+      /**
+       * Horizontal precision in metres. For LOC records.
+       *
+       * Constraint: From 0 to 90000000.
+       */
+      precision_horz: v.optional(v.number()),
+      /**
+       * Vertical precision in metres. For LOC records.
+       *
+       * Constraint: From 0 to 90000000.
+       */
+      precision_vert: v.optional(v.number()),
+      /** North or south. For LOC records. */
+      lat_direction: v.optional(v.picklist(values["data.lat_direction"])),
+      /** East or west. For LOC records. */
+      long_direction: v.optional(v.picklist(values["data.long_direction"])),
+    }),
+  },
+  // TODO: check: From 0 to 65535.
+  // TODO: required when type is MX or URI, which the schema may not check.
+  // TODO: An A record ignores it.
+  // TODO: An SRV record returns its `data.priority` here too.
+  /**
+   * The priority of an MX or URI record. Lower is preferred.
+   *
+   * Constraint: From 0 to 65535.
+   */
+  Priority: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1, or from 60 to 86400. The docs give 30 as the least value on
+  //   an Enterprise zone.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9021 invalid input: from
+  //   2 to 59, or more than 86400.
+  // TODO: 0 is stored as 1.
+  // TODO: A proxied record has the TTL 1, and ignores the one that is sent.
+  //   When it stops being proxied it keeps 1, and doesn't return to an earlier
+  //   TTL.
+  /**
+   * How long resolvers keep the record, in seconds. 1 means automatic.
+   *
+   * Constraint: 1, or from 60 to 86400. The docs give 30 as the least value on an Enterprise zone.
+   *
+   * Default: `1`.
+   */
+  Ttl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9004
+  //   invalid input: `true`, in a record that isn't an A, AAAA or CNAME record.
+  /**
+   * Whether Cloudflare answers with its own addresses and passes the traffic on to the record's target.
+   *
+   * Default: `false`.
+   */
+  Proxied: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Whether the record can be proxied. */
+  Proxiable: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: At most 100 graphic characters on a Free zone, and 500 on
+  //   other plans.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9313 invalid input: more
+  //   than 100 characters, on a Free zone.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9311 invalid input: a
+  //   comment with a line break.
+  /**
+   * A comment. It isn't in DNS answers.
+   *
+   * Constraint: At most 100 graphic characters on a Free zone, and 500 on other plans.
+   *
+   * Default: `null`.
+   */
+  Comment: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: It is returned only while the record has a comment.
+  /**
+   * When the comment was last changed.
+   *
+   * Default: the read leaves it out.
+   */
+  CommentModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: At most 20, with at most 32 characters in the name and 100 in
+  //   the value. A Free zone has none.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9300 quota: any tag, on a
+  //   Free zone.
+  /**
+   * Tags of the form `name:value`. They aren't in DNS answers.
+   *
+   * Constraint: At most 20, with at most 32 characters in the name and 100 in the value. A Free zone has none.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: settings.ipv4_only: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9227 refused: `true`, on
+  //   a Free zone.
+  // TODO: settings.ipv4_only: accepted only when type is A or AAAA or CNAME.
+  // TODO: settings.ipv6_only: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records with 9227 refused: `true`, on a Free zone.
+  // TODO: settings.ipv6_only: accepted only when type is A or AAAA or CNAME.
+  // TODO: settings.flatten_cname: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records with 9226 refused: `true`, on a Free zone.
+  // TODO: settings.flatten_cname: accepted only when type is CNAME.
+  // TODO: GET /zones/{zone_id}/dns_records/{dns_record_id} doesn't return it.
+  /**
+   * Settings that only some plans have.
+   *
+   * Default: `{}`.
+   */
+  Settings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether a proxied record has only A answers. */
+      ipv4_only: v.optional(v.boolean()),
+      /** Whether a proxied record has only AAAA answers. */
+      ipv6_only: v.optional(v.boolean()),
+      /** Whether a CNAME record is answered with the addresses of its target. */
+      flatten_cname: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9231 refused: `true`, on
+  //   an account without the feature.
+  // TODO: accepted only when type is A or AAAA.
+  // TODO: GET /zones/{zone_id}/dns_records/{dns_record_id} doesn't return it.
+  /** Whether the traffic of a proxied record reaches its target over a private network. */
+  PrivateRouting: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: meta.read_only: while true, blocks PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, DELETE
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, POST
+  //   /zones/{zone_id}/dns_records/batch.
+  // TODO: meta.read_only: The record of a Workers custom domain and the records
+  //   of a sending domain, other than its DMARC record, have it.
+  // TODO: meta.origin_worker_id: Only the record of a custom domain has it.
+  // TODO: meta.email_routing: Only such a record has it.
+  // TODO: meta.shadowed_by: It is returned only for a request with
+  //   `include_shadow_metadata`.
+  /** Facts about the record. */
+  Meta: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Whether another Cloudflare product manages the record. The DNS API then refuses to change or delete it. */
+      read_only: v.optional(v.boolean()),
+      /** The id of the Workers custom domain that the record belongs to. */
+      origin_worker_id: v.optional(v.string()),
+      /** Whether the record belongs to a sending domain or to Email Routing. */
+      email_routing: v.optional(v.boolean()),
+      /** The ids of the NS records that hide the record from DNS answers. */
+      shadowed_by: v.optional(v.array(v.string())),
+      /** How many records an NS record hides. */
+      shadowed_records_count: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** When the record was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A PATCH that changes nothing keeps it.
+  /** When the record was last changed. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: DNSRecordCreateParams): CreateRecordInput => ({
+  zone_id: params.ZoneId,
+  type: params.Type,
+  name: params.RecordName,
+  content: params.Content,
+  data: params.Data,
+  priority: params.Priority,
+  ttl: params.Ttl,
+  proxied: params.Proxied,
+  comment: params.Comment,
+  tags: params.Tags,
+  settings: params.Settings,
+  private_routing: params.PrivateRouting,
+});
+
+const updateRequest = (
+  key: DNSRecordKey,
+  params: DNSRecordUpdateParams,
+): UpdateRecordInput => ({
+  zone_id: key.ZoneId,
+  dns_record_id: key.RecordId,
+  type: params.Type,
+  name: params.RecordName,
+  content: params.Content,
+  data: params.Data,
+  priority: params.Priority,
+  ttl: params.Ttl,
+  proxied: params.Proxied,
+  comment: params.Comment ?? null,
+  tags: params.Tags,
+  settings: params.Settings,
+  private_routing: params.PrivateRouting,
+});
+
+const keyRequest = (key: DNSRecordKey) => ({
+  zone_id: key.ZoneId,
+  dns_record_id: key.RecordId,
+});
+
+const readParams = (output: GetRecordOutput) => ({
+  Type: output.type,
+  RecordName: output.name,
+  Content: output.content,
+  Data: output.data,
+  Priority: output.priority,
+  Ttl: output.ttl,
+  Proxied: output.proxied,
+  Proxiable: output.proxiable,
+  Comment: output.comment,
+  CommentModifiedOn: output.comment_modified_on,
+  Tags: output.tags,
+  Meta: output.meta,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+});
+
+/**
+ * A DNS record of a Cloudflare zone, which Cloudflare answers with its content
+ * or, when proxied, with its own addresses.
+ *
+ * Follows the blueprint `cloudflare/dns/record` at version 1.0.0.
+ */
+export const DNSRecord = dnsRecord
+  .defineSchema(dnsRecordItems)
+  .defineOperations({
+    // TODO: POST /zones/{zone_id}/dns_records/batch can make the step instead
+    //   of POST /zones/{zone_id}/dns_records.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "duplicate", with
+    //   81058 already exists.
+    // TODO: DNS answers have a new record, or a change of one, some seconds
+    //   after the call returns. The test allows two minutes.
+    // TODO: Cloudflare's docs say that an NS record can't share its name with a
+    //   record of another type. The API accepts an A record at the name of an NS
+    //   record.
+    // TODO: A Workers custom domain's record refuses an A record of its name,
+    //   but not a TXT record.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await dns.createRecord(createRequest(params));
+        return { RecordId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /zones/{zone_id}/dns_records/{dns_record_id}
+    //   leaves out include_shadow_metadata, which no field maps. Whether `meta`
+    //   says which NS records hide a record.
+    read: async (key) => {
+      let output: GetRecordOutput | undefined;
+      try {
+        output = await dns.getRecord(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dns.getRecord);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("DNSRecord was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT /zones/{zone_id}/dns_records/{dns_record_id} or POST
+    //   /zones/{zone_id}/dns_records/batch can make the step instead of PATCH
+    //   /zones/{zone_id}/dns_records/{dns_record_id}.
+    update: async (key, _patch, params) => {
+      try {
+        await dns.updateRecord(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: POST /zones/{zone_id}/dns_records/batch can make the step instead
+    //   of DELETE /zones/{zone_id}/dns_records/{dns_record_id}.
+    delete: async (key) => {
+      try {
+        await dns.deleteRecord(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dns.deleteRecord);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type DNSRecordInstance = InstanceType<typeof DNSRecord>;

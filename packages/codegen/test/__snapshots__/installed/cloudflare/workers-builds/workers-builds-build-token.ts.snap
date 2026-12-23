@@ -1,0 +1,204 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateBuildTokenInput,
+  ListBuildTokensOutput,
+} from "@notation/blueprints-cloudflare/workers-builds";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersBuilds } from "src/api/workers-builds";
+
+export type WorkersBuildsBuildTokenKey = {
+  AccountId: string;
+  BuildTokenUuid: string;
+};
+
+export type WorkersBuildsBuildTokenCreateParams = {
+  AccountId: string;
+  BuildTokenName: string;
+  BuildTokenSecret?: string;
+  CloudflareTokenId?: string;
+};
+
+export type WorkersBuildsBuildTokenUpdateParams = {};
+
+export type WorkersBuildsBuildTokenReadResult = {
+  OwnerType?: string;
+};
+
+export type WorkersBuildsBuildTokenSchema = {
+  Key: WorkersBuildsBuildTokenKey;
+  CreateParams: WorkersBuildsBuildTokenCreateParams;
+  UpdateParams: WorkersBuildsBuildTokenUpdateParams;
+  ReadResult: WorkersBuildsBuildTokenReadResult;
+};
+
+// TODO: There is no call that reads one build token. Find it in the list, and
+//   read every page.
+// TODO: Names need not be unique. Each create makes a new build token, also for
+//   the same API token and name.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns BuildTokenUuid.
+// TODO: depend on cloudflare/tokens/user-token, which has no resource in the
+//   package yet.
+const workersBuildsBuildToken = resource<WorkersBuildsBuildTokenSchema>({
+  type: "cloudflare/workers-builds/WorkersBuildsBuildToken",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersBuildsBuildTokenItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: No call changes a build token.
+  /** The build token's ID, a UUID. */
+  BuildTokenUuid: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: No call changes a build token. A different name needs a new build
+  //   token.
+  /** A label for the build token. */
+  BuildTokenName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The create stores the value without checking it. It accepted a value
+  //   that is not a token, a token whose ID differs from `cloudflare_token_id`
+  //   and an account-owned token.
+  // TODO: A build that uses a value that is not a token stops with
+  //   `build_outcome` `terminated`.
+  // TODO: A Worker build configuration for a Cloudflare Artifacts repository is
+  //   refused unless the token can read the repository.
+  // TODO: Cloudflare documents that only user-owned tokens work as build
+  //   tokens.
+  /** The value of the API token that builds use. */
+  BuildTokenSecret: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/tokens/user-token doesn't exist, Cloudflare
+  //   accepts the call.
+  /** The ID of the API token in `build_token_secret`. */
+  CloudflareTokenId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /**
+   * Who owns the API token. Every build token seen had `user`.
+   *
+   * Default: `user`.
+   */
+  OwnerType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersBuildsBuildTokenCreateParams,
+): CreateBuildTokenInput => ({
+  account_id: params.AccountId,
+  build_token_name: params.BuildTokenName,
+  build_token_secret: params.BuildTokenSecret,
+  cloudflare_token_id: params.CloudflareTokenId,
+});
+
+const readRequest = (key: WorkersBuildsBuildTokenKey) => ({
+  account_id: key.AccountId,
+});
+
+const deleteRequest = (key: WorkersBuildsBuildTokenKey) => ({
+  account_id: key.AccountId,
+  build_token_uuid: key.BuildTokenUuid,
+});
+
+const readParams = (
+  output: NonNullable<ListBuildTokensOutput["result"]>[number],
+) => ({
+  BuildTokenName: output.build_token_name,
+  CloudflareTokenId: output.cloudflare_token_id,
+  OwnerType: output.owner_type,
+});
+
+/**
+ * A user-owned Cloudflare API token registered with Workers Builds, which
+ * builds use to run their deploy command.
+ *
+ * Follows the blueprint `cloudflare/workers-builds/build-token` at version 1.0.0.
+ */
+export const WorkersBuildsBuildToken = workersBuildsBuildToken
+  .defineSchema(workersBuildsBuildTokenItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "duplicate" and one with other input with "duplicate".
+    create: async (params) => {
+      try {
+        const output = await workersBuilds.createBuildToken(
+          createRequest(params),
+        );
+        return { BuildTokenUuid: output.build_token_uuid };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/builds/tokens leaves out
+    //   page, which no field maps. The page, from 1. 1 by default.
+    // TODO: the request of GET /accounts/{account_id}/builds/tokens leaves out
+    //   per_page, which no field maps. The page size, from 1 to 200. 50 by
+    //   default.
+    // TODO: GET /accounts/{account_id}/builds/tokens returns its result in
+    //   pages, and the draft reads only the first page.
+    read: async (key) => {
+      let output: ListBuildTokensOutput | undefined;
+      try {
+        output = await workersBuilds.listBuildTokens(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.result?.find(
+        (entry) => entry.build_token_uuid === key.BuildTokenUuid,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "WorkersBuildsBuildToken was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: The delete only removes the registration. The API token stays
+    //   active.
+    // TODO: The delete of a build token that a trigger uses succeeds. The
+    //   trigger can't start builds afterwards.
+    delete: async (key) => {
+      try {
+        await workersBuilds.deleteBuildToken(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.deleteBuildToken);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersBuildsBuildTokenInstance = InstanceType<
+  typeof WorkersBuildsBuildToken
+>;
