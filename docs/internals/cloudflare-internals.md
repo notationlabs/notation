@@ -213,7 +213,7 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 - `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow. The guard is not `rejectReplace`, except for `AccountId`, because the flag can't allow a change that `rejectReplace` refuses.
 - `read` returns only `AccountId` and `IndexName`. Drift in an immutable field plans a replace without calling `rejectChange`, so a `Config` or `Description` that `read` returned could delete the vectors of an index that was created again outside notation.
 
-`create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy never takes over an index that it didn't create.
+`create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy doesn't take over an existing index after a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an index that has the name.
 
 ## Containers
 

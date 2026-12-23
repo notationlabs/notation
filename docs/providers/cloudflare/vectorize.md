@@ -76,6 +76,8 @@ If you don't need the vectors, change the config and replace the index in place.
 
 The plan ends with the [`notation deploy`](../../cli/deploy.md) command that replaces the index. Deploy deletes the old index first. If Cloudflare then refuses the new config, the index is missing until you deploy a config that Cloudflare accepts.
 
+This protection covers only a replace. When you remove an index from your code, the next deploy deletes the index and its vectors. `notation destroy` also deletes them.
+
 A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to another stage.
 
 ## Reference

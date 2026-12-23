@@ -142,7 +142,7 @@ describeE2e("VectorizeIndex", () => {
     });
 
     await expect(project.notation("deploy")).rejects.toThrow(
-      "deploy would delete it with its vectors",
+      "a replace deletes it with its vectors",
     );
     expect(await getIndex(products)).toEqual(before);
   });
@@ -205,10 +205,11 @@ describeE2e("VectorizeIndex", () => {
     expect(await getIndex(taken)).toEqual(before);
   });
 
-  it("deletes the indexes on destroy", async () => {
+  it("deletes its own indexes on destroy, and no other index", async () => {
     await project.notation("destroy");
 
     expect(await getIndex(products)).toBeUndefined();
     expect(await getIndex(articles)).toBeUndefined();
+    expect(await getIndex(taken)).toBeDefined();
   });
 });

@@ -131,7 +131,9 @@ const alreadyExists = (key: VectorizeIndexKey) =>
  */
 export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
   // Check first, so that deploy doesn't take an existing index over after a
-  // create whose outcome is unknown.
+  // create whose outcome is unknown. This only holds if the attempt reached
+  // the check. If the process stops before it, the next deploy can still take
+  // over an index that has the name.
   create: async (params) => {
     if (await indexExists(params)) throw new Error(alreadyExists(params));
     try {
@@ -174,7 +176,7 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
 
   rejectChange: (_previous, _desired, { replace }) =>
     replace
-      ? "Cloudflare can't change a Vectorize index, so deploy would delete it with its vectors and create an empty one. To keep the vectors, undo the change, or declare another index with a new ID and name. To replace the index anyway, run `notation plan` with --replace and --override-loss-protection."
+      ? "Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors and creates an empty one. To keep the vectors, leave the index as it is, and declare another one with a new ID and name. To replace the index anyway, run `notation plan` with --replace and --override-loss-protection."
       : undefined,
 
   deriveParams: () => ({ AccountId: accountId() }),

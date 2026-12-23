@@ -243,7 +243,11 @@ describe("the config of a VectorizeIndex", () => {
 });
 
 describe("a change to a VectorizeIndex", () => {
-  const plan = async (changes: object, overrides?: Overrides) => {
+  const plan = async (
+    changes: object,
+    overrides?: Overrides,
+    recorded: object = params,
+  ) => {
     const resource = new VectorizeIndex("index:products", {
       config: { ...config, ...changes },
     });
@@ -251,7 +255,7 @@ describe("a change to a VectorizeIndex", () => {
       app: "app",
       stage: "test",
       resources: [resource],
-      state: stateWith(params),
+      state: stateWith(recorded),
       driftDetection: false,
       deploymentId: "app:test",
       overrides,
@@ -265,7 +269,15 @@ describe("a change to a VectorizeIndex", () => {
     { Config: { dimensions: 1536, metric: "cosine" } },
   ])("is refused, as it would delete the vectors: %j", async (changes) => {
     await expect(plan(changes)).rejects.toThrow(
-      "index:products: Cloudflare can't change a Vectorize index, so deploy would delete it with its vectors",
+      "index:products: Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors",
+    );
+  });
+
+  it("is refused with only --replace, also when no param changes", async () => {
+    await expect(
+      plan({}, { replace: [{ id: "index:products" }] }),
+    ).rejects.toThrow(
+      "To replace it, pass --override-loss-protection index:products with --replace.",
     );
   });
 
@@ -306,17 +318,10 @@ describe("a change to a VectorizeIndex", () => {
 
   it("isn't needed when an unset description is set to an empty one", async () => {
     const { Description: _, ...unset } = params;
-    const resource = new VectorizeIndex("index:products", {
-      config: { ...config, Description: "" },
-    });
-    const { nodes } = await createPlan({
-      app: "app",
-      stage: "test",
-      resources: [resource],
-      state: stateWith(unset),
-      driftDetection: false,
-    });
-    expect(nodes[0]).toMatchObject({ decision: "noop" });
+
+    await expect(
+      plan({ Description: "" }, undefined, unset),
+    ).resolves.toMatchObject({ decision: "noop" });
   });
 });
 
