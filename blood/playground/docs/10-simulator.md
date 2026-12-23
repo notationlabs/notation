@@ -18,4 +18,4 @@ It runs your code, and it finds the receivers in the infrastructure that you dec
 
 Values that a function writes to a store are kept in `.notation/sim.json`, so the next run can read them.
 
-[The simulator page](/sim) draws the messages as they move. Click a function to run it.
+The [Simulator tab](/#simulator) of the playground draws the messages as they move. Click a function to run it.

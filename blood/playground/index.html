@@ -5,7 +5,7 @@
 <title>Notation</title>
 <link rel="stylesheet" href="/style.css">
 
-<nav><a href="/">Playground</a><a href="/sim">Simulator</a><a href="/docs">Docs</a></nav>
+<nav><a href="/">Playground</a><a href="/docs">Docs</a></nav>
 
 <main id="play">
   <section id="left">
@@ -13,6 +13,10 @@
     <div id="editor"><div><pre aria-hidden="true"></pre><textarea aria-label="Code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div></div>
   </section>
   <section id="right">
+    <div id="views" role="tablist">
+      <button role="tab" data-view="infrastructure">Infrastructure</button>
+      <button role="tab" data-view="simulator">Simulator</button>
+    </div>
     <div id="problem" role="status"></div>
     <div id="graph"></div>
     <div id="terminal">
@@ -27,12 +31,8 @@ import { get, highlight } from "/shared.js";
 import { drawInfrastructure } from "/infrastructure.js";
 import { callTo, drawSimulation, replay } from "/simulator.js";
 
-const simulating = location.pathname === "/sim";
-
 const $ = (selector) => document.querySelector(selector);
-for (const link of document.querySelectorAll("nav a")) {
-  link.classList.toggle("on", link.pathname === location.pathname);
-}
+$("nav a").className = "on";
 
 const post = async (url, value = {}) => {
   const response = await fetch(url, { method: "POST", body: JSON.stringify(value) });
@@ -44,12 +44,12 @@ const post = async (url, value = {}) => {
 
 const code = $("#editor textarea");
 let files = [];
-let current = sessionStorage[`file:${location.pathname}`] ?? (simulating ? "runtime/checkout.blood" : "infra/shop.blood");
+let current = sessionStorage.file ?? "infra/shop.blood";
 let typing;
 
 function showFile() {
   const file = files.find((f) => f.name === current) ?? files[0];
-  current = sessionStorage[`file:${location.pathname}`] = file.name;
+  current = sessionStorage.file = file.name;
   const folders = Map.groupBy(files, (f) => f.name.split("/").slice(0, -1).join("/"));
   $("#files").replaceChildren(...[...folders].map(([folder, inside]) => {
     const group = document.createElement("div");
@@ -92,6 +92,7 @@ code.onkeydown = (event) => {
 };
 
 let plans = 0;
+let planned;
 async function plan() {
   const mine = ++plans;
   $("#graph").classList.add("stale");
@@ -105,9 +106,42 @@ async function plan() {
   $("#problem").textContent = result.problem ?? "";
   if (result.problem) return;
   $("#graph").classList.remove("stale");
-  if (simulating) drawSimulation($("#graph"), result, ask);
-  else drawInfrastructure($("#graph"), result);
+  planned = result;
+  drawGraph();
 }
+
+// The two views of the infrastructure. The hash keeps the view on a reload.
+
+const simulating = () => location.hash === "#simulator";
+
+function drawGraph() {
+  if (!planned) return;
+  if (simulating()) drawSimulation($("#graph"), planned, ask);
+  else drawInfrastructure($("#graph"), planned);
+}
+
+function showView() {
+  for (const tab of document.querySelectorAll("#views button")) {
+    tab.ariaSelected = String((tab.dataset.view === "simulator") === simulating());
+  }
+  drawGraph();
+}
+
+const openView = (view) => {
+  history.replaceState(null, "", view === "simulator" ? "#simulator" : location.pathname);
+  showView();
+};
+
+const suggestion = () => (simulating() ? callTo("checkout") : "notation plan");
+
+for (const tab of document.querySelectorAll("#views button")) {
+  tab.onclick = () => {
+    const untouched = !input.value || input.value === suggestion();
+    openView(tab.dataset.view);
+    if (untouched) input.value = suggestion();
+  };
+}
+onhashchange = showView;
 
 /** Puts a command in the prompt. */
 function ask(command) {
@@ -149,7 +183,10 @@ $("#prompt").onsubmit = async (event) => {
       await plan();
     } else {
       print(command, "command");
-      const called = simulating && command.match(/^sim (\S+) '([^']*)'/);
+      const called = command.match(/^sim (\S+) '([^']*)'/);
+      // Show the view that the command is about.
+      if (called && !simulating()) openView("simulator");
+      if (/^notation /.test(command) && simulating()) openView("infrastructure");
       if (called) sessionStorage[`event:${called[1]}`] = called[2];
       const { code, output } = await post("/run", { command });
       if (called && !code) await replay(output, print);
@@ -174,7 +211,8 @@ $("#terminal").onclick = () => getSelection().isCollapsed && input.focus();
 
 files = await get("/files");
 showFile();
-input.value = simulating ? callTo("checkout") : "notation plan";
+showView();
+input.value = suggestion();
 plan();
 </script>
 </html>

@@ -64,4 +64,4 @@ pub fn count(
 
 `record` and `count` are separate Workers. When `record` calls `count`, it is a normal function call inside the same Worker.
 
-A function's ID is its name without the namespace, so two functions of the same kind can't have the same name.
+A function's ID includes the namespaces inside `runtime`, so functions in different files can have the same name. `runtime.views.count` has the ID `views-count`, and `runtime.checkout` has the ID `checkout`. If you move a function to another namespace, the next deploy replaces it.

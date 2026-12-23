@@ -3,8 +3,8 @@ import { draw, element } from "/graph.js";
 const samples = {
   checkout: '{"id":"1","item":"tea"}',
   ship: '{"id":"1","item":"tea"}',
-  record: '{"page":"/"}',
-  count: '{"page":"/"}',
+  "views-record": '{"page":"/"}',
+  "views-count": '{"page":"/"}',
 };
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");

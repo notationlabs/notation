@@ -45,8 +45,8 @@ priv struct ScriptParams {
 }
 
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
-    if std.meta.def_info(s, s.target).name.contains("_") {
-        return .Refuse { field: "", reason: "a Worker's name can't have an underscore" }
+    if notation.function_id(std.meta.def_info(s, s.target).path).contains("_") {
+        return .Refuse { field: "", reason: "a Worker's name and namespace can't have an underscore" }
     }
     try {
         notation.derive_function(s, .{

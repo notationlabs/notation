@@ -13,8 +13,8 @@ body { height: 100dvh; display: flex; flex-direction: column; background: var(--
 button { all: unset; cursor: pointer }
 button:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--blood); outline-offset: 3px }
 nav { display: flex; gap: 20px; padding: 10px 20px; border-bottom: 1px solid var(--line) }
-nav a, #files button { color: var(--quiet); text-decoration: none }
-nav a.on, #files .on { color: var(--text) }
+nav a, #files button, #views button { color: var(--quiet); text-decoration: none }
+nav a.on, #files .on, #views [aria-selected=true] { color: var(--text) }
 main { flex: 1; min-height: 0 }
 
 #play { display: grid; grid-template-columns: 1fr 1fr }
@@ -29,7 +29,8 @@ main { flex: 1; min-height: 0 }
 #editor pre, #editor textarea { padding: 14px 20px 60px; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
 #editor textarea { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text) }
 
-#graph { flex: 0 0 56%; min-height: 0; padding: 20px; display: grid; place-items: center; border-bottom: 1px solid var(--line) }
+#views { display: flex; gap: 20px; padding: 12px 20px 0; font-size: 14px }
+#graph { flex: 0 0 54%; min-height: 0; padding: 20px; display: grid; place-items: center; border-bottom: 1px solid var(--line) }
 #graph.stale svg { opacity: .35 }
 svg { width: 100%; height: 100%; font: 13px var(--mono) }
 .node rect { fill: var(--bg); stroke: var(--text) }
@@ -53,7 +54,7 @@ svg { width: 100%; height: 100%; font: 13px var(--mono) }
 #log .command:first-child { margin-top: 0 }
 #log .command::before, #prompt::before { content: "$ "; color: var(--quiet) }
 #log .bad, #problem { color: var(--blood) }
-#problem { flex: 0 0 56%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+#problem { flex: 0 0 54%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 #problem:empty, #problem:not(:empty) + #graph { display: none }
 #prompt { display: flex; margin-top: 14px; white-space: pre }
 #prompt input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: inherit; font: inherit }

@@ -28,7 +28,7 @@ The derive adds `checkout.lambda`. Infra code calls it to add the function to th
 runtime.checkout.lambda(.{ orders })
 ```
 
-On a Worker, the derive adds `.worker` instead. The function's name is its ID.
+On a Worker, the derive adds `.worker` instead. The function's ID is its name, `checkout`. See [Layout](/docs/layout) for functions in a nested namespace.
 
 ## Events and results
 

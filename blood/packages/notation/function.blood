@@ -166,7 +166,7 @@ pub fn derive_function(
     })
     let block = std.meta.block_tail(mut b, stmts, handle)
 
-    let name_e = std.meta.str_lit(mut b, info.name)
+    let name_e = std.meta.str_lit(mut b, function_id(info.path))
     let declare_fn = std.meta.declared_use(s, node.declare)?
     let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
     let options_e = std.meta.param(mut b, 1)
@@ -205,6 +205,20 @@ pub fn derive_function(
         })
     }
     std.meta.items(b, items)
+}
+
+/// The ID of the function at `path`: its name, after the namespaces that are
+/// inside `runtime`. `shop.runtime.views.count` is `views-count`.
+pub fn function_id(path: str) -> str {
+    let parts = path.split(".")
+    // Without a `runtime` namespace, only the app's own is left out.
+    let start: u64 = 1
+    for i in 0..parts.len() {
+        if parts[i] == "runtime" {
+            start = i + 1
+        }
+    }
+    std.text.join([parts[i].clone() for i in start..parts.len()], "-")
 }
 
 priv fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {

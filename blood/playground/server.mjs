@@ -220,7 +220,6 @@ const page = (name, type) => (_, response) => {
 
 const routes = {
   "GET /": page("index.html", "text/html"),
-  "GET /sim": page("index.html", "text/html"),
   "GET /docs": page("docs.html", "text/html"),
   "GET /style.css": page("style.css", "text/css"),
   ...Object.fromEntries(

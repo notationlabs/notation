@@ -2,7 +2,7 @@ import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
 import { counts } from "infra/shop";
 
 export const count = $worker({
-  id: "count",
+  id: "views-count",
   compatibilityDate: "2026-10-12",
   bindings: () => ({ counts }),
 });
