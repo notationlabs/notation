@@ -93,12 +93,15 @@ export async function* deploy(
       ...opts,
       recordedOutputs,
       getPrefetched,
+      // Not a step: a replay must see what an earlier delivery finished.
+      applied: await opts.state.appliedRotations(opts.executionId),
+      rotations: new Map(),
     };
     // `apply` throws when a resource failed or was blocked, and the cleanup
     // then does not run. A dependent that a failed apply did not move keeps
     // the retired instance that it still uses.
-    const changes = yield* apply(step, deployOpts);
-    yield* cleanup(step, deployOpts, changes);
+    yield* apply(step, deployOpts);
+    yield* cleanup(step, deployOpts);
   });
 }
 

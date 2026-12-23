@@ -25,6 +25,13 @@
  *                              apply graph, to find the records that block
  *                              a delete-first replace. Only made when a
  *                              class blocks the delete of another
+ *   notation:apply:finished    the record that every node of the apply
+ *                              graph has finished, which a redelivery
+ *                              reads before it replays the graph
+ *   *:needed                   whether deploy had no value in memory for a
+ *                              credential when an operation needed it
+ *   *:round:<n>                what a refresh or repair node ran for, in
+ *                              each delivery that rotated again
  *   notation:deploy:<id>:*     the decide, replace-delete and apply nodes
  *                              of a resource
  *   notation:deploy:<id>:placeholder:*   those nodes, for the placeholder
@@ -58,11 +65,6 @@
  *   notation:destroy:<id>:*    per-resource deletion steps
  *   notation:cleanup           the `step.dag` of the deletes of deploy's
  *                              cleanup, or of destroy
- *   notation:cleanup:changes   a hash of the changes by refresh and repair
- *                              nodes that deploy's first cleanup followed
- *   notation:cleanup:<changes>[:orphans:*|:retired:<id>:*]   the same
- *                              steps as below, for the cleanup of a
- *                              redelivery that made other changes
  *   notation:orphans:list      the one read of persisted state by
  *                              deploy's cleanup, or by destroy
  *   notation:orphans:<id>:*    the delete of an orphan, by deploy's
@@ -126,8 +128,6 @@
  *   state:<write>:<id>[:<stage>]:after-takeover   a write that follows a
  *                              takeover, with one :after-takeover for each
  *                              takeover it follows
- *   state:<write>:<id>[:<stage>]:cleanup:<changes>   a write by such a
- *                              cleanup of a redelivery
  *   state:delete:<id>:replace:<replaced id>   the removal of a dependent
  *                              that blocks the delete of <replaced id>
  *   *:replace:delete:*         delete-first replacement, first half: the

@@ -1043,7 +1043,7 @@ describe("a redelivery after the operation of a resource that takes a credential
     await runtime.nextProcess("second", declared(["a"]));
 
     // The comparison after the takeover found `b` behind, and updated it.
-    expect(provider.calls.slice(-1)).toEqual(["update b"]);
+    expect(provider.calls.slice(-2).sort()).toEqual(["update a", "update b"]);
     expect(staleSecrets(provider)).toEqual([]);
     expect(await recordedVersion(runtime, "secret:b")).toBe(
       await recordedVersion(runtime, "token", "output"),
@@ -1251,7 +1251,8 @@ describe("a redelivery after a crash inside the create of a resource that takes 
     await runtime.abandon("second");
     provider.calls.length = 0;
     await runtime.nextProcess("second", declared());
-    expect(provider.calls).toEqual(["rotate token-0", "update a", "update b"]);
+    expect(provider.calls[0]).toBe("rotate token-0");
+    expect(provider.calls.slice(1).sort()).toEqual(["update a", "update b"]);
     expect(staleSecrets(provider)).toEqual([]);
     const current = await recordedVersion(runtime, "token", "output");
     expect(current).not.toBe(sent);

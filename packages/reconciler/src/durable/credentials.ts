@@ -6,7 +6,11 @@ import {
   type BaseResource,
   type CredentialMarker,
 } from "@notation/resource";
-import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  isCreatingRecord,
+  VersionConflict,
+  type StateNode,
+} from "@notation/state";
 import { scrubError } from "@notation/utils";
 import {
   credentialKey,
@@ -18,6 +22,7 @@ import {
   holdsCredential,
   getOperationState,
   recordSecretStrings,
+  replaceLostCredential,
 } from "../credentials";
 import {
   emitLifecycleEvent,
@@ -198,9 +203,18 @@ export async function* obtainCredentials(
     // Recorded, because the steps below must run again on replay, when the
     // value that they obtained is already in memory.
     const needed = yield* base.run("needed", () => !held());
-    if (!needed && held()) continue;
+    const rotations = opts.applied?.[base.prefix];
+    if (!needed) {
+      if (held() || (opts.applied && !rotations)) continue;
+    }
     if (isCredentialSource(producer)) {
-      yield* loadSourceCredential(base, opts, producer);
+      // Without events when the first delivery had the value, as a later
+      // replay that has it again skips the load.
+      yield* loadSourceCredential(
+        base,
+        needed ? opts : { ...opts, emit: undefined },
+        producer,
+      );
       continue;
     }
     if (!producer.rotate?.[name]) {
@@ -231,17 +245,35 @@ export async function* obtainCredentials(
     if (!mayRotate) return true;
 
     rotated = true;
-    // A redelivery finds the version of an earlier attempt in the journal,
-    // without its value, so it rotates again.
+    // A redelivery in a new process finds the version of an earlier attempt
+    // in the journal, without its value, so it rotates again. Once the apply
+    // graph has finished, it only replays the attempts.
+    const lost = [getCredentialVersion(producer, name)];
     for (let attempt = 0; ; attempt += 1) {
       const scope = base.scope(String(attempt));
       const version = yield* rotateStep(scope, opts, producer, name);
       // Before the check below, so that every attempt replays its steps.
       const session = yield* openStateSession(scope, opts, producer);
       if (session.node && !isCreatingRecord(session.node)) {
-        yield* recordCredential(session, producer, name, version);
+        try {
+          yield* recordCredential(session, producer, name, version);
+        } catch (error) {
+          // This delivery may have changed the record since an earlier one
+          // read it. The next attempt records a newer version anyway.
+          if (holdsCredential(version) || !(error instanceof VersionConflict)) {
+            throw error;
+          }
+        }
       }
-      if (holdsCredential(version)) break;
+      opts.rotations.set(base.prefix, attempt + 1);
+      if (holdsCredential(version)) {
+        for (const old of lost) {
+          if (old !== null) replaceLostCredential(old, version);
+        }
+        break;
+      }
+      if (rotations !== undefined && attempt + 1 >= rotations) break;
+      lost.push(version);
     }
   }
   return rotated;

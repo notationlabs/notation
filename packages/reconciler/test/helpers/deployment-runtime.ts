@@ -182,6 +182,8 @@ export function createRuntime(
     }
     await runtime.executions.acknowledge({ lease, outcome });
     if (outcome.status === "failed") throw outcome.error;
+    // `NodeDurableRuntime.run` also rejects for a parked execution.
+    if (outcome.status === "diverged") throw new Error(outcome.message);
     return outcome;
   }
 

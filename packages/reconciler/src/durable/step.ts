@@ -18,6 +18,8 @@ export interface DurableStepRunner extends StepRunner {
    */
   scope(prefix: string, stateKey?: string): DurableStepRunner;
   store: DurableStep["store"];
+  /** The prefix of the step keys, which names this scope in the journal. */
+  prefix: string;
   /** Added to the keys of the resource state writes made through this step. */
   stateKey?: string;
 }
@@ -45,6 +47,7 @@ export function scopeStep(
     effect: (key, descriptor) => step.effect(scoped(key), descriptor),
     delay: (key: string, ms: number) => step.delay(scoped(key), ms),
     store: step.store,
+    prefix,
     stateKey,
     scope: (nested: string, nestedStateKey = stateKey) =>
       scopeStep(step, scoped(nested), nestedStateKey),

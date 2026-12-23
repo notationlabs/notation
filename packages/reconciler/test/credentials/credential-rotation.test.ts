@@ -585,7 +585,9 @@ describe("the refresh nodes of a consumer", () => {
   // its effect stays pending. The redelivery holds no value, so it rotates
   // again. The create's effect has the first delivery's versions in its input,
   // so it continues: its lookup finds `c2`, and records the version that the
-  // first delivery sent. A refresh then updates `c2` with the new value.
+  // first delivery sent. A refresh then updates `c2` with the new value. The
+  // refresh of `b` for the first rotation also runs, before the one for the
+  // second, so `b` is updated twice.
   it("converges in the redelivery after a crash in the middle of a refresh, while the create of the turn's consumer is in flight", async () => {
     const live = createLive();
     const types = define(live);
@@ -607,9 +609,10 @@ describe("the refresh nodes of a consumer", () => {
     await runtime.abandon("second");
     live.calls.length = 0;
     await runtime.nextProcess("second", declared());
-    expect(live.calls).toEqual([
-      "rotate Value",
+    expect(live.calls[0]).toBe("rotate Value");
+    expect(live.calls.slice(1).sort()).toEqual([
       "update a",
+      "update b",
       "update b",
       "update c2",
     ]);

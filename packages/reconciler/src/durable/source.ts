@@ -130,7 +130,7 @@ export async function* loadSourceCredential(
   const event = { resource: source, emit: durableEmitter(step, opts.emit) };
   yield* emitLifecycleEvent(event, "load", "start", { credential: name });
   try {
-    if (!holdsCredential(version)) {
+    if (!opts.applied && !holdsCredential(version)) {
       const value = await source.loadCredential(
         sourceState(source, source.output as Record<string, unknown>),
         await sourceContext(opts, source),

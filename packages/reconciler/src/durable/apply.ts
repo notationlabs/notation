@@ -8,7 +8,11 @@ import {
   type DurableObject,
   type ResourceClass,
 } from "@notation/resource";
-import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  isCreatingRecord,
+  VersionConflict,
+  type StateNode,
+} from "@notation/state";
 import type { DagNode } from "@notation/durable";
 import { sortedJson } from "@notation/utils";
 import {
@@ -108,15 +112,11 @@ const done: ApplyOutcome = { status: "done" };
  * stop the others. The nodes that need it do not act, and every other node
  * runs. Once the graph has run, throws for every failed and blocked resource
  * together.
- *
- * Returns a name for the changes of the `refresh` and `repair` nodes. A
- * redelivery that rotates a credential again makes more of these changes,
- * and returns another name.
  */
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
-): AsyncGenerator<any, string, any> {
+): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
   // Lists state only when a class blocks the delete of another class,
@@ -251,6 +251,19 @@ export async function* apply(
           }),
         );
       }
+      // Once `step.dag` has recorded its result, a replay can start no step
+      // in it. This tells the replay not to rotate a credential again.
+      if (!opts.dryRun) {
+        node("finished", [...handles.values()], () =>
+          step.run("notation:apply:finished", async () => {
+            await opts.state.recordApplied(
+              opts.executionId,
+              Object.fromEntries(opts.rotations),
+            );
+            return null;
+          }),
+        );
+      }
       // `step.dag` records its result, and the outcomes contain errors and
       // decisions, so they are passed back through `outcomes` instead.
       return [];
@@ -262,14 +275,36 @@ export async function* apply(
     "deploy",
     "a resource that they need failed or was left as it is",
   );
-  return hash(
-    graph.nodes.flatMap(({ id }) => {
-      const outcome = outcomes.get(id);
-      return outcome?.status === "done" && outcome.changed
-        ? [[id, outcome.changed]]
-        : [];
-    }),
-  );
+}
+
+/**
+ * Runs `body` for each value that a delivery passed as `current`, in order,
+ * and returns what the last one returned. A redelivery that rotated a
+ * credential again passes another value. It first replays or finishes the
+ * steps of the earlier values, and then runs `body` for the new one. An
+ * earlier value's write can conflict, as the redelivery may have changed the
+ * record since it was read. The new value's run reads the record again, so
+ * that conflict is ignored.
+ */
+async function* eachRound<T extends DurableObject, R>(
+  step: DurableStep,
+  key: string,
+  current: T,
+  body: (value: T, tag: string) => AsyncGenerator<any, R, any>,
+): AsyncGenerator<any, R, any> {
+  for (let round = 0; ; round += 1) {
+    const value = (yield* step.run(
+      `${key}:round:${round}`,
+      (): DurableObject => current,
+    )) as T;
+    const last = hash(value) === hash(current);
+    try {
+      const result = yield* body(value, hash(value));
+      if (last) return result;
+    } catch (error) {
+      if (last || !(error instanceof VersionConflict)) throw error;
+    }
+  }
 }
 
 type Earlier = (ApplyGraphNode["after"][number] & {
@@ -695,30 +730,35 @@ async function* refreshNode(
     rotated ||= Boolean(outcome.obtained?.rotated);
   }
   if (!node.taken && !rotated) return done;
-  // The versions are in the keys, so that an `obtain` node that rotates
-  // again in a later delivery refreshes the consumer again.
-  const tag = hash(versions);
   const ids = [
     encodeURIComponent(node.consumer!),
     ...(node.full ? ["full"] : []),
   ];
-  const scoped = scopeStep(
-    step,
-    `notation:deploy:${encodeURIComponent(node.resourceId)}:refresh:${ids.join(":")}:${tag}`,
-    `refresh:${ids.join(":")}:${tag}`,
+  const name = `refresh:${ids.join(":")}`;
+  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:${name}`;
+  // The graph does not say which consumer of a batch needed the rotation,
+  // so the cause names them all.
+  const turns = node.batch ?? [node.consumer!];
+  let changed = rotated;
+  // The versions are in the keys, so that an `obtain` node that rotates
+  // again in a later delivery refreshes the consumer again.
+  return yield* eachRound(step, prefix, versions, (versions, tag) =>
+    settle(async function* () {
+      const refreshed = yield* refreshResource(
+        scopeStep(step, `${prefix}:${tag}`, `${name}:${tag}`),
+        opts,
+        resource,
+        {
+          key: `${name}:${tag}`,
+          versions,
+          cycle,
+          cause: { kind: "turns", turns },
+        },
+      );
+      changed ||= refreshed;
+      return changed ? { status: "done", changed: tag, turns } : done;
+    }),
   );
-  return yield* settle(async function* () {
-    // The graph does not say which consumer of a batch needed the rotation,
-    // so the cause names them all.
-    const turns = node.batch ?? [node.consumer!];
-    const changed = yield* refreshResource(scoped, opts, resource, {
-      key: `refresh:${ids.join(":")}:${tag}`,
-      versions,
-      cycle,
-      cause: { kind: "turns", turns },
-    });
-    return changed || rotated ? { status: "done", changed: tag, turns } : done;
-  });
 }
 
 /** A short name for `value`, for a step key. */
@@ -761,12 +801,7 @@ async function* repairNode(
   if (blockers.length > 0) return { status: "blocked", after: blockers };
   // As for a refresh: a later delivery that makes other changes repairs the
   // resource again.
-  const tag = hash(changes);
-  const scoped = scopeStep(
-    step,
-    `notation:deploy:${encodeURIComponent(node.resourceId)}:repair:${tag}`,
-    `repair:${tag}`,
-  );
+  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:repair`;
   // The outcome of an earlier delivery's node may lack `turns`.
   const turns = [
     ...new Set(
@@ -777,16 +812,19 @@ async function* repairNode(
       ),
     ),
   ];
-  return yield* settle(async function* () {
-    yield* refreshResource(scoped, opts, resource, {
-      key: `repair:${tag}`,
-      cycle,
-      cause: { kind: "turns", turns },
-    });
-    // Set also when there was no change to make, as an earlier delivery may
-    // have made it under another tag, and stopped before its dependents.
-    return { status: "done", changed: tag, turns };
-  });
+  return yield* eachRound(step, prefix, { changes, turns }, ({ turns }, tag) =>
+    settle(async function* () {
+      yield* refreshResource(
+        scopeStep(step, `${prefix}:${tag}`, `repair:${tag}`),
+        opts,
+        resource,
+        { key: `repair:${tag}`, cycle, cause: { kind: "turns", turns } },
+      );
+      // Set also when there was no change to make, as an earlier delivery may
+      // have made it under another tag, and stopped before its dependents.
+      return { status: "done", changed: tag, turns } as const;
+    }),
+  );
 }
 
 /**

@@ -72,7 +72,7 @@ class CrashBeforeSettleEffects implements EffectClient {
 
   constructor(
     private readonly inner: EffectClient,
-    private readonly crashBeforeSettle: string,
+    private readonly crashBeforeSettle: string | RegExp,
     private readonly crash: ProcessCrash,
   ) {}
 
@@ -81,7 +81,12 @@ class CrashBeforeSettleEffects implements EffectClient {
   }
 
   async settle(params: Parameters<EffectClient["settle"]>[0]) {
-    if (!this.#crashed && params.effectId === this.crashBeforeSettle) {
+    if (
+      !this.#crashed &&
+      (typeof this.crashBeforeSettle === "string"
+        ? params.effectId === this.crashBeforeSettle
+        : this.crashBeforeSettle.test(params.effectId))
+    ) {
       this.#crashed = true;
       throw this.crash.crash();
     }
@@ -117,8 +122,8 @@ export function createRuntime(
     crashAfterStep?: string | RegExp;
     /** How often it crashes after such a step. Once by default. */
     crashes?: number;
-    /** The ID of an effect whose settle fails once. */
-    crashBeforeSettle?: string;
+    /** The ID, or a pattern for the ID, of an effect whose settle fails once. */
+    crashBeforeSettle?: string | RegExp;
     driftDetection?: boolean;
     registry?: ResourceRegistry;
     /** The limit of nodes with a live step, as `--concurrency` sets it. */
@@ -259,6 +264,8 @@ export function createRuntime(
     }
     await runtime.executions.acknowledge({ lease, outcome });
     if (outcome.status === "failed") throw outcome.error;
+    // `NodeDurableRuntime.run` also rejects for a parked execution.
+    if (outcome.status === "diverged") throw new Error(outcome.message);
     return outcome;
   }
 
