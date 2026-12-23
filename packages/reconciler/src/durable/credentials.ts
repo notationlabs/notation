@@ -193,8 +193,12 @@ export async function* obtainCredentials(
     }
     // An earlier `obtain` node, or a redelivery of the decision, can leave
     // the producer with a newer version than `markers` name.
-    if (holdsCredential(getCredentialVersion(producer, name))) continue;
     const base = step.scope(`credential:${encodeURIComponent(id)}:${name}`);
+    const held = () => holdsCredential(getCredentialVersion(producer, name));
+    // Recorded, because the steps below must run again on replay, when the
+    // value that they obtained is already in memory.
+    const needed = yield* base.run("needed", () => !held());
+    if (!needed && held()) continue;
     if (isCredentialSource(producer)) {
       yield* loadSourceCredential(base, opts, producer);
       continue;
@@ -232,12 +236,12 @@ export async function* obtainCredentials(
     for (let attempt = 0; ; attempt += 1) {
       const scope = base.scope(String(attempt));
       const version = yield* rotateStep(scope, opts, producer, name);
-      if (!holdsCredential(version)) continue;
+      // Before the check below, so that every attempt replays its steps.
       const session = yield* openStateSession(scope, opts, producer);
       if (session.node && !isCreatingRecord(session.node)) {
         yield* recordCredential(session, producer, name, version);
       }
-      break;
+      if (holdsCredential(version)) break;
     }
   }
   return rotated;

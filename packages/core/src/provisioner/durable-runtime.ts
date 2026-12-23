@@ -269,10 +269,25 @@ export class NodeDurableRuntime {
       router,
       logger: this.#logger,
     });
+    // The durable runtime parks an execution that diverges, so it never ends.
+    const diverged = new AbortController();
     const invoker: WorkflowInvoker = {
       workflowEndEmitter: new EventEmitter(),
-      deliver: (event, { lease, signal }) =>
-        runner.run(event, { lease, signal, logger: this.#logger }),
+      deliver: async (event, { lease, signal }) => {
+        const outcome = await runner.run(event, {
+          lease,
+          signal,
+          logger: this.#logger,
+        });
+        if (outcome.status === "diverged") {
+          diverged.abort(
+            new Error(
+              `Execution ${opts.executionId} stopped, because it did not repeat its recorded steps when it resumed: ${outcome.message}. This is a bug in the workflow. Run ${opts.workflowId} again with a new execution ID.`,
+            ),
+          );
+        }
+        return outcome;
+      },
     };
     const dispatcher = new ExecutionDispatcher(this.#runtime, {
       invoker,
@@ -289,7 +304,7 @@ export class NodeDurableRuntime {
       dispatcher.start();
       const outcome = await createExecutionObserver(this.#runtime.executions, {
         notifier: invoker.workflowEndEmitter,
-      }).wait(opts.executionId);
+      }).wait(opts.executionId, { signal: diverged.signal });
       if (!outcome) {
         throw new Error(`Execution ${opts.executionId} has no record`);
       }
