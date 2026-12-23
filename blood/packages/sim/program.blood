@@ -1,0 +1,56 @@
+namespace notation.sim
+
+/// Writes a program that can run each function of the app. It provides the
+/// `Sim` layers of the services that the function needs. A program for the
+/// cloud would provide their real layers instead.
+priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs } fails { SimError } {
+    let package = package_name()?
+    let dir = notation.host.PROGRAM_DIR
+    let name = "${package.replace("-", "_")}_sim"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/package.blood", """
+Package {
+    name: "$name"
+    entry: "$name.main"
+    deps: [Dep { name: "$package" }, Dep { name: "notation" }]
+}
+""")?
+        std.sys.write_text("$dir/main.blood", program(name, manifest.functions))?
+    } catch {
+        std.sys.IoError { .. } => fail .Failed("could not write $dir"),
+    }
+}
+
+priv fn program(name: str, functions: Vec<notation.Function>) -> str {
+    let out = "// Written by `sim`.\nnamespace $name\n\n"
+    out.push("pub fn main() needs { std.sys.Env, std.sys.Stdio } {\n")
+    out.push("    provide { notation.Sim.Program } {\n")
+    out.push("        let call = notation.Sim.call()\n")
+    for f in functions {
+        let run = "${f.path}.handle(call.event)"
+        if !f.needs.is_empty() {
+            let layers = std.text.join(["$need.Sim" for need in f.needs], ", ")
+            run = "provide { $layers } { $run }"
+        }
+        out.push("        if call.function == \"${f.id}\" {\n            notation.Sim.reply($run)\n        }\n")
+    }
+    out.push("    }\n}\n")
+    out
+}
+
+/// The name in the app's `package.blood`.
+priv fn package_name() -> str needs { std.sys.Fs } fails { SimError } {
+    let text = try { std.sys.Fs.read_text("package.blood")? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail .Failed("there is no package.blood here"),
+    }
+    for line in text.lines() {
+        if line.trim().starts_with("name:") {
+            let parts = line.split("\"")
+            if parts.len() > 1 {
+                return parts[1].clone()
+            }
+        }
+    }
+    fail .Failed("package.blood has no name")
+}

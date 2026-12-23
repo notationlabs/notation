@@ -28,8 +28,9 @@ priv fn show_step(step: Step) -> str {
         }
     }
     match step.outcome.reply {
-        .Ok(body) => out.push("  return $body\n"),
-        .Failed(message) => out.push("  failed $message\n"),
+        .Some(.Ok(body)) => out.push("  return $body\n"),
+        .Some(.Failed(message)) => out.push("  failed $message\n"),
+        .None => out.push("  failed without a reply\n"),
     }
     out
 }
@@ -83,6 +84,14 @@ priv fn call(
     function: str,
     event: str,
 ) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+    // The sim makes no cloud calls, so it doesn't ask for a real account.
+    let manifest = try {
+        notation.host.manifest(stage, ["CLOUDFLARE_ACCOUNT_ID=sim"])?
+    } catch {
+        notation.host.ProgramError { message } => fail .Failed(message),
+    }
+    defer notation.host.clear_program()
+    write_program(manifest)?
     let store = load_store()
     let steps: Vec<Step> = []
     let waiting: Vec<(str, str)> = [(function.clone(), event.clone())]
@@ -90,27 +99,22 @@ priv fn call(
     while next < waiting.len() && steps.len() < MAX_STEPS {
         let (name, body) = waiting[next].clone()
         next += 1
-        // The sim makes no cloud calls, so it doesn't ask for a real account.
-        let answer = try {
-            notation.host.ask(stage, .Some(notation.Call {
-                function: name.clone(),
-                event: body.clone(),
-                store: store.clone(),
-            }), ["CLOUDFLARE_ACCOUNT_ID=sim"])?
+        if ![f.id.clone() for f in manifest.functions].contains(name) {
+            fail .Failed("there is no function called $name")
+        }
+        let request = notation.Call { function: name.clone(), event: body.clone(), store: store.clone() }
+        let outcome = try {
+            notation.host.ask<notation.Outcome>(notation.host.PROGRAM_DIR, ["NOTATION_CALL=${std.json.encode(request)}"])?
         } catch {
             notation.host.ProgramError { message } => fail .Failed(message),
-        }
-        let outcome = match answer.outcome.clone() {
-            .Some(outcome) => outcome,
-            .None => fail .Failed("there is no function called $name"),
         }
         for effect in outcome.effects {
             match effect {
                 .Read { .. } => (),
                 .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
                 .Send { resource, body: message } => {
-                    for name in receivers(answer.manifest, resource) {
-                        waiting.push((name.clone(), message.clone()))
+                    for receiver in receivers(manifest, resource) {
+                        waiting.push((receiver.clone(), message.clone()))
                     }
                 },
             }

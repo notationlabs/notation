@@ -1,24 +1,47 @@
 namespace notation
 
-/// The event for `function`, when it is the one being called. Replies with an
-/// error when the event isn't an `E`.
-pub fn take_event<E: std.Json>(function: Id) -> Option<E> needs { Infra } {
-    let raw = match Infra.event(function) {
-        .Some(raw) => raw,
-        .None => return .None,
-    }
-    try {
-        .Some(std.json.decode<E>(raw)?)
-    } catch {
-        std.json.Bad { .. } => {
-            Infra.reply(.Failed("${function.text()} can't read the event $raw"))
-            .None
-        },
-    }
+/// The event for a function, or `.None` when `raw` isn't an `E`.
+pub fn read_event<E: std.Json>(raw: str) -> Option<E> {
+    (try std.json.decode<E>(raw)).ok()
 }
 
-pub fn finish<R: std.Json>(result: R) needs { Infra } {
-    Infra.reply(.Ok(std.json.encode(result)))
+pub fn replied<R: std.Json>(result: R) -> Reply {
+    .Ok(std.json.encode(result))
+}
+
+pub fn unreadable(event: str) -> Reply {
+    .Failed("the function can't read the event $event")
+}
+
+/// The ID of the function or the service at `path`: its name, after the
+/// namespaces that are inside `runtime`. `shop.runtime.views.count` is
+/// `views-count`, and `shop.FailedOrders` is `failed-orders`.
+pub fn node_id(path: str) -> str {
+    let parts = path.split(".")
+    // Without a `runtime` namespace, only the app's own is left out.
+    let start: u64 = 1
+    for i in 0..parts.len() {
+        if parts[i] == "runtime" {
+            start = i + 1
+        }
+    }
+    std.text.join([kebab(parts[i]) for i in start..parts.len()], "-")
+}
+
+priv fn kebab(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 65 && c <= 90 {
+            if i > 0 {
+                out.push_byte(45)
+            }
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
 }
 
 /// A kind of node that a function can be in the infrastructure graph. The
@@ -26,10 +49,9 @@ pub fn finish<R: std.Json>(result: R) needs { Infra } {
 pub struct FunctionNode {
     /// The name of the generated function, such as `lambda`.
     pub name: str
-    /// Declares the resources. It takes the function's name and the options.
+    /// Declares the resources. It takes the function's ID, its path, the paths
+    /// of the services it needs with a space between them, and the options.
     pub declare: str
-    /// Binds a parameter of the function.
-    pub bind: str
     /// The type that the generated function returns.
     pub handle: str
     /// The service that every node of the provider needs.
@@ -40,14 +62,14 @@ pub struct FunctionNode {
     pub default_options: Option<str> = .None
 }
 
-/// Writes `<fn>.Bindings` and `<fn>.<node>` for a handler function. Infra code
-/// calls `<fn>.<node>` to declare the function, such as `checkout.lambda(..)`.
+/// Writes `<fn>.<node>` and `<fn>.handle` for a function that takes an event.
 ///
-/// The last parameter of the function is its event. The other parameters
-/// become the fields of `Bindings`.
+/// Infra code calls `<fn>.<node>` to declare the function, such as
+/// `checkout.lambda()`. If the options have defaults, `<fn>.<node>_with` takes
+/// them. Otherwise `<fn>.<node>` does.
 ///
-/// `<fn>.<node>` takes the bindings and the options. If the options have
-/// defaults, it takes only the bindings, and `<fn>.<node>_with` takes both.
+/// `<fn>.handle` takes the event as JSON and returns a `Reply`. The program
+/// that runs the function calls it, and provides the services that it needs.
 pub fn derive_function(
     s: std.meta.Schema,
     node: FunctionNode,
@@ -57,75 +79,61 @@ pub fn derive_function(
         .Fn { sig, .. } => sig,
         _ => fail std.meta.Refused { field: "", reason: "this derive goes on a function" },
     }
-    if sig.params.is_empty() {
-        fail std.meta.Refused { field: "", reason: "the last parameter must be the event" }
+    if sig.params.len() != 1 {
+        fail std.meta.Refused {
+            field: "",
+            reason: "a function takes only its event, and names the resources that it uses in `needs`",
+        }
     }
     if !sig.fails.is_empty() {
-        fail std.meta.Refused { field: "", reason: "a handler can't have a `fails` row yet" }
+        fail std.meta.Refused { field: "", reason: "a function can't have a `fails` row yet" }
     }
-    let event_ty = sig.params[sig.params.len() - 1].ty
-    let binding_count = sig.params.len() - 1
+    let event_ty = sig.params[0].ty
 
     let b = std.meta.builder(s)
-    let id_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Id")?)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.provider)?)
-    let ref_def = std.meta.declared_use(s, node.handle)?
-    let ref_ty = std.meta.push_ty(mut b, .Named { def: ref_def, args: [event_ty] })
-    let bindings_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
+    let handle_def = std.meta.declared_use(s, node.handle)?
+    let handle_ty = std.meta.push_ty(mut b, .Named { def: handle_def, args: [event_ty] })
+    let reply_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Reply")?)
+    let str_ty = std.meta.push_ty(mut b, .Str)
 
-    let fields: Vec<std.meta.StructField> = []
-    for i in 0..binding_count {
-        fields.push(std.meta.StructField { name: sig.params[i].name.clone(), ty: sig.params[i].ty })
-    }
-
-    // The provided layers record what the handler does.
-    let need_names: Vec<str> = []
-    let layers: Vec<std.meta.ProvideItem> = []
+    let need_paths: Vec<str> = []
+    let need_tys: Vec<std.meta.Ty> = []
     for need in sig.needs {
         let path = std.meta.def_info(s, need).path.clone()
-        let layer = try { std.meta.declared_use(s, "$path.Local")? } catch {
-            std.meta.Refused { .. } => fail std.meta.Refused {
-                field: "",
-                reason: "a handler can't use the service $path",
-            },
+        for reserved in ["std.", "notation.", "aws.", "cloudflare."] {
+            if path.starts_with(reserved) {
+                fail std.meta.Refused { field: "", reason: "a function can't use the service $path" }
+            }
         }
-        let layer_e = std.meta.push_expr(mut b, .Def { target: layer })
-        layers.push(.Service { service: need, layer: layer_e })
-        need_names.push(move path)
+        need_paths.push(move path)
+        need_tys.push(std.meta.named_ty(mut b, need))
     }
 
-    // checkout(bindings.orders, __event)
-    let bindings_e = std.meta.param(mut b, 0)
-    let args: Vec<std.meta.CallArg> = []
-    for i in 0..binding_count {
-        let field = std.meta.field_expr(mut b, bindings_e, sig.params[i].name)
-        args.push(std.meta.CallArg { convention: sig.params[i].convention, value: field })
-    }
-    let event_e = std.meta.local(mut b, "__event")
-    args.push(std.meta.CallArg { convention: sig.params[binding_count].convention, value: event_e })
-    let handled = std.meta.fn_call(mut b, s.target, args)
-    let finish = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "notation.finish")?,
-        type_args: [sig.return_type],
-        has_member: false,
-        member: "",
-        args: [std.meta.read_arg(handled)],
-    })
-    let run = if layers.is_empty() {
-        finish
-    } else {
-        std.meta.push_expr(mut b, .ProvideItems { items: move layers, body: finish })
-    }
-
-    let id_e = std.meta.local(mut b, "__id")
-    let taken = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "notation.take_event")?,
+    // match read_event(event) { .Some(e) => replied(checkout(e)), .None => .. }
+    let raw = std.meta.param(mut b, 0)
+    let event = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.read_event")?,
         type_args: [event_ty],
         has_member: false,
         member: "",
-        args: [std.meta.read_arg(id_e)],
+        args: [std.meta.read_arg(raw)],
     })
+    let event_e = std.meta.local(mut b, "__event")
+    let result = std.meta.fn_call(mut b, s.target, [
+        std.meta.CallArg { convention: sig.params[0].convention, value: event_e },
+    ])
+    let replied = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.replied")?,
+        type_args: [sig.return_type],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(result)],
+    })
+    let unreadable = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.unreadable")?, [
+        std.meta.read_arg(raw),
+    ])
     let option = std.meta.declared_use(s, "std.Option")?
     let bind = std.meta.bind_pat(mut b, "__event")
     let some_pat = std.meta.push_pat(mut b, .Variant {
@@ -134,93 +142,84 @@ pub fn derive_function(
         fields: [std.meta.PatField { name: "value", pat: bind }],
     })
     let none_pat = std.meta.push_pat(mut b, .Variant { ty: option, variant: "None", fields: [] })
-    let nothing = std.meta.unit(mut b)
-    let some_arm = std.meta.arm(mut b, some_pat, run)
-    let none_arm = std.meta.arm(mut b, none_pat, nothing)
-    let call_if_asked = std.meta.match_expr(mut b, taken, [some_arm, none_arm])
+    let some_arm = std.meta.arm(mut b, some_pat, replied)
+    let none_arm = std.meta.arm(mut b, none_pat, unreadable)
+    let run = std.meta.match_expr(mut b, event, [some_arm, none_arm])
 
-    let stmts: Vec<std.meta.Expr> = []
-    let bind_fn = std.meta.declared_use(s, node.bind)?
-    let needs_e = std.meta.str_lit(mut b, std.text.join(need_names, " "))
-    for i in 0..binding_count {
-        let field = std.meta.field_expr(mut b, bindings_e, sig.params[i].name)
-        let param_e = std.meta.str_lit(mut b, sig.params[i].name)
-        stmts.push(std.meta.push_expr(mut b, .Call {
-            callee: bind_fn,
-            type_args: [sig.params[i].ty],
-            has_member: false,
-            member: "",
-            args: [
-                std.meta.read_arg(id_e),
-                std.meta.read_arg(param_e),
-                std.meta.read_arg(needs_e),
-                std.meta.read_arg(field),
-            ],
-        }))
-    }
-    stmts.push(call_if_asked)
-    let handle = std.meta.push_expr(mut b, .StructInit {
-        ty: ref_def,
-        type_args: [event_ty],
-        fields: [std.meta.FieldInit { name: "id", value: id_e }],
-    })
-    let block = std.meta.block_tail(mut b, stmts, handle)
-
-    let name_e = std.meta.str_lit(mut b, function_id(info.path))
     let declare_fn = std.meta.declared_use(s, node.declare)?
+    let id_e = std.meta.str_lit(mut b, node_id(info.path))
+    let path_e = std.meta.str_lit(mut b, info.path)
+    let needs_e = std.meta.str_lit(mut b, std.text.join(need_paths, " "))
     let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
-    let options_e = std.meta.param(mut b, 1)
-    let declared = std.meta.fn_call(mut b, declare_fn, [
-        std.meta.read_arg(name_e),
-        std.meta.read_arg(options_e),
-    ])
+    let options_e = std.meta.param(mut b, 0)
+    let declared = std.meta.push_expr(mut b, .Call {
+        callee: declare_fn,
+        type_args: [event_ty],
+        has_member: false,
+        member: "",
+        args: [
+            std.meta.read_arg(id_e),
+            std.meta.read_arg(path_e),
+            std.meta.read_arg(needs_e),
+            std.meta.read_arg(options_e),
+        ],
+    })
     let items: Vec<std.meta.Item> = [
-        .Struct { name: "${info.name}.Bindings", fields: move fields },
+        .Fn {
+            name: "${info.name}.handle",
+            params: [read_param("event", str_ty)],
+            return_type: reply_ty,
+            needs: need_tys,
+            overflow: .Default,
+            body: run,
+        },
         .Fn {
             name: if node.default_options.is_some() {
                 "${info.name}.${node.name}_with"
             } else {
                 "${info.name}.${node.name}"
             },
-            params: [read_param("bindings", bindings_ty), read_param("options", options_ty)],
-            return_type: ref_ty,
+            params: [read_param("options", options_ty)],
+            return_type: handle_ty,
             needs: [infra_ty, provider_ty],
             overflow: .Default,
-            body: std.meta.let_expr(mut b, "__id", id_ty, declared, block),
+            body: declared,
         },
     ]
     if node.default_options is .Some(path) {
         let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, path)?, [])
-        let declared_plain = std.meta.fn_call(mut b, declare_fn, [
-            std.meta.read_arg(name_e),
-            std.meta.read_arg(defaults),
-        ])
+        let declared_plain = std.meta.push_expr(mut b, .Call {
+            callee: declare_fn,
+            type_args: [event_ty],
+            has_member: false,
+            member: "",
+            args: [
+                std.meta.read_arg(id_e),
+                std.meta.read_arg(path_e),
+                std.meta.read_arg(needs_e),
+                std.meta.read_arg(defaults),
+            ],
+        })
         items.push(.Fn {
             name: "${info.name}.${node.name}",
-            params: [read_param("bindings", bindings_ty)],
-            return_type: ref_ty,
+            params: [],
+            return_type: handle_ty,
             needs: [infra_ty, provider_ty],
             overflow: .Default,
-            body: std.meta.let_expr(mut b, "__id", id_ty, declared_plain, block),
+            body: declared_plain,
         })
     }
     std.meta.items(b, items)
 }
 
-/// The ID of the function at `path`: its name, after the namespaces that are
-/// inside `runtime`. `shop.runtime.views.count` is `views-count`.
-pub fn function_id(path: str) -> str {
-    let parts = path.split(".")
-    // Without a `runtime` namespace, only the app's own is left out.
-    let start: u64 = 1
-    for i in 0..parts.len() {
-        if parts[i] == "runtime" {
-            start = i + 1
-        }
-    }
-    std.text.join([parts[i].clone() for i in start..parts.len()], "-")
+pub fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+    std.meta.ParamSig { name: name.clone(), ty, convention: .Read, attrs: [], refined: .None }
 }
 
-priv fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
-    std.meta.ParamSig { name: name.clone(), ty, convention: .Read, attrs: [], refined: .None }
+/// The operations of the service that a derive is on.
+pub fn service_ops(s: std.meta.Schema) -> Vec<std.meta.OpSig> fails { std.meta.Refused } {
+    match std.meta.def_info(s, s.target).shape {
+        .Service { ops, .. } => ops,
+        _ => fail std.meta.Refused { field: "", reason: "this derive goes on a service" },
+    }
 }

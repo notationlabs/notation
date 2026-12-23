@@ -1,27 +1,17 @@
 namespace notation.host
 
-// Command-line programs use this side of the protocol. `Infra.Program` is the
-// other side.
+// Command-line programs use this side of the protocol. `Infra.Program` and
+// `Sim.Program` are the other side.
 
 pub struct ProgramError {
     /// What the compiler or the program printed.
     pub message: str
 }
 
-/// Runs the infra program of the package in the working directory. `env` has
-/// more variables for it, as `NAME=value`.
-pub fn ask(
-    stage: Option<str>,
-    call: Option<notation.Call>,
-    env: Vec<str> = [],
-) -> notation.Answer needs { std.sys.Process } fails { ProgramError } {
+/// Runs the program of the package in `dir`, and decodes the JSON that it
+/// prints. `env` has more variables for it, as `NAME=value`.
+pub fn ask<T: std.Json>(dir: str, env: Vec<str>) -> T needs { std.sys.Process } fails { ProgramError } {
     let args = env.clone()
-    if stage is .Some(name) {
-        args.push("NOTATION_STAGE=$name")
-    }
-    if call is .Some(c) {
-        args.push("NOTATION_CALL=${std.json.encode(c)}")
-    }
     args.push("blood")
     args.push("run")
     args.push("--dev")
@@ -29,7 +19,7 @@ pub fn ask(
         std.sys.Process.run(std.sys.Command {
             program: "env",
             args: move args,
-            cwd: "",
+            cwd: dir.clone(),
             stdout: .Capture,
             stderr: .Capture,
             timeout_ns: 0,
@@ -39,8 +29,66 @@ pub fn ask(
         std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
     }
     try {
-        std.json.decode<notation.Answer>(output.stdout.trim())?
+        std.json.decode<T>(output.stdout.trim())?
     } catch {
-        std.json.Bad { .. } => fail ProgramError { message: "the infra program did not print a manifest" },
+        std.json.Bad { .. } => fail ProgramError {
+            message: if output.stderr.trim().is_empty() {
+                "the program did not print what Notation expects"
+            } else {
+                output.stderr.trim()
+            },
+        },
+    }
+}
+
+/// Where `sim` writes the program that runs the app's functions. The workspace
+/// has to list it as a member, as `<app>/.notation/*`.
+pub const PROGRAM_DIR: str = ".notation/sim"
+
+/// Deletes the program that `sim` wrote. If the app changes, a program that is
+/// left there can stop the app from compiling.
+pub fn clear_program() needs { std.sys.Fs } {
+    if std.sys.Fs.exists(PROGRAM_DIR) ?? false {
+        try { std.sys.Fs.remove_tree(PROGRAM_DIR)? } catch {
+            std.sys.IoError { .. } => (),
+        }
+    }
+}
+
+/// Runs the infra program of the package in the working directory.
+pub fn manifest(
+    stage: Option<str>,
+    env: Vec<str> = [],
+) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { ProgramError } {
+    clear_program()
+    let settings = env.clone()
+    if stage is .Some(name) {
+        settings.push("NOTATION_STAGE=$name")
+    }
+    ask<notation.Manifest>("", settings)?
+}
+
+/// Compiles the app's functions. The infra program doesn't call them, so
+/// running it doesn't find their mistakes.
+pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fails { ProgramError } {
+    if manifest.functions.is_empty() {
+        return
+    }
+    let args: Vec<str> = ["check"]
+    for function in manifest.functions {
+        args.push("${function.path}.handle")
+    }
+    try {
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "blood",
+            args: move args,
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
     }
 }

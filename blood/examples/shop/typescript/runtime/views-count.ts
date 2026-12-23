@@ -4,12 +4,12 @@ import { counts } from "infra/shop";
 export const count = $worker({
   id: "views-count",
   compatibilityDate: "2026-10-12",
-  bindings: () => ({ counts }),
+  bindings: () => ({ view_counts: counts }),
 });
 
 export default {
   async fetch(request, env) {
     const { page } = await request.json<{ page: string }>();
-    return Response.json(Number((await env.counts.get(page)) ?? 0));
+    return Response.json(Number((await env.view_counts.get(page)) ?? 0));
   },
 } satisfies WorkerHandler<typeof count>;

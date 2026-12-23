@@ -6,22 +6,18 @@ namespace cloudflare
 /// URL.
 @deriver(
     derive_worker,
-    outputs: ["struct {T}.Bindings", "fn {T}.worker"],
+    outputs: ["fn {T}.worker", "fn {T}.handle"],
     uses: [
-        notation.Id,
         notation.Infra,
-        notation.take_event,
-        notation.finish,
+        notation.Reply,
+        notation.read_event,
+        notation.replied,
+        notation.unreadable,
         std.Option,
         Endpoint,
         Provider,
         WorkerOptions,
-        bind_worker,
         declare_worker,
-        Kv.Read,
-        Kv.Read.Local,
-        Kv.Write,
-        Kv.Write.Local,
     ],
 )
 pub trait Worker {}
@@ -45,14 +41,13 @@ priv struct ScriptParams {
 }
 
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
-    if notation.function_id(std.meta.def_info(s, s.target).path).contains("_") {
+    if notation.node_id(std.meta.def_info(s, s.target).path).contains("_") {
         return .Refuse { field: "", reason: "a Worker's name and namespace can't have an underscore" }
     }
     try {
         notation.derive_function(s, .{
             name: "worker",
             declare: "cloudflare.declare_worker",
-            bind: "cloudflare.bind_worker",
             handle: "cloudflare.Endpoint",
             provider: "cloudflare.Provider",
             options: "cloudflare.WorkerOptions",
@@ -62,30 +57,17 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
     }
 }
 
-/// A resource that a Worker can take as a parameter.
-pub trait Binding {
-    /// The entry in the Worker's `Bindings` param. `name` is the parameter's name.
-    fn entry(name: str, binding: Self) -> std.json.Value
-}
-
-/// Generated `<fn>.worker` functions call this. A Worker's binding allows reads
-/// and writes, so only the compiler checks `needs_row`.
-pub fn bind_worker<B: Binding>(
-    worker: notation.Id,
-    name: str,
-    needs_row: str,
-    binding: B,
-) needs { Infra } {
-    let entries: Vec<std.json.Value> = [Binding.entry(name, binding)]
-    notation.Infra.contribute("worker:${worker.text()}", "Bindings", notation.value(entries))
-}
-
 /// Declares a Worker, with its code and its workers.dev URL. Generated
 /// `<fn>.worker` functions call this.
 ///
 /// The code has no params yet, as those depend on how a Blood function is built
 /// for Workers.
-pub fn declare_worker(name: str, options: WorkerOptions) -> notation.Id needs { Infra } {
+pub fn declare_worker<E>(
+    name: str,
+    path: str,
+    needed: str,
+    options: WorkerOptions,
+) -> Endpoint<E> needs { Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
         id: "worker:$name:code",
@@ -110,5 +92,12 @@ pub fn declare_worker(name: str, options: WorkerOptions) -> notation.Id needs { 
         params: Map.new(),
         depends_on: ["worker:$name"],
     })
-    notation.Id.new(name)
+    notation.Infra.add_function(notation.Function {
+        id: name.clone(),
+        path: path.clone(),
+        needs: [n.clone() for n in needed.split(" ") if !n.is_empty()],
+        kind: "Worker",
+        resource: "worker:$name",
+    })
+    Endpoint { id: notation.Id.new(name) }
 }

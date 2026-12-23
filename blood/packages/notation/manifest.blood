@@ -14,6 +14,21 @@ pub struct Manifest {
     pub app: str
     pub stage: str
     pub resources: Vec<Resource>
+    pub functions: Vec<Function> = []
+}
+
+/// A function of the app. The program that runs it is written from this.
+@derive(std.Json, Eq)
+pub struct Function {
+    pub id: str
+    /// The function's full name, such as `shop.runtime.checkout`.
+    pub path: str
+    /// The full names of the services that it needs.
+    pub needs: Vec<str>
+    /// What it runs on, `Lambda` or `Worker`.
+    pub kind: str
+    /// The ID of its main resource, such as `lambda:checkout`.
+    pub resource: str
 }
 
 /// A cloud resource, with the type, ID and params that it has in TypeScript.
@@ -41,11 +56,4 @@ pub struct Group {
     @std.Json(rename: "type")
     pub kind: str
     pub id: str
-}
-
-/// What an infra program prints. `outcome` is set when it was given a `Call`.
-@derive(std.Json)
-pub struct Answer {
-    pub manifest: Manifest
-    pub outcome: Option<Outcome>
 }

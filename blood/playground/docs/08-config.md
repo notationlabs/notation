@@ -43,5 +43,5 @@ A stage is a separate copy of the app, such as `dev` or `prod`. Without `default
 
 ```blood
 let timeout: u64 = if notation.Infra.stage() == "prod" { 60 } else { 5 }
-let orders = aws.queue<Order>(.{ id: "orders", visibility_timeout: .Some(timeout) })
+let orders = Orders.queue_with(.{ visibility_timeout: .Some(timeout) })
 ```

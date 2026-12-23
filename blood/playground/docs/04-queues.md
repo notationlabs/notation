@@ -1,17 +1,26 @@
 # Queues
 
-`aws.queue` declares an SQS queue. The type says what its messages are:
+An SQS queue is a service with the operation `send`. The type of its parameter is the type of the messages:
 
 ```blood
-let orders = aws.queue<Order>(.{ id: "orders", visibility_timeout: .Some(60) })
+@derive(aws.Queue)
+pub service Orders {
+    fn send(order: Order)
+}
+```
+
+Infra code declares the queue with `queue`, or with `queue_with` to set options:
+
+```blood
+let orders = Orders.queue_with(.{ visibility_timeout: .Some(60) })
 ```
 
 ## Send
 
-A function that takes the queue can send to it. It needs `aws.Queue.Send`:
+A function that needs the service can send to the queue:
 
 ```blood
-orders.send(order)
+shop.Orders.send(order)
 ```
 
 ## Receive
@@ -19,19 +28,16 @@ orders.send(order)
 `subscribe` calls a Lambda function with each message:
 
 ```blood
-orders.subscribe(runtime.ship.lambda(.{}))
+orders.subscribe(runtime.ship.lambda())
 ```
 
-The last parameter of `ship` must be an `Order`, because `orders` is a `Queue<Order>`. Otherwise the infra code doesn't compile.
+The event of `ship` must be an `Order`, because the messages are. Otherwise the infra code doesn't compile.
 
 ## Dead letters
 
 A message that keeps failing can move to another queue. Here it moves to `failed` after it has been received 3 times:
 
 ```blood
-let failed = aws.queue<Order>(.{ id: "failed-orders" })
-let orders = aws.queue<Order>(.{
-    id: "orders",
-    dead_letter: .Some(failed.after(3)),
-})
+let failed = FailedOrders.queue()
+let orders = Orders.queue_with(.{ dead_letter: .Some(failed.after(3)) })
 ```

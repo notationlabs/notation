@@ -2,37 +2,44 @@
 
 A Notation app is a Blood program. It has functions that run in the cloud, and a function that declares what they run on.
 
-This Lambda function takes an order and puts it on a queue:
+The shop has a queue of orders. In Blood, something outside the program is a *service*, so the queue is a service with the operation `send`:
+
+```blood
+@derive(aws.Queue)
+pub service Orders {
+    fn send(order: Order)
+}
+```
+
+This Lambda function takes an order and puts it on the queue:
 
 ```blood
 @derive(aws.Lambda)
 pub fn checkout(
-    orders: aws.Queue<shop.Order>,
     order: shop.Order,
-) -> shop.Receipt needs { aws.Queue.Send } {
-    orders.send(order)
+) -> shop.Receipt needs { shop.Orders } {
+    shop.Orders.send(order)
     shop.Receipt { item: order.item.clone(), status: "accepted" }
 }
 ```
 
-Notation reads the signature:
+The signature says everything that Notation has to know:
 
-- `orders` is a resource that the function uses.
-- `order` is the request. It is always the last parameter.
-- `Receipt` is the response.
-- `needs` lists what the function is allowed to do.
+- `order` is the request.
+- `shop.Receipt` is the response.
+- `needs` lists the services that the function uses.
 
-This function declares the infrastructure. It has a queue, an HTTP API, and the Lambda function that connects them:
+This function declares the infrastructure:
 
 ```blood
 pub fn infra() needs { aws.Infra } {
-    let orders = aws.queue<Order>(.{ id: "orders" })
+    Orders.queue()
     let api = aws.api(.{ id: "shop" })
-    api.post("/orders", runtime.checkout.lambda(.{ orders }))
+    api.post("/orders", runtime.checkout.lambda())
 }
 ```
 
-`@derive(aws.Lambda)` wrote `checkout.lambda`, which declares the Lambda function. It takes the same resources as `checkout`, by the same names.
+The derives wrote `Orders.queue`, which declares the queue, and `checkout.lambda`, which declares the Lambda function. Notation connects the two, because `checkout` needs `Orders`.
 
 Infra code only declares resources. The CLI compares them with what is deployed, and `notation deploy` makes the changes.
 

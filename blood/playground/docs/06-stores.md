@@ -1,16 +1,28 @@
 # Stores
 
-`cloudflare.kv` declares a Workers KV namespace. The type says what its values are:
+A Workers KV namespace is a service with the operations `get` and `put`:
 
 ```blood
-let counts = cloudflare.kv<u64>(.{ id: "view-counts" })
+@derive(cloudflare.Kv)
+pub service ViewCounts {
+    fn get(page: str) -> Option<u64>
+    fn put(page: str, count: u64)
+}
 ```
 
-A Worker that takes the store reads and writes `u64` values, so it doesn't parse JSON:
+The values are `u64`, so a function doesn't parse them. `get` returns `.None` if the key has no value.
+
+Infra code declares the store:
 
 ```blood
-let count = (counts.get(visit.page) ?? 0) + 1
-counts.put(visit.page, count)
+ViewCounts.kv()
 ```
 
-`get` needs `cloudflare.Kv.Read`, and `put` needs `cloudflare.Kv.Write`.
+A Worker that needs the service can read and write:
+
+```blood
+let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
+shop.ViewCounts.put(visit.page, total)
+```
+
+A service can have only one of the operations. Two services can't share a store yet, so there is no way to let one Worker write and another only read.

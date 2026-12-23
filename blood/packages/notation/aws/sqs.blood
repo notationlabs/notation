@@ -2,21 +2,125 @@ namespace aws
 
 // TypeScript: packages/aws/src/sqs/queue.ts
 
-/// An SQS queue whose messages are `T`.
+/// Makes a service an SQS queue. Its operation is `send`, which takes a message:
+/// `fn send(order: Order)`.
+@deriver(
+    derive_queue,
+    outputs: ["layer {T}.Sim", "fn {T}.queue", "fn {T}.queue_with"],
+    uses: [
+        notation.Infra,
+        notation.Sim,
+        Provider,
+        QueueNode,
+        QueueOptions,
+        QueueOptions.default,
+        declare_queue,
+        sim_send,
+    ],
+)
+pub trait Queue {}
+
+/// A declared SQS queue whose messages are `T`.
 @derive(Copy)
-pub struct Queue<T> {
+pub struct QueueNode<T> {
     pub id: notation.Id
     priv message: Option<fn(T) -> ()> = .None
 }
 
 pub struct QueueOptions {
-    pub id: str
     /// It can't change after the queue is created, so a change replaces it.
     pub fifo: Option<bool> = .None
     /// Seconds that a received message stays hidden from other consumers.
     pub visibility_timeout: Option<u64> = .None
     /// Where messages that keep failing go, as `failed.after(3)`.
     pub dead_letter: Option<DeadLetter> = .None
+}
+
+pub fn QueueOptions.default() -> QueueOptions {
+    QueueOptions {}
+}
+
+pub fn derive_queue(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { queue_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let ops = notation.service_ops(s)?
+    if ops.len() != 1 || ops[0].sig.name != "send" || ops[0].sig.params.len() != 1 {
+        fail std.meta.Refused { field: "", reason: "a queue has one operation, such as `fn send(order: Order)`" }
+    }
+    let message_ty = ops[0].sig.params[0].ty
+    let id = notation.node_id(info.path)
+
+    let b = std.meta.builder(s)
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.Provider")?)
+    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.QueueOptions")?)
+    let node_ty = std.meta.push_ty(mut b, .Named {
+        def: std.meta.declared_use(s, "aws.QueueNode")?,
+        args: [message_ty],
+    })
+
+    let id_e = std.meta.str_lit(mut b, id)
+    let path_e = std.meta.str_lit(mut b, info.path)
+    let first = std.meta.param(mut b, 0)
+    let send = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "aws.sim_send")?,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
+    })
+    let declare_fn = std.meta.declared_use(s, "aws.declare_queue")?
+    let with_options = std.meta.push_expr(mut b, .Call {
+        callee: declare_fn,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(path_e), std.meta.read_arg(first)],
+    })
+    let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.QueueOptions.default")?, [])
+    let plain = std.meta.push_expr(mut b, .Call {
+        callee: declare_fn,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(path_e), std.meta.read_arg(defaults)],
+    })
+    std.meta.items(b, [
+        .Layer {
+            name: "${info.name}.Sim",
+            params: [],
+            needs: [sim_ty],
+            ops: [std.meta.ImplFn { name: "send", overflow: .Default, body: send }],
+        },
+        .Fn {
+            name: "${info.name}.queue",
+            params: [],
+            return_type: node_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: plain,
+        },
+        .Fn {
+            name: "${info.name}.queue_with",
+            params: [notation.read_param("options", options_ty)],
+            return_type: node_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: with_options,
+        },
+    ])
+}
+
+/// The `Sim` layers of queues call this.
+pub fn sim_send<T: std.Json>(id: str, message: T) needs { notation.Sim } {
+    notation.Sim.effect(.Send {
+        resource: queue_resource(notation.Id.new(id)),
+        body: std.json.encode(message),
+    })
 }
 
 @derive(Copy)
@@ -47,9 +151,10 @@ priv fn queue_resource(id: notation.Id) -> str {
     "sqs-queue:${id.text()}"
 }
 
-/// Declares an SQS queue.
-pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { Infra } {
-    let id = notation.Id.new(options.id)
+/// Declares the SQS queue of the service at `path`. Generated
+/// `<service>.queue` and `<service>.queue_with` functions call this.
+pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNode<T> needs { Infra } {
+    let id = notation.Id.new(name)
     let redrive: Option<RedrivePolicy> = match options.dead_letter {
         .Some(dead) => .Some(RedrivePolicy {
             dead_letter_target_arn: notation.output(queue_resource(dead.queue), "QueueArn"),
@@ -60,7 +165,7 @@ pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { Infra } {
     notation.Infra.declare(notation.Resource {
         id: queue_resource(id),
         kind: "aws/sqs/Queue",
-        group: .Some(notation.Group { kind: "aws/sqs/queue", id: options.id.clone() }),
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: name.clone() }),
         params: notation.params(QueueParams {
             fifo_queue: options.fifo,
             visibility_timeout: options.visibility_timeout,
@@ -69,12 +174,19 @@ pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { Infra } {
         fixed: ["FifoQueue"],
         generated_name: true,
     })
-    Queue { id }
+    offer_to_lambda(
+        path,
+        name.replace("-", "_"),
+        notation.output(queue_resource(id), "QueueUrl"),
+        ["sqs:SendMessage"],
+        notation.output(queue_resource(id), "QueueArn"),
+    )
+    QueueNode { id }
 }
 
 /// Makes this queue the dead-letter queue of another one. A message moves here
 /// after it has been received `receives` times.
-pub fn Queue.after<T>(q: Queue<T>, receives: u64) -> DeadLetter {
+pub fn QueueNode.after<T>(q: QueueNode<T>, receives: u64) -> DeadLetter {
     DeadLetter { queue: q.id, receives }
 }
 
@@ -86,7 +198,7 @@ priv struct MappingParams {
 }
 
 /// Calls `function` with each message, and lets it read the queue.
-pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { Infra } {
+pub fn QueueNode.subscribe<T>(q: QueueNode<T>, function: Function<T>) needs { Infra } {
     let arn = notation.output(queue_resource(q.id), "QueueArn")
     allow(function.id, ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn)
     notation.Infra.declare(notation.Resource {
@@ -100,29 +212,4 @@ pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { Infra } {
         depends_on: ["${lambda_resource(function.id)}:role-policy"],
         fixed: ["EventSourceArn"],
     })
-}
-
-/// Permission to send messages.
-pub service Queue.Send {
-    fn send(queue: notation.Id, body: str)
-}
-
-pub fn Queue.send<T: std.Json>(q: Queue<T>, message: T) needs { Queue.Send } {
-    Queue.Send.send(q.id, std.json.encode(message))
-}
-
-pub layer Queue.Send.Local: Queue.Send needs { notation.Infra } {
-    fn send(queue: notation.Id, body: str) {
-        notation.Infra.effect(.Send { resource: queue_resource(queue), body: body.clone() })
-    }
-}
-
-impl<T> Binding for Queue<T> {
-    fn bound(binding: Queue<T>) -> Bound {
-        Bound {
-            env: notation.output(queue_resource(binding.id), "QueueUrl"),
-            arn: notation.output(queue_resource(binding.id), "QueueArn"),
-            grants: [Grant { service: "aws.Queue.Send", action: "sqs:SendMessage" }],
-        }
-    }
 }

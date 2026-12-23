@@ -15,9 +15,8 @@ Run the CLI in the folder that has `package.blood`.
 `plan` compares the code with what is deployed. Say that the shop is deployed, and you make both of its queues FIFO:
 
 ```blood
-let failed = aws.queue<Order>(.{ id: "failed-orders", fifo: .Some(true) })
-let orders = aws.queue<Order>(.{
-    id: "orders",
+let failed = FailedOrders.queue_with(.{ fifo: .Some(true) })
+let orders = Orders.queue_with(.{
     fifo: .Some(true),
     visibility_timeout: .Some(60),
     dead_letter: .Some(failed.after(3)),

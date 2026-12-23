@@ -3,8 +3,7 @@ namespace notation
 /// Collects the resources that infra code declares.
 ///
 /// Infra code gets this from the `Infra` of a provider, such as `aws.Infra`. The
-/// operations after `stage` are for provider packages, and the ones from
-/// `event` on do nothing unless `sim` runs the program.
+/// operations after `stage` are for provider packages.
 pub service Infra {
     /// The app's name.
     fn app() -> str
@@ -14,36 +13,83 @@ pub service Infra {
     fn declared(id: str) -> bool
     /// Adds to a param of a resource that is already declared. See `merge`.
     fn contribute(id: str, param: str, value: std.json.Value)
-    /// The event to run `function` with, when it is the one being called.
-    fn event(function: Id) -> Option<str>
-    fn reply(move reply: Reply)
-    fn effect(move effect: Effect)
-    /// The value that the store holds for `key`.
-    fn stored(store: str, key: str) -> Option<str>
+    fn add_function(move function: Function)
+    fn offer(move offer: Offer)
+}
+
+/// What a function gets when it needs `service`.
+pub struct Offer {
+    /// The service's full name, such as `shop.Orders`.
+    pub service: str
+    /// The kind of function that can use it, such as `Lambda`.
+    pub kind: str
+    pub contributions: Vec<Contribution>
+}
+
+pub struct Contribution {
+    /// The end of the resource's ID, after the ID of the function's main
+    /// resource. It is empty for the main resource.
+    pub suffix: str
+    pub param: str
+    pub value: std.json.Value
 }
 
 priv struct Run {
     priv manifest: Manifest
-    priv call: Option<Call>
-    priv reply: Option<Reply>
-    priv effects: Vec<Effect>
+    priv offers: Vec<Offer>
 }
 
 priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env } {
-    let call: Option<Call> = match std.sys.Env.var("NOTATION_CALL") {
-        .Some(raw) => (try std.json.decode<Call>(raw)).ok(),
-        .None => .None,
-    }
     std.sync.Shared.new_mutex<Run>(Run {
         manifest: Manifest {
             app: app.name.clone(),
             stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
             resources: [],
         },
-        call: move call,
-        reply: .None,
-        effects: [],
+        offers: [],
     })
+}
+
+priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) {
+    for resource in mut run.manifest.resources {
+        if resource.id == id {
+            let merged = match resource.params.get_view(param) {
+                .Some(before) => merge(before, value),
+                .None => value.clone(),
+            }
+            resource.params.insert(param.clone(), merged)
+        }
+    }
+}
+
+/// Gives each function what the services it needs offer. This runs last, so
+/// infra code can declare functions and resources in any order. Returns what
+/// is wrong.
+priv fn connect(mut run: Run) -> Vec<str> {
+    let problems: Vec<str> = []
+    for function in run.manifest.functions.clone() {
+        for need in function.needs {
+            let kinds: Vec<str> = []
+            let contributions: Vec<Contribution> = []
+            for offer in run.offers {
+                if offer.service == need {
+                    kinds.push(offer.kind.clone())
+                    if offer.kind == function.kind {
+                        contributions = offer.contributions.clone()
+                    }
+                }
+            }
+            if kinds.is_empty() {
+                problems.push("${function.path} needs $need, but the infra code doesn't declare it")
+            } else if !kinds.contains(function.kind) {
+                problems.push("${function.path} is a ${function.kind}, but only a ${std.text.join(kinds, " or a ")} can use $need")
+            }
+            for c in contributions {
+                contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value)
+            }
+        }
+    }
+    problems
 }
 
 /// Adds the resources that the params refer to, then sorts the list.
@@ -61,25 +107,27 @@ priv fn add_dependencies(mut resource: Resource) {
 }
 
 priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {
-    let answer = std.sync.Shared.with_mutex(shared) { mut run =>
-        let outcome: Option<Outcome> = match run.reply.clone() {
-            .Some(reply) => .Some(Outcome { reply, effects: run.effects.clone() }),
-            .None => .None,
-        }
+    let (manifest, problems) = std.sync.Shared.with_mutex(shared) { mut run =>
+        let problems = connect(mut run)
         for resource in mut run.manifest.resources {
             add_dependencies(mut resource)
         }
-        Answer { manifest: run.manifest.clone(), outcome: move outcome }
+        (run.manifest.clone(), problems)
     }
     std.sync.Shared.release_mutex(move shared)
+    if !problems.is_empty() {
+        std.sys.Stdio.eprintln(std.text.join(problems, "\n"))
+        return
+    }
     try {
-        std.sys.Stdio.write_out("${std.json.encode(answer)}\n")?
+        std.sys.Stdio.write_out("${std.json.encode(manifest)}\n")?
     } catch {
         std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the manifest"),
     }
 }
 
-/// Runs infra code as a program that prints an `Answer` as JSON.
+/// Runs infra code as a program that prints a `Manifest` as JSON.
+/// If a function can't be connected, it prints why instead.
 pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio } {
     let run: std.sync.Shared<std.sync.Mutex<Run>> = run_open(app)
     defer run_close(move run)
@@ -107,50 +155,14 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
     }
 
     fn contribute(id: str, param: str, value: std.json.Value) {
-        std.sync.Shared.with_mutex(run) { mut r =>
-            for resource in mut r.manifest.resources {
-                if resource.id == id {
-                    let merged = match resource.params.get_view(param) {
-                        .Some(before) => merge(before, value),
-                        .None => value.clone(),
-                    }
-                    resource.params.insert(param.clone(), merged)
-                }
-            }
-        }
+        std.sync.Shared.with_mutex(run) { mut r => contribute_to(mut r, id, param, value) }
     }
 
-    fn event(function: Id) -> Option<str> {
-        std.sync.Shared.with_mutex(run) { mut r =>
-            match r.call.clone() {
-                .Some(call) if call.function == function.text() => .Some(call.event.clone()),
-                _ => .None,
-            }
-        }
+    fn add_function(move function: Function) {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.functions.push(move function) }
     }
 
-    fn reply(move reply: Reply) {
-        std.sync.Shared.with_mutex(run) { mut r => r.reply = .Some(move reply) }
-    }
-
-    fn effect(move effect: Effect) {
-        std.sync.Shared.with_mutex(run) { mut r =>
-            // A later read in the same call sees the value.
-            if effect is .Write { resource, key, value } && r.call.clone() is .Some(call) {
-                let store = call.store.clone()
-                store.insert("$resource/$key", value.clone())
-                r.call = .Some(Call { store: move store, ..call })
-            }
-            r.effects.push(move effect)
-        }
-    }
-
-    fn stored(store: str, key: str) -> Option<str> {
-        std.sync.Shared.with_mutex(run) { mut r =>
-            match r.call.clone() {
-                .Some(call) => call.store.get_cloned("$store/$key"),
-                .None => .None,
-            }
-        }
+    fn offer(move offer: Offer) {
+        std.sync.Shared.with_mutex(run) { mut r => r.offers.push(move offer) }
     }
 }

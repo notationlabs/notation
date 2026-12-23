@@ -14,7 +14,15 @@ ship {"id":"1","item":"tea"}
   return {"item":"tea","status":"shipped"}
 ```
 
-It runs your code, and it finds the receivers in the infrastructure that you declared. It doesn't need a deploy.
+It finds the receivers in the infrastructure that you declared. It doesn't need a deploy.
+
+To run a function, `sim` writes a small program that provides its services:
+
+```blood
+provide { shop.Orders.Sim } { shop.runtime.checkout.handle(call.event) }
+```
+
+`Orders.Sim` and `checkout.handle` come from the derives. `Orders.Sim` records the message, and the real queue would send it. The workspace has to list `<app>/.notation/*` as a member, because `sim` puts the program there while it runs.
 
 Values that a function writes to a store are kept in `.notation/sim.json`, so the next run can read them.
 

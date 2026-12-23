@@ -6,16 +6,18 @@ This page lists what each part of the Blood version replaces.
 
 | TypeScript | Blood |
 |---|---|
-| `queue({ id, schema: Order })` | `aws.queue<Order>(.{ id })` |
+| `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)`, declared with `Orders.queue()` |
 | `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `dead_letter: .Some(failed.after(3))` |
 | `api({ id })` | `aws.api(.{ id })` |
 | `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
-| `new kv.KVNamespace(id, { config: { Title } })` | `cloudflare.kv<u64>(.{ id })`, titled `<app>--<stage>--<id>` |
-| `$lambda({ id, event, env, policy })` and `handler` | A function with `@derive(aws.Lambda)` |
-| `timeout` and `memory` in `$lambda` | The second argument of `lambda_with` |
-| `$worker({ id, bindings })` and the default export | A function with `@derive(cloudflare.Worker)` |
-| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the second argument of `.worker` |
+| `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
+| `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)` |
+| `env` and `policy` in `$lambda` | The `needs` row of the function |
+| `timeout` and `memory` in `$lambda` | The options of `lambda_with` |
+| `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
+| `bindings` in `$worker` | The `needs` row of the function |
+| `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |

@@ -61,7 +61,7 @@ function sync({ reset = false } = {}) {
   fs.mkdirSync(ORIGINALS, { recursive: true });
   fs.writeFileSync(
     path.join(COPY, "workspace.blood"),
-    'Workspace {\n    members: ["packages/*", "examples/*"]\n}\n',
+    'Workspace {\n    members: ["packages/*", "examples/*", "examples/shop/.notation/*"]\n}\n',
   );
   const names = bloodFiles(SOURCE);
   // Remove a file that the shop no longer has, unless it was edited.
@@ -134,11 +134,9 @@ function execute(command) {
 
 /** What the code declares, what is deployed, and the plan between them. */
 async function infrastructure() {
-  const declared = await execute("blood run --dev");
-  if (declared.code) return { problem: declared.output };
-  const { manifest } = JSON.parse(declared.output);
   const planned = await execute("notation plan --json");
   if (planned.code) return { problem: planned.output };
+  const manifest = JSON.parse((await execute("blood run --dev")).output);
   // Where the CLI's fake engine keeps what it deployed.
   const state = read(path.join(SHOP, `.notation/fake/${manifest.app}--${manifest.stage}.json`));
   return {
@@ -156,7 +154,7 @@ function queue(job) {
   return result;
 }
 
-const HIDDEN = /\.Local$|\.(derive|declare|bind)_|\.(Binding|Bound|Grant|allow|set_env|lambda_resource)\b|\.(Infra|Provider)\.|\.Provider$/;
+const HIDDEN = /\.Sim$|\.(derive|declare|sim)_|\.(allow|policy|offer_to_lambda|lambda_resource)\b|\.(Infra|Provider)\.|\.Provider$/;
 
 /** The public API, from `blood map`. */
 async function reference() {

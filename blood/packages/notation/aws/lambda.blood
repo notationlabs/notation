@@ -5,21 +5,19 @@ namespace aws
 /// Lets infra code declare a function as an AWS Lambda function.
 @deriver(
     derive_lambda,
-    outputs: ["struct {T}.Bindings", "fn {T}.lambda", "fn {T}.lambda_with"],
+    outputs: ["fn {T}.lambda", "fn {T}.lambda_with", "fn {T}.handle"],
     uses: [
-        notation.Id,
         notation.Infra,
-        notation.take_event,
-        notation.finish,
+        notation.Reply,
+        notation.read_event,
+        notation.replied,
+        notation.unreadable,
         std.Option,
         Function,
         Provider,
         LambdaOptions,
         LambdaOptions.default,
-        bind_lambda,
         declare_lambda,
-        Queue.Send,
-        Queue.Send.Local,
     ],
 )
 pub trait Lambda {}
@@ -48,7 +46,6 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
         notation.derive_function(s, .{
             name: "lambda",
             declare: "aws.declare_lambda",
-            bind: "aws.bind_lambda",
             handle: "aws.Function",
             provider: "aws.Provider",
             options: "aws.LambdaOptions",
@@ -56,42 +53,6 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
-    }
-}
-
-/// A resource that a Lambda function can take as a parameter.
-pub trait Binding {
-    fn bound(binding: Self) -> Bound
-}
-
-/// What a function gets from a parameter.
-pub struct Bound {
-    /// The value of the environment variable that has the parameter's name.
-    pub env: notation.Output
-    pub arn: notation.Output
-    pub grants: Vec<Grant>
-}
-
-/// A function that needs `service` is allowed `action` on the resource.
-pub struct Grant {
-    pub service: str
-    pub action: str
-}
-
-/// Binds the parameter `name` of a function whose `needs` row is `needs_row`.
-/// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
-pub fn bind_lambda<B: Binding>(
-    function: notation.Id,
-    name: str,
-    needs_row: str,
-    binding: B,
-) needs { Infra } {
-    let bound = Binding.bound(binding)
-    set_env(function, name, bound.env)
-    let needed = needs_row.split(" ")
-    let actions = [g.action.clone() for g in bound.grants if needed.contains(g.service)]
-    if !actions.is_empty() {
-        allow(function, actions, bound.arn)
     }
 }
 
@@ -145,30 +106,48 @@ priv struct LogGroupParams {
     priv retention_in_days: u64
 }
 
-/// Allows the function `actions` on `target`, an ARN.
-pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) needs { Infra } {
-    let policy = Policy {
+/// A policy that allows `actions` on `target`, an ARN.
+pub fn policy<R: std.Json>(actions: Vec<str>, target: R) -> std.json.Value {
+    notation.value(Policy {
         version: "2012-10-17",
         statement: [Statement {
             effect: "Allow",
             action: actions.clone(),
             resource: notation.value(target),
         }],
-    }
+    })
+}
+
+/// Allows the function `actions` on `target`, an ARN.
+pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) needs { Infra } {
     notation.Infra.contribute(
         "${lambda_resource(function)}:role-policy",
         "PolicyDocument",
-        notation.value(policy),
+        policy(actions, target),
     )
 }
 
-/// Sets the environment variable `name` of the function.
-pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs { Infra } {
+/// Gives a function that needs `service` the environment variable `name`, and
+/// allows it `actions` on `arn`.
+pub fn offer_to_lambda(
+    service: str,
+    name: str,
+    value: notation.Output,
+    actions: Vec<str>,
+    arn: notation.Output,
+) needs { Infra } {
     let variables: Map<str, notation.Output> = Map.new()
     variables.insert(name.clone(), value.clone())
     let environment: Map<str, Map<str, notation.Output>> = Map.new()
     environment.insert("Variables", variables)
-    notation.Infra.contribute(lambda_resource(function), "Environment", notation.value(environment))
+    notation.Infra.offer(notation.Offer {
+        service: service.clone(),
+        kind: "Lambda",
+        contributions: [
+            notation.Contribution { suffix: "", param: "Environment", value: notation.value(environment) },
+            notation.Contribution { suffix: ":role-policy", param: "PolicyDocument", value: policy(actions, arn) },
+        ],
+    })
 }
 
 /// Declares a Lambda function, with its role, policy, log group and code.
@@ -176,7 +155,12 @@ pub fn set_env(function: notation.Id, name: str, value: notation.Output) needs {
 ///
 /// The code, handler and runtime have no params yet, as they depend on how a
 /// Blood function is built for Lambda.
-pub fn declare_lambda(name: str, options: LambdaOptions) -> notation.Id needs { Infra } {
+pub fn declare_lambda<E>(
+    name: str,
+    path: str,
+    needed: str,
+    options: LambdaOptions,
+) -> Function<E> needs { Infra } {
     let id = notation.Id.new(name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
@@ -231,5 +215,12 @@ pub fn declare_lambda(name: str, options: LambdaOptions) -> notation.Id needs { 
         depends_on: ["$function:role", "$function:zip", "$function:role-policy"],
         generated_name: true,
     })
-    id
+    notation.Infra.add_function(notation.Function {
+        id: name.clone(),
+        path: path.clone(),
+        needs: [n.clone() for n in needed.split(" ") if !n.is_empty()],
+        kind: "Lambda",
+        resource: function,
+    })
+    Function { id }
 }

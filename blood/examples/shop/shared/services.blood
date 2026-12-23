@@ -1,0 +1,18 @@
+namespace shop
+
+@derive(aws.Queue)
+pub service Orders {
+    fn send(order: Order)
+}
+
+@derive(aws.Queue)
+pub service FailedOrders {
+    fn send(order: Order)
+}
+
+/// How many visits each page has had.
+@derive(cloudflare.Kv)
+pub service ViewCounts {
+    fn get(page: str) -> Option<u64>
+    fn put(page: str, count: u64)
+}

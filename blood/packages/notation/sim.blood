@@ -1,7 +1,5 @@
 namespace notation
 
-// The part of the program protocol that only `sim` uses.
-
 /// A request to run one function of the app. `store` is what the key-value
 /// stores hold, by `<store id>/<key>`.
 @derive(std.Json, Eq)
@@ -27,6 +25,70 @@ pub enum Reply {
 
 @derive(std.Json, Eq)
 pub struct Outcome {
-    pub reply: Reply
+    pub reply: Option<Reply>
     pub effects: Vec<Effect>
+}
+
+/// What the `Sim` layers of an app's services use in place of the cloud.
+pub service Sim {
+    /// The function to run, and its event.
+    fn call() -> Call
+    fn reply(move reply: Reply)
+    fn effect(move effect: Effect)
+    /// The value that the store holds for `key`.
+    fn stored(store: str, key: str) -> Option<str>
+}
+
+priv struct SimRun {
+    priv call: Call
+    priv outcome: Outcome
+}
+
+priv fn sim_open() -> std.sync.Shared<std.sync.Mutex<SimRun>> needs { std.sys.Env } {
+    let call: Option<Call> = match std.sys.Env.var("NOTATION_CALL") {
+        .Some(raw) => (try std.json.decode<Call>(raw)).ok(),
+        .None => .None,
+    }
+    std.sync.Shared.new_mutex<SimRun>(SimRun {
+        call: call ?? Call { function: "", event: "", store: Map.new() },
+        outcome: Outcome { reply: .None, effects: [] },
+    })
+}
+
+priv fn sim_close(move shared: std.sync.Shared<std.sync.Mutex<SimRun>>) needs { std.sys.Stdio } {
+    let outcome = std.sync.Shared.with_mutex(shared) { mut r => r.outcome.clone() }
+    std.sync.Shared.release_mutex(move shared)
+    try {
+        std.sys.Stdio.write_out("${std.json.encode(outcome)}\n")?
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the outcome"),
+    }
+}
+
+/// Runs the call in `NOTATION_CALL`, and prints an `Outcome` as JSON.
+pub layer Sim.Program: Sim needs { std.sys.Env, std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<SimRun>> = sim_open()
+    defer sim_close(move run)
+
+    fn call() -> Call {
+        std.sync.Shared.with_mutex(run) { mut r => r.call.clone() }
+    }
+
+    fn reply(move reply: Reply) {
+        std.sync.Shared.with_mutex(run) { mut r => r.outcome.reply = .Some(move reply) }
+    }
+
+    fn effect(move effect: Effect) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            // A later read in the same call sees the value.
+            if effect is .Write { resource, key, value } {
+                r.call.store.insert("$resource/$key", value.clone())
+            }
+            r.outcome.effects.push(move effect)
+        }
+    }
+
+    fn stored(store: str, key: str) -> Option<str> {
+        std.sync.Shared.with_mutex(run) { mut r => r.call.store.get_cloned("$store/$key") }
+    }
 }

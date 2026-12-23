@@ -14,10 +14,9 @@ namespace shop.runtime
 
 @derive(aws.Lambda)
 pub fn checkout(
-    orders: aws.Queue<shop.Order>,
     order: shop.Order,
-) -> shop.Receipt needs { aws.Queue.Send } {
-    orders.send(order)
+) -> shop.Receipt needs { shop.Orders } {
+    shop.Orders.send(order)
     shop.Receipt { item: order.item.clone(), status: "accepted" }
 }
 ```
@@ -25,7 +24,7 @@ pub fn checkout(
 The derive adds `checkout.lambda`. Infra code calls it to add the function to the infrastructure:
 
 ```blood
-runtime.checkout.lambda(.{ orders })
+runtime.checkout.lambda()
 ```
 
 On a Worker, the derive adds `.worker` instead. The function's ID is its name, `checkout`. See [Layout](/docs/layout) for functions in a nested namespace.
@@ -42,20 +41,28 @@ pub struct Order {
 }
 ```
 
-## Resources
+## Services
 
-The last parameter is the event. Every parameter before it is a resource, which infra code passes by the same name. `checkout` has the parameter `orders`, so `checkout.lambda` takes `.{ orders }`.
+The event is the only parameter. The queues and stores that a function uses go in `needs`:
 
-If you leave out `orders`, or pass a queue of another type, the infra code doesn't compile.
+```blood
+needs { shop.Orders, shop.Customers }
+```
 
-A Lambda function takes AWS resources, and a Worker takes Cloudflare resources. A Lambda function with a `cloudflare.Kv` parameter doesn't compile.
+See [Queues](/docs/queues) and [Stores](/docs/stores) for how to write a service.
+
+A Lambda function can use queues, and a Worker can use KV stores. `notation plan` stops if a function needs a service that it can't use, or that infra code doesn't declare:
+
+```text
+shop.runtime.checkout needs shop.Orders, but the infra code doesn't declare it
+```
 
 ## Lambda options
 
 To set options, use `lambda_with`:
 
 ```blood
-runtime.ship.lambda_with(.{}, .{
+runtime.ship.lambda_with(.{
     timeout: .Some(30),
     memory: .Some(256),
 })
@@ -74,8 +81,8 @@ A Worker always has options, because `compatibility_date` is required. Cloudflar
 let options = cloudflare.WorkerOptions {
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
 }
-runtime.views.record.worker(.{ counts }, options)
-runtime.views.count.worker(.{ counts }, options)
+runtime.views.record.worker(options)
+runtime.views.count.worker(options)
 ```
 
 If you leave the date out, the infra code doesn't compile.
