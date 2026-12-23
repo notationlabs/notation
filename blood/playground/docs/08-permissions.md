@@ -18,6 +18,14 @@ For a Lambda function, the row also becomes its IAM policy. `shop.Orders` adds t
 
 In TypeScript you write the statement yourself, as `policy: () => [orders.grant(["SendMessage"])]`.
 
+A Worker has no such policy. Its KV binding always allows reads and writes, so for a [read-only service](/docs/stores) only the compiler checks the row.
+
+A row doesn't include smaller services. If a function that needs `shop.ViewCounts` calls a function that needs `shop.ViewCounts.Read`, its row lists both:
+
+```blood
+needs { shop.ViewCounts, shop.ViewCounts.Read }
+```
+
 ## Infra code can't touch data
 
 Infra code can declare a queue, but it can't send to it. `infra` doesn't need `shop.Orders`, so this doesn't compile:

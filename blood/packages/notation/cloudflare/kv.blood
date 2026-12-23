@@ -7,6 +7,9 @@ namespace cloudflare
 ///
 ///     fn get(key: str) -> Option<u64>
 ///     fn put(key: str, value: u64)
+///
+/// A service inside another one uses the same namespace. So `ViewCounts.Read`
+/// can have only `get`, for functions that don't write to `ViewCounts`.
 @deriver(
     derive_kv,
     outputs: ["layer {T}.Sim", "fn {T}.kv"],
@@ -57,7 +60,7 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Provider")?)
     let unit_ty = std.meta.push_ty(mut b, .Unit)
     let id_e = std.meta.str_lit(mut b, notation.node_id(info.path))
-    let path_e = std.meta.str_lit(mut b, info.path)
+    let path_e = std.meta.str_lit(mut b, notation.outer_service(info.path))
 
     let ops: Vec<std.meta.ImplFn> = []
     for op in notation.service_ops(s)? {
@@ -96,6 +99,10 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
 /// Declares the KV namespace of the service at `path`, titled
 /// `<app>--<stage>--<id>`. Generated `<service>.kv` functions call this.
 pub fn declare_kv(id: str, path: str) needs { Infra } {
+    if notation.Infra.declared(id) {
+        // `ViewCounts.kv()` and `ViewCounts.Read.kv()` declare the same namespace.
+        return
+    }
     notation.Infra.declare(notation.Resource {
         id: id.clone(),
         kind: "cloudflare/kv/KVNamespace",
@@ -120,11 +127,18 @@ pub fn declare_kv(id: str, path: str) needs { Infra } {
 }
 
 /// The `Sim` layers of KV namespaces call this. It returns `.None` when there
-/// is no value for `key`, or when it isn't a `T`.
+/// is no value for `key`. Like `readKVJson()` in TypeScript, it stops the function
+/// when the value isn't a `T`.
 pub fn sim_get<T: std.Json>(id: str, key: str) -> Option<T> needs { notation.Sim } {
     notation.Sim.effect(.Read { resource: id.clone(), key: key.clone() })
     match notation.Sim.stored(id, key) {
-        .Some(raw) => (try std.json.decode<T>(raw)).ok(),
+        .Some(raw) => {
+            let value = (try std.json.decode<T>(raw)).ok()
+            if value.is_none() {
+                notation.Sim.stop("the value of $id/$key is $raw, which isn't what the service's `get` returns")
+            }
+            value
+        },
         .None => .None,
     }
 }

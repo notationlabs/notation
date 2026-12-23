@@ -16,3 +16,8 @@ pub service ViewCounts {
     fn get(page: str) -> Option<u64>
     fn put(page: str, count: u64)
 }
+
+@derive(cloudflare.Kv)
+pub service ViewCounts.Read {
+    fn get(page: str) -> Option<u64>
+}

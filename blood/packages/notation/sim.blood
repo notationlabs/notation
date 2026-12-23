@@ -37,6 +37,8 @@ pub service Sim {
     fn effect(move effect: Effect)
     /// The value that the store holds for `key`.
     fn stored(store: str, key: str) -> Option<str>
+    /// Prints why the function can't go on, and ends the program.
+    fn stop(reason: str)
 }
 
 priv struct SimRun {
@@ -90,5 +92,10 @@ pub layer Sim.Program: Sim needs { std.sys.Env, std.sys.Stdio } {
 
     fn stored(store: str, key: str) -> Option<str> {
         std.sync.Shared.with_mutex(run) { mut r => r.call.store.get_cloned("$store/$key") }
+    }
+
+    fn stop(reason: str) {
+        std.sys.Stdio.eprintln(reason)
+        assert false
     }
 }

@@ -47,19 +47,19 @@ namespace shop.runtime.views
 /// Adds a visit to the page's count.
 @derive(cloudflare.Worker)
 pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
-    let total = count(visit) + 1
+    let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
     shop.ViewCounts.put(visit.page, total)
     total
 }
 
 /// Returns how many visits the page has had.
 @derive(cloudflare.Worker)
-pub fn count(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
-    shop.ViewCounts.get(visit.page) ?? 0
+pub fn count(visit: shop.Visit) -> u64 needs { shop.ViewCounts.Read } {
+    shop.ViewCounts.Read.get(visit.page) ?? 0
 }
 ```
 
-`record` and `count` are separate Workers. When `record` calls `count`, it is a normal function call inside the same Worker.
+`record` and `count` are separate Workers.
 
 ## IDs
 
@@ -70,5 +70,6 @@ The ID of a resource comes from its name:
 | `shop.runtime.checkout` | `checkout` |
 | `shop.runtime.views.count` | `views-count` |
 | `shop.FailedOrders` | `failed-orders` |
+| `shop.ViewCounts.Read` | `view-counts`, the store of `ViewCounts` |
 
 So functions in different files can have the same name. If you rename a function or a service, or move it to another namespace, the next deploy replaces it. A replaced queue or store loses what is in it.

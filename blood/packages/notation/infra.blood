@@ -19,7 +19,8 @@ pub service Infra {
 
 /// What a function gets when it needs `service`.
 pub struct Offer {
-    /// The service's full name, such as `shop.Orders`.
+    /// The service's full name, such as `shop.Orders`. The offer is also for the
+    /// services inside it.
     pub service: str
     /// The kind of function that can use it, such as `Lambda`.
     pub kind: str
@@ -68,7 +69,16 @@ priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) 
 priv fn connect(mut run: Run) -> Vec<str> {
     let problems: Vec<str> = []
     for function in run.manifest.functions.clone() {
+        // A function can need a service and also a smaller one inside it. They
+        // have the same resource, so the function gets it once.
+        let services: Vec<str> = []
         for need in function.needs {
+            let service = outer_service(need)
+            if !services.contains(service) {
+                services.push(move service)
+            }
+        }
+        for need in services {
             let kinds: Vec<str> = []
             let contributions: Vec<Contribution> = []
             for offer in run.offers {

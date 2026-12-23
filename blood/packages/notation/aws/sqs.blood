@@ -50,6 +50,9 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     if ops.len() != 1 || ops[0].sig.name != "send" || ops[0].sig.params.len() != 1 {
         fail std.meta.Refused { field: "", reason: "a queue has one operation, such as `fn send(order: Order)`" }
     }
+    if notation.outer_service(info.path) != info.path {
+        fail std.meta.Refused { field: "", reason: "a queue can't be inside another service" }
+    }
     let message_ty = ops[0].sig.params[0].ty
     let id = notation.node_id(info.path)
 

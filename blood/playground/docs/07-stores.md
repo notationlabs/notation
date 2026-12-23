@@ -25,4 +25,32 @@ let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
 shop.ViewCounts.put(visit.page, total)
 ```
 
-A service can have only one of the operations. Two services can't share a store yet, so there is no way to let one Worker write and another only read.
+## Read-only access
+
+A service inside another one uses the same store. `ViewCounts.Read` has only `get`:
+
+```blood
+@derive(cloudflare.Kv)
+pub service ViewCounts.Read {
+    fn get(page: str) -> Option<u64>
+}
+```
+
+A Worker that only reads needs the inner service:
+
+```blood
+@derive(cloudflare.Worker)
+pub fn count(visit: shop.Visit) -> u64 needs { shop.ViewCounts.Read } {
+    shop.ViewCounts.Read.get(visit.page) ?? 0
+}
+```
+
+If `count` calls `put`, it doesn't compile:
+
+```text
+rejected dot_call: no method `put` on `shop.ViewCounts.Read` (available: `get`)
+```
+
+`ViewCounts.kv()` declares the store for both services, so the infra code doesn't change. The name `Read` isn't special. The operations in the service decide what a function can do.
+
+Give both services the same type of value, because Blood doesn't compare them. If a value has another type, `get` stops the function.

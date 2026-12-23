@@ -68,8 +68,8 @@ pub fn manifest(
     ask<notation.Manifest>("", settings)?
 }
 
-/// Compiles the app's functions. The infra program doesn't call them, so
-/// running it doesn't find their mistakes.
+/// Compiles the app's functions and the services that they need. The infra
+/// program doesn't use all of them, so running it doesn't find their mistakes.
 pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fails { ProgramError } {
     if manifest.functions.is_empty() {
         return
@@ -77,6 +77,9 @@ pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fa
     let args: Vec<str> = ["check"]
     for function in manifest.functions {
         args.push("${function.path}.handle")
+        for need in function.needs {
+            args.push("$need.Sim")
+        }
     }
     try {
         let _ = std.sys.Process.run(std.sys.Command {

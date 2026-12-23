@@ -11,9 +11,10 @@ pub fn replied<R: std.Json>(result: R) -> Reply {
 
 /// The ID of the function or the service at `path`: its name, after the
 /// namespaces that are inside `runtime`. `shop.runtime.views.count` is
-/// `views-count`, and `shop.FailedOrders` is `failed-orders`.
+/// `views-count`, and `shop.FailedOrders` is `failed-orders`. A service inside
+/// another one has the ID of the outer one.
 pub fn node_id(path: str) -> str {
-    let parts = path.split(".")
+    let parts = outer_service(path).split(".")
     // Without a `runtime` namespace, only the app's own is left out.
     let start: u64 = 1
     for i in 0..parts.len() {
@@ -22,6 +23,20 @@ pub fn node_id(path: str) -> str {
         }
     }
     std.text.join([kebab(parts[i]) for i in start..parts.len()], "-")
+}
+
+/// The service that `path` is inside of, or `path` itself. For
+/// `shop.ViewCounts.Read` it is `shop.ViewCounts`, which has the resource.
+pub fn outer_service(path: str) -> str {
+    let outer: Vec<str> = []
+    for part in path.split(".") {
+        outer.push(part.clone())
+        // Services start with a capital letter, and namespaces don't.
+        if !part.is_empty() && part.byte(0) >= 65 && part.byte(0) <= 90 {
+            break
+        }
+    }
+    std.text.join(outer, ".")
 }
 
 priv fn kebab(name: str) -> str {
