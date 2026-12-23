@@ -14,7 +14,10 @@ pub struct Receipt {
 
 /// Takes an order and puts it on the queue.
 @derive(aws.Lambda)
-pub fn checkout(orders: aws.Queue<Order>, order: Order) -> Receipt needs { aws.Queue.Send } {
+pub fn checkout(
+    orders: aws.Queue<Order>,
+    order: Order,
+) -> Receipt needs { aws.Queue.Send } {
     orders.send(order)
     Receipt { item: order.item.clone(), status: "accepted" }
 }

@@ -16,5 +16,6 @@ pub fn infra() needs { notation.Infra } {
 }
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
-    provide { notation.Infra.Program(notation.App { name: "shop" }) } { infra() }
+    let app = notation.App { name: "shop", default_stage: "dev" }
+    provide { notation.Infra.Program(app) } { infra() }
 }

@@ -54,10 +54,10 @@ function sync({ reset = false } = {}) {
   if (reset) fs.rmSync(path.join(SHOP, ".notation"), { recursive: true, force: true });
 }
 
-async function buildCli() {
-  await run("blood", ["build", "notation.cli.main", "-o", ".out/notation"], {
-    cwd: BLOOD,
-  });
+async function buildCommands() {
+  for (const [entry, name] of [["notation.cli.main", "notation"], ["notation.sim.main", "sim"]]) {
+    await run("blood", ["build", entry, "-o", `.out/${name}`], { cwd: BLOOD });
+  }
 }
 
 const files = () =>
@@ -77,8 +77,8 @@ function words(command) {
 
 function execute(command) {
   const [program, ...args] = words(command);
-  if (program !== "notation" && program !== "blood") {
-    return { code: 127, output: "The playground runs notation and blood." };
+  if (!["notation", "sim", "blood"].includes(program)) {
+    return { code: 127, output: "This page runs notation, sim and blood." };
   }
   return new Promise((resolve) => {
     // Its own process group, so that the time limit also stops the children.
@@ -102,6 +102,22 @@ function execute(command) {
   });
 }
 
+/** What the code declares, what is deployed, and the plan between them. */
+async function infrastructure() {
+  const declared = await execute("blood run --dev");
+  if (declared.code) return { problem: declared.output };
+  const { manifest } = JSON.parse(declared.output);
+  const planned = await execute("notation plan --json");
+  if (planned.code) return { problem: planned.output };
+  // Where the CLI's fake engine keeps what it deployed.
+  const state = read(path.join(SHOP, `.notation/fake/${manifest.app}--${manifest.stage}.json`));
+  return {
+    manifest,
+    deployed: state ? JSON.parse(state) : { resources: [] },
+    plan: JSON.parse(planned.output),
+  };
+}
+
 /** Runs one job at a time, because each one reads or writes the shop's files. */
 let last = Promise.resolve();
 function queue(job) {
@@ -110,7 +126,7 @@ function queue(job) {
   return result;
 }
 
-const HIDDEN = /\.Local$|\.derive_|^notation\.(Binding|Infra\.)/;
+const HIDDEN = /\.Local$|\.(derive|declare|bind)_|\.(Binding|Bound|Grant|allow|set_env|lambda_resource)\b|^notation\.Infra\./;
 
 /** The public API, from `blood map`. */
 async function reference() {
@@ -174,9 +190,15 @@ const page = (name, type) => (_, response) => {
 
 const routes = {
   "GET /": page("index.html", "text/html"),
+  "GET /sim": page("index.html", "text/html"),
   "GET /docs": page("docs.html", "text/html"),
   "GET /style.css": page("style.css", "text/css"),
-  "GET /shared.js": page("shared.js", "text/javascript"),
+  ...Object.fromEntries(
+    ["shared", "graph", "infrastructure", "simulator"].map((name) => [
+      `GET /${name}.js`,
+      page(`${name}.js`, "text/javascript"),
+    ]),
+  ),
   "GET /files": () => files(),
   "GET /pages": () => docs(),
   "GET /reference": () => reference(),
@@ -193,7 +215,7 @@ const routes = {
       for (const { name, text } of edited) {
         if (known.has(name)) fs.writeFileSync(path.join(SHOP, name), text);
       }
-      return execute("notation plan --json");
+      return infrastructure();
     });
   },
   "POST /run": async (request) => {
@@ -244,7 +266,7 @@ function refresh() {
   return queue(async () => {
     sync();
     try {
-      await buildCli();
+      await buildCommands();
     } catch (error) {
       console.error(String(error.stdout || error.message));
     }
@@ -253,6 +275,6 @@ function refresh() {
 }
 
 sync();
-await buildCli();
+await buildCommands();
 for (const dir of ["packages", "examples", "playground"]) watch(path.join(BLOOD, dir));
 server.listen(PORT, "localhost", () => console.log(`http://${HOST}`));

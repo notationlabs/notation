@@ -4,7 +4,8 @@ namespace notation
 @derive(std.Json, Eq)
 pub struct App {
     pub name: str
-    pub default_stage: str = "dev"
+    /// The stage to use without `--stage`. If it is empty, `--stage` is required.
+    pub default_stage: str = ""
 }
 
 /// Everything that an infra program declares.

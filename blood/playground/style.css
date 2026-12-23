@@ -26,17 +26,22 @@ main { flex: 1; min-height: 0 }
 #editor pre, #editor textarea { padding: 6px 20px 60px; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
 #editor textarea { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text) }
 
-#graph { flex: 0 0 44%; min-height: 0; padding: 20px; border-bottom: 1px solid var(--line) }
+#graph { flex: 0 0 56%; min-height: 0; padding: 20px; display: grid; place-items: center; border-bottom: 1px solid var(--line) }
 #graph.stale svg { opacity: .35 }
 svg { width: 100%; height: 100%; font: 13px var(--mono) }
 .node rect { fill: var(--bg); stroke: var(--text) }
-.node text { fill: var(--text); text-anchor: middle; dominant-baseline: central }
+.node text { fill: var(--text); dominant-baseline: central }
+.node .only { text-anchor: middle }
+.node .title { font-weight: 600 }
+.create .mark { fill: var(--string) }
+.update .mark, .replace .mark, .delete-orphan text { fill: var(--blood) }
+.delete-orphan text:not(.mark) { text-decoration: line-through }
 .function { cursor: pointer }
 .function rect { fill: var(--text) }
 .function text { fill: var(--bg) }
 .node.live rect { stroke: var(--blood); stroke-width: 3 }
 .edge { fill: none; stroke: var(--quiet) }
-.edge.DeadLetters { stroke-dasharray: 4 4 }
+.edge.dead-letters { stroke-dasharray: 4 4 }
 #dot { fill: var(--blood) }
 
 #terminal { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px; font: 13px/1.6 var(--mono) }
@@ -45,7 +50,7 @@ svg { width: 100%; height: 100%; font: 13px var(--mono) }
 #log .command:first-child { margin-top: 0 }
 #log .command::before, #prompt::before { content: "$ "; color: var(--quiet) }
 #log .bad, #problem { color: var(--blood) }
-#problem { flex: 0 0 44%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+#problem { flex: 0 0 56%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 #problem:empty, #problem:not(:empty) + #graph { display: none }
 #prompt { display: flex; margin-top: 14px; white-space: pre }
 #prompt input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: inherit; font: inherit }

@@ -3,7 +3,7 @@
 `aws.queue` declares an SQS queue. The type says what its messages are:
 
 ```blood
-let orders = aws.queue<Order>(.{ id: "orders", visibility_timeout: 60 })
+let orders = aws.queue<Order>(.{ id: "orders", visibility_timeout: .Some(60) })
 ```
 
 ## Send
@@ -19,15 +19,14 @@ orders.send(order)
 `subscribe` calls a Lambda function with each message:
 
 ```blood
-let shipper = ship.deploy(.{ receipts })
-orders.subscribe(shipper)
+orders.subscribe(ship.deploy(.{}))
 ```
 
 The last parameter of `ship` must be an `Order`, because `orders` is a `Queue<Order>`. Otherwise the infra code doesn't compile.
 
 ## Dead letters
 
-A message that keeps failing can move to another queue. Here it moves to `failed` after 3 tries:
+A message that keeps failing can move to another queue. Here it moves to `failed` after it has been received 3 times:
 
 ```blood
 let failed = aws.queue<Order>(.{ id: "failed-orders" })

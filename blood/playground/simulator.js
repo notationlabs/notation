@@ -1,0 +1,102 @@
+import { draw, element } from "/graph.js";
+
+const samples = {
+  checkout: '{"id":"1","item":"tea"}',
+  ship: '{"id":"1","item":"tea"}',
+  views: '{"page":"/"}',
+};
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+let nodes = new Map();
+let edges = [];
+let dot;
+
+/** The IDs of the resources whose outputs `value` contains. */
+const outputsIn = (value) =>
+  value?.$output ? [value.$output.resource]
+  : value && typeof value === "object" ? Object.values(value).flatMap(outputsIn)
+  : [];
+
+export const callTo = (name) =>
+  `sim ${name} '${sessionStorage[`event:${name}`] ?? samples[name] ?? "{}"}'`;
+
+/** Draws the functions, the queues and the stores, and how data moves. */
+export function drawSimulation(container, { manifest }, ask) {
+  const functions = { "aws/lambda/LambdaFunction": "lambda:", "cloudflare/workers/WorkerScript": "worker:" };
+  const data = ["aws/sqs/Queue", "cloudflare/kv/KVNamespace"];
+  const boxes = [];
+  const links = [];
+  for (const { id, type, group, params } of manifest.resources) {
+    if (type in functions) {
+      boxes.push({ key: id, title: id.slice(functions[type].length), lines: [], className: "function", round: true });
+      for (const to of outputsIn([params.Environment, params.Bindings])) links.push({ from: id, to });
+    } else if (data.includes(type)) {
+      boxes.push({ key: id, title: group?.id ?? id, lines: [] });
+      for (const to of outputsIn(params.RedrivePolicy)) links.push({ from: id, to, className: "dead-letters" });
+    } else if (type === "aws/lambda/LambdaEventSourceMapping") {
+      links.push({ from: outputsIn(params.EventSourceArn)[0], to: outputsIn(params.FunctionName)[0] });
+    }
+  }
+  const drawn = draw(container, boxes, links);
+  ({ nodes, edges } = drawn);
+  dot = element("circle", { id: "dot", r: 0 });
+  drawn.svg.append(dot);
+  for (const { key, title } of boxes.filter((b) => b.round)) {
+    const node = nodes.get(key);
+    node.setAttribute("tabindex", 0);
+    node.setAttribute("role", "button");
+    node.onclick = () => ask(callTo(title));
+    node.onkeydown = (event) => event.key === "Enter" && ask(callTo(title));
+  }
+}
+
+async function travel(from, to, reading) {
+  const edge = edges.find((e) => e.from === from && e.to === to);
+  if (!edge || still.matches) return;
+  // A path is drawn from left to right, also when its edge goes left.
+  const reverse = edge.back !== reading;
+  const length = edge.path.getTotalLength();
+  const start = performance.now();
+  dot.setAttribute("r", 5);
+  await new Promise((done) => {
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 380);
+      const { x, y } = edge.path.getPointAtLength((reverse ? 1 - t : t) * length);
+      dot.setAttribute("cx", x);
+      dot.setAttribute("cy", y);
+      t < 1 ? requestAnimationFrame(step) : done();
+    };
+    requestAnimationFrame(step);
+  });
+  dot.setAttribute("r", 0);
+}
+
+async function flash(key) {
+  nodes.get(key)?.classList.add("live");
+  await wait(still.matches ? 0 : 160);
+}
+
+/** Prints what `sim` did, one line at a time, and moves the dot. */
+export async function replay(output, print) {
+  const functionKey = (name) => [`lambda:${name}`, `worker:${name}`].find((key) => nodes.has(key));
+  let running;
+  let queue;
+  for (const line of output.split("\n")) {
+    print(line || " ");
+    const effect = line.match(/^  (read|write|send) +([^\s/]+)/);
+    if (effect) {
+      const [, verb, resource] = effect;
+      await travel(running, resource, verb === "read");
+      await flash(verb === "read" ? running : resource);
+      if (verb === "send") queue = resource;
+    } else if (/^[\w-]+ /.test(line)) {
+      running = functionKey(line.split(" ")[0]);
+      if (queue) await travel(queue, running, false);
+      await flash(running);
+    }
+  }
+  await wait(300);
+  for (const node of nodes.values()) node.classList.remove("live");
+}

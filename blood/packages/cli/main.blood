@@ -92,6 +92,9 @@ priv fn run(args: Vec<str>) needs { std.sys.Process, Engine, Progress } fails { 
     try {
         let wanted = notation.host.ask(stage, .None)?.manifest
         check_name(wanted.app, "app")?
+        if wanted.stage.is_empty() {
+            fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
+        }
         check_name(wanted.stage, "stage")?
         let deployed = Engine.deployed(wanted.app, wanted.stage)
         let deployment = "${wanted.app}:${wanted.stage}"
