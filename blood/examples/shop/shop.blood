@@ -35,3 +35,17 @@ pub fn ship(
     receipts.put(order.id, receipt)
     receipt
 }
+
+@derive(std.Json)
+pub struct Lookup {
+    pub id: str
+}
+
+/// Looks up an order's receipt.
+@derive(cloudflare.Worker)
+pub fn track(
+    receipts: cloudflare.Kv<Receipt>,
+    lookup: Lookup,
+) -> Option<Receipt> needs { cloudflare.Kv.Read } {
+    receipts.get(lookup.id)
+}

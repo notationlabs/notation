@@ -1,3 +1,236 @@
 namespace notation.cli
 
-pub fn main() {}
+const USAGE: str = """
+notation plan                      list the app's resources
+notation call <function> <event>   run a function on this machine
+notation deploy                    not built yet
+
+--stage <name>   use another stage
+--json           print JSON
+"""
+
+pub enum CliError {
+    Usage(str)
+    Program(str)
+}
+
+priv struct Args {
+    priv words: Vec<str>
+    priv stage: Option<str>
+    priv json: bool
+}
+
+priv fn parse_args(raw: Vec<str>) -> Args fails { CliError } {
+    let args = Args { words: [], stage: .None, json: false }
+    let i: u64 = 0
+    while i < raw.len() {
+        let word = raw[i].clone()
+        if word == "--json" {
+            args.json = true
+        } else if word == "--stage" {
+            i += 1
+            args.stage = .Some(raw.get_cloned(i) ?? fail .Usage("--stage needs a name"))
+        } else if word.starts_with("--") {
+            fail .Usage("unknown option $word")
+        } else {
+            args.words.push(move word)
+        }
+        i += 1
+    }
+    args
+}
+
+/// Runs the infra program of the package in the working directory.
+priv fn ask(
+    stage: Option<str>,
+    call: Option<notation.Call>,
+) -> notation.Answer needs { std.sys.Process } fails { CliError } {
+    let args: Vec<str> = []
+    if stage is .Some(name) {
+        args.push("NOTATION_STAGE=$name")
+    }
+    if call is .Some(c) {
+        args.push("NOTATION_CALL=${std.json.encode(c)}")
+    }
+    args.push("blood")
+    args.push("run")
+    args.push("--dev")
+    let output = try {
+        std.sys.Process.run(std.sys.Command {
+            program: "env",
+            args: move args,
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail .Program("${output.stdout}${output.stderr}".trim()),
+        std.sys.IoError { .. } => fail .Program("could not run blood"),
+    }
+    try {
+        std.json.decode<notation.Answer>(output.stdout.trim())?
+    } catch {
+        std.json.Bad { .. } => fail .Program("the infra program did not print a manifest"),
+    }
+}
+
+priv fn pad(text: str, width: u64) -> str {
+    let out = text.clone()
+    while out.len() < width {
+        out.push(" ")
+    }
+    out
+}
+
+priv fn show_value(value: notation.Value) -> str {
+    match value {
+        .Text(text) => text.clone(),
+        .Number(n) => "$n",
+        .Flag(on) => if on { "true" } else { "false" },
+    }
+}
+
+priv fn show_manifest(m: notation.Manifest) -> str {
+    let width: u64 = 0
+    for r in m.resources {
+        width = std.num.max(width, r.id.len())
+    }
+    let out = "${m.app} ${m.stage}\n\n"
+    for r in m.resources {
+        out.push("${pad(r.id, width)}  ${r.kind}\n")
+        for p in r.props {
+            out.push("${pad("", width)}    ${p.name} ${show_value(p.value)}\n")
+        }
+    }
+    out
+}
+
+/// One function that ran, and what it did.
+@derive(std.Json)
+pub struct Step {
+    pub function: str
+    pub event: str
+    pub outcome: notation.Outcome
+}
+
+priv fn show_step(step: Step) -> str {
+    let out = "${step.function} ${step.event}\n"
+    for effect in step.outcome.effects {
+        match effect {
+            .Read { resource, key } => out.push("  read   $resource/$key\n"),
+            .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
+            .Send { resource, body } => out.push("  send   $resource $body\n"),
+        }
+    }
+    match step.outcome.reply {
+        .Ok(body) => out.push("  return $body\n"),
+        .Failed(message) => out.push("  failed $message\n"),
+    }
+    out
+}
+
+const STORE_PATH: str = ".notation/store.json"
+
+priv fn load_store() -> Map<str, str> needs { std.sys.Fs } {
+    try {
+        std.json.decode<Map<str, str>>(std.sys.Fs.read_text(STORE_PATH)?)?
+    } catch {
+        std.sys.IoError { .. } => Map.new(),
+        std.Malformed { .. } => Map.new(),
+        std.json.Bad { .. } => Map.new(),
+    }
+}
+
+priv fn save_store(store: Map<str, str>) needs { std.sys.Fs } fails { CliError } {
+    try {
+        std.sys.Fs.make_dir_all(".notation")?
+        std.sys.write_text(STORE_PATH, std.json.encode(store))?
+    } catch {
+        std.sys.IoError { .. } => fail .Program("could not write $STORE_PATH"),
+    }
+}
+
+/// The most functions that one `notation call` runs, so that a function that
+/// sends to its own queue stops.
+const MAX_STEPS: u64 = 50
+
+/// Runs `function`, then each function that receives a message it sent.
+priv fn call(
+    stage: Option<str>,
+    function: str,
+    event: str,
+) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { CliError } {
+    let store = load_store()
+    let steps: Vec<Step> = []
+    let waiting: Vec<(str, str)> = [(function.clone(), event.clone())]
+    let next: u64 = 0
+    while next < waiting.len() && steps.len() < MAX_STEPS {
+        let (name, body) = waiting[next].clone()
+        next += 1
+        let answer = ask(stage, .Some(notation.Call {
+            function: name.clone(),
+            event: body.clone(),
+            store: store.clone(),
+        }))?
+        let outcome = match answer.outcome.clone() {
+            .Some(outcome) => outcome,
+            .None => fail .Program("there is no function called $name"),
+        }
+        for effect in outcome.effects {
+            match effect {
+                .Read { .. } => (),
+                .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
+                .Send { resource, body: message } => {
+                    for link in answer.manifest.links {
+                        if link.from == resource && link.kind == .Delivers {
+                            waiting.push((link.to.clone(), message.clone()))
+                        }
+                    }
+                },
+            }
+        }
+        steps.push(Step { function: move name, event: move body, outcome: move outcome })
+    }
+    save_store(store)?
+    steps
+}
+
+priv fn run(raw: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { CliError } {
+    let args = parse_args(raw)?
+    let command = args.words.get_cloned(0) ?? return USAGE.trim()
+    if command == "plan" && args.words.len() == 1 {
+        let answer = ask(args.stage, .None)?
+        return if args.json { std.json.encode(answer.manifest) } else { show_manifest(answer.manifest).trim() }
+    }
+    if command == "call" && args.words.len() == 3 {
+        let steps = call(args.stage, args.words[1], args.words[2])?
+        return if args.json {
+            std.json.encode(steps)
+        } else {
+            std.text.join([show_step(step) for step in steps], "\n").trim()
+        }
+    }
+    if command == "deploy" && args.words.len() == 1 {
+        fail .Program("deploy isn't built yet. `notation plan` lists what it will create.")
+    }
+    fail .Usage("unknown command: ${std.text.join(args.words, " ")}")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    try {
+        let out = run(std.os.args())?
+        std.sys.Stdio.write_out("$out\n")?
+        0
+    } catch {
+        CliError.Usage(message) => {
+            std.sys.Stdio.eprintln("$message\n\n${USAGE.trim()}")
+            2
+        },
+        CliError.Program(message) => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
+        std.sys.IoError { .. } => 1,
+    }
+}

@@ -12,6 +12,9 @@ pub fn infra() needs { notation.Infra } {
     let api = checkout.deploy(.{ orders, receipts })
     api.route("POST /orders")
 
+    let lookups = track.deploy(.{ receipts })
+    lookups.route("GET /orders")
+
     let shipper = ship.deploy(.{ receipts })
     orders.subscribe(shipper)
 }
