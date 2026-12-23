@@ -1,0 +1,317 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{plan,planner,orphan-sweep}.ts
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum Decision {
+    Create
+    Update
+    Replace
+    DeleteOrphan
+    Noop
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum ReplaceOrder {
+    CreateFirst
+    DeleteFirst
+}
+
+/// The params that differ from the deployed ones. A changed param is listed
+/// whole.
+@derive(std.Json)
+pub struct Diff {
+    pub added: Map<str, std.json.Value>
+    pub deleted: Map<str, std.json.Value>
+    pub updated: Map<str, std.json.Value>
+}
+
+/// A param that forces a replacement. `known` is false when its value depends
+/// on what the deploy makes.
+@derive(std.Json)
+pub struct ReplaceField {
+    pub name: str
+    pub known: bool
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PlanNode {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    pub decision: Decision
+    @std.Json(omit_empty)
+    pub diff: Option<Diff>
+    @std.Json(omit_empty)
+    pub replace_fields: Vec<ReplaceField>
+    @std.Json(omit_empty)
+    pub replace_order: Option<ReplaceOrder>
+    pub params: Map<str, std.json.Value>
+    pub depends_on: Vec<str>
+}
+
+/// What deploy will do, in the order it will do it.
+@derive(std.Json)
+pub struct Plan {
+    pub nodes: Vec<PlanNode>
+}
+
+pub struct PlanError {
+    pub message: str
+}
+
+/// Groups resources into levels, where each resource comes in a later level
+/// than those it depends on. Resources keep their order within a level.
+priv fn levels(resources: Vec<notation.Resource>) -> Vec<Vec<notation.Resource>> fails { PlanError } {
+    let known: Set<str> = Set.new()
+    for r in resources {
+        if !known.insert(r.id.clone()) {
+            fail PlanError { message: "Duplicate resource id: ${r.id}" }
+        }
+    }
+    let out: Vec<Vec<notation.Resource>> = []
+    let placed: Set<str> = Set.new()
+    while placed.len() < known.len() {
+        let level: Vec<notation.Resource> = []
+        for r in resources {
+            let waits = [id.len() for id in r.depends_on if known.contains(id) && !placed.contains(id)]
+            if waits.is_empty() && !placed.contains(r.id) {
+                level.push(r.clone())
+            }
+        }
+        if level.is_empty() {
+            fail PlanError { message: "These resources depend on each other in a loop." }
+        }
+        for r in level {
+            placed.insert(r.id.clone())
+        }
+        out.push(move level)
+    }
+    out
+}
+
+priv fn unknown() -> std.json.Value {
+    let marker: Map<str, str> = Map.new()
+    marker.insert("$$unknown", "after-apply")
+    notation.value(marker)
+}
+
+/// Replaces each value that comes from a resource in `renewed` with
+/// `{"$unknown": "after-apply"}`.
+priv fn resolve(value: std.json.Value, renewed: Set<str>) -> std.json.Value {
+    let is_output = value.get_view("$$output").is_some() || value.get_view("$$text").is_some()
+    if is_output {
+        for id in notation.outputs_in(value) {
+            if renewed.contains(id) {
+                return unknown()
+            }
+        }
+        return value.clone()
+    }
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [resolve(items[i], renewed) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
+            let out: Vec<std.json.Value> = [resolve(values[i], renewed) for i in 0..values.len()]
+            .Object { keys: names.items, values: out.items }
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn resolve_params(resource: notation.Resource, renewed: Set<str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in resource.params.keys_view() {
+        if resource.params.get_view(name) is .Some(value) {
+            out.insert(name.clone(), resolve(value, renewed))
+        }
+    }
+    out
+}
+
+priv fn compare(before: Map<str, std.json.Value>, after: Map<str, std.json.Value>) -> Diff {
+    let diff = Diff { added: Map.new(), deleted: Map.new(), updated: Map.new() }
+    for name in after.keys_view() {
+        if after.get_view(name) is .Some(value) {
+            match before.get_view(name) {
+                .None => diff.added.insert(name.clone(), value.to_owned()),
+                .Some(old) if old != value => diff.updated.insert(name.clone(), value.to_owned()),
+                .Some(_) => (),
+            }
+        }
+    }
+    for name in before.keys_view() {
+        if !after.contains(name) {
+            diff.deleted.insert(name.clone(), .Null)
+        }
+    }
+    diff
+}
+
+priv fn replace_fields(resource: notation.Resource, diff: Diff) -> Vec<ReplaceField> {
+    let fields: Vec<ReplaceField> = []
+    for name in resource.fixed {
+        let changed = diff.added.contains(name) || diff.deleted.contains(name)
+        if diff.updated.get_view(name) is .Some(value) {
+            fields.push(ReplaceField { name: name.clone(), known: value != unknown() })
+        } else if changed {
+            fields.push(ReplaceField { name: name.clone(), known: true })
+        }
+    }
+    fields
+}
+
+priv fn plan_resource(
+    resource: notation.Resource,
+    deployed: notation.Manifest,
+    renewed: Set<str>,
+) -> PlanNode fails { PlanError } {
+    let node = PlanNode {
+        id: resource.id.clone(),
+        kind: resource.kind.clone(),
+        decision: .Create,
+        diff: .None,
+        replace_fields: [],
+        replace_order: .None,
+        params: resolve_params(resource, renewed),
+        depends_on: resource.depends_on.clone(),
+    }
+    for old in deployed.resources {
+        if old.id != resource.id {
+            continue
+        }
+        if old.kind != resource.kind {
+            fail PlanError {
+                message: "${resource.id} is deployed as ${old.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
+            }
+        }
+        let diff = compare(old.params, node.params)
+        if diff.added.is_empty() && diff.deleted.is_empty() && diff.updated.is_empty() {
+            node.decision = .Noop
+            return node
+        }
+        node.replace_fields = replace_fields(resource, diff)
+        node.diff = .Some(move diff)
+        if node.replace_fields.is_empty() {
+            node.decision = .Update
+        } else {
+            node.decision = .Replace
+            node.replace_order = .Some(if resource.generated_name { .CreateFirst } else { .DeleteFirst })
+        }
+        return node
+    }
+    node
+}
+
+/// Plans the changes that make `deployed` match `wanted`.
+pub fn make_plan(deployed: notation.Manifest, wanted: notation.Manifest) -> Plan fails { PlanError } {
+    let nodes: Vec<PlanNode> = []
+    // Resources whose outputs change, as the deploy creates or replaces them.
+    let renewed: Set<str> = Set.new()
+    let in_code: Set<str> = Set.new()
+    for level in levels(wanted.resources)? {
+        for resource in level {
+            let node = plan_resource(resource, deployed, renewed)?
+            if node.decision == .Create || node.decision == .Replace {
+                renewed.insert(node.id.clone())
+            }
+            in_code.insert(node.id.clone())
+            nodes.push(move node)
+        }
+    }
+
+    let orphans = [r.clone() for r in deployed.resources if !in_code.contains(r.id)]
+    let groups = levels(orphans)?
+    let i = groups.len()
+    while i > 0 {
+        i -= 1
+        for r in groups[i] {
+            nodes.push(PlanNode {
+                id: r.id.clone(),
+                kind: r.kind.clone(),
+                decision: .DeleteOrphan,
+                diff: .None,
+                replace_fields: [],
+                replace_order: .None,
+                params: r.params.clone(),
+                depends_on: r.depends_on.clone(),
+            })
+        }
+    }
+    Plan { nodes: move nodes }
+}
+
+/// The deployed resources, in the order that destroy deletes them.
+pub fn destroy_order(deployed: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
+    let out: Vec<notation.Resource> = []
+    for level in levels(deployed.resources)? {
+        for resource in level {
+            out.push(resource.clone())
+        }
+    }
+    let reversed: Vec<notation.Resource> = []
+    while out.len() > 0 {
+        reversed.push(out.pop() catch { NotFound => break })
+    }
+    reversed
+}
+
+priv fn count(plan: Plan, decision: Decision) -> u64 {
+    [n.id.len() for n in plan.nodes if n.decision == decision].len()
+}
+
+pub fn order_name(order: ReplaceOrder) -> str {
+    match order {
+        .CreateFirst => "create, then delete",
+        .DeleteFirst => "delete, then create",
+    }
+}
+
+pub fn decision_name(decision: Decision) -> str {
+    match decision {
+        .Create => "create",
+        .Update => "update",
+        .Replace => "replace",
+        .DeleteOrphan => "delete-orphan",
+        .Noop => "noop",
+    }
+}
+
+/// Prints a plan as TypeScript does (packages/cli/src/plan.ts).
+pub fn show_plan(plan: Plan) -> str {
+    let out = ""
+    for node in plan.nodes {
+        if node.decision == .Noop {
+            continue
+        }
+        let symbol = match node.decision {
+            .Create => "+",
+            .Update => "~",
+            .Replace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
+            .DeleteOrphan => "-",
+            .Noop => " ",
+        }
+        let order = match node.replace_order {
+            .Some(order) => " (${order_name(order)})",
+            .None => "",
+        }
+        out.push("$symbol ${decision_name(node.decision)} ${node.kind} ${node.id}$order\n")
+        for field in node.replace_fields {
+            let reason = if field.known { "forces replacement" } else { "unknown, may force replacement" }
+            out.push("    ${field.name} $reason\n")
+        }
+    }
+    if !out.is_empty() {
+        out.push("\n")
+    }
+    out.push("Plan: ${count(plan, .Create)} to create, ${count(plan, .Update)} to update, ")
+    out.push("${count(plan, .Replace)} to replace, 0 to recreate, ")
+    out.push("${count(plan, .DeleteOrphan)} to delete, ${count(plan, .Noop)} unchanged.")
+    out
+}

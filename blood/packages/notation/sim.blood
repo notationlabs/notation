@@ -1,0 +1,32 @@
+namespace notation
+
+// The part of the program protocol that only `sim` uses.
+
+/// A request to run one function of the app. `store` is what the key-value
+/// stores hold, by `<store id>/<key>`.
+@derive(std.Json, Eq)
+pub struct Call {
+    pub function: str
+    pub event: str
+    pub store: Map<str, str>
+}
+
+/// Something that a function did to a resource while it ran.
+@derive(std.Json, Eq)
+pub enum Effect {
+    Read { resource: str, key: str }
+    Write { resource: str, key: str, value: str }
+    Send { resource: str, body: str }
+}
+
+@derive(std.Json, Eq)
+pub enum Reply {
+    Ok(str)
+    Failed(str)
+}
+
+@derive(std.Json, Eq)
+pub struct Outcome {
+    pub reply: Reply
+    pub effects: Vec<Effect>
+}

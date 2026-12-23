@@ -3,20 +3,23 @@ namespace notation
 /// Collects the resources that infra code declares.
 ///
 /// Code that declares resources writes `needs { notation.Infra }`. The
-/// operations after `stage` are for provider packages.
+/// operations after `stage` are for provider packages, and the ones from
+/// `event` on do nothing unless `sim` runs the program.
 pub service Infra {
+    /// The app's name.
+    fn app() -> str
     /// The stage being deployed, such as `dev`.
     fn stage() -> str
     fn declare(move resource: Resource)
-    fn link(from: Id, to: Id, kind: LinkKind)
-    /// Adds a value to a resource that is already declared.
-    fn set(id: Id, move prop: Prop)
+    fn declared(id: str) -> bool
+    /// Adds to a param of a resource that is already declared. See `merge`.
+    fn contribute(id: str, param: str, value: std.json.Value)
     /// The event to run `function` with, when it is the one being called.
     fn event(function: Id) -> Option<str>
     fn reply(move reply: Reply)
     fn effect(move effect: Effect)
     /// The value that the store holds for `key`.
-    fn stored(store: Id, key: str) -> Option<str>
+    fn stored(store: str, key: str) -> Option<str>
 }
 
 priv struct Run {
@@ -36,7 +39,6 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
             app: app.name.clone(),
             stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
             resources: [],
-            links: [],
         },
         call: move call,
         reply: .None,
@@ -44,11 +46,28 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
     })
 }
 
+/// Adds the resources that the params refer to, then sorts the list.
+priv fn add_dependencies(mut resource: Resource) {
+    for name in resource.params.keys_view() {
+        if resource.params.get_view(name) is .Some(value) {
+            for id in outputs_in(value) {
+                if !resource.depends_on.contains(id) {
+                    resource.depends_on.push(id.clone())
+                }
+            }
+        }
+    }
+    resource.depends_on.sort()
+}
+
 priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {
     let answer = std.sync.Shared.with_mutex(shared) { mut run =>
         let outcome: Option<Outcome> = match run.reply.clone() {
             .Some(reply) => .Some(Outcome { reply, effects: run.effects.clone() }),
             .None => .None,
+        }
+        for resource in mut run.manifest.resources {
+            add_dependencies(mut resource)
         }
         Answer { manifest: run.manifest.clone(), outcome: move outcome }
     }
@@ -65,6 +84,10 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
     let run: std.sync.Shared<std.sync.Mutex<Run>> = run_open(app)
     defer run_close(move run)
 
+    fn app() -> str {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.app.clone() }
+    }
+
     fn stage() -> str {
         std.sync.Shared.with_mutex(run) { mut r => r.manifest.stage.clone() }
     }
@@ -73,18 +96,25 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
         std.sync.Shared.with_mutex(run) { mut r => r.manifest.resources.push(move resource) }
     }
 
-    fn link(from: Id, to: Id, kind: LinkKind) {
+    fn declared(id: str) -> bool {
         std.sync.Shared.with_mutex(run) { mut r =>
-            r.manifest.links.push(Link { from: from.text(), to: to.text(), kind })
+            let found = false
+            for resource in r.manifest.resources {
+                found = found || resource.id == id
+            }
+            found
         }
     }
 
-    fn set(id: Id, move prop: Prop) {
+    fn contribute(id: str, param: str, value: std.json.Value) {
         std.sync.Shared.with_mutex(run) { mut r =>
-            let name = id.text()
             for resource in mut r.manifest.resources {
-                if resource.id == name {
-                    resource.props.push(prop.clone())
+                if resource.id == id {
+                    let merged = match resource.params.get_view(param) {
+                        .Some(before) => merge(before, value),
+                        .None => value.clone(),
+                    }
+                    resource.params.insert(param.clone(), merged)
                 }
             }
         }
@@ -115,10 +145,10 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
         }
     }
 
-    fn stored(store: Id, key: str) -> Option<str> {
+    fn stored(store: str, key: str) -> Option<str> {
         std.sync.Shared.with_mutex(run) { mut r =>
             match r.call.clone() {
-                .Some(call) => call.store.get_cloned("${store.text()}/$key"),
+                .Some(call) => call.store.get_cloned("$store/$key"),
                 .None => .None,
             }
         }

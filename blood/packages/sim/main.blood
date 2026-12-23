@@ -1,0 +1,159 @@
+namespace notation.sim
+
+const USAGE: str = """
+sim <function> <event>   run a function, and the functions it sends messages to
+
+--stage <name>   use another stage
+"""
+
+pub enum SimError {
+    Usage
+    Failed(str)
+}
+
+/// One function that ran, and what it did.
+pub struct Step {
+    pub function: str
+    pub event: str
+    pub outcome: notation.Outcome
+}
+
+priv fn show_step(step: Step) -> str {
+    let out = "${step.function} ${step.event}\n"
+    for effect in step.outcome.effects {
+        match effect {
+            .Read { resource, key } => out.push("  read   $resource/$key\n"),
+            .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
+            .Send { resource, body } => out.push("  send   $resource $body\n"),
+        }
+    }
+    match step.outcome.reply {
+        .Ok(body) => out.push("  return $body\n"),
+        .Failed(message) => out.push("  failed $message\n"),
+    }
+    out
+}
+
+const STORE_PATH: str = ".notation/sim.json"
+
+priv fn load_store() -> Map<str, str> needs { std.sys.Fs } {
+    try {
+        std.json.decode<Map<str, str>>(std.sys.Fs.read_text(STORE_PATH)?)?
+    } catch {
+        std.sys.IoError { .. } => Map.new(),
+        std.Malformed { .. } => Map.new(),
+        std.json.Bad { .. } => Map.new(),
+    }
+}
+
+priv fn save_store(store: Map<str, str>) needs { std.sys.Fs } fails { SimError } {
+    try {
+        std.sys.Fs.make_dir_all(".notation")?
+        std.sys.write_text(STORE_PATH, std.json.encode(store))?
+    } catch {
+        std.sys.IoError { .. } => fail .Failed("could not write $STORE_PATH"),
+    }
+}
+
+/// The most functions that one `sim` runs, so that a function that
+/// sends to its own queue stops.
+const MAX_STEPS: u64 = 50
+
+/// The functions that are mapped to `queue`.
+priv fn receivers(manifest: notation.Manifest, queue: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for r in manifest.resources {
+        if r.kind != "aws/lambda/LambdaEventSourceMapping" {
+            continue
+        }
+        if r.params.get_view("EventSourceArn") is .Some(source) && r.params.get_view("FunctionName") is .Some(target) {
+            if notation.outputs_in(source).contains(queue) {
+                for id in notation.outputs_in(target) {
+                    names.push(id.replace("lambda:", ""))
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Runs `function`, then each function that receives a message it sent.
+priv fn call(
+    stage: Option<str>,
+    function: str,
+    event: str,
+) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+    let store = load_store()
+    let steps: Vec<Step> = []
+    let waiting: Vec<(str, str)> = [(function.clone(), event.clone())]
+    let next: u64 = 0
+    while next < waiting.len() && steps.len() < MAX_STEPS {
+        let (name, body) = waiting[next].clone()
+        next += 1
+        let answer = try {
+            notation.host.ask(stage, .Some(notation.Call {
+                function: name.clone(),
+                event: body.clone(),
+                store: store.clone(),
+            }))?
+        } catch {
+            notation.host.ProgramError { message } => fail .Failed(message),
+        }
+        let outcome = match answer.outcome.clone() {
+            .Some(outcome) => outcome,
+            .None => fail .Failed("there is no function called $name"),
+        }
+        for effect in outcome.effects {
+            match effect {
+                .Read { .. } => (),
+                .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
+                .Send { resource, body: message } => {
+                    for name in receivers(answer.manifest, resource) {
+                        waiting.push((name.clone(), message.clone()))
+                    }
+                },
+            }
+        }
+        steps.push(Step { function: move name, event: move body, outcome: move outcome })
+    }
+    save_store(store)?
+    steps
+}
+
+priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+    let words: Vec<str> = []
+    let stage: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--stage" {
+            i += 1
+            stage = .Some(args.get_cloned(i) ?? fail .Usage)
+        } else {
+            words.push(args[i].clone())
+        }
+        i += 1
+    }
+    if words.len() != 2 || words[0].starts_with("-") {
+        fail .Usage
+    }
+    let steps = call(stage, words[0], words[1])?
+    std.text.join([show_step(step) for step in steps], "\n").trim()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    try {
+        let out = run(std.os.args())?
+        std.sys.Stdio.write_out("$out\n")?
+        0
+    } catch {
+        SimError.Usage => {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            2
+        },
+        SimError.Failed(message) => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
+        std.sys.IoError { .. } => 1,
+    }
+}

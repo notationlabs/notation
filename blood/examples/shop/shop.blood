@@ -13,39 +13,30 @@ pub struct Receipt {
 }
 
 /// Takes an order and puts it on the queue.
-@derive(cloudflare.Worker)
-pub fn checkout(
-    orders: aws.Queue<Order>,
-    receipts: cloudflare.Kv<Receipt>,
-    order: Order,
-) -> Receipt needs { aws.Queue.Send, cloudflare.Kv.Write } {
-    let receipt = Receipt { item: order.item.clone(), status: "accepted" }
-    receipts.put(order.id, receipt)
+@derive(aws.Lambda)
+pub fn checkout(orders: aws.Queue<Order>, order: Order) -> Receipt needs { aws.Queue.Send } {
     orders.send(order)
-    receipt
+    Receipt { item: order.item.clone(), status: "accepted" }
 }
 
-/// Ships each order from the queue.
+/// Ships an order from the queue.
 @derive(aws.Lambda)
-pub fn ship(
-    receipts: cloudflare.Kv<Receipt>,
-    order: Order,
-) -> Receipt needs { cloudflare.Kv.Write } {
-    let receipt = Receipt { item: order.item.clone(), status: "shipped" }
-    receipts.put(order.id, receipt)
-    receipt
+pub fn ship(order: Order) -> Receipt {
+    Receipt { item: order.item.clone(), status: "shipped" }
 }
 
 @derive(std.Json)
-pub struct Lookup {
-    pub id: str
+pub struct Visit {
+    pub page: str
 }
 
-/// Looks up an order's receipt.
+/// Counts a visit to a page.
 @derive(cloudflare.Worker)
-pub fn track(
-    receipts: cloudflare.Kv<Receipt>,
-    lookup: Lookup,
-) -> Option<Receipt> needs { cloudflare.Kv.Read } {
-    receipts.get(lookup.id)
+pub fn views(
+    counts: cloudflare.Kv<u64>,
+    visit: Visit,
+) -> u64 needs { cloudflare.Kv.Read, cloudflare.Kv.Write } {
+    let count = (counts.get(visit.page) ?? 0) + 1
+    counts.put(visit.page, count)
+    count
 }

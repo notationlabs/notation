@@ -1,24 +1,5 @@
 namespace notation
 
-/// A resource that a function can take as a parameter.
-pub trait Binding {
-    fn binding_id(binding: Self) -> Id
-}
-
-/// Declares the function `name`. Generated `deploy` functions call this.
-pub fn declare_function(name: str, kind: str, needs: str) -> Id needs { Infra } {
-    Infra.declare(Resource {
-        id: name.clone(),
-        kind: kind.clone(),
-        props: [Prop { name: "needs", value: .Text(needs.clone()) }],
-    })
-    Id.new(name)
-}
-
-pub fn link_binding<B: Binding>(function: Id, binding: B) needs { Infra } {
-    Infra.link(function, Binding.binding_id(binding), .Uses)
-}
-
 /// The event for `function`, when it is the one being called. Replies with an
 /// error when the event isn't an `E`.
 pub fn take_event<E: std.Json>(function: Id) -> Option<E> needs { Infra } {
@@ -43,11 +24,14 @@ pub fn finish<R: std.Json>(result: R) needs { Infra } {
 /// Writes `<fn>.With` and `<fn>.deploy` for a handler function.
 ///
 /// The last parameter of the function is its event. The other parameters are
-/// bindings, which become the fields of `With`. `kind` names the resource, and
-/// `ref_path` is the handle that `deploy` returns.
+/// bindings, which become the fields of `With`.
+///
+/// `declare_path` is the function that declares the resources, `bind_path` the
+/// one that binds a parameter, and `ref_path` the handle that `deploy` returns.
 pub fn derive_function(
     s: std.meta.Schema,
-    kind: str,
+    declare_path: str,
+    bind_path: str,
     ref_path: str,
 ) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
@@ -137,15 +121,22 @@ pub fn derive_function(
     let call_if_asked = std.meta.match_expr(mut b, taken, [some_arm, none_arm])
 
     let stmts: Vec<std.meta.Expr> = []
-    let link_fn = std.meta.declared_use(s, "notation.link_binding")?
+    let bind_fn = std.meta.declared_use(s, bind_path)?
+    let needs_e = std.meta.str_lit(mut b, std.text.join(need_names, " "))
     for i in 0..binding_count {
         let field = std.meta.field_expr(mut b, with_e, sig.params[i].name)
+        let param_e = std.meta.str_lit(mut b, sig.params[i].name)
         stmts.push(std.meta.push_expr(mut b, .Call {
-            callee: link_fn,
+            callee: bind_fn,
             type_args: [sig.params[i].ty],
             has_member: false,
             member: "",
-            args: [std.meta.read_arg(id_e), std.meta.read_arg(field)],
+            args: [
+                std.meta.read_arg(id_e),
+                std.meta.read_arg(param_e),
+                std.meta.read_arg(needs_e),
+                std.meta.read_arg(field),
+            ],
         }))
     }
     stmts.push(call_if_asked)
@@ -157,12 +148,8 @@ pub fn derive_function(
     let block = std.meta.block_tail(mut b, stmts, handle)
 
     let name_e = std.meta.str_lit(mut b, info.name)
-    let kind_e = std.meta.str_lit(mut b, kind)
-    let needs_e = std.meta.str_lit(mut b, std.text.join(need_names, ", "))
-    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.declare_function")?, [
+    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, declare_path)?, [
         std.meta.read_arg(name_e),
-        std.meta.read_arg(kind_e),
-        std.meta.read_arg(needs_e),
     ])
     let body = std.meta.let_expr(mut b, "__id", id_ty, declared, block)
 

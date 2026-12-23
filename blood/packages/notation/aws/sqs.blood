@@ -1,0 +1,128 @@
+namespace aws
+
+// TypeScript: packages/aws/src/sqs/queue.ts
+
+/// An SQS queue whose messages are `T`.
+@derive(Copy)
+pub struct Queue<T> {
+    pub id: notation.Id
+    priv message: Option<fn(T) -> ()> = .None
+}
+
+pub struct QueueOptions {
+    pub id: str
+    /// It can't change after the queue is created, so a change replaces it.
+    pub fifo: Option<bool> = .None
+    /// Seconds that a received message stays hidden from other consumers.
+    pub visibility_timeout: Option<u64> = .None
+    /// Where messages that keep failing go, as `failed.after(3)`.
+    pub dead_letter: Option<DeadLetter> = .None
+}
+
+@derive(Copy)
+pub struct DeadLetter {
+    pub queue: notation.Id
+    pub receives: u64
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct QueueParams {
+    @std.Json(omit_empty)
+    priv fifo_queue: Option<bool>
+    @std.Json(omit_empty)
+    priv visibility_timeout: Option<u64>
+    @std.Json(omit_empty)
+    priv redrive_policy: Option<RedrivePolicy>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct RedrivePolicy {
+    priv dead_letter_target_arn: notation.Output
+    priv max_receive_count: u64
+}
+
+priv fn queue_resource(id: notation.Id) -> str {
+    "sqs-queue:${id.text()}"
+}
+
+/// Declares an SQS queue.
+pub fn queue<T>(options: QueueOptions) -> Queue<T> needs { notation.Infra } {
+    let id = notation.Id.new(options.id)
+    let redrive: Option<RedrivePolicy> = match options.dead_letter {
+        .Some(dead) => .Some(RedrivePolicy {
+            dead_letter_target_arn: notation.output(queue_resource(dead.queue), "QueueArn"),
+            max_receive_count: dead.receives,
+        }),
+        .None => .None,
+    }
+    notation.Infra.declare(notation.Resource {
+        id: queue_resource(id),
+        kind: "aws/sqs/Queue",
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: options.id.clone() }),
+        params: notation.params(QueueParams {
+            fifo_queue: options.fifo,
+            visibility_timeout: options.visibility_timeout,
+            redrive_policy: redrive,
+        }),
+        fixed: ["FifoQueue"],
+        generated_name: true,
+    })
+    Queue { id }
+}
+
+/// Makes this queue the dead-letter queue of another one. A message moves here
+/// after it has been received `receives` times.
+pub fn Queue.after<T>(q: Queue<T>, receives: u64) -> DeadLetter {
+    DeadLetter { queue: q.id, receives }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct MappingParams {
+    priv event_source_arn: notation.Output
+    priv function_name: notation.Output
+}
+
+/// Calls `function` with each message, and lets it read the queue.
+pub fn Queue.subscribe<T>(q: Queue<T>, function: Function<T>) needs { notation.Infra } {
+    let arn = notation.output(queue_resource(q.id), "QueueArn")
+    allow(function.id, ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn)
+    notation.Infra.declare(notation.Resource {
+        id: "sqs-mapping:${q.id.text()}:${function.id.text()}",
+        kind: "aws/lambda/LambdaEventSourceMapping",
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: q.id.text() }),
+        params: notation.params(MappingParams {
+            event_source_arn: arn,
+            function_name: notation.output(lambda_resource(function.id), "FunctionName"),
+        }),
+        depends_on: ["${lambda_resource(function.id)}:role-policy"],
+        fixed: ["EventSourceArn"],
+    })
+}
+
+/// Permission to send messages.
+pub service Queue.Send {
+    fn send(queue: notation.Id, body: str)
+}
+
+pub fn Queue.send<T: std.Json>(q: Queue<T>, message: T) needs { Queue.Send } {
+    Queue.Send.send(q.id, std.json.encode(message))
+}
+
+pub layer Queue.Send.Local: Queue.Send needs { notation.Infra } {
+    fn send(queue: notation.Id, body: str) {
+        notation.Infra.effect(.Send { resource: queue_resource(queue), body: body.clone() })
+    }
+}
+
+impl<T> Binding for Queue<T> {
+    fn bound(binding: Queue<T>) -> Bound {
+        Bound {
+            env: notation.output(queue_resource(binding.id), "QueueUrl"),
+            arn: notation.output(queue_resource(binding.id), "QueueArn"),
+            grants: [Grant { service: "aws.Queue.Send", action: "sqs:SendMessage" }],
+        }
+    }
+}

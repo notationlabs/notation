@@ -1,0 +1,132 @@
+namespace aws
+
+// TypeScript: packages/aws/src/api-gateway/{api,router,route}.ts
+
+/// An HTTP API in API Gateway.
+@derive(Copy)
+pub struct Api {
+    pub id: notation.Id
+}
+
+pub struct ApiOptions {
+    pub id: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ApiParams {
+    priv protocol_type: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct StageParams {
+    priv stage_name: str
+    priv auto_deploy: bool
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct PermissionParams {
+    priv action: str
+    priv principal: str
+    priv source_arn: notation.Output
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RouteParams {
+    priv authorization_scopes: Vec<str>
+    priv route_key: str
+    priv authorization_type: str
+}
+
+/// Declares an HTTP API, with a default stage that deploys each change.
+pub fn api(options: ApiOptions) -> Api needs { notation.Infra } {
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "API Gateway", id: options.id.clone() })
+    notation.Infra.declare(notation.Resource {
+        id: "api:${options.id}",
+        kind: "aws/apiGateway/Api",
+        group: group.clone(),
+        params: notation.params(ApiParams { protocol_type: "HTTP" }),
+        fixed: ["ProtocolType"],
+        generated_name: true,
+    })
+    notation.Infra.declare(notation.Resource {
+        id: "api:${options.id}:stage",
+        kind: "aws/apiGateway/Stage",
+        group: group.clone(),
+        params: notation.params(StageParams { stage_name: "$$default", auto_deploy: true }),
+        depends_on: ["api:${options.id}"],
+        fixed: ["StageName"],
+    })
+    Api { id: notation.Id.new(options.id) }
+}
+
+pub fn Api.get<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+    route(api, "GET", path, function.id)
+}
+
+pub fn Api.post<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+    route(api, "POST", path, function.id)
+}
+
+pub fn Api.put<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+    route(api, "PUT", path, function.id)
+}
+
+pub fn Api.patch<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+    route(api, "PATCH", path, function.id)
+}
+
+pub fn Api.delete<E>(api: Api, path: str, function: Function<E>) needs { notation.Infra } {
+    route(api, "DELETE", path, function.id)
+}
+
+priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { notation.Infra } {
+    let api_id = api.id.text()
+    let name = function.text()
+    let api_resource = "api:$api_id"
+    let lambda = lambda_resource(function)
+    let integration = "api-integration:$api_id:$name"
+
+    // However many routes a function serves, it needs one integration and one
+    // permission for each API.
+    if !notation.Infra.declared(integration) {
+        let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
+        notation.Infra.declare(notation.Resource {
+            id: integration.clone(),
+            kind: "aws/apiGateway/LambdaIntegration",
+            group: group.clone(),
+            params: Map.new(),
+            depends_on: [api_resource.clone(), lambda.clone()],
+        })
+        notation.Infra.declare(notation.Resource {
+            id: "api-permission:$api_id:$name",
+            kind: "aws/lambda/LambdaPermission",
+            group: group.clone(),
+            params: notation.params(PermissionParams {
+                action: "lambda:InvokeFunction",
+                principal: "apigateway.amazonaws.com",
+                source_arn: notation.output(api_resource, "ExecuteApiSourceArn"),
+            }),
+            depends_on: [lambda.clone()],
+            // A permission has no update, so any change replaces it.
+            fixed: ["Action", "Principal", "SourceArn"],
+        })
+    }
+
+    let key = "$method $path"
+    let route_id = "api-route:$api_id:$key"
+    notation.Infra.declare(notation.Resource {
+        id: route_id.clone(),
+        kind: "aws/apiGateway/Route",
+        group: .Some(notation.Group { kind: "API Gateway/Route", id: route_id }),
+        params: notation.params(RouteParams {
+            authorization_scopes: [],
+            route_key: key,
+            authorization_type: "NONE",
+        }),
+        depends_on: [api_resource, integration],
+    })
+}

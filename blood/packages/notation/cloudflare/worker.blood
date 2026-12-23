@@ -1,20 +1,20 @@
 namespace cloudflare
 
-/// Makes a function deployable as a Cloudflare Worker.
+// TypeScript: packages/cloudflare/src/workers/worker.ts
+
+/// Makes a function deployable as a Cloudflare Worker, on a workers.dev URL.
 @deriver(
     derive_worker,
     outputs: ["struct {T}.With", "fn {T}.deploy"],
     uses: [
         notation.Id,
         notation.Infra,
-        notation.declare_function,
-        notation.link_binding,
         notation.take_event,
         notation.finish,
         std.Option,
         Endpoint,
-        aws.Queue.Send,
-        aws.Queue.Send.Local,
+        bind_worker,
+        declare_worker,
         Kv.Read,
         Kv.Read.Local,
         Kv.Write,
@@ -30,15 +30,67 @@ pub struct Endpoint<E> {
     pub event: Option<fn(E) -> ()> = .None
 }
 
-/// Sends requests that match `pattern`, such as `POST /orders`, to the Worker.
-pub fn Endpoint.route<E>(worker: Endpoint<E>, pattern: str) needs { notation.Infra } {
-    notation.Infra.set(worker.id, notation.Prop { name: "route", value: .Text(pattern.clone()) })
-}
-
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
+    if std.meta.def_info(s, s.target).name.contains("_") {
+        return .Refuse { field: "", reason: "a Worker's name can't have an underscore" }
+    }
     try {
-        notation.derive_function(s, "cloudflare.Worker", "cloudflare.Endpoint")?
+        notation.derive_function(
+            s,
+            "cloudflare.declare_worker",
+            "cloudflare.bind_worker",
+            "cloudflare.Endpoint",
+        )?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }
+}
+
+/// A resource that a Worker can take as a parameter.
+pub trait Binding {
+    /// The entry in the Worker's `Bindings` param. `name` is the parameter's name.
+    fn entry(name: str, binding: Self) -> std.json.Value
+}
+
+/// Generated `deploy` functions call this. A Worker's binding allows reads and
+/// writes, so only the compiler checks `needs_row`.
+pub fn bind_worker<B: Binding>(
+    worker: notation.Id,
+    name: str,
+    needs_row: str,
+    binding: B,
+) needs { notation.Infra } {
+    let entries: Vec<std.json.Value> = [Binding.entry(name, binding)]
+    notation.Infra.contribute("worker:${worker.text()}", "Bindings", notation.value(entries))
+}
+
+/// Declares a Worker, with its code and its workers.dev URL. Generated `deploy`
+/// functions call this.
+///
+/// The code and the compatibility date have no params yet, as they depend on
+/// how a Blood function is built for Workers.
+pub fn declare_worker(name: str) -> notation.Id needs { notation.Infra } {
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name:code",
+        kind: "std/fs/File",
+        group: group.clone(),
+        params: Map.new(),
+    })
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name",
+        kind: "cloudflare/workers/WorkerScript",
+        group: group.clone(),
+        params: Map.new(),
+        depends_on: ["worker:$name:code"],
+        generated_name: true,
+    })
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name:subdomain",
+        kind: "cloudflare/workers/WorkerSubdomain",
+        group: group.clone(),
+        params: Map.new(),
+        depends_on: ["worker:$name"],
+    })
+    notation.Id.new(name)
 }

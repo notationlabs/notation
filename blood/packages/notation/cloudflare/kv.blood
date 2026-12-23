@@ -1,5 +1,7 @@
 namespace cloudflare
 
+// TypeScript: packages/cloudflare/src/resources/kv/kv-namespace.ts
+
 /// A Workers KV namespace whose values are `T`.
 @derive(Copy)
 pub struct Kv<T> {
@@ -11,9 +13,21 @@ pub struct KvOptions {
     pub id: str
 }
 
-/// Declares a Workers KV namespace.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct NamespaceParams {
+    priv title: str
+}
+
+/// Declares a Workers KV namespace, titled `<app>--<stage>--<id>`.
 pub fn kv<T>(options: KvOptions) -> Kv<T> needs { notation.Infra } {
-    notation.Infra.declare(notation.Resource { id: options.id.clone(), kind: "cloudflare.Kv" })
+    notation.Infra.declare(notation.Resource {
+        id: options.id.clone(),
+        kind: "cloudflare/kv/KVNamespace",
+        params: notation.params(NamespaceParams {
+            title: "${notation.Infra.app()}--${notation.Infra.stage()}--${options.id}",
+        }),
+    })
     Kv { id: notation.Id.new(options.id) }
 }
 
@@ -42,7 +56,7 @@ pub fn Kv.put<T: std.Json>(store: Kv<T>, key: str, value: T) needs { Kv.Write } 
 pub layer Kv.Read.Local: Kv.Read needs { notation.Infra } {
     fn read(store: notation.Id, key: str) -> Option<str> {
         notation.Infra.effect(.Read { resource: store.text(), key: key.clone() })
-        notation.Infra.stored(store, key)
+        notation.Infra.stored(store.text(), key)
     }
 }
 
@@ -52,6 +66,20 @@ pub layer Kv.Write.Local: Kv.Write needs { notation.Infra } {
     }
 }
 
-impl<T> notation.Binding for Kv<T> {
-    fn binding_id(binding: Kv<T>) -> notation.Id { binding.id }
+@derive(std.Json)
+priv struct KvBinding {
+    @std.Json(rename: "type")
+    priv kind: str
+    priv name: str
+    priv namespace_id: notation.Output
+}
+
+impl<T> Binding for Kv<T> {
+    fn entry(name: str, binding: Kv<T>) -> std.json.Value {
+        notation.value(KvBinding {
+            kind: "kv_namespace",
+            name: name.clone(),
+            namespace_id: notation.output(binding.id.text(), "NamespaceId"),
+        })
+    }
 }

@@ -1,0 +1,97 @@
+namespace notation
+
+/// A value that a resource has only once it is deployed, such as a queue's ARN.
+@derive(std.Json)
+pub struct Output {
+    @std.Json(rename: "$$output")
+    pub of: OutputOf
+}
+
+@derive(std.Json, Eq)
+pub struct OutputOf {
+    pub resource: str
+    pub name: str
+}
+
+pub fn output(resource: str, name: str) -> Output {
+    Output { of: OutputOf { resource: resource.clone(), name: name.clone() } }
+}
+
+/// The params of a resource, from a struct with a field for each param.
+pub fn params<T: std.Json>(fields: T) -> Map<str, std.json.Value> {
+    (try std.json.decode<Map<str, std.json.Value>>(std.json.encode(fields))).ok() ?? Map.new()
+}
+
+/// The resources whose outputs `value` contains.
+pub fn outputs_in(value: std.json.Value) -> Vec<str> {
+    let found: Vec<str> = []
+    collect_outputs(value, mut found)
+    found
+}
+
+priv fn collect_outputs(value: std.json.Value, mut found: Vec<str>) {
+    if value.get_view("$$output") is .Some(of) {
+        if of.get_view("resource") is .Some(resource) && resource.as_str() is .Some(id) {
+            found.push(id)
+        }
+        return
+    }
+    match value {
+        .List { items } => {
+            for i in 0..items.len() {
+                collect_outputs(items[i], mut found)
+            }
+        },
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                collect_outputs(values[i], mut found)
+            }
+        },
+        _ => (),
+    }
+}
+
+/// Adds `more` to `value`. Objects merge at every depth, and lists join.
+pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
+    match (value, more) {
+        (.List { items: a }, .List { items: b }) => {
+            let items: Vec<std.json.Value> = [a[i].clone() for i in 0..a.len()]
+            for i in 0..b.len() {
+                items.push(b[i].clone())
+            }
+            .List { items: items.items }
+        },
+        (.Object { keys, values }, .Object { .. }) => {
+            let out_keys: Vec<str> = []
+            let out_values: Vec<std.json.Value> = []
+            for i in 0..keys.len() {
+                out_keys.push(keys[i].clone())
+                out_values.push(match more.get_view(keys[i]) {
+                    .Some(added) => merge(values[i], added),
+                    .None => values[i].clone(),
+                })
+            }
+            if more is .Object { keys: more_keys, values: more_values } {
+                for i in 0..more_keys.len() {
+                    if value.get_view(more_keys[i]) is .None {
+                        out_keys.push(more_keys[i].clone())
+                        out_values.push(more_values[i].clone())
+                    }
+                }
+            }
+            .Object { keys: out_keys.items, values: out_values.items }
+        },
+        _ => more.clone(),
+    }
+}
+
+pub fn value<T: std.Json>(x: T) -> std.json.Value {
+    (try std.json.Value.parse(std.json.encode(x))).ok() ?? .Null
+}
+
+/// Text with outputs in it, such as `text` makes in TypeScript.
+@derive(std.Json)
+pub struct Joined {
+    @std.Json(rename: "$$text")
+    pub parts: Vec<std.json.Value>
+}

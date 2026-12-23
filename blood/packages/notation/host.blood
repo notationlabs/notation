@@ -1,0 +1,44 @@
+namespace notation.host
+
+// Command-line programs use this side of the protocol. `Infra.Program` is the
+// other side.
+
+pub struct ProgramError {
+    /// What the compiler or the program printed.
+    pub message: str
+}
+
+/// Runs the infra program of the package in the working directory.
+pub fn ask(
+    stage: Option<str>,
+    call: Option<notation.Call>,
+) -> notation.Answer needs { std.sys.Process } fails { ProgramError } {
+    let args: Vec<str> = []
+    if stage is .Some(name) {
+        args.push("NOTATION_STAGE=$name")
+    }
+    if call is .Some(c) {
+        args.push("NOTATION_CALL=${std.json.encode(c)}")
+    }
+    args.push("blood")
+    args.push("run")
+    args.push("--dev")
+    let output = try {
+        std.sys.Process.run(std.sys.Command {
+            program: "env",
+            args: move args,
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
+    }
+    try {
+        std.json.decode<notation.Answer>(output.stdout.trim())?
+    } catch {
+        std.json.Bad { .. } => fail ProgramError { message: "the infra program did not print a manifest" },
+    }
+}

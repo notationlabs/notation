@@ -4,19 +4,15 @@ pub fn infra() needs { notation.Infra } {
     let failed = aws.queue<Order>(.{ id: "failed-orders" })
     let orders = aws.queue<Order>(.{
         id: "orders",
-        visibility_timeout: 60,
+        visibility_timeout: .Some(60),
         dead_letter: .Some(failed.after(3)),
     })
-    let receipts = cloudflare.kv<Receipt>(.{ id: "receipts" })
+    let api = aws.api(.{ id: "shop" })
+    let counts = cloudflare.kv<u64>(.{ id: "view-counts" })
 
-    let api = checkout.deploy(.{ orders, receipts })
-    api.route("POST /orders")
-
-    let lookups = track.deploy(.{ receipts })
-    lookups.route("GET /orders")
-
-    let shipper = ship.deploy(.{ receipts })
-    orders.subscribe(shipper)
+    api.post("/orders", checkout.deploy(.{ orders }))
+    views.deploy(.{ counts })
+    orders.subscribe(ship.deploy(.{}))
 }
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {

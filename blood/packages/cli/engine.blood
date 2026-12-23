@@ -1,0 +1,101 @@
+namespace notation.cli
+
+/// Changes the cloud. The durable engine will be another layer of this service.
+///
+/// TypeScript: `deployApp` and `destroyApp`, which run the workflows in
+/// packages/reconciler/src/durable.
+pub service Engine {
+    /// What is deployed to the stage.
+    fn deployed(app: str, stage: str) -> notation.Manifest
+    /// Makes the changes in `plan`, after which `wanted` is deployed.
+    fn deploy(plan: Plan, wanted: notation.Manifest) fails { EngineError }
+    /// Deletes `resources`, in that order.
+    fn destroy(app: str, stage: str, resources: Vec<notation.Resource>) fails { EngineError }
+}
+
+pub struct EngineError {
+    pub message: str
+}
+
+/// Prints what an engine does, as TypeScript does
+/// (packages/reconciler/src/logger-subscriber.ts).
+pub service Progress {
+    fn line(text: str)
+}
+
+pub layer Progress.Stdio: Progress needs { std.sys.Stdio } {
+    fn line(text: str) {
+        // The reader of the output has gone, such as `head`.
+        try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+priv fn run_operation(operation: str, id: str, kind: str, suffix: str) needs { Progress } {
+    Progress.line("… $operation $id $kind$suffix")
+    Progress.line("✓ $operation $id $kind$suffix")
+}
+
+priv fn state_path(app: str, stage: str) -> str {
+    ".notation/fake/$app--$stage.json"
+}
+
+priv fn save(manifest: notation.Manifest) needs { std.sys.Fs } fails { EngineError } {
+    let path = state_path(manifest.app, manifest.stage)
+    try {
+        std.sys.Fs.make_dir_all(".notation/fake")?
+        std.sys.write_text(path, std.json.encode(manifest))?
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not write $path" },
+    }
+}
+
+/// An engine that makes no cloud calls. Every operation succeeds at once, and
+/// the manifest is saved as what is deployed.
+pub layer Engine.Fake: Engine needs { std.sys.Fs, Progress } {
+    fn deployed(app: str, stage: str) -> notation.Manifest {
+        try {
+            std.json.decode<notation.Manifest>(std.sys.Fs.read_text(state_path(app, stage))?)?
+        } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => notation.Manifest {
+                app: app.clone(),
+                stage: stage.clone(),
+                resources: [],
+            },
+        }
+    }
+
+    fn deploy(plan: Plan, wanted: notation.Manifest) fails { EngineError } {
+        for node in plan.nodes {
+            if node.decision == .Noop || node.decision == .DeleteOrphan {
+                continue
+            }
+            let details: Vec<str> = []
+            if node.replace_order is .Some(order) {
+                details.push(std.text.join([f.name.clone() for f in node.replace_fields], ", "))
+                details.push(order_name(order))
+            }
+            let suffix = if details.is_empty() { "" } else { " (${std.text.join(details, "; ")})" }
+            Progress.line("→ ${decision_name(node.decision)} ${node.id} ${node.kind}$suffix")
+            if node.replace_order == .Some(.DeleteFirst) {
+                run_operation("delete", node.id, node.kind, "")
+            }
+            let operation = if node.decision == .Update { "update" } else { "create" }
+            run_operation(operation, node.id, node.kind, "")
+        }
+        for node in plan.nodes {
+            if node.replace_order == .Some(.CreateFirst) {
+                run_operation("delete", node.id, node.kind, " (the instance that a replace retired)")
+            } else if node.decision == .DeleteOrphan {
+                run_operation("delete", node.id, node.kind, "")
+            }
+        }
+        save(wanted)?
+    }
+
+    fn destroy(app: str, stage: str, resources: Vec<notation.Resource>) fails { EngineError } {
+        for resource in resources {
+            run_operation("delete", resource.id, resource.kind, "")
+        }
+        save(notation.Manifest { app: app.clone(), stage: stage.clone(), resources: [] })?
+    }
+}
