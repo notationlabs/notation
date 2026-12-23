@@ -1,5 +1,17 @@
 # @notation/cloudflare
 
+## 0.38.0
+
+### Patch Changes
+
+- 4278629: `AccountToken` fails with Cloudflare's error when Cloudflare refuses to create the token, for example for an IP range that is not valid. It used to say that the token may have been created.
+- Updated dependencies [34fbf20]
+  - @notation/core@0.38.0
+  - @notation/build@0.38.0
+  - @notation/std@0.38.0
+  - @notation/resource@0.38.0
+  - @notation/utils@0.38.0
+
 ## 0.37.0
 
 ### Minor Changes

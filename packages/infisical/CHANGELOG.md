@@ -1,5 +1,13 @@
 # @notation/infisical
 
+## 0.38.0
+
+### Patch Changes
+
+- @notation/std@0.38.0
+- @notation/resource@0.38.0
+- @notation/utils@0.38.0
+
 ## 0.37.0
 
 ### Patch Changes

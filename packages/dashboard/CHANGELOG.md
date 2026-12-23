@@ -1,5 +1,11 @@
 # @notation/dashboard
 
+## 0.38.0
+
+### Patch Changes
+
+- @notation/state@0.38.0
+
 ## 0.37.0
 
 ### Patch Changes
