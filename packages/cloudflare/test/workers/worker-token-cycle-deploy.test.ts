@@ -296,6 +296,14 @@ class CrashAfterStep implements HeapClient {
     return this.inner.readStep(params);
   }
 
+  readHistory(params: Parameters<HeapClient["readHistory"]>[0]) {
+    return this.inner.readHistory(params);
+  }
+
+  deleteSteps(params: Parameters<HeapClient["deleteSteps"]>[0]) {
+    return this.inner.deleteSteps(params);
+  }
+
   recordCancellation(params: Parameters<HeapClient["recordCancellation"]>[0]) {
     return this.inner.recordCancellation(params);
   }
@@ -344,6 +352,8 @@ function createHost() {
     heap: processes.wrap(heap),
     stores: processes.wrap(sqlite.stores),
     joins: processes.wrap(sqlite.joins),
+    requireStepKeys: sqlite.requireStepKeys,
+    prune: (options) => sqlite.prune(options),
   };
   const state = new DurableStateBackend(runtime.stores, deploymentId);
   const leases = new Map<string, DeploymentHoldLease>();

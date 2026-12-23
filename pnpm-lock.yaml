@@ -181,8 +181,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@notation/durable':
-        specifier: 0.11.0
-        version: 0.11.0
+        specifier: 0.12.0
+        version: 0.12.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../../packages/reconciler
@@ -403,8 +403,8 @@ importers:
         specifier: workspace:*
         version: link:../cli
       '@notation/durable':
-        specifier: 0.11.0
-        version: 0.11.0
+        specifier: 0.12.0
+        version: 0.12.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -431,8 +431,8 @@ importers:
   packages/core:
     dependencies:
       '@notation/durable':
-        specifier: 0.11.0
-        version: 0.11.0
+        specifier: 0.12.0
+        version: 0.12.0
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -576,8 +576,8 @@ importers:
         specifier: ^0.2.1
         version: 0.2.1
       '@notation/durable':
-        specifier: 0.11.0
-        version: 0.11.0
+        specifier: 0.12.0
+        version: 0.12.0
       '@notation/resource':
         specifier: workspace:*
         version: link:../resource
@@ -1881,8 +1881,8 @@ packages:
       react-dom: ^19.3.0
       vite: '*'
 
-  '@notation/durable@0.11.0':
-    resolution: {integrity: sha512-qclZfh+3BUi286uOZBoMqKYYkUD70H7R7Yj8QHRjuJgmnZm/bcl8cUpP49dv+bVvkoOMgDm/K4hHTYgCW4YkUA==}
+  '@notation/durable@0.12.0':
+    resolution: {integrity: sha512-zSmGg3YabfbcF7viONmXluL7RPN+BlvG/IKFtu75RUSy+Se4VMxWxTkMBeTk0TV/+nRWJSEUGdFDTRfC3YcDYw==}
 
   '@oozcitak/dom@2.0.2':
     resolution: {integrity: sha512-GjpKhkSYC3Mj4+lfwEyI1dqnsKTgwGy48ytZEhm4A/xnH/8z9M3ZVXKr/YGQi3uCLs1AEBS+x5T2JPiueEDW8w==}
@@ -6623,7 +6623,7 @@ snapshots:
       - vitest
       - webpack
 
-  '@notation/durable@0.11.0':
+  '@notation/durable@0.12.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       pino: 9.14.0

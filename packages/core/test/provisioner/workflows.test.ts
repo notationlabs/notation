@@ -80,7 +80,7 @@ describe("deployApp run options", () => {
       const runtime = new NodeDurableRuntime({ deployment, databasePath });
       const record = await runtime.execution("e");
       runtime.close();
-      expect(record?.params).toEqual({
+      expect(record).toHaveProperty("params", {
         dryRun: false,
         driftDetection: true,
         maxOperationAttempts: 30,
@@ -213,9 +213,11 @@ describe("deployApp's signal", () => {
       const record = await reader.execution("first");
       await expect(holder(reader)).resolves.toBeNull();
       reader.close();
-      expect(record?.outcome).toMatchObject({
-        status: "failed",
-        error: { name: "DeploymentHoldLostError" },
+      expect(record).toMatchObject({
+        outcome: {
+          status: "failed",
+          error: { name: "DeploymentHoldLostError" },
+        },
       });
       expect(calls).toEqual(["create"]);
     });
@@ -265,9 +267,11 @@ describe("deployApp's signal", () => {
       const reader = new NodeDurableRuntime({ deployment, databasePath });
       const record = await reader.execution("waiting");
       reader.close();
-      expect(record?.outcome).toMatchObject({
-        status: "failed",
-        error: { name: "DeploymentHoldLostError" },
+      expect(record).toMatchObject({
+        outcome: {
+          status: "failed",
+          error: { name: "DeploymentHoldLostError" },
+        },
       });
     });
   });

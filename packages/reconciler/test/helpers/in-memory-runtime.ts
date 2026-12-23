@@ -34,6 +34,14 @@ class CrashAfterWriteHeap implements HeapClient {
     return this.inner.readStep(params);
   }
 
+  readHistory(params: Parameters<HeapClient["readHistory"]>[0]) {
+    return this.inner.readHistory(params);
+  }
+
+  deleteSteps(params: Parameters<HeapClient["deleteSteps"]>[0]) {
+    return this.inner.deleteSteps(params);
+  }
+
   recordCancellation(params: Parameters<HeapClient["recordCancellation"]>[0]) {
     return this.inner.recordCancellation(params);
   }
@@ -86,6 +94,10 @@ class CrashBeforeSettleEffects implements EffectClient {
 
   getEffect(effectId: string) {
     return this.inner.getEffect(effectId);
+  }
+
+  deleteWaitersForExecution(executionId: string) {
+    return this.inner.deleteWaitersForExecution(executionId);
   }
 }
 
@@ -143,6 +155,8 @@ export function createRuntime(
     ),
     stores: processes.wrap(sqliteRuntime.stores),
     joins: processes.wrap(sqliteRuntime.joins),
+    requireStepKeys: sqliteRuntime.requireStepKeys,
+    prune: (options) => sqliteRuntime.prune(options),
   };
   const state = new durable.DurableStateBackend(runtime.stores, "credentials");
   let resources: BaseResource[] = [];

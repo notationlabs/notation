@@ -91,7 +91,7 @@ describe("createNotationRouter", () => {
       lastOperation: "create",
     });
     const record = await runtime.execution("deploy-1");
-    expect(record?.params).toEqual({
+    expect(record).toHaveProperty("params", {
       driftDetection: false,
       deploymentId: "shop:dev",
     });

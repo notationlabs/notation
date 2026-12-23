@@ -6,6 +6,7 @@ import {
   WorkflowRunner,
   createExecutionObserver,
   type ExecutionRecord,
+  type PrunedExecutionRecord,
   type WorkflowInvoker,
   type WorkflowRouter,
 } from "@notation/durable/runtime";
@@ -299,6 +300,10 @@ export class NodeDurableRuntime {
           throw outcome.error;
         case "cancelled":
           throw new WorkflowCancelledError(outcome);
+        case "pruned":
+          throw new Error(
+            `The result of execution ${opts.executionId} was deleted before it could be read`,
+          );
         case "timed-out":
           // Unreachable: the wait has no timeout.
           throw new Error(`Timed out waiting for ${opts.executionId}`);
@@ -309,8 +314,13 @@ export class NodeDurableRuntime {
     }
   }
 
-  /** Reads the execution record, for reporting on a run. */
-  execution(executionId: string): Promise<ExecutionRecord | undefined> {
+  /**
+   * Reads the execution record, for reporting on a run. A pruned execution
+   * has only its ID, its workflow and how it ended.
+   */
+  execution(
+    executionId: string,
+  ): Promise<ExecutionRecord | PrunedExecutionRecord | undefined> {
     return this.#runtime.executions.get(executionId);
   }
 
