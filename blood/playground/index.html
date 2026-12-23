@@ -10,7 +10,7 @@
 <main id="play">
   <section id="left">
     <div id="files"></div>
-    <div id="editor"><div><pre aria-hidden="true"></pre><textarea aria-label="Code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div></div>
+    <div id="editor"><pre contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Code" spellcheck="false" autocapitalize="off" autocorrect="off"></pre></div>
   </section>
   <section id="right">
     <div id="views" role="tablist">
@@ -28,7 +28,7 @@
 
 <script type="module">
 import { get, highlight } from "/shared.js";
-import { servicesIn, variablesIn } from "/icons.js";
+import { createEditor } from "/editor.js";
 import { drawInfrastructure } from "/infrastructure.js";
 import { callTo, drawSimulation, replay } from "/simulator.js";
 
@@ -43,7 +43,14 @@ const post = async (url, value = {}) => {
 
 // Code
 
-const code = $("#editor textarea");
+const editor = createEditor($("#editor pre"), {
+  highlight,
+  onChange(text) {
+    files.find((f) => f.name === current).text = text;
+    clearTimeout(typing);
+    typing = setTimeout(plan, 400);
+  },
+});
 let files = [];
 let current = sessionStorage.file ?? "infra/shop.blood";
 let typing;
@@ -63,35 +70,12 @@ function showFile() {
     }));
     return group;
   }));
-  code.value = file.text;
-  paint();
+  editor.show(file.text);
 }
 
-function paint() {
-  const services = servicesIn(files.map((f) => f.text).join("\n"));
-  const names = new Map([...services, ...variablesIn(code.value)]);
-  $("#editor pre").innerHTML = `${highlight(code.value, names)}\n`;
-}
-
-code.oninput = () => {
-  files.find((f) => f.name === current).text = code.value;
-  paint();
-  clearTimeout(typing);
-  typing = setTimeout(plan, 400);
-};
-
-code.onkeydown = (event) => {
-  // Escape then Tab leaves the editor.
-  if (event.key === "Escape") return void $("#prompt input").focus();
-  let insert;
-  if (event.key === "Tab" && !event.shiftKey) insert = "    ";
-  if (event.key === "Enter") {
-    const line = code.value.slice(0, code.selectionStart).split("\n").at(-1);
-    insert = `\n${line.match(/^ */)[0]}${/[{(\[]$/.test(line) ? "    " : ""}`;
-  }
-  if (!insert) return;
-  event.preventDefault();
-  document.execCommand("insertText", false, insert);
+$("#editor").onkeydown = (event) => {
+  // Tab writes spaces, so Escape is the way out with the keyboard.
+  if (event.key === "Escape") $("#prompt input").focus();
 };
 
 let plans = 0;

@@ -220,9 +220,14 @@ const routes = {
   "GET /": page("index.html", "text/html"),
   "GET /docs": page("docs.html", "text/html"),
   "GET /style.css": page("style.css", "text/css"),
-  "GET /icons.svg": page("icons.svg", "image/svg+xml"),
   ...Object.fromEntries(
-    ["shared", "icons", "graph", "infrastructure", "simulator"].map((name) => [
+    fs.readdirSync(path.join(HERE, "icons")).map((name) => [
+      `GET /icons/${name}`,
+      page(`icons/${name}`, "image/svg+xml"),
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["shared", "icons", "editor", "graph", "infrastructure", "simulator"].map((name) => [
       `GET /${name}.js`,
       page(`${name}.js`, "text/javascript"),
     ]),

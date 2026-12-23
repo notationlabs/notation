@@ -10,7 +10,7 @@
 <main id="docs"><div id="pages"></div><article></article></main>
 
 <script type="module">
-import { gutter, icon, isIcon, providerIcon, servicesIn, variablesIn } from "/icons.js";
+import { icon, isIcon } from "/icons.js";
 import { escape, get, highlight } from "/shared.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -22,15 +22,11 @@ function inline(text) {
     .replace(/\[([^\]]+)\]\((\/[^)]*)\)/g, '<a href="$2">$1</a>');
 }
 
-const bloodIn = (text) => [...text.matchAll(/^```blood\n([\s\S]*?)^```$/gm)].map((m) => m[1]).join("\n");
-
-function markdown(text, services) {
-  const names = new Map([...services, ...variablesIn(bloodIn(text))]);
+function markdown(text) {
   return text.trim().split(/(^```[\s\S]*?^```$)|\n{2,}/m).filter((b) => b?.trim()).map((block) => {
     block = block.trim();
     const fence = block.match(/^```(\w*)\n([\s\S]*?)\n?```$/);
-    if (fence?.[1] === "blood") return `<pre tabindex="0" class="blood"><code>${highlight(fence[2], names)}</code></pre>`;
-    if (fence) return `<pre tabindex="0"><code>${escape(fence[2])}</code></pre>`;
+    if (fence) return `<pre tabindex="0"><code>${fence[1] === "blood" ? highlight(fence[2]) : escape(fence[2])}</code></pre>`;
     const heading = block.match(/^(#+) (.*)/);
     if (heading) return `<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`;
     if (block.startsWith("- ")) return `<ul>${block.slice(2).split("\n- ").map((i) => `<li>${inline(i)}</li>`).join("")}</ul>`;
@@ -50,14 +46,14 @@ async function showDocs(slug) {
   const page = pages.find((p) => p.slug === slug) ?? (slug === "reference" ? undefined : pages[0]);
   const list = [...pages.map((p) => [p.slug, title(p.text)]), ["reference", "Reference"]];
   $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" class="${s === (page?.slug ?? slug) ? "on" : ""}">${escape(name)}</a>`).join("");
-  $("article").innerHTML = page ? markdown(page.text, servicesIn(pages.map((p) => bloodIn(p.text)).join("\n"))) : await referencePage();
+  $("article").innerHTML = page ? markdown(page.text) : await referencePage();
 }
 
 async function referencePage() {
   const items = await get("/reference");
   const groups = Object.groupBy(items, (item) => item.name.split(".")[0]);
   return `<h1>Reference</h1>${Object.entries(groups).map(([name, list]) =>
-    `<h2>${isIcon(name) ? icon(name) : ""}${escape(name)}</h2>${list.map((i) => `<pre tabindex="0" class="blood"><code>${i.doc ? `<span class="c">/// ${escape(i.doc)}</span>\n` : ""}${gutter([providerIcon(i.name)].filter(Boolean))}${highlight(i.sig)}</code></pre>`).join("")}`).join("")}`;
+    `<h2>${isIcon(name) ? icon(name) : ""}${escape(name)}</h2>${list.map((i) => `<pre tabindex="0"><code>${i.doc ? `<span class="c">/// ${escape(i.doc)}</span>\n` : ""}${highlight(i.sig)}</code></pre>`).join("")}`).join("")}`;
 }
 
 showDocs(location.pathname.split("/")[2]);

@@ -1,3 +1,10 @@
+// The icons are in the folder `icons`:
+// - AWS services: AWS Architecture Icons, from the npm package aws-icons 3.3.0.
+// - Workers and KV: github.com/cloudflare/cloudflare-docs, src/icons, in
+//   Cloudflare's orange.
+// - AWS and Cloudflare: the npm package @iconify-json/logos 1.2.21. The letters
+//   of `aws.svg` have the color of the text around it. In code, the icon is a
+//   CSS background, which has no such color, so dark mode uses `aws-dark.svg`.
 const LABELS = {
   aws: "AWS",
   cloudflare: "Cloudflare",
@@ -8,13 +15,9 @@ const LABELS = {
   kv: "Workers KV",
 };
 
-/** Returns the HTML of an icon. The names are the IDs in `icons.svg`. */
+/** Returns the HTML of an icon. `name` is a file in `icons`. */
 export const icon = (name) =>
-  `<svg class="icon" role="img" aria-label="${LABELS[name]}"><title>${LABELS[name]}</title><use href="/icons.svg#${name}"/></svg>`;
-
-/** Returns the HTML that puts icons in the gutter of a line of code. */
-export const gutter = (names) =>
-  names.length ? `<span class="marks">${names.map(icon).join("")}</span>` : "";
+  `<svg class="icon" role="img" aria-label="${LABELS[name]}"><title>${LABELS[name]}</title><use href="/icons/${name}.svg#icon"/></svg>`;
 
 export const isIcon = (name) => Object.hasOwn(LABELS, name);
 
@@ -34,46 +37,26 @@ export function iconsOf(type) {
   return service && { service, provider: type.split("/")[0] };
 }
 
-// Names in Blood code. The first pattern that matches gives the icon.
-const PROVIDER_NAMES = [
-  [/^aws\.(Lambda|Function)/, "lambda"],
-  [/^aws\.(Queue|DeadLetter)/, "sqs"],
-  [/^aws\.[aA]pi/, "api-gateway"],
-  [/^aws\./, "aws"],
-  [/^cloudflare\.(Worker|Endpoint)/, "workers"],
-  [/^cloudflare\.Kv/, "kv"],
-  [/^cloudflare\./, "cloudflare"],
-];
+const PROVIDED = {
+  "aws.Infra": "aws",
+  "aws.Lambda": "lambda",
+  "aws.Queue": "sqs",
+  "aws.api": "api-gateway",
+  "cloudflare.Infra": "cloudflare",
+  "cloudflare.Worker": "workers",
+  "cloudflare.Kv": "kv",
+};
 // The functions that the derives write, such as `checkout.lambda`.
 const DECLARES = { lambda: "lambda", queue: "sqs", worker: "workers", kv: "kv" };
 
-/** The icon of a full name such as `aws.Queue`, if a provider has it. */
-export const providerIcon = (name) => PROVIDER_NAMES.find(([pattern]) => pattern.test(name))?.[1];
-const withoutText = (code) => code.replace(/\/\/.*|"(?:\\.|[^"\\\n])*"?/g, " ");
+/**
+ * Matches the names in code that get an icon. Only names that bring in a
+ * provider or declare something get one. Uses such as `Orders.send` don't.
+ */
+export const MARKED = new RegExp(
+  `(?<![\\w.])(?:${Object.keys(PROVIDED).join("|").replaceAll(".", "\\.")})\\b` +
+  `|(?<=\\.)(?:${Object.keys(DECLARES).join("|")})(?:_with)?(?=\\()`,
+);
 
-/** The icon of each service that `code` declares, such as `Orders`. */
-export function servicesIn(code) {
-  const declared = withoutText(code).matchAll(/@derive\(([\w.]+)[^)]*\)\s*pub service (\w+)/g);
-  return new Map([...declared].map(([, derive, name]) => [name, providerIcon(derive)]));
-}
-
-/** The icon of each variable that a declaration in `code` is assigned to. */
-export function variablesIn(code) {
-  const variables = new Map();
-  const assigned = /\blet (\w+) = (?:((?:aws|cloudflare)\.\w+)|[\w.]+\.(lambda|queue|worker|kv)(?:_with)?\()/g;
-  for (const [, name, provided, declares] of withoutText(code).matchAll(assigned)) {
-    if (name !== "_") variables.set(name, provided ? providerIcon(provided) : DECLARES[declares]);
-  }
-  return variables;
-}
-
-/** The icons for a line of code, in the order that their names appear. */
-export function iconsInLine(line, names) {
-  const found = new Set();
-  const words = /(?<![\w.])((?:aws|cloudflare)\.\w*)|\.(lambda|queue|worker|kv)(?:_with)?\(|(?<!service )\b(\w+)\b(?!:)/g;
-  for (const [, provided, declares, name] of withoutText(line).matchAll(words)) {
-    found.add(provided ? providerIcon(provided) : declares ? DECLARES[declares] : names.get(name));
-  }
-  found.delete(undefined);
-  return [...found];
-}
+/** The icon of a name that `MARKED` matches. */
+export const markOf = (name) => PROVIDED[name] ?? DECLARES[name.replace("_with", "")];

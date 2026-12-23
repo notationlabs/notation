@@ -2,7 +2,7 @@
 
 A Notation app is a Blood program. It has functions that run in the cloud, and a function that declares what they run on.
 
-The shop has a queue of orders. In Blood, something outside the program is a *service*, so the queue is a service with the operation `send`:
+The shop has a queue of orders. In Blood, something outside the program is a service, so the queue is a service with the operation `send`:
 
 ```blood
 @derive(aws.Queue)

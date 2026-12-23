@@ -109,8 +109,8 @@ export function draw(container, boxes, edges) {
       element("text", { x: x + BEFORE, y: y + 17, class: box.lines.length ? "title" : "" }, box.title));
     if (box.icons) {
       node.append(
-        element("use", { href: `/icons.svg#${box.icons.service}`, x: x + 12, y: y + 17 - ICON / 2, width: ICON, height: ICON }),
-        element("use", { href: `/icons.svg#${box.icons.provider}`, x: x + width - 12 - LOGO, y: y + 11, width: LOGO, height: 12 }),
+        element("use", { href: `/icons/${box.icons.service}.svg#icon`, x: x + 12, y: y + 17 - ICON / 2, width: ICON, height: ICON }),
+        element("use", { href: `/icons/${box.icons.provider}.svg#icon`, x: x + width - 12 - LOGO, y: y + 11, width: LOGO, height: 12 }),
       );
     }
     box.lines.forEach((line, i) => {
