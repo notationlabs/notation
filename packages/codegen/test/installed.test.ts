@@ -18,17 +18,115 @@ const packages = path.join(repoDir, "packages");
 
 /**
  * Why each refused blueprint is refused. The draft is refused where the
- * blueprint lacks what the draft needs, and its message says what. Every
- * installed blueprint drafts.
+ * blueprint lacks what the draft needs, and its message says what.
  */
-const refused: Record<string, string> = {};
+const refused: Record<string, string> = {
+  "cloudflare/artifacts/token":
+    "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
+  "cloudflare/dns/dnssec": "The blueprint has no create operation",
+  "cloudflare/dns/zone-dns-settings": "The blueprint has no create operation",
+  "cloudflare/email-sending/message": "The blueprint has no delete operation",
+  "cloudflare/email-sending/sending-domain":
+    "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
+  "cloudflare/vectorize/vector":
+    "POST /accounts/{account_id}/vectorize/v2/indexes/{index_name}/upsert sends body[].id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "cloudflare/workers-builds/build": "The blueprint has no delete operation",
+  "cloudflare/workers-builds/preview-build-config":
+    "The blueprint has no create operation",
+  "cloudflare/workers-builds/repo-connection":
+    "The blueprint has no read operation",
+  "cloudflare/workers-routing/custom-domain":
+    "PUT /accounts/{account_id}/workers/domains sends hostname, which the update can't send, since the param is immutable. The blueprint doesn't record that PUT /accounts/{account_id}/workers/domains leaves hostname unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PUT /accounts/{account_id}/workers/domains would",
+  "cloudflare/workflows/settings": "The blueprint has no create operation",
+  "cloudflare/workflows/version": "The blueprint has no create operation",
+  "cloudflare/zones/hold":
+    "DELETE /zones/{zone_id}/hold sends hold_after, which the request can't set",
+  "cloudflare/zones/setting": "The blueprint has no create operation",
+  "cloudflare/zones/zone":
+    "PATCH /zones/{zone_id} sends paused, which the request can't set",
+};
 
 /**
  * The type errors of each draft that doesn't typecheck in its provider
- * package, by blueprint id, as `TS2322` and the start of the message. Every
- * installed draft typechecks.
+ * package, by blueprint id, as `TS2322` and the start of the message.
+ *
+ * - `Cannot find module 'src/api/...'`: the provider package has no client for
+ *   the service yet. Add the client before you use the draft.
+ * - `Type '(key: ...'`: the read returns a value that the draft's schema
+ *   doesn't allow, usually `null`.
  */
-const typeErrors: Record<string, string[]> = {};
+const typeErrors: Record<string, string[]> = {
+  "cloudflare/access/application-ca": [
+    "TS2307 Cannot find module 'src/api/access'",
+  ],
+  "cloudflare/access/application-policy": [
+    "TS2307 Cannot find module 'src/api/access'",
+  ],
+  "cloudflare/access/application": [
+    "TS2307 Cannot find module 'src/api/access'",
+  ],
+  "cloudflare/access/policy": ["TS2307 Cannot find module 'src/api/access'"],
+  "cloudflare/artifacts/namespace": [
+    "TS2307 Cannot find module 'src/api/artifacts'",
+  ],
+  "cloudflare/artifacts/repository": [
+    "TS2307 Cannot find module 'src/api/artifacts'",
+    "TS2322 Type '(key: ",
+  ],
+  "cloudflare/dns/record": ["TS2307 Cannot find module 'src/api/dns'"],
+  "cloudflare/email-sending/suppression": [
+    "TS2307 Cannot find module 'src/api/email-sending'",
+  ],
+  "cloudflare/tokens/account-token": ["TS2322 Type '(key: "],
+  "cloudflare/tokens/user-token": ["TS2322 Type '(key: "],
+  "cloudflare/vectorize/index": [
+    "TS2307 Cannot find module 'src/api/vectorize'",
+    "TS2322 Type '{ dimensions?: ",
+  ],
+  "cloudflare/vectorize/metadata-index": [
+    "TS2307 Cannot find module 'src/api/vectorize'",
+    "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
+    "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
+    "TS7006 Parameter 'entry' implicitly has an 'any' type.",
+  ],
+  "cloudflare/workers-builds/build-token": [
+    "TS2307 Cannot find module 'src/api/workers-builds'",
+  ],
+  "cloudflare/workers-builds/deploy-hook": [
+    "TS2307 Cannot find module 'src/api/workers-builds'",
+  ],
+  "cloudflare/workers-builds/environment-variables": [
+    "TS2307 Cannot find module 'src/api/workers-builds'",
+    "TS2322 Type '{ [x: string]: ",
+    "TS2322 Type '{ [x: string]: ",
+    "TS18048 'output' is possibly 'undefined'.",
+  ],
+  "cloudflare/workers-builds/trigger": [
+    "TS2307 Cannot find module 'src/api/workers-builds'",
+    "TS2322 Type '(key: ",
+  ],
+  "cloudflare/workers-builds/worker-build-config": [
+    "TS2307 Cannot find module 'src/api/workers-builds'",
+  ],
+  "cloudflare/workers-routing/route": [
+    "TS2307 Cannot find module 'src/api/workers-routing'",
+  ],
+  "cloudflare/workflows/concurrency-key": [
+    "TS2307 Cannot find module 'src/api/workflows'",
+  ],
+  "cloudflare/workflows/instance": [
+    "TS2307 Cannot find module 'src/api/workflows'",
+    "TS2741 Property 'status' is missing in type '{ account_id: string; workflow_name: string; instance_id: string; }' but required in type 'ChangeInstanceStatusInput'.",
+    "TS2322 Type '(key: ",
+  ],
+  "cloudflare/workflows/script-triggers": [
+    "TS2307 Cannot find module 'src/api/workflows'",
+  ],
+  "cloudflare/workflows/workflow": [
+    "TS2307 Cannot find module 'src/api/workflows'",
+    "TS2322 Type '(key: ",
+  ],
+};
 
 // The blueprints in the layouts of the AWS packages, a package for each
 // service with its blueprints flat, and of the Cloudflare package, a directory
@@ -64,8 +162,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 28 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(28);
+  it("are the 64 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(64);
   });
 
   it("include each refused blueprint", () => {

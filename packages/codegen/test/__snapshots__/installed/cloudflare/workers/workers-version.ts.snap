@@ -74,6 +74,8 @@ export type WorkersVersionDependencies = {
 //   the params makes, since Cloudflare assigns VersionId.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
 //   package yet.
+// TODO: depend on cloudflare/vectorize/index, which has no resource in the
+//   package yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
 // TODO: bindings[].key_jwk: optional, since the validator can't check that it
@@ -1204,7 +1206,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.2.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.3.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)

@@ -1,0 +1,182 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRouteInput,
+  ReplaceRouteInput,
+  GetRouteOutput,
+} from "@notation/blueprints-cloudflare/workers-routing";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersRouting } from "src/api/workers-routing";
+
+export type WorkersRoutingRouteKey = {
+  ZoneId: string;
+  RouteId: string;
+};
+
+export type WorkersRoutingRouteCreateParams = {
+  ZoneId: string;
+  Pattern?: string;
+  Script?: string;
+};
+
+export type WorkersRoutingRouteUpdateParams = {
+  Pattern?: string;
+  Script?: string;
+};
+
+export type WorkersRoutingRouteReadResult = {};
+
+export type WorkersRoutingRouteSchema = {
+  Key: WorkersRoutingRouteKey;
+  CreateParams: WorkersRoutingRouteCreateParams;
+  UpdateParams: WorkersRoutingRouteUpdateParams;
+  ReadResult: WorkersRoutingRouteReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns RouteId.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const workersRoutingRoute = resource<WorkersRoutingRouteSchema>({
+  type: "cloudflare/workers-routing/WorkersRoutingRoute",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workersRoutingRouteItems = {
+  // TODO: derive ZoneId, or leave it a param that the user sets.
+  /** The zone. It is a path parameter of every call. */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The route's identifier. */
+  RouteId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: The host name is in the zone. The pattern can start with
+  //   `http://` or `https://`. `*` can be only at the start of the host name and
+  //   at the end of the path. A pattern can't have a query string.
+  // TODO: When several patterns match a URL, the most specific one wins.
+  // TODO: The query string is part of the URL that is matched, so only a
+  //   pattern with `*` at its end matches a URL that has one.
+  // TODO: The path is case sensitive. The host name is too, but only in a route
+  //   created before 15 October 2023.
+  /**
+   * The URLs that the Worker answers, such as `example.com/images/*`.
+   *
+   * Constraint: The host name is in the zone. The pattern can start with `http://` or `https://`. `*` can be only at the start of the host name and at the end of the path. A pattern can't have a query string.
+   */
+  Pattern: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A route without a Worker turns off less specific routes for its URLs.
+  /** The Worker that answers. */
+  Script: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersRoutingRouteCreateParams,
+): CreateRouteInput => ({
+  zone_id: params.ZoneId,
+  pattern: params.Pattern,
+  script: params.Script,
+});
+
+const updateRequest = (
+  key: WorkersRoutingRouteKey,
+  params: WorkersRoutingRouteUpdateParams,
+): ReplaceRouteInput => ({
+  zone_id: key.ZoneId,
+  route_id: key.RouteId,
+  pattern: params.Pattern,
+  script: params.Script,
+});
+
+const keyRequest = (key: WorkersRoutingRouteKey) => ({
+  zone_id: key.ZoneId,
+  route_id: key.RouteId,
+});
+
+const readParams = (output: GetRouteOutput) => ({
+  Pattern: output.pattern,
+  Script: output.script,
+});
+
+/**
+ * A URL pattern of a zone whose requests a Worker answers.
+ *
+ * Follows the blueprint `cloudflare/workers-routing/route` at version 1.0.0.
+ */
+export const WorkersRoutingRoute = workersRoutingRoute
+  .defineSchema(workersRoutingRouteItems)
+  .defineOperations({
+    // TODO: A token without Workers Routes Write gets 403 without a code and
+    //   with the message `No access to the specified resource.`.
+    // TODO: The host name needs a proxied DNS record. Without one, no request
+    //   reaches the route.
+    // TODO: A route wins over a Workers custom domain of the same host name.
+    //   Its Worker can reach the custom domain's Worker with `fetch()`.
+    // TODO: A create wasn't tested. Neither were the errors for a pattern that
+    //   exists, a pattern outside the zone and a Worker that doesn't exist, nor
+    //   how soon a route answers.
+    create: async (params) => {
+      try {
+        const output = await workersRouting.createRoute(createRequest(params));
+        return { RouteId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRouteOutput | undefined;
+      try {
+        output = await workersRouting.getRoute(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersRouting.getRoute);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkersRoutingRoute was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await workersRouting.replaceRoute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Whether deleting a Worker deletes its routes isn't known.
+    delete: async (key) => {
+      try {
+        await workersRouting.deleteRoute(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type WorkersRoutingRouteInstance = InstanceType<
+  typeof WorkersRoutingRoute
+>;

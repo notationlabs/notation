@@ -1,0 +1,217 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateMetadataIndexInput,
+  ListMetadataIndexesOutput,
+} from "@notation/blueprints-cloudflare/vectorize";
+import { values } from "@notation/blueprints-cloudflare/vectorize/metadata-index";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { vectorize } from "src/api/vectorize";
+
+export type VectorizeMetadataIndexKey = {
+  AccountId: string;
+  IndexName: string;
+  PropertyName: string;
+};
+
+export type VectorizeMetadataIndexCreateParams = {
+  AccountId: string;
+  IndexName: string;
+  PropertyName: string;
+  IndexType: (typeof values)["indexType"][number];
+};
+
+export type VectorizeMetadataIndexUpdateParams = {};
+
+export type VectorizeMetadataIndexReadResult = {};
+
+export type VectorizeMetadataIndexSchema = {
+  Key: VectorizeMetadataIndexKey;
+  CreateParams: VectorizeMetadataIndexCreateParams;
+  UpdateParams: VectorizeMetadataIndexUpdateParams;
+  ReadResult: VectorizeMetadataIndexReadResult;
+};
+
+// TODO: depend on cloudflare/vectorize/index, which has no resource in the
+//   package yet.
+const vectorizeMetadataIndex = resource<VectorizeMetadataIndexSchema>({
+  type: "cloudflare/vectorize/VectorizeMetadataIndex",
+  provider: "@notation/cloudflare/resources",
+});
+
+const vectorizeMetadataIndexItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the index. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/vectorize/index doesn't exist, Cloudflare refuses
+  //   the call with 3000 not found.
+  // TODO: derive IndexName, or leave it a param that the user sets.
+  /** The parent index. */
+  IndexName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: One dot separates the parent and child names in a nested path,
+  //   such as product.category.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create,
+  //   POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/delete
+  //   with 40026 invalid input: A name containing an unpaired UTF-16 surrogate.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40002 invalid input: An empty name or a name longer than 512 bytes.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40024 invalid input: A leading dollar sign.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40024 invalid input: A double quote.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40024 invalid input: A leading or trailing dot.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40024 invalid input: More than one dot.
+  /**
+   * The metadata property to index, including its parent for a nested property.
+   *
+   * Constraint: One dot separates the parent and child names in a nested path, such as product.category.
+   */
+  PropertyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40026 invalid input: A type containing an unpaired UTF-16 surrogate.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   with 40026 invalid input: integer.
+  // TODO: List returns String, Number or Bool, whichever accepted spelling the
+  //   create request used.
+  // TODO: Create also accepts the capitalized spellings, including Boolean, and
+  //   the short forms num and bool.
+  // TODO: Numeric metadata indexes use float64 precision.
+  // TODO: To change the type, delete the metadata index, wait for Cloudflare to
+  //   process the deletion and create it again.
+  // TODO: A number index treats a numeric string as a number, both in the
+  //   stored metadata and in a filter.
+  /** The data type to index for this property. */
+  IndexType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.indexType),
+  },
+} as const;
+
+const createRequest = (
+  params: VectorizeMetadataIndexCreateParams,
+): CreateMetadataIndexInput => ({
+  account_id: params.AccountId,
+  index_name: params.IndexName,
+  propertyName: params.PropertyName,
+  indexType: params.IndexType,
+});
+
+const readRequest = (key: VectorizeMetadataIndexKey) => ({
+  account_id: key.AccountId,
+  index_name: key.IndexName,
+});
+
+const deleteRequest = (key: VectorizeMetadataIndexKey) => ({
+  account_id: key.AccountId,
+  index_name: key.IndexName,
+  propertyName: key.PropertyName,
+});
+
+const readParams = (
+  output: NonNullable<
+    NonNullable<ListMetadataIndexesOutput["result"]>["metadataIndexes"]
+  >[number],
+) => ({
+  IndexType: output.indexType,
+});
+
+/**
+ * A lookup on a metadata property for filtering similarity searches in a
+ * Vectorize index.
+ *
+ * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.3.0.
+ */
+export const VectorizeMetadataIndex = vectorizeMetadataIndex
+  .defineSchema(vectorizeMetadataIndexItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 40004
+    //   already exists.
+    // TODO: While a create is pending, Cloudflare can queue a retry for the
+    //   same property and return a new mutation ID, even if the retry requests a
+    //   different type. After Cloudflare processed requests for number, number
+    //   and string in that order, the list showed a single Number index.
+    // TODO: Creating a metadata index does not index existing vectors. Upsert
+    //   those vectors again to make their metadata available to filters.
+    // TODO: Cloudflare can queue creates beyond the limit of ten and return a
+    //   mutation ID for each. It keeps ten metadata indexes and drops the rest
+    //   without an error, so check the list after processing.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await vectorize.createMetadataIndex(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: After creating or deleting a metadata index, wait for the parent
+    //   index to process the mutation, then check result.metadataIndexes for the
+    //   requested propertyName until the list reflects the change.
+    read: async (key) => {
+      let output: ListMetadataIndexesOutput | undefined;
+      try {
+        output = await vectorize.listMetadataIndexes(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, vectorize.listMetadataIndexes);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.result?.metadataIndexes?.find(
+        (entry) => entry.propertyName === key.PropertyName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("VectorizeMetadataIndex was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    delete: async (key) => {
+      try {
+        await vectorize.deleteMetadataIndex(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, vectorize.deleteMetadataIndex);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type VectorizeMetadataIndexInstance = InstanceType<
+  typeof VectorizeMetadataIndex
+>;

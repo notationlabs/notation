@@ -1,0 +1,384 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRepositoryInput,
+  GetRepositoryOutput,
+} from "@notation/blueprints-cloudflare/artifacts";
+import { values } from "@notation/blueprints-cloudflare/artifacts/repository";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { artifacts } from "src/api/artifacts";
+
+export type ArtifactsRepositoryKey = {
+  AccountId: string;
+  Namespace: string;
+  RepositoryName: string;
+};
+
+export type ArtifactsRepositoryCreateParams = {
+  AccountId: string;
+  Namespace: string;
+  RepositoryName: string;
+  Description?: string;
+  DefaultBranch?: string;
+  ReadOnly?: boolean;
+};
+
+export type ArtifactsRepositoryUpdateParams = {};
+
+export type ArtifactsRepositoryReadResult = {
+  RepositoryId?: string;
+  Source?: string;
+  Remote?: string;
+  Token?: string;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+  LastPushAt?: string;
+  Status?: (typeof values)["status"][number];
+};
+
+export type ArtifactsRepositorySchema = {
+  Key: ArtifactsRepositoryKey;
+  CreateParams: ArtifactsRepositoryCreateParams;
+  UpdateParams: ArtifactsRepositoryUpdateParams;
+  ReadResult: ArtifactsRepositoryReadResult;
+};
+
+// TODO: Names are unique in a namespace ignoring case. A create of `app` is
+//   refused when `App` exists. A read of `app` then returns the repository `App`,
+//   with the name as stored.
+// TODO: A repository that is created again with the same name has a new `id`.
+//   Compare `id` to find out that a repository was replaced.
+// TODO: The name of a deleted repository stays taken until its cleanup ends. A
+//   create is then refused as already existing, although the read answers not
+//   found. Repeat the create. It succeeded within 90 seconds in the tests, but
+//   the documentation gives no limit.
+// TODO: There is no REST call that changes the settings of a repository. A
+//   different `description`, `default_branch` or `read_only` needs a new
+//   repository. A PATCH or PUT on a repository answers 401 with code 10000, as it
+//   does for a path that does not exist.
+// TODO: depend on cloudflare/artifacts/namespace, which has no resource in the
+//   package yet.
+const artifactsRepository = resource<ArtifactsRepositorySchema>({
+  type: "cloudflare/artifacts/ArtifactsRepository",
+  provider: "@notation/cloudflare/resources",
+});
+
+const artifactsRepositoryItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the repository. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/artifacts/namespace doesn't exist, Cloudflare
+  //   accepts the call.
+  // TODO: A create or import in a missing namespace creates the namespace. A
+  //   list in a missing namespace answers an empty list.
+  // TODO: derive Namespace, or leave it a param that the user sets.
+  /** The namespace of the repository. */
+  Namespace: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters. ASCII letters, digits, `.`, `_` and `-`.
+  //   The first character is a letter or digit.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos, POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork
+  //   with 10101 invalid input: a name whose first character is not a letter or
+  //   digit, or that has other characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos, POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork,
+  //   POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/import
+  //   with 10101 invalid input: a name over 256 characters.
+  // TODO: Cloudflare refuses in GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name},
+  //   DELETE
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}, POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/import,
+  //   POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/shallow-fork,
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/refs,
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/log,
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/commit/{hash},
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tree,
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tree/{hash},
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/blob/{hash},
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/file,
+  //   GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/raw/{ref}/{path}
+  //   with 10100 invalid input: an invalid name in the path.
+  // TODO: Do not use a name with `..`. The repository can be created, but
+  //   Cloudflare then refuses every REST call that has the name in its path, with
+  //   status 403 and an HTML page. The repository cannot be read or deleted
+  //   through REST. The Workers binding can delete it.
+  /**
+   * The name of the repository in its namespace. A fork sends the new name as `name` in the body, and the path names the source.
+   *
+   * Constraint: 1 to 256 characters. ASCII letters, digits, `.`, `_` and `-`. The first character is a letter or digit.
+   */
+  RepositoryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 16 lowercase letters and digits.
+  /**
+   * An identifier that Artifacts gives the repository. No REST call accepts it.
+   *
+   * Constraint: 16 lowercase letters and digits.
+   */
+  RepositoryId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: At most 1,024 characters. An empty string is allowed.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos with 10100
+  //   invalid input: a description over 1,024 characters, or `null`.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork
+  //   with 10101 invalid input: a description over 1,024 characters, or `null`.
+  // TODO: A fork does not inherit the description of its source.
+  /**
+   * A description of the repository.
+   *
+   * Constraint: At most 1,024 characters. An empty string is allowed.
+   *
+   * Default: `null`.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters matching `^[a-zA-Z0-9][a-zA-Z0-9._/-]*$`,
+  //   without `..`, and without `/` or `.` at the end.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos with 10100
+  //   invalid input: a branch name that breaks the constraints.
+  // TODO: A fork and an import always report `main`, even when the source or
+  //   remote has another default branch. Their HEAD follows the source or remote.
+  //   Read `head.target` with `listRefs` to get the branch that Git clones.
+  // TODO: HEAD of a new repository points to this branch before the branch
+  //   exists. Pushing another branch does not move HEAD.
+  /**
+   * The default branch that the repository metadata reports.
+   *
+   * Constraint: 1 to 256 characters matching `^[a-zA-Z0-9][a-zA-Z0-9._/-]*$`, without `..`, and without `/` or `.` at the end.
+   *
+   * Default: `"main"`.
+   */
+  DefaultBranch: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos, POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork
+  //   with 10101 invalid input: a value that is not a boolean.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/import
+  //   with 10100 invalid input: a value that is not a boolean.
+  // TODO: The flag did not stop writes. A write token could push to a read-only
+  //   repository, and a shallow fork could write to one. Give readers tokens with
+  //   `read` scope to prevent pushes.
+  /**
+   * A flag that marks the repository as read-only.
+   *
+   * Default: `false`.
+   */
+  ReadOnly: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: The value stays the same after the source repository is deleted.
+  // TODO: For an import, the value leaves out a user name and password in the
+  //   URL, and ends with `.git` even when the URL does not.
+  // TODO: A shallow fork leaves it null.
+  /** Where a fork or import was copied from. `artifacts:{namespace}/{name}` for a fork and `git:{url}` for an import. */
+  Source: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check:
+  //   `https://{account_id}.artifacts.cloudflare.net/git/{namespace}/{name}.git`.
+  /**
+   * The HTTPS URL for Git clients.
+   *
+   * Constraint: `https://{account_id}.artifacts.cloudflare.net/git/{namespace}/{name}.git`
+   */
+  Remote: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The answer does not include the ID of the token. The token list of
+  //   the repository has it. If the answer is lost, create another token, because
+  //   the secret cannot be read again.
+  /** A `write` token for the new repository that expires after 24 hours. Git clients send it as a bearer token. */
+  Token: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  /** When the repository was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A push did not change it.
+  /** When the repository metadata last changed. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: It was still null a minute after a push, so it cannot show whether a
+  //   repository has content. Use `listRefs` for that.
+  /** When the repository last received a push. */
+  LastPushAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The list returned `ready` for every repository. It left out a
+  //   repository while its import or fork was running, so do not wait for
+  //   `importing` or `forking` to change. Wait until the read stops answering
+  //   409.
+  // TODO: The documentation of the Workers binding lists `importing` and
+  //   `forking`. In the tests the list of the binding also left out a repository
+  //   while its import ran, and returned only `ready`.
+  // TODO: GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}
+  //   doesn't return it.
+  /** Whether the repository can be used. Only the list returns it. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+} as const;
+
+const createRequest = (
+  params: ArtifactsRepositoryCreateParams,
+): CreateRepositoryInput => ({
+  account_id: params.AccountId,
+  namespace: params.Namespace,
+  name: params.RepositoryName,
+  description: params.Description,
+  default_branch: params.DefaultBranch,
+  read_only: params.ReadOnly,
+});
+
+const keyRequest = (key: ArtifactsRepositoryKey) => ({
+  account_id: key.AccountId,
+  namespace: key.Namespace,
+  name: key.RepositoryName,
+});
+
+const readParams = (output: GetRepositoryOutput) => ({
+  RepositoryId: output.id,
+  Description: output.description,
+  DefaultBranch: output.default_branch,
+  ReadOnly: output.read_only,
+  Source: output.source,
+  Remote: output.remote,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+  LastPushAt: output.last_push_at,
+});
+
+/**
+ * A Git repository that Artifacts hosts in a namespace. Git clients clone,
+ * fetch and push through its remote URL with a repository token.
+ *
+ * Follows the blueprint `cloudflare/artifacts/repository` at version 1.0.0.
+ */
+export const ArtifactsRepository = artifactsRepository
+  .defineSchema(artifactsRepositoryItems)
+  .defineOperations({
+    // TODO: POST
+    //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork
+    //   or POST
+    //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/import
+    //   can make the step instead of POST
+    //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10201
+    //   already exists.
+    // TODO: `createRepository` makes an empty repository, `forkRepository`
+    //   copies another repository of the namespace, and `importRepository` copies
+    //   a public Git repository.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await artifacts.createRepository(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRepositoryOutput | undefined;
+      try {
+        output = await artifacts.getRepository(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, artifacts.getRepository);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ArtifactsRepository was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: The call answers 202 and the repository cannot be read from then
+    //   on. Cleanup continues for some seconds. During that time, the same delete
+    //   answers 202 with the same `id`, and the name cannot be used again.
+    // TODO: Deleting a repository does not affect its forks.
+    delete: async (key) => {
+      try {
+        await artifacts.deleteRepository(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, artifacts.deleteRepository);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type ArtifactsRepositoryInstance = InstanceType<
+  typeof ArtifactsRepository
+>;

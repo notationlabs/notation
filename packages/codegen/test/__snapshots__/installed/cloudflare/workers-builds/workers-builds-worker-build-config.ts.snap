@@ -1,0 +1,485 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateWorkerBuildConfigInput,
+  UpdateWorkerBuildConfigInput,
+  GetWorkerBuildConfigOutput,
+} from "@notation/blueprints-cloudflare/workers-builds";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workersBuilds } from "src/api/workers-builds";
+
+export type WorkersBuildsWorkerBuildConfigKey = {
+  AccountId: string;
+  ScriptTag: string;
+};
+
+export type WorkersBuildsWorkerBuildConfigCreateParams = {
+  AccountId: string;
+  ScriptTag: string;
+  GitRepository: v.InferOutput<
+    (typeof workersBuildsWorkerBuildConfigItems)["GitRepository"]["value"]
+  >;
+  ProductionSettings: v.InferOutput<
+    (typeof workersBuildsWorkerBuildConfigItems)["ProductionSettings"]["value"]
+  >;
+  PreviewsEnabled: boolean;
+  PreviewsBaseConfig: v.InferOutput<
+    (typeof workersBuildsWorkerBuildConfigItems)["PreviewsBaseConfig"]["value"]
+  >;
+  AutoBuildEnabled?: boolean;
+};
+
+export type WorkersBuildsWorkerBuildConfigUpdateParams = {
+  ProductionSettings: v.InferOutput<
+    (typeof workersBuildsWorkerBuildConfigItems)["ProductionSettings"]["value"]
+  >;
+  PreviewsEnabled: boolean;
+  PreviewsBaseConfig: v.InferOutput<
+    (typeof workersBuildsWorkerBuildConfigItems)["PreviewsBaseConfig"]["value"]
+  >;
+  AutoBuildEnabled?: boolean;
+};
+
+export type WorkersBuildsWorkerBuildConfigReadResult = {};
+
+export type WorkersBuildsWorkerBuildConfigSchema = {
+  Key: WorkersBuildsWorkerBuildConfigKey;
+  CreateParams: WorkersBuildsWorkerBuildConfigCreateParams;
+  UpdateParams: WorkersBuildsWorkerBuildConfigUpdateParams;
+  ReadResult: WorkersBuildsWorkerBuildConfigReadResult;
+};
+
+// TODO: The key is the Worker's tag, its `id` in the Workers API, not its name.
+//   A Worker has at most one configuration.
+// TODO: Deleting the production trigger deletes the configuration and its
+//   deploy hooks, and cancels the trigger's unfinished builds.
+// TODO: The configuration is a view of the Worker's triggers. The create makes
+//   the production trigger, named after the tag, and a repository connection. A
+//   trigger made with the trigger API that builds other branches is the legacy
+//   non-production trigger, which `previews_base_config` shows.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workers-builds/build-token, which has no resource
+//   in the package yet.
+const workersBuildsWorkerBuildConfig =
+  resource<WorkersBuildsWorkerBuildConfigSchema>({
+    type: "cloudflare/workers-builds/WorkersBuildsWorkerBuildConfig",
+    provider: "@notation/cloudflare/resources",
+  });
+
+const workersBuildsWorkerBuildConfigItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare accepts
+  //   the call.
+  /** The Worker's tag. */
+  ScriptTag: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: PATCH /accounts/{account_id}/builds/workers/{script_tag} changes
+  //   git_repository.branch, which the update doesn't send, since the param is
+  //   immutable.
+  // TODO: For a Cloudflare Artifacts repository, the create finds the
+  //   repository by `provider_account_name` and `repo_name`. A wrong `repo_id` is
+  //   accepted, and the answer has the right one.
+  // TODO: The update accepts the members other than `branch` and ignores them.
+  //   Cloudflare documents that another repository needs the Worker to be
+  //   disconnected and connected again.
+  // TODO: git_repository.provider_type: `cloudflare_artifacts`, a Cloudflare
+  //   Artifacts repository, is missing from the API model. `origin` is Cursor
+  //   Origin. Cloudflare documents that self-hosted GitHub and GitLab are not
+  //   supported.
+  // TODO: git_repository.branch: check: 1 to 256 characters.
+  // TODO: git_repository.branch: Cloudflare refuses in POST
+  //   /accounts/{account_id}/builds/workers, PATCH
+  //   /accounts/{account_id}/builds/workers/{script_tag} with 12002 invalid
+  //   input: An empty name, or one of 257 characters or more.
+  // TODO: git_repository.branch: Changing the branch changes `branch_includes`
+  //   of the production trigger.
+  // TODO: git_repository.grant_id: required when git_repository.provider_type
+  //   is gitlab_internal or origin, which the schema may not check.
+  // TODO: git_repository.grant_id: accepted only when
+  //   git_repository.provider_type is gitlab_internal or origin.
+  /** The repository that builds clone, and the branch that production builds track. */
+  GitRepository: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.variant("provider_type", [
+      v.object({
+        /** The Git provider. */
+        provider_type: v.literal("github"),
+        /** The provider's ID of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_id: v.string(),
+        /** The name of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_name: v.string(),
+        /** The provider's ID of the repository. For Cloudflare Artifacts, the repository's `id`. */
+        repo_id: v.string(),
+        /** The repository's name. */
+        repo_name: v.string(),
+        /**
+         * The production branch.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        branch: v.string(),
+      }),
+      v.object({
+        /** The Git provider. */
+        provider_type: v.literal("gitlab"),
+        /** The provider's ID of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_id: v.string(),
+        /** The name of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_name: v.string(),
+        /** The provider's ID of the repository. For Cloudflare Artifacts, the repository's `id`. */
+        repo_id: v.string(),
+        /** The repository's name. */
+        repo_name: v.string(),
+        /**
+         * The production branch.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        branch: v.string(),
+      }),
+      v.object({
+        /** The Git provider. */
+        provider_type: v.literal("gitlab_internal"),
+        /** The provider's ID of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_id: v.string(),
+        /** The name of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_name: v.string(),
+        /** The provider's ID of the repository. For Cloudflare Artifacts, the repository's `id`. */
+        repo_id: v.string(),
+        /** The repository's name. */
+        repo_name: v.string(),
+        /**
+         * The production branch.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        branch: v.string(),
+        /** The grant of a `gitlab_internal` or `origin` repository. `null` for the others. */
+        grant_id: v.string(),
+      }),
+      v.object({
+        /** The Git provider. */
+        provider_type: v.literal("origin"),
+        /** The provider's ID of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_id: v.string(),
+        /** The name of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_name: v.string(),
+        /** The provider's ID of the repository. For Cloudflare Artifacts, the repository's `id`. */
+        repo_id: v.string(),
+        /** The repository's name. */
+        repo_name: v.string(),
+        /**
+         * The production branch.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        branch: v.string(),
+        /** The grant of a `gitlab_internal` or `origin` repository. `null` for the others. */
+        grant_id: v.string(),
+      }),
+      v.object({
+        /** The Git provider. */
+        provider_type: v.literal("cloudflare_artifacts"),
+        /** The provider's ID of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_id: v.string(),
+        /** The name of the repository's owner. For Cloudflare Artifacts, the namespace. */
+        provider_account_name: v.string(),
+        /** The provider's ID of the repository. For Cloudflare Artifacts, the repository's `id`. */
+        repo_id: v.string(),
+        /** The repository's name. */
+        repo_name: v.string(),
+        /**
+         * The production branch.
+         *
+         * Constraint: 1 to 256 characters.
+         */
+        branch: v.string(),
+      }),
+    ]),
+  },
+  // TODO: An update changes only the members it sends. In
+  //   `environment_variables`, it adds or replaces the named variables, deletes
+  //   those sent as `null` and keeps the others.
+  // TODO: These are the settings of the Worker's production trigger: an update
+  //   of either shows in the other, and so do the trigger's environment
+  //   variables.
+  // TODO: production_settings.build_token_uuid: when the
+  //   cloudflare/workers-builds/build-token doesn't exist, Cloudflare refuses the
+  //   call.
+  // TODO: production_settings.environment_variables: Names start with a letter
+  //   or underscore and contain only letters, digits and underscores.
+  // TODO: production_settings.environment_variables[].value: check: At most
+  //   5000 characters.
+  // TODO: production_settings.environment_variables[].created_on: an output
+  //   inside an input value, left out.
+  /** How production builds run. These are the settings of the production trigger. */
+  ProductionSettings: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Command that builds the Worker. Empty for none. */
+      build_command: v.string(),
+      /** Command that deploys the Worker, such as `npx wrangler deploy`. */
+      deploy_command: v.string(),
+      /**
+       * Directory of the repository in which the commands run.
+       *
+       * Default: `/`.
+       */
+      root_directory: v.optional(v.string()),
+      /**
+       * Whether builds reuse cached dependencies and build output.
+       *
+       * Default: `true`.
+       */
+      build_caching_enabled: v.optional(v.boolean()),
+      /**
+       * Changed paths that start a build. `path_includes` of the trigger says when it applies.
+       *
+       * Default: `["*"]`.
+       */
+      path_includes: v.optional(v.array(v.string())),
+      /**
+       * Changed paths that don't start a build. `path_includes` of the trigger says when it applies.
+       *
+       * Default: `[]`.
+       */
+      path_excludes: v.optional(v.array(v.string())),
+      /** The build token that builds use. */
+      build_token_uuid: v.string(),
+      /** Variables that builds get, by name. */
+      environment_variables: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /**
+             * The value, at most 5000 characters. Reads give `null` for a secret.
+             *
+             * Constraint: At most 5000 characters.
+             */
+            value: v.string(),
+            /** Whether reads hide the value. Builds still get it. */
+            is_secret: v.boolean(),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: Turning Previews on needs `previews_base_config`, already stored or
+  //   in the same request. The first time, the request must send every setting of
+  //   `previews_base_config`.
+  // TODO: A create with `true` answers 201 but leaves Previews off when the
+  //   `deploy_command` of `previews_base_config` is `npx wrangler versions
+  //   upload` or `npx wrangler deploy`. It then makes a legacy non-production
+  //   trigger. With `npx wrangler preview`, Previews are on.
+  // TODO: Turning Previews off empties the list of Preview build settings. The
+  //   Previews stay in the Workers API.
+  // TODO: A migration turns it on.
+  /** Whether pushes to other branches make and build Previews. */
+  PreviewsEnabled: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: The create requires the object even with `previews_enabled` false,
+  //   and then stores nothing: reads leave it out.
+  // TODO: Turning Previews off keeps it, and turning them on again uses it.
+  // TODO: Each Preview gets its own copy when it is made.
+  //   `patch_existing_previews=true` on the update also changes the existing
+  //   Previews.
+  // TODO: previews_base_config.environment_variables: Names start with a letter
+  //   or underscore and contain only letters, digits and underscores.
+  // TODO: previews_base_config.environment_variables[].value: check: At most
+  //   5000 characters.
+  // TODO: previews_base_config.environment_variables[].created_on: an output
+  //   inside an input value, left out.
+  // TODO: previews_base_config.proposed_deploy_command: an output inside an
+  //   input value, left out.
+  // TODO: previews_base_config.proposed_deploy_command: It is `npx wrangler
+  //   preview` for a trigger with `npx wrangler versions upload`, and `null` for
+  //   one with `npx wrangler deploy`.
+  /** The settings that a new Preview copies. Before a migration to Previews, the settings of the legacy non-production trigger. */
+  PreviewsBaseConfig: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Command that builds the Worker. Empty for none. */
+      build_command: v.string(),
+      /** Command that deploys the Worker, such as `npx wrangler deploy`. */
+      deploy_command: v.string(),
+      /** Directory of the repository in which the commands run. */
+      root_directory: v.optional(v.string()),
+      /** Whether builds reuse cached dependencies and build output. */
+      build_caching_enabled: v.optional(v.boolean()),
+      /** Changed paths that start a build. `path_includes` of the trigger says when it applies. */
+      path_includes: v.optional(v.array(v.string())),
+      /** Changed paths that don't start a build. `path_includes` of the trigger says when it applies. */
+      path_excludes: v.optional(v.array(v.string())),
+      /** The build token that builds use. */
+      build_token_uuid: v.string(),
+      /** Variables that builds get, by name. */
+      environment_variables: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /**
+             * The value, at most 5000 characters. Reads give `null` for a secret.
+             *
+             * Constraint: At most 5000 characters.
+             */
+            value: v.string(),
+            /** Whether reads hide the value. Builds still get it. */
+            is_secret: v.boolean(),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: With `false`, a push to the production branch starts no build, and a
+  //   build started through the API still runs. Pushes to other branches still
+  //   make and build Previews, whose own `auto_build` controls that.
+  /**
+   * Whether pushes to the production branch start builds.
+   *
+   * Default: `true`.
+   */
+  AutoBuildEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkersBuildsWorkerBuildConfigCreateParams,
+): CreateWorkerBuildConfigInput => ({
+  account_id: params.AccountId,
+  script_tag: params.ScriptTag,
+  git_repository: params.GitRepository,
+  production_settings: params.ProductionSettings,
+  previews_enabled: params.PreviewsEnabled,
+  previews_base_config: params.PreviewsBaseConfig,
+  auto_build_enabled: params.AutoBuildEnabled,
+});
+
+const updateRequest = (
+  key: WorkersBuildsWorkerBuildConfigKey,
+  params: WorkersBuildsWorkerBuildConfigUpdateParams,
+): UpdateWorkerBuildConfigInput => ({
+  account_id: key.AccountId,
+  script_tag: key.ScriptTag,
+  production_settings: params.ProductionSettings,
+  previews_enabled: params.PreviewsEnabled,
+  previews_base_config: params.PreviewsBaseConfig,
+  auto_build_enabled: params.AutoBuildEnabled,
+});
+
+const keyRequest = (key: WorkersBuildsWorkerBuildConfigKey) => ({
+  account_id: key.AccountId,
+  script_tag: key.ScriptTag,
+});
+
+const readParams = (output: GetWorkerBuildConfigOutput) => ({
+  GitRepository: output.git_repository,
+  ProductionSettings: output.production_settings,
+  PreviewsEnabled: output.previews_enabled,
+  PreviewsBaseConfig: output.previews_base_config,
+  AutoBuildEnabled: output.auto_build_enabled,
+});
+
+/**
+ * Connects a Worker to a Git repository, with the settings of its production
+ * builds and of its Previews.
+ *
+ * Follows the blueprint `cloudflare/workers-builds/worker-build-config` at version 1.0.0.
+ */
+export const WorkersBuildsWorkerBuildConfig = workersBuildsWorkerBuildConfig
+  .defineSchema(workersBuildsWorkerBuildConfigItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 12041
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await workersBuilds.createWorkerBuildConfig(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetWorkerBuildConfigOutput | undefined;
+      try {
+        output = await workersBuilds.getWorkerBuildConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.getWorkerBuildConfig);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "WorkersBuildsWorkerBuildConfig was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after PATCH /accounts/{account_id}/builds/workers/{script_tag},
+    //   make POST
+    //   /accounts/{account_id}/builds/workers/{script_tag}/migrate_to_previews
+    //   when a legacy non-production trigger is to become the Previews base
+    //   config.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/builds/workers/{script_tag} leaves out
+    //   patch_existing_previews, which no field maps. Whether a change of
+    //   `previews_base_config` also changes the existing Previews. `false` by
+    //   default.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/builds/workers/{script_tag} leaves out
+    //   git_repository.branch, since the param is immutable.
+    update: async (key, _patch, params) => {
+      try {
+        await workersBuilds.updateWorkerBuildConfig(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The delete deletes the Worker's triggers, deploy hooks and the
+    //   build settings of its Previews, and cancels unfinished builds. Finished
+    //   builds stay listed, and the Worker and its Previews stay.
+    delete: async (key) => {
+      try {
+        await workersBuilds.deleteWorkerBuildConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workersBuilds.deleteWorkerBuildConfig);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkersBuildsWorkerBuildConfigInstance = InstanceType<
+  typeof WorkersBuildsWorkerBuildConfig
+>;

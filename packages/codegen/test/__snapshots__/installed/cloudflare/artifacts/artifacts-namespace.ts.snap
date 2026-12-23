@@ -1,0 +1,203 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNamespaceInput,
+  GetNamespaceOutput,
+} from "@notation/blueprints-cloudflare/artifacts";
+import { values } from "@notation/blueprints-cloudflare/artifacts/namespace";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { artifacts } from "src/api/artifacts";
+
+export type ArtifactsNamespaceKey = {
+  AccountId: string;
+  Namespace: string;
+};
+
+export type ArtifactsNamespaceCreateParams = {
+  AccountId: string;
+  Namespace: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+};
+
+export type ArtifactsNamespaceUpdateParams = {};
+
+export type ArtifactsNamespaceReadResult = {
+  RepoCount?: number;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+};
+
+export type ArtifactsNamespaceSchema = {
+  Key: ArtifactsNamespaceKey;
+  CreateParams: ArtifactsNamespaceCreateParams;
+  UpdateParams: ArtifactsNamespaceUpdateParams;
+  ReadResult: ArtifactsNamespaceReadResult;
+};
+
+// TODO: Names are unique in the account ignoring case. A create of `team` is
+//   refused when `Team` exists, but reading `team` then answers not found,
+//   because reads need the stored case.
+// TODO: A create or delete can answer 409 while another create or delete of the
+//   same name is in progress. Repeat it.
+// TODO: Do not use a name with `..`. Cloudflare refuses every REST call that
+//   has such a name in its path, with status 403 and an HTML page. The namespace
+//   could not be read or deleted through REST.
+const artifactsNamespace = resource<ArtifactsNamespaceSchema>({
+  type: "cloudflare/artifacts/ArtifactsNamespace",
+  provider: "@notation/cloudflare/resources",
+});
+
+const artifactsNamespaceItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the namespace. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 2 to 63 characters. ASCII letters, digits, `.`, `_` and `-`.
+  //   The first character is a letter or digit, and the last is not `-`.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces with 10100 invalid input: a
+  //   name of 1 character, of more than 63 characters, with a first character
+  //   that is not a letter or digit, with a last `-`, or with other characters.
+  // TODO: Cloudflare refuses in GET
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace}, DELETE
+  //   /accounts/{account_id}/artifacts/namespaces/{namespace} with 10100 invalid
+  //   input: an invalid name in the path.
+  /**
+   * The name of the namespace. It is part of the Git remote URL of each of its repositories.
+   *
+   * Constraint: 2 to 63 characters. ASCII letters, digits, `.`, `_` and `-`. The first character is a letter or digit, and the last is not `-`.
+   */
+  Namespace: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/artifacts/namespaces with 10100 invalid input: a
+  //   value that is not in `values`, including `null`.
+  // TODO: The jurisdiction cannot be changed after the namespace is created.
+  //   The documentation says so, and another create with a different jurisdiction
+  //   is refused.
+  // TODO: The first repository created or imported in a missing namespace
+  //   creates that namespace as `unrestricted`. Create the namespace first to use
+  //   another jurisdiction.
+  /**
+   * Where the repositories of the namespace are stored and processed.
+   *
+   * Default: `"unrestricted"`.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: The count can be out of date for several seconds after a repository
+  //   is created. Do not use it to check that a namespace is empty.
+  /** The number of repositories in the namespace. */
+  RepoCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** When the namespace was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: It can change without a change to the namespace itself. It was later
+  //   after repositories were created.
+  /** When the namespace record last changed. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: ArtifactsNamespaceCreateParams,
+): CreateNamespaceInput => ({
+  account_id: params.AccountId,
+  namespace: params.Namespace,
+  jurisdiction: params.Jurisdiction,
+});
+
+const keyRequest = (key: ArtifactsNamespaceKey) => ({
+  account_id: key.AccountId,
+  namespace: key.Namespace,
+});
+
+const readParams = (output: GetNamespaceOutput) => ({
+  Jurisdiction: output.jurisdiction,
+  RepoCount: output.repo_count,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+});
+
+/**
+ * A group of Artifacts repositories in an account. Its jurisdiction sets where
+ * their data is stored and processed.
+ *
+ * Follows the blueprint `cloudflare/artifacts/namespace` at version 1.0.0.
+ */
+export const ArtifactsNamespace = artifactsNamespace
+  .defineSchema(artifactsNamespaceItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10201
+    //   already exists.
+    // TODO: A create or import of a repository also creates its namespace if it
+    //   is missing. Reads and token creation do not.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await artifacts.createNamespace(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetNamespaceOutput | undefined;
+      try {
+        output = await artifacts.getNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, artifacts.getNamespace);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ArtifactsNamespace was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Delete the repositories first. The namespace can be deleted as soon
+    //   as the deletion of its last repository is accepted.
+    delete: async (key) => {
+      try {
+        await artifacts.deleteNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, artifacts.deleteNamespace);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type ArtifactsNamespaceInstance = InstanceType<
+  typeof ArtifactsNamespace
+>;

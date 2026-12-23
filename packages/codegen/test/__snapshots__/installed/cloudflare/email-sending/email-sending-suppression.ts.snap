@@ -1,0 +1,275 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateSuppressionInput,
+  UpdateSuppressionInput,
+  GetSuppressionOutput,
+} from "@notation/blueprints-cloudflare/email-sending";
+import { values } from "@notation/blueprints-cloudflare/email-sending/suppression";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { emailSending } from "src/api/email-sending";
+
+export type EmailSendingSuppressionKey = {
+  AccountId: string;
+  SuppressionId: string;
+};
+
+export type EmailSendingSuppressionCreateParams = {
+  AccountId: string;
+  Email: string;
+  Scope?: v.InferOutput<
+    (typeof emailSendingSuppressionItems)["Scope"]["value"]
+  >;
+  Note?: string;
+  ExpiresAt?: string;
+};
+
+export type EmailSendingSuppressionUpdateParams = {
+  Note?: string;
+  ExpiresAt?: string;
+};
+
+export type EmailSendingSuppressionReadResult = {
+  Reason?: (typeof values)["reason"][number];
+  ReadOnly?: boolean;
+  CreatedAt?: string;
+};
+
+export type EmailSendingSuppressionSchema = {
+  Key: EmailSendingSuppressionKey;
+  CreateParams: EmailSendingSuppressionCreateParams;
+  UpdateParams: EmailSendingSuppressionUpdateParams;
+  ReadResult: EmailSendingSuppressionReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns SuppressionId.
+const emailSendingSuppression = resource<EmailSendingSuppressionSchema>({
+  type: "cloudflare/email-sending/EmailSendingSuppression",
+  provider: "@notation/cloudflare/resources",
+});
+
+const emailSendingSuppressionItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that the suppression belongs to. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A suppression that is deleted and created again has another id.
+  /** The suppression's identifier. */
+  SuppressionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/email/sending/suppressions with invalid_string
+  //   invalid input: a value that isn't an email address.
+  // TODO: The address is stored in lower case.
+  /** The address that gets no email. */
+  Email: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   scope_immutable refused: any scope, in a PATCH.
+  // TODO: scope.type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/email/sending/suppressions with
+  //   invalid_union_discriminator invalid input: another value.
+  // TODO: scope.value: required when scope.type is sending_domain, which the
+  //   schema may not check.
+  // TODO: scope.value: The domain is stored in lower case without its last dot.
+  //   It doesn't have to be a sending domain of the account.
+  /**
+   * Which sending domains the suppression covers.
+   *
+   * Default: `{"type":"account"}`.
+   */
+  Scope: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.variant("type", [
+      v.object({
+        /** `account` covers every sending domain of the account, and `sending_domain` covers one. */
+        type: v.literal("account"),
+        /** The sending domain: the domain of the envelope's sender. */
+        value: v.optional(v.string()),
+      }),
+      v.object({
+        /** `account` covers every sending domain of the account, and `sending_domain` covers one. */
+        type: v.literal("sending_domain"),
+        /** The sending domain: the domain of the envelope's sender. */
+        value: v.string(),
+      }),
+    ]),
+  },
+  // TODO: check: At most 1000 characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/email/sending/suppressions, POST
+  //   /accounts/{account_id}/email/sending/suppressions/bulk with too_big invalid
+  //   input: a note of more than 1000 characters.
+  // TODO: The list leaves the note out.
+  // TODO: A create of an address that is suppressed in the same scope replaces
+  //   the note when it sends one, and keeps it when it doesn't.
+  /**
+   * A comment.
+   *
+   * Constraint: At most 1000 characters.
+   *
+   * Default: `null`.
+   */
+  Note: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/email/sending/suppressions, POST
+  //   /accounts/{account_id}/email/sending/suppressions/bulk with custom invalid
+  //   input: a time in the past.
+  // TODO: A suppression is deleted when it expires. A GET of it then fails with
+  //   404.
+  // TODO: A bulk import of an address that is suppressed in the same scope
+  //   replaces the expiry, and clears it when the item has none. It keeps a note
+  //   that the item leaves out.
+  /**
+   * When the suppression ends, as an RFC 3339 time.
+   *
+   * Default: `null`.
+   */
+  ExpiresAt: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Why the address is suppressed. A suppression that a caller makes has `manual`. */
+  Reason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.reason),
+  },
+  // TODO: What a PATCH or a DELETE of a read-only suppression returns isn't
+  //   known. None was available.
+  /** Whether Cloudflare refuses changes to the suppression. */
+  ReadOnly: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** When the suppression was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EmailSendingSuppressionCreateParams,
+): CreateSuppressionInput => ({
+  account_id: params.AccountId,
+  email: params.Email,
+  scope: params.Scope,
+  note: params.Note,
+  expires_at: params.ExpiresAt,
+});
+
+const updateRequest = (
+  key: EmailSendingSuppressionKey,
+  params: EmailSendingSuppressionUpdateParams,
+): UpdateSuppressionInput => ({
+  account_id: key.AccountId,
+  suppression_id: key.SuppressionId,
+  note: params.Note ?? "",
+  expires_at: params.ExpiresAt ?? null,
+});
+
+const keyRequest = (key: EmailSendingSuppressionKey) => ({
+  account_id: key.AccountId,
+  suppression_id: key.SuppressionId,
+});
+
+const readParams = (output: GetSuppressionOutput) => ({
+  Email: output.email,
+  Scope: output.scope,
+  Note: output.note,
+  ExpiresAt: output.expires_at,
+  Reason: output.reason,
+  ReadOnly: output.read_only,
+  CreatedAt: output.created_at,
+});
+
+/**
+ * An address that the account's email isn't sent to, from any of its domains or
+ * from one of them.
+ *
+ * Follows the blueprint `cloudflare/email-sending/suppression` at version 1.0.0.
+ */
+export const EmailSendingSuppression = emailSendingSuppression
+  .defineSchema(emailSendingSuppressionItems)
+  .defineOperations({
+    // TODO: POST /accounts/{account_id}/email/sending/suppressions/bulk can
+    //   make the step instead of POST
+    //   /accounts/{account_id}/email/sending/suppressions.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    create: async (params) => {
+      try {
+        const output = await emailSending.createSuppression(
+          createRequest(params),
+        );
+        return { SuppressionId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSuppressionOutput | undefined;
+      try {
+        output = await emailSending.getSuppression(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, emailSending.getSuppression);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "EmailSendingSuppression was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await emailSending.updateSuppression(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await emailSending.deleteSuppression(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, emailSending.deleteSuppression);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EmailSendingSuppressionInstance = InstanceType<
+  typeof EmailSendingSuppression
+>;
