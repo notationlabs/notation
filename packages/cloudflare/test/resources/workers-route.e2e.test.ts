@@ -73,6 +73,9 @@ describeWithZone("WorkersRoute", () => {
     return name;
   }
 
+  const answer = (path: string) =>
+    fetch(`https://${host}${path}`).then((r) => r.text(), String);
+
   const api = { Pattern: `${host}/api/*`, Script: "one" };
   // A route that the tests create outside notation.
   const taken = `${host}/taken/*`;
@@ -124,17 +127,21 @@ describeWithZone("WorkersRoute", () => {
 
   it("sends the requests that match the pattern to the Worker", async () => {
     await expect
-      .poll(
-        () => fetch(`https://${host}/api/a?b=c`).then((r) => r.text(), String),
-        { timeout: 60_000, interval: 2_000 },
-      )
+      .poll(() => answer("/api/a?b=c"), { timeout: 60_000, interval: 2_000 })
       .toBe("one");
+    // The more specific route without a Worker keeps `one` away from its URLs.
+    await expect
+      .poll(() => answer("/api/quiet/a"), {
+        timeout: 60_000,
+        interval: 2_000,
+      })
+      .not.toBe("one");
   });
 
   it("changes nothing on the next deploy", async () => {
     const before = await routes();
 
-    const plan = JSON.parse(await project.notation(["plan"]));
+    const plan = JSON.parse(await project.notation(["plan", "--json"]));
     for (const id of ["route:api", "route:quiet"]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "noop" }),
@@ -210,6 +217,16 @@ describeWithZone("WorkersRoute", () => {
     );
     expect(before).toBeDefined();
     expect((await routes())[taken]).toEqual(before);
+  });
+
+  it("fails to change a route to a pattern that another route has", async () => {
+    const before = await routes();
+    writeProject({ "route:api": { Pattern: taken, Script: "one" } });
+
+    await expect(project.notation("deploy")).rejects.toThrow(
+      `already has a route with the pattern ${taken}`,
+    );
+    expect(await routes()).toEqual(before);
   });
 
   it("deletes its own route on destroy, and no other route", async () => {

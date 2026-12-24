@@ -162,20 +162,32 @@ describe("updating a WorkersRoute", () => {
     route.update!(key, next as any, { ZoneId: "zone", ...next }, {} as any);
 
   it("sends the pattern and the Worker, as the PUT replaces both", async () => {
-    mockFetch(() => ok({ ...found, script: "next" }));
+    mockZone([found], () => ok({ ...found, script: "next" }));
 
     await update({ Pattern: params.Pattern, Script: "next" });
 
-    expect(requests()).toEqual([["PUT", ROUTE_URL]]);
-    expect(bodyOf(0)).toEqual({ pattern: "example.com/api/*", script: "next" });
+    expect(requests()).toEqual([
+      ["GET", ROUTES_URL],
+      ["PUT", ROUTE_URL],
+    ]);
+    expect(bodyOf(1)).toEqual({ pattern: "example.com/api/*", script: "next" });
   });
 
   it("removes the Worker", async () => {
-    mockFetch(() => ok({ id: "route-1", pattern: params.Pattern }));
+    mockZone([found], () => ok({ id: "route-1", pattern: params.Pattern }));
 
     await update({ Pattern: params.Pattern, Script: "" });
 
-    expect(bodyOf(0)).toEqual({ pattern: "example.com/api/*" });
+    expect(bodyOf(1)).toEqual({ pattern: "example.com/api/*" });
+  });
+
+  it("fails when another route has the pattern, in any case of the host name", async () => {
+    mockZone([found, { ...other, pattern: "Example.com/*" }], () => ok(found));
+
+    await expect(
+      update({ Pattern: "example.com/*", Script: "next" }),
+    ).rejects.toThrow("Its ID is route-2.");
+    expect(requests()).toEqual([["GET", ROUTES_URL]]);
   });
 });
 
@@ -250,6 +262,7 @@ describe("the config of a WorkersRoute", () => {
   it.each([
     "",
     "/images/*",
+    "example.com",
     "https://",
     "example.com/*.jpg",
     "www.*.com/",
@@ -259,7 +272,7 @@ describe("the config of a WorkersRoute", () => {
     "HTTPS://example.com/",
   ])("rejects the pattern %j", (Pattern) => {
     expect(() => declare({ Pattern })).toThrow(
-      "A route pattern needs a lowercase host name.",
+      "A route pattern needs a lowercase host name and a path",
     );
   });
 });

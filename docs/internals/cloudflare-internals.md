@@ -217,7 +217,7 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 
 ## Workers routes
 
-A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` lists the zone's routes first, and fails when a route has the same pattern. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
 
 `Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 

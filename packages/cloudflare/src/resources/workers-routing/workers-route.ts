@@ -2,7 +2,10 @@ import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import { CloudflareError } from "@notation/blueprints-cloudflare";
-import type { GetRouteOutput } from "@notation/blueprints-cloudflare/workers-routing";
+import type {
+  GetRouteOutput,
+  ListRoutesOutput,
+} from "@notation/blueprints-cloudflare/workers-routing";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workersRouting } from "src/api/workers-routing";
 
@@ -42,13 +45,14 @@ const workersRouteSchema = workersRoute.defineSchema({
   Pattern: {
     propertyType: "param",
     presence: "required",
-    // Cloudflare ignores the case of the host name, but `create` compares
-    // patterns exactly, so the host name must be lowercase.
+    // Cloudflare also accepts an uppercase host name, and a pattern without a
+    // path. They are refused so that each route has only one way to write its
+    // pattern, which `checkPatternIsFree` and the drift check compare.
     value: v.pipe(
       v.string(),
       v.regex(
-        /^(https?:\/\/)?(\*|\*?[^*?/:A-Z]+)(\/[^*?]*)?\*?$/,
-        "A route pattern needs a lowercase host name. It can have `*` only at the start of the host name and at the end of the pattern, and can't have a query string.",
+        /^(https?:\/\/)?(\*|\*?[^*?/:A-Z]+)\/[^*?]*\*?$/,
+        "A route pattern needs a lowercase host name and a path, such as example.com/*. It can have `*` only at the start of the host name and at the end of the pattern, and can't have a query string.",
       ),
     ),
   },
@@ -85,13 +89,29 @@ function explainAccess(mapped: unknown, zoneId: string): unknown {
   );
 }
 
-async function routeWithPattern(zoneId: string, pattern: string) {
+// Cloudflare ignores the case of the host name, but not of the path.
+const lowerHost = (pattern: string) =>
+  pattern.replace(/^(https?:\/\/)?[^/]*/i, (start) => start.toLowerCase());
+
+/** Throws when a route other than `ownId` has the pattern. */
+async function checkPatternIsFree(
+  zoneId: string,
+  pattern: string,
+  ownId?: string,
+): Promise<void> {
+  let routes: ListRoutesOutput;
   try {
-    const routes = await workersRouting.listRoutes({ zone_id: zoneId });
-    return routes.find((route) => route.pattern === pattern);
+    routes = await workersRouting.listRoutes({ zone_id: zoneId });
   } catch (error) {
     throw explainAccess(mapToStandardError(error), zoneId);
   }
+  const taken = routes.find(
+    (route) => route.id !== ownId && lowerHost(route.pattern ?? "") === pattern,
+  );
+  if (!taken) return;
+  throw new Error(
+    `The zone ${zoneId} already has a route with the pattern ${pattern}, which ${taken.script ? `runs the Worker ${taken.script}` : "runs no Worker"}. Its ID is ${taken.id}. If you changed the resource ID of this route in your code, change it back. Otherwise, use another pattern, or delete the existing route and deploy again. An earlier deploy that stopped partway may have made it.`,
+  );
 }
 
 /** Returns `undefined` when the zone has no route with the ID. */
@@ -108,8 +128,8 @@ async function getRoute(
 }
 
 /**
- * A URL pattern of a zone whose requests a Worker answers. Create fails when
- * the zone already has a route with the pattern, so deploy never points the
+ * A URL pattern of a zone whose requests a Worker answers. Create and update
+ * fail when the zone has another route with the pattern, so deploy never points the
  * traffic of a route that it didn't create at another Worker.
  *
  * The host name also needs a proxied DNS record. Without one, no request
@@ -122,12 +142,7 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
   // takes over the route that it returns. When the outcome of a create is
   // unknown, the next deploy fails here if Cloudflare made the route.
   create: async (params) => {
-    const existing = await routeWithPattern(params.ZoneId, params.Pattern);
-    if (existing) {
-      throw new Error(
-        `The zone ${params.ZoneId} already has a route with the pattern ${params.Pattern}, which ${existing.script ? `runs the Worker ${existing.script}` : "runs no Worker"}. Use another pattern, or delete the existing route (${existing.id}) and deploy again. If an earlier deploy stopped partway, it may have made this route.`,
-      );
-    }
+    await checkPatternIsFree(params.ZoneId, params.Pattern);
     try {
       const route = await workersRouting.createRoute({
         zone_id: params.ZoneId,
@@ -148,6 +163,7 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
 
   // The PUT replaces the route, so it sends both params.
   update: async (key, _patch, params) => {
+    await checkPatternIsFree(key.ZoneId, params.Pattern, key.RouteId);
     try {
       await workersRouting.replaceRoute({
         ...keyRequest(key),

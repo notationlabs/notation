@@ -179,7 +179,10 @@ export const ordersAssets = new workersRouting.WorkersRoute("route:orders-assets
 });
 ```
 
-Deploy changes `Pattern` and `Script` on the existing route. It fails to create a route when the zone already has one with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way. If a deploy stops while it creates a route, the next deploy can fail for the same reason. The error gives the ID of the route, so check the route and delete it.
+Deploy changes `Pattern` and `Script` on the existing route. It fails when the zone has another route with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way. This also happens in two other cases:
+
+- **You changed the resource ID** – Deploy creates the route under the new ID before it deletes the old one. Change `route:orders` back to the ID that you deployed with.
+- **An earlier deploy stopped while it created the route** – The error gives the ID of the route in Cloudflare. Check that the route is yours, delete it, and deploy again.
 
 ## Service RPC
 
@@ -609,7 +612,7 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 | Parameter | Description |
 | :--- | :--- |
 | `ZoneId` | Required ID of the zone. A change deletes the route and creates another one |
-| `Pattern` | Required URL pattern. It can start with `http://` or `https://`, and matches both without a scheme |
+| `Pattern` | Required URL pattern, with a path. It can start with `http://` or `https://`, and matches both without a scheme |
 | `Script` | Optional name of the Worker. Without it, no Worker answers the URLs |
 
 `*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and the path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
