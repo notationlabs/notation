@@ -233,7 +233,9 @@ A list call that fails while an operation waits doesn't fail the operation. The 
 
 ## Workers routes
 
-A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but only when the host names have the same case: it accepts `example.com/*` beside `Example.com/*`. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but its error doesn't give the ID of the other route. It also accepts `example.com/*` beside `Example.com/*`, which the list check refuses. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+
+The schema refuses uppercase letters in the host name of `Pattern`. Cloudflare accepts them, but in our tests it then sent no requests to the route, although its docs say that the host name isn't case sensitive.
 
 `Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 
