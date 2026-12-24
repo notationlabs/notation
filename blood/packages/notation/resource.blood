@@ -1,0 +1,120 @@
+namespace notation
+
+// TypeScript: `defineSchema` and `defineOperations` in packages/resource/src.
+// There, a resource class has both. Here, a provider has a function that
+// returns the `Kind` of a type, and functions that operate on an `Instance`.
+
+/// What the engine has to know about a type of resource.
+pub struct Kind {
+    /// How deploy makes the resource's name. A resource with a generated name
+    /// can be replaced by creating the new one first.
+    pub name: Option<NameRule> = .None
+    /// The params and outputs that identify the resource in the cloud.
+    pub key: Vec<str>
+    /// The params that can only change by replacing the resource. The params in
+    /// `key` are always fixed.
+    pub fixed: Vec<str> = []
+    /// Whether the cloud can change the resource at all.
+    pub updates: bool = true
+    /// The value that the cloud gives to a param that is left out.
+    pub defaults: Map<str, std.json.Value> = Map.new()
+    /// Whether the resource can be found without the part of its key that the
+    /// cloud chooses.
+    pub finds: bool = false
+    /// The types that can't be deleted while a resource of this type uses them.
+    pub blocks: Vec<str> = []
+    /// Why deploy never replaces the resource, if it doesn't.
+    pub keep: Option<str> = .None
+}
+
+/// The rule for a generated name, `<prefix><app>--<stage>--<id>-<8 hex digits>`.
+pub struct NameRule {
+    /// The param that is the name.
+    pub param: str
+    pub prefix: str = ""
+    /// The most characters that the cloud allows.
+    pub max: u64
+    /// The end of the name, such as `.fifo`.
+    pub ending: str = ""
+}
+
+/// A resource in the cloud, or one that is about to be there.
+@derive(std.Json)
+pub struct Instance {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    pub params: Map<str, std.json.Value>
+    /// What the cloud returned, such as an ARN.
+    pub outputs: Map<str, std.json.Value>
+}
+
+/// Why an operation on a resource didn't succeed.
+pub enum Fault {
+    /// The resource isn't there.
+    NotFound(str)
+    /// A create found that the resource is there already.
+    Exists(str)
+    /// There is no answer, so the operation may have happened.
+    Unknown(str)
+    /// The cloud refused, and changed nothing.
+    Refused(str)
+}
+
+pub fn Fault.message(f: Fault) -> str {
+    match f {
+        .NotFound(text) | .Exists(text) | .Unknown(text) | .Refused(text) => text.clone(),
+    }
+}
+
+/// The param or output `name`.
+pub fn Instance.get(i: Instance, name: str) -> Option<std.json.Value> {
+    match i.outputs.get_cloned(name) {
+        .Some(value) => .Some(value),
+        .None => i.params.get_cloned(name),
+    }
+}
+
+/// The param or output `name`, or empty text if it isn't text.
+pub fn Instance.text(i: Instance, name: str) -> str {
+    match i.get(name) {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+}
+
+/// The params in `names` that have a value.
+pub fn pick(from: Map<str, std.json.Value>, names: Vec<str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        if from.get_cloned(name) is .Some(value) && !value.is_null() {
+            out.insert(name.clone(), move value)
+        }
+    }
+    out
+}
+
+/// The members of an object, or no members for any other value.
+pub fn members(value: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            out.insert(keys[i].clone(), values[i].clone())
+        }
+    }
+    out
+}
+
+/// The items of a list, or no items for any other value.
+pub fn items(value: std.json.Value) -> Vec<std.json.Value> {
+    if value is .List { items } { [items[i].clone() for i in 0..items.len()] } else { [] }
+}
+
+/// The value at `path`, whose names have a dot between them.
+pub fn at(value: std.json.Value, path: str) -> std.json.Value {
+    let found = value.clone()
+    for name in path.split(".") {
+        found = found.get(name) catch { NotFound => return .Null }
+    }
+    found
+}

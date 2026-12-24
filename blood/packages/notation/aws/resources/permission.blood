@@ -1,0 +1,47 @@
+namespace aws.permission
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-permission.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind { key: ["FunctionName", "StatementId"], updates: false }
+}
+
+priv fn path(i: notation.Instance) -> str {
+    "/2015-03-31/functions/${i.text("FunctionName")}/policy"
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let _ = aws.function.lambda(
+        "POST",
+        path(i),
+        notation.pick(i.params, ["StatementId", "Action", "Principal", "SourceArn"]),
+    ) catch {
+        // Lambda has the same name for this and for a function that is busy.
+        fault => if fault.message().contains("already exists") {
+            fail .Exists(fault.message())
+        } else {
+            fail fault
+        },
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let found = aws.function.lambda("GET", path(i), Map.new())?
+    let policy = (try std.json.Value.parse(notation.at(found, "Policy").as_str() ?? "")).ok() ?? .Null
+    for statement in notation.items(notation.at(policy, "Statement")) {
+        if notation.at(statement, "Sid").as_str() == .Some(i.text("StatementId")) {
+            let out = notation.pick(i.params, ["FunctionName", "StatementId"])
+            out.insert("Action", notation.at(statement, "Action"))
+            out.insert("Principal", notation.at(statement, "Principal.Service"))
+            let source = notation.at(notation.at(statement, "Condition.ArnLike"), "AWS:SourceArn")
+            out.insert("SourceArn", source)
+            return out
+        }
+    }
+    fail .NotFound("${i.text("FunctionName")} has no permission ${i.text("StatementId")}")
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = aws.function.lambda("DELETE", "${path(i)}/${i.text("StatementId")}", Map.new())?
+}

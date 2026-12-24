@@ -1,0 +1,58 @@
+namespace aws.log_group
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-log-group.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "logGroupName", prefix: "/aws/lambda/", max: 512 }),
+        key: ["logGroupName"],
+    }
+}
+
+priv fn logs(
+    operation: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
+    aws.json_call("logs", "1.1", "Logs_20140328.$operation", params)?
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let _ = logs("CreateLogGroup", notation.pick(i.params, ["logGroupName", "kmsKeyId", "tags"]))?
+    if i.params.contains("retentionInDays") {
+        try {
+            let _ = logs("PutRetentionPolicy", notation.pick(i.params, ["logGroupName", "retentionInDays"]))?
+        } catch {
+            // The log group is there, so the create isn't refused.
+            fault => fail .Unknown(fault.message()),
+        }
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let name = i.text("logGroupName")
+    let query: Map<str, std.json.Value> = Map.new()
+    query.insert("logGroupNamePrefix", notation.value(name))
+    let found = logs("DescribeLogGroups", query)?
+    for group in notation.items(notation.at(found, "logGroups")) {
+        if notation.at(group, "logGroupName").as_str() == .Some(name.clone()) {
+            return notation.pick(notation.members(group), ["logGroupName", "retentionInDays"])
+        }
+    }
+    fail .NotFound("there is no log group $name")
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let key = notation.pick(i.params, ["logGroupName"])
+    if changed.contains("retentionInDays") {
+        let _ = if i.params.contains("retentionInDays") {
+            logs("PutRetentionPolicy", notation.pick(i.params, ["logGroupName", "retentionInDays"]))?
+        } else {
+            logs("DeleteRetentionPolicy", key)?
+        }
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = logs("DeleteLogGroup", notation.pick(i.params, ["logGroupName"]))?
+}

@@ -1,0 +1,302 @@
+namespace aws
+
+// TypeScript has nothing like this, because Lambda's Node.js runtime does it.
+// The protocol: https://docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html
+
+/// What a function on Lambda uses to get its events. A program that runs a
+/// function on Lambda looks like this:
+///
+///     provide { aws.Events.Lambda } {
+///         while aws.Events.next() is .Some(request) {
+///             aws.Events.reply(shop.runtime.price.handle(request))
+///         }
+///     }
+pub service Events {
+    /// The next request for the function, which waits until there is one.
+    fn next() -> Option<notation.Request>
+    /// The function's reply to the last request.
+    fn reply(move reply: notation.Reply)
+}
+
+pub struct HostError {
+    pub message: str
+}
+
+/// An event that Lambda sent, and what the function did with it so far.
+priv struct Turn {
+    /// The ID that Lambda gave to the event. It is empty before the first one.
+    priv id: str
+    priv source: Source
+    /// A queue sends several messages in one event, and a function takes one.
+    priv waiting: Vec<notation.Request>
+    /// The IDs of the messages in `waiting`, if a queue sent them.
+    priv messages: Vec<str>
+    /// How many requests in `waiting` have a reply.
+    priv handled: u64 = 0
+    priv failed: Vec<FailedItem> = []
+    priv last: Option<notation.Reply> = .None
+}
+
+@derive(Copy, Eq)
+priv enum Source {
+    Http
+    Queue
+    FifoQueue
+    /// An EventBridge rule, or a direct call.
+    Other
+}
+
+/// What Lambda gets for an event.
+priv enum EventAnswer {
+    Result(str)
+    /// Lambda counts the call as failed.
+    Crash(notation.Failure)
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct CrashBody {
+    priv error_type: str
+    priv error_message: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct HttpAnswer {
+    priv status_code: u64
+    priv headers: Map<str, str>
+    priv body: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct BatchAnswer {
+    priv batch_item_failures: Vec<FailedItem>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct FailedItem {
+    priv item_identifier: str
+}
+
+priv fn turn_of(id: str, event: str) -> Turn {
+    let json = (try std.json.Value.parse(event)).ok() ?? .Null
+    let turn = Turn { id: id.clone(), source: .Other, waiting: [], messages: [] }
+    if json.get_view("Records") is .Some(records) {
+        turn.source = .Queue
+        for i in 0..records.len() {
+            if records.at_view(i) is .Some(message) {
+                if text_at(message, "eventSourceARN").ends_with(".fifo") {
+                    turn.source = .FifoQueue
+                }
+                turn.waiting.push(notation.Request { body: text_at(message, "body") })
+                turn.messages.push(text_at(message, "messageId"))
+            }
+        }
+        return turn
+    }
+    if json.get_view("requestContext") is .Some(context) && context.get_view("http") is .Some(_) {
+        turn.source = .Http
+        turn.waiting.push(http_request(json))
+        return turn
+    }
+    let body = match json.get_view("detail") {
+        .Some(detail) => detail.encode(),
+        .None => event.clone(),
+    }
+    turn.waiting.push(notation.Request { body })
+    turn
+}
+
+/// The next request of the event, or `.None` when the event is done.
+priv fn Turn.next(mut turn: Turn) -> Option<notation.Request> {
+    // The messages of a FIFO queue stay in order, so those after a failed one
+    // go back to the queue with it.
+    if turn.source == .FifoQueue && !turn.failed.is_empty() {
+        while turn.handled < turn.messages.len() {
+            turn.failed.push(FailedItem { item_identifier: turn.messages[turn.handled].clone() })
+            turn.handled += 1
+        }
+    }
+    turn.waiting.get_cloned(turn.handled)
+}
+
+priv fn Turn.replied(mut turn: Turn, move reply: notation.Reply) {
+    if turn.source is .Queue | .FifoQueue && reply is .Failed(_) {
+        turn.failed.push(FailedItem { item_identifier: turn.messages[turn.handled].clone() })
+    }
+    turn.last = .Some(move reply)
+    turn.handled += 1
+}
+
+priv fn Turn.answer(turn: Turn) -> EventAnswer {
+    if turn.source is .Queue | .FifoQueue {
+        return .Result(std.json.encode(BatchAnswer {
+            batch_item_failures: [FailedItem { item_identifier: f.item_identifier.clone() } for f in turn.failed],
+        }))
+    }
+    let (status, body) = match turn.last {
+        .Some(.Ok(body)) => { (200u64, body.clone()) },
+        .Some(.Failed(failure)) => {
+            if turn.source != .Http {
+                return .Crash(failure.clone())
+            }
+            (failure.http_status(), failure.http_body())
+        },
+        .None => { (200u64, "null") },
+    }
+    if turn.source != .Http {
+        return .Result(body)
+    }
+    let headers: Map<str, str> = Map.new()
+    headers.insert("content-type", "application/json")
+    .Result(std.json.encode(HttpAnswer { status_code: status, headers, body }))
+}
+
+priv struct EventsRun {
+    priv address: str
+    priv turn: Turn
+}
+
+priv fn events_open() -> std.sync.Shared<std.sync.Mutex<EventsRun>> needs { std.sys.Env } {
+    std.sync.Shared.new_mutex<EventsRun>(EventsRun {
+        address: std.sys.Env.var("AWS_LAMBDA_RUNTIME_API") ?? "",
+        turn: Turn { id: "", source: .Other, waiting: [], messages: [] },
+    })
+}
+
+/// Gets events from Lambda, and sends the replies to it.
+pub layer Events.Lambda: Events needs { std.sys.Env, std.sys.Net, std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<EventsRun>> = events_open()
+
+    fn next() -> Option<notation.Request> {
+        let address = std.sync.Shared.with_mutex(run) { mut r => r.address.clone() }
+        try {
+            while true {
+                let (request, turn) = std.sync.Shared.with_mutex(run) { mut r =>
+                    let request = r.turn.next()
+                    (request, r.turn.clone())
+                }
+                if request.is_some() {
+                    return request
+                }
+                if !turn.id.is_empty() {
+                    send_answer(address, turn)?
+                }
+                let received = receive(address)?
+                std.sync.Shared.with_mutex(run) { mut r => r.turn = move received }
+            }
+            .None
+        } catch {
+            HostError { message } => {
+                std.sys.Stdio.eprintln(message)
+                .None
+            },
+        }
+    }
+
+    fn reply(move reply: notation.Reply) {
+        if reply is .Failed(failure) && failure.status == 0 {
+            // The caller doesn't see a private error, so it goes to the log.
+            std.sys.Stdio.eprintln("${failure.error} ${failure.fields.encode()}")
+        }
+        std.sync.Shared.with_mutex(run) { mut r => r.turn.replied(move reply) }
+    }
+}
+
+priv fn receive(address: str) -> Turn needs { std.sys.Net } fails { HostError } {
+    let next = runtime_call(address, "GET", "next", "")?
+    turn_of(next.headers.get_cloned("lambda-runtime-aws-request-id") ?? "", next.body)
+}
+
+priv fn send_answer(address: str, turn: Turn) needs { std.sys.Net } fails { HostError } {
+    match turn.answer() {
+        .Result(body) => { let _ = runtime_call(address, "POST", "${turn.id}/response", body)? },
+        .Crash(failure) => {
+            let body = std.json.encode(CrashBody {
+                error_type: failure.error.clone(),
+                error_message: failure.fields.encode(),
+            })
+            let _ = runtime_call(address, "POST", "${turn.id}/error", body)?
+        },
+    }
+}
+
+/// An event with payload format 2.0.
+priv fn http_request(event: std.json.Value) -> notation.Request {
+    let body = text_at(event, "body")
+    if event.get_view("isBase64Encoded") is .Some(encoded) && encoded.as_bool() == .Some(true) {
+        let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)).ok() ?? []
+        body = (try std.text.from_utf8(bytes)).ok() ?? ""
+    }
+    notation.Request {
+        path: texts_at(event, "pathParameters"),
+        query: texts_at(event, "queryStringParameters"),
+        headers: texts_at(event, "headers"),
+        body,
+    }
+}
+
+priv fn text_at(value: std.json.Value, key: str) -> str {
+    match value.get_view(key) {
+        .Some(text) => text.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn texts_at(value: std.json.Value, key: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    if value.get_view(key) is .Some(inside) && inside is .Object { keys, values } {
+        for i in 0..keys.len() {
+            found.insert(keys[i].clone(), values[i].as_str() ?? "")
+        }
+    }
+    found
+}
+
+priv struct RuntimeReply {
+    /// The names are in lower case.
+    priv headers: Map<str, str>
+    priv body: str
+}
+
+/// Calls Lambda's runtime API, which is plain HTTP on the same machine.
+priv fn runtime_call(
+    address: str,
+    method: str,
+    path: str,
+    body: str,
+) -> RuntimeReply needs { std.sys.Net } fails { HostError } {
+    let received = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.parse(address)?, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        // With HTTP 1.0 the server can't send the body in chunks, and it closes
+        // the connection at the end.
+        let request = "$method /2018-06-01/runtime/invocation/$path HTTP/1.0\r\nHost: $address\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+        std.sys.Net.send(fd, std.bytes.of_str(request))?
+        while std.sys.Net.recv(fd, mut received)? > 0 {}
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail HostError {
+            message: "could not reach Lambda's runtime API at $address",
+        },
+    }
+    let text = received.to_str() catch {
+        std.Malformed { .. } => fail HostError { message: "Lambda sent an event that isn't UTF-8" },
+    }
+    let end = text.find("\r\n\r\n") catch {
+        std.NotFound => fail HostError { message: "Lambda's runtime API sent an incomplete response" },
+    }
+    let head = text[0..end].clone()
+    let lines = head.split("\r\n")
+    if !lines[0].contains(" 200 ") && !lines[0].contains(" 202 ") {
+        fail HostError { message: "Lambda's runtime API replied ${lines[0]} to $method $path" }
+    }
+    let headers: Map<str, str> = Map.new()
+    for line in lines {
+        let colon = line.find(":") catch { std.NotFound => continue }
+        headers.insert(std.text.lower(line[0..colon]), line[colon + 1..line.len()].trim())
+    }
+    RuntimeReply { headers, body: text[end + 4..text.len()].clone() }
+}

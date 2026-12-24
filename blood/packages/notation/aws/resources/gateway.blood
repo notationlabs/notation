@@ -1,0 +1,209 @@
+namespace aws.gateway
+
+// TypeScript: packages/aws/src/resources/api-gateway
+
+/// The API's names start with a small letter, and the params, like those in
+/// TypeScript, with a capital one. The settings in `nested` have such names too.
+/// The names in others, such as `Tags`, belong to the app.
+priv fn renamed(params: Map<str, std.json.Value>, capital: bool) -> Map<str, std.json.Value> {
+    let nested: Vec<str> = ["corsconfiguration", "accesslogsettings", "defaultroutesettings", "jwtconfiguration"]
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in params.keys_view() {
+        let value = params.get_cloned(name) ?? .Null
+        if nested.contains(std.text.lower(name)) {
+            value = notation.value(renamed(notation.members(value), capital))
+        }
+        let first = name[0..1]
+        let start = if capital { std.text.upper(first) } else { std.text.lower(first) }
+        out.insert("$start${name[1..name.len()]}", value)
+    }
+    out
+}
+
+priv fn call(
+    method: str,
+    path: str,
+    params: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let found = aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false)) catch {
+        fault => if fault.message().starts_with("ConflictException") {
+            fail .Exists(fault.message())
+        } else {
+            fail fault
+        },
+    }
+    renamed(notation.members(found), true)
+}
+
+/// The params without those that are in the path.
+priv fn body(i: notation.Instance) -> Map<str, std.json.Value> {
+    let names = [name.clone() for name in i.params.keys_view() if name != "ApiId"]
+    notation.pick(i.params, names)
+}
+
+/// The changed params. One that isn't in the code any more is emptied, which
+/// removes it.
+priv fn changes(i: notation.Instance, changed: Vec<str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in changed {
+        out.insert(name.clone(), i.params.get_cloned(name) ?? notation.value(""))
+    }
+    out
+}
+
+pub fn api_kind() -> notation.Kind {
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "Name", max: 128 }),
+        key: ["ApiId"],
+        fixed: ["ProtocolType"],
+        finds: true,
+    }
+}
+
+pub fn create_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    notation.pick(call("POST", "", body(i))?, ["ApiId"])
+}
+
+/// AWS lets several APIs have the same name, but Notation makes each name once.
+pub fn find_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    find("", "Name", i.text("Name"), "ApiId")?
+}
+
+/// The key of the item in the list at `path` that has `value` as its `name`.
+priv fn find(
+    path: str,
+    name: str,
+    value: str,
+    key: str,
+) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let next = ""
+    while true {
+        let page = call("GET", if next.is_empty() { path.clone() } else { "$path?nextToken=${aws.percent(next)}" }, Map.new())?
+        for item in notation.items(page.get_cloned("Items") ?? .Null) {
+            let found = renamed(notation.members(item), true)
+            if (found.get_cloned(name) ?? .Null).as_str() == .Some(value.clone()) {
+                return notation.pick(found, [key.clone()])
+            }
+        }
+        next = (page.get_cloned("NextToken") ?? .Null).as_str() ?? ""
+        if next.is_empty() {
+            break
+        }
+    }
+    fail .NotFound("there is no $value")
+}
+
+pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let id = i.text("ApiId")
+    let out = call("GET", "/$id", Map.new())?
+    let xml = aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
+    let account = aws.between(xml, "<Account>", "</Account>")
+    out.insert(
+        "ExecuteApiSourceArn",
+        notation.value("arn:aws:execute-api:${aws.Client.aws_region()}:$account:$id/*/*"),
+    )
+    out
+}
+
+pub fn update_api(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let id = i.text("ApiId")
+    let settings = [name.clone() for name in changed if name != "Tags"]
+    if changed.contains("CorsConfiguration") {
+        // AWS keeps the CORS settings that an update leaves out, so this starts
+        // again from none.
+        let _ = call("DELETE", "/$id/cors", Map.new()) catch {
+            fault => if fault is .NotFound(_) { Map.new<str, std.json.Value>() } else { fail fault },
+        }
+        settings = [name.clone() for name in settings if name != "CorsConfiguration" || i.params.contains(name)]
+    }
+    if !settings.is_empty() {
+        let _ = call("PATCH", "/$id", changes(i, settings))?
+    }
+}
+
+pub fn delete_api(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = call("DELETE", "/${i.text("ApiId")}", Map.new())?
+}
+
+/// The parts of an API, which have a path inside it.
+@derive(Copy, Eq)
+pub enum Part {
+    Stage
+    Integration
+    Route
+    Authorizer
+}
+
+priv fn Part.key(part: Part) -> str {
+    match part {
+        .Stage => "StageName",
+        .Integration => "IntegrationId",
+        .Route => "RouteId",
+        .Authorizer => "AuthorizerId",
+    }
+}
+
+priv fn Part.path(part: Part, i: notation.Instance) -> str {
+    let name = match part {
+        .Stage => "stages",
+        .Integration => "integrations",
+        .Route => "routes",
+        .Authorizer => "authorizers",
+    }
+    "/${i.text("ApiId")}/$name"
+}
+
+pub fn part_kind(part: Part) -> notation.Kind {
+    let blocks: Vec<str> = match part {
+        .Stage => ["aws/apiGateway/Api"],
+        .Integration => ["aws/apiGateway/Api"],
+        .Route => ["aws/apiGateway/Api", "aws/apiGateway/LambdaIntegration", "aws/apiGateway/Authorizer"],
+        .Authorizer => ["aws/apiGateway/Api"],
+    }
+    notation.Kind {
+        key: ["ApiId", part.key()],
+        finds: part is .Route | .Authorizer,
+        blocks,
+    }
+}
+
+pub fn create_part(
+    part: Part,
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    notation.pick(call("POST", part.path(i), body(i))?, [part.key()])
+}
+
+pub fn find_part(
+    part: Part,
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let name = if part == .Route { "RouteKey" } else { "Name" }
+    find(part.path(i), name, i.text(name), part.key())?
+}
+
+pub fn read_part(
+    part: Part,
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let out = call("GET", one(part, i), Map.new())?
+    out.insert("ApiId", i.get("ApiId") ?? .Null)
+    out
+}
+
+/// The path of the part itself.
+priv fn one(part: Part, i: notation.Instance) -> str {
+    "${part.path(i)}/${aws.percent(i.text(part.key()))}"
+}
+
+pub fn update_part(
+    part: Part,
+    i: notation.Instance,
+    changed: Vec<str>,
+) needs { aws.Client } fails { notation.Fault } {
+    let _ = call("PATCH", one(part, i), changes(i, [name.clone() for name in changed if name != "Tags"]))?
+}
+
+pub fn delete_part(part: Part, i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = call("DELETE", one(part, i), Map.new())?
+}

@@ -1,0 +1,287 @@
+namespace aws
+
+// TypeScript: the clients in @notation/blueprints-aws-*, and
+// packages/aws/src/resources/utils/{aws-clients,errors}.ts
+
+/// A call to an AWS API.
+pub struct Call {
+    /// The service's name in the address and in the signature, such as `lambda`.
+    pub service: str
+    pub method: str = "POST"
+    /// The path, with its query string.
+    pub path: str = "/"
+    pub headers: Vec<str> = []
+    pub body: str = ""
+    /// A file that has the body, for a body that is too big for a command line.
+    pub body_file: Option<str> = .None
+}
+
+pub struct Answer {
+    pub status: u64
+    /// The error's name, if the service sends it in a header.
+    pub error: str
+    pub body: str
+}
+
+/// Sends calls to AWS.
+pub service Client {
+    fn aws_region() -> str
+    /// Fails only if there is no answer.
+    fn send(call: Call) -> Answer fails { notation.Fault }
+    fn wait(milliseconds: u64)
+}
+
+/// Sends calls with `curl`, which also signs them. Blood has its own TLS, but
+/// it isn't ready for production.
+///
+/// The keys are read from the environment. `curl` gets them from there too, so
+/// they aren't in the list of processes.
+pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn aws_region() -> str {
+        std.sys.Env.var("AWS_REGION") ?? ""
+    }
+
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        let home = std.sys.Env.var("AWS_REGION") ?? ""
+        // IAM has a single address, and its calls are signed for this region.
+        let global = call.service == "iam"
+        let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
+        let signed_for = if global { "us-east-1" } else { home }
+        let args: Vec<str> = [
+            "--silent", "--show-error",
+            "--connect-timeout", "20",
+            "--max-time", "120",
+            "--request", call.method.clone(),
+            "--aws-sigv4", "aws:amz:$signed_for:${call.service}",
+            "--variable", "%AWS_ACCESS_KEY_ID",
+            "--variable", "%AWS_SECRET_ACCESS_KEY",
+            "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
+            "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
+        ]
+        if std.sys.Env.var("AWS_SESSION_TOKEN") is .Some(_) {
+            args.push("--variable")
+            args.push("%AWS_SESSION_TOKEN")
+            args.push("--expand-header")
+            args.push("x-amz-security-token: {{AWS_SESSION_TOKEN}}")
+        }
+        for header in call.headers {
+            args.push("--header")
+            args.push(header.clone())
+        }
+        if call.body_file is .Some(path) {
+            args.push("--data-binary")
+            args.push("@$path")
+        } else if !call.body.is_empty() {
+            args.push("--data-raw")
+            args.push(call.body.clone())
+        }
+        args.push("https://$host${call.path}")
+        let output = std.sys.Process.run_status(std.sys.Command {
+            program: "curl",
+            args: move args,
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        }) catch {
+            std.sys.IoError { .. } => fail .Refused("could not run curl"),
+        }
+        let end = output.stdout.rfind("\n") ?? 0
+        let last = output.stdout[end..output.stdout.len()].trim()
+        let words = last.split(" ")
+        let status = std.num.parse_u64(words[0]) ?? 0
+        if status == 0 {
+            // `curl` stops with 6 or 7 if it can't connect, so AWS got nothing.
+            let reason = output.stderr.trim()
+            if output.status is .Code(6) | .Code(7) {
+                fail .Refused("could not connect to $host: $reason")
+            }
+            fail .Unknown("$host didn't answer: $reason")
+        }
+        Answer {
+            status,
+            // The name can have more after it, as in `NotFound:http://...`.
+            error: if words.len() > 1 { words[1].split(":")[0].clone() } else { "" },
+            body: output.stdout[0..end].clone(),
+        }
+    }
+
+    fn wait(milliseconds: u64) {
+        std.time.sleep(std.time.millis(milliseconds.to_i64()))
+    }
+}
+
+/// The error names that mean the resource isn't there.
+priv fn is_not_found(name: str) -> bool {
+    let names: Vec<str> = [
+    "ResourceNotFoundException",
+    "NoSuchEntity",
+    "NotFoundException",
+    "QueueDoesNotExist",
+    "AWS.SimpleQueueService.NonExistentQueue",
+]
+    names.contains(name)
+}
+
+priv fn is_there_already(name: str) -> bool {
+    let names: Vec<str> = ["ResourceAlreadyExistsException", "EntityAlreadyExists"]
+    names.contains(name)
+}
+
+/// The error names that mean the same call can succeed later.
+priv fn can_try_again(name: str) -> bool {
+    let names: Vec<str> = [
+    "Throttling",
+    "ThrottlingException",
+    "ThrottledException",
+    "TooManyRequestsException",
+    "RequestLimitExceeded",
+    "RequestThrottled",
+    "OperationAbortedException",
+    "ConcurrentModification",
+    "ConcurrentModificationException",
+    "QueueDeletedRecently",
+    "AWS.SimpleQueueService.QueueDeletedRecently",
+    "ResourceInUseException",
+]
+    names.contains(name)
+}
+
+/// A new role or policy takes some seconds to work everywhere. Until then,
+/// Lambda refuses it with a message that starts like this.
+priv fn is_not_ready(message: str) -> bool {
+    let starts: Vec<str> = [
+    "The role defined for the function cannot be assumed by Lambda",
+    "The provided execution role does not have permissions",
+    "The function execution role does not have permissions",
+    "The operation cannot be performed at this time",
+]
+    !starts.filter({ start => message.starts_with(start) }).is_empty()
+}
+
+const TRIES: u64 = 40
+
+/// Makes the call, and makes it again while AWS says that it can succeed later.
+/// Returns the body.
+pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
+    let tries: u64 = 0
+    while true {
+        tries += 1
+        let answer = Client.send(call)?
+        if answer.status < 400 {
+            return answer.body
+        }
+        let (name, text) = error_of(answer)
+        let message = "$name: $text"
+        if is_not_found(name) {
+            fail .NotFound(message)
+        }
+        if is_there_already(name) {
+            fail .Exists(message)
+        }
+        let again = can_try_again(name) || is_not_ready(text)
+        if !again || tries == TRIES {
+            if answer.status >= 500 {
+                fail .Unknown(message)
+            }
+            fail .Refused(message)
+        }
+        Client.wait(if name.contains("hrottl") || name.contains("TooMany") { 5000 } else { 1500 })
+    }
+    fail .Unknown("")
+}
+
+/// The name and the message of an error, from JSON or XML.
+priv fn error_of(answer: Answer) -> (str, str) {
+    let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
+    if !json.is_object() {
+        return (between(answer.body, "<Code>", "</Code>"), between(answer.body, "<Message>", "</Message>"))
+    }
+    let name = answer.error.clone()
+    if name.is_empty() {
+        // Such as `com.amazonaws.sqs#QueueDoesNotExist`.
+        let parts = (notation.at(json, "__type").as_str() ?? "").split("#")
+        name = parts[parts.len() - 1].clone()
+    }
+    (name, notation.at(json, "message").as_str() ?? notation.at(json, "Message").as_str() ?? "")
+}
+
+/// The text between `start` and `end`, or empty text.
+pub fn between(text: str, start: str, end: str) -> str {
+    let from = text.find(start) catch { NotFound => return "" }
+    let to = text.find_from(end, from) catch { NotFound => return "" }
+    text[from + start.len()..to].clone()
+}
+
+/// Calls an API that takes an operation's name and JSON, such as SQS.
+pub fn json_call(
+    service: str,
+    version: str,
+    operation: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { Client } fails { notation.Fault } {
+    parsed(send(Call {
+        service: service.clone(),
+        headers: ["content-type: application/x-amz-json-$version", "x-amz-target: $operation"],
+        body: std.json.encode(params),
+    })?)
+}
+
+/// Calls an API that has a path for each resource, such as Lambda.
+pub fn rest_call(
+    service: str,
+    method: str,
+    path: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { Client } fails { notation.Fault } {
+    let sends = method != "GET" && method != "DELETE"
+    parsed(send(Call {
+        service: service.clone(),
+        method: method.clone(),
+        path: path.clone(),
+        headers: if sends { ["content-type: application/json"] } else { [] },
+        body: if sends { std.json.encode(params) } else { "" },
+    })?)
+}
+
+/// Calls an API that takes a form and returns XML, such as IAM.
+pub fn form_call(
+    service: str,
+    version: str,
+    operation: str,
+    params: Map<str, std.json.Value>,
+) -> str needs { Client } fails { notation.Fault } {
+    let form = "Action=$operation&Version=$version"
+    for name in params.keys_view() {
+        if params.get_view(name) is .Some(value) {
+            let text = value.as_str() ?? value.encode()
+            form.push("&$name=${percent(text)}")
+        }
+    }
+    send(Call {
+        service: service.clone(),
+        headers: ["content-type: application/x-www-form-urlencoded"],
+        body: form,
+    })?
+}
+
+priv fn parsed(body: str) -> std.json.Value {
+    (try std.json.Value.parse(body)).ok() ?? .Null
+}
+
+/// Encodes every character that has a meaning in a URL.
+pub fn percent(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if plain || c == '-' || c == '_' || c == '.' || c == '~' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_byte(std.enc.hex_digit_upper(c.to_u64() / 16))
+            out.push_byte(std.enc.hex_digit_upper(c.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}

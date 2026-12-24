@@ -1,0 +1,147 @@
+namespace aws.function
+
+// TypeScript: packages/aws/src/resources/lambda/lambda.ts
+
+const API: str = "/2015-03-31/functions"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "FunctionName", max: 64 }),
+        key: ["FunctionName"],
+        fixed: ["PackageType"],
+    }
+}
+
+/// The params that Lambda has under the same name.
+priv fn settings() -> Vec<str> {
+    [
+        "Role", "Handler", "Runtime", "Description", "Timeout", "MemorySize", "Environment",
+        "EphemeralStorage", "Layers", "TracingConfig", "LoggingConfig",
+    ]
+}
+
+pub fn lambda(
+    method: str,
+    path: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
+    aws.rest_call("lambda", method, path, params)?
+}
+
+/// Sends the code. It is too big for a command line, so the request is a file.
+priv fn send_code(
+    i: notation.Instance,
+    method: str,
+    path: str,
+    move params: Map<str, std.json.Value>,
+    in_code: bool,
+) needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+    let zip = i.text("CodeFilePath")
+    let bytes = std.sys.Fs.read(zip) catch {
+        std.sys.IoError { .. } => fail .Refused("could not read $zip"),
+    }
+    let hash = std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
+    if hash != i.text("CodeSha256") {
+        fail .Refused("$zip changed after deploy started")
+    }
+    let code: Map<str, std.json.Value> = Map.new()
+    code.insert("ZipFile", notation.value(std.enc.base64_str(bytes, .Standard)))
+    if in_code {
+        params.insert("Code", notation.value(code))
+    } else {
+        params.insert("ZipFile", notation.at(notation.value(code), "ZipFile"))
+    }
+    let file = "$zip.request.json"
+    try {
+        std.sys.write_text(file, std.json.encode(params))?
+    } catch {
+        std.sys.IoError { .. } => fail .Refused("could not write $file"),
+    }
+    defer remove_file(file)
+    let _ = aws.send(aws.Call {
+        service: "lambda",
+        method: method.clone(),
+        path: path.clone(),
+        headers: ["content-type: application/json"],
+        body_file: .Some(file.clone()),
+    })?
+}
+
+priv fn remove_file(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn create(
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+    let names = settings()
+    names.push("FunctionName")
+    names.push("PackageType")
+    names.push("Architectures")
+    names.push("Tags")
+    send_code(i, "POST", API, notation.pick(i.params, names), true)?
+    Map.new()
+}
+
+/// Waits until the function runs the last code and settings that it was given.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let name = i.text("FunctionName")
+    while true {
+        let config = notation.at(lambda("GET", "$API/$name", Map.new())?, "Configuration")
+        let state = notation.at(config, "State").as_str() ?? ""
+        let update = notation.at(config, "LastUpdateStatus").as_str() ?? ""
+        if state == "Failed" {
+            fail .Refused("Lambda could not create $name: ${notation.at(config, "StateReason").as_str() ?? ""}")
+        }
+        if update == "Failed" {
+            fail .Refused("the last update of $name failed: ${notation.at(config, "LastUpdateStatusReason").as_str() ?? ""}")
+        }
+        // Lambda makes a function `Inactive` when it hasn't run for a while.
+        if (state == "Active" || state == "Inactive") && update != "InProgress" {
+            let names = settings()
+            names.push("FunctionName")
+            names.push("FunctionArn")
+            names.push("CodeSha256")
+            names.push("PackageType")
+            names.push("Architectures")
+            let out = notation.pick(notation.members(config), names)
+            if out.contains("Environment") {
+                // Lambda also returns errors here.
+                let variables: Map<str, std.json.Value> = Map.new()
+                variables.insert("Variables", notation.at(config, "Environment.Variables"))
+                out.insert("Environment", notation.value(variables))
+            }
+            return out
+        }
+        aws.Client.wait(1000)
+    }
+    Map.new()
+}
+
+pub fn update(
+    i: notation.Instance,
+    changed: Vec<str>,
+) needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+    let name = i.text("FunctionName")
+    let changes = [s.clone() for s in settings() if changed.contains(s)]
+    if !changes.is_empty() {
+        let params = notation.pick(i.params, changes)
+        if changes.contains("Environment") && !params.contains("Environment") {
+            // Without this, Lambda keeps the variables that it has.
+            let none: Map<str, Map<str, str>> = Map.new()
+            none.insert("Variables", Map.new())
+            params.insert("Environment", notation.value(none))
+        }
+        let _ = lambda("PUT", "$API/$name/configuration", params)?
+        // Lambda refuses new code until it has the new settings.
+        let _ = read(i)?
+    }
+    if changed.contains("CodeSha256") || changed.contains("Architectures") {
+        let params = notation.pick(i.params, ["Architectures"])
+        send_code(i, "PUT", "$API/$name/code", move params, false)?
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = lambda("DELETE", "$API/${i.text("FunctionName")}", Map.new())?
+}

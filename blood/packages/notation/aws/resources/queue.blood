@@ -1,0 +1,96 @@
+namespace aws.sqs_queue
+
+// TypeScript: packages/aws/src/resources/sqs/queue.ts
+
+pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
+    let fifo = (params.get_cloned("FifoQueue") ?? .Null).as_bool() ?? false
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "QueueName", max: 80, ending: if fifo { ".fifo" } else { "" } }),
+        key: ["QueueUrl"],
+        fixed: ["QueueName", "FifoQueue"],
+        finds: true,
+    }
+}
+
+/// The value that SQS gives to an attribute that is left out. SQS can't unset
+/// an attribute, so one that isn't in the code any more is set to this.
+priv fn default_of(name: str) -> str {
+    match name {
+        "VisibilityTimeout" => "30",
+        "MessageRetentionPeriod" => "345600",
+        "DelaySeconds" => "0",
+        "ReceiveMessageWaitTimeSeconds" => "0",
+        "MaximumMessageSize" => "1048576",
+        "ContentBasedDeduplication" => "false",
+        "DeduplicationScope" => "queue",
+        "FifoThroughputLimit" => "perQueue",
+        _ => "",
+    }
+}
+
+priv fn sqs(
+    operation: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
+    aws.json_call("sqs", "1.0", "AmazonSQS.$operation", params)?
+}
+
+/// SQS takes every attribute as text.
+priv fn attribute(value: std.json.Value) -> std.json.Value {
+    notation.value(value.as_str() ?? value.encode())
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    notation.members(sqs("GetQueueUrl", notation.pick(i.params, ["QueueName"]))?)
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let attributes: Map<str, std.json.Value> = Map.new()
+    for name in i.params.keys_view() {
+        if name != "QueueName" {
+            attributes.insert(name.clone(), attribute(i.params.get_cloned(name) ?? .Null))
+        }
+    }
+    // SQS refuses `FifoQueue` with `false`.
+    if (i.get("FifoQueue") ?? .Null).as_bool() == .Some(false) {
+        let _ = attributes.remove("FifoQueue")
+    }
+    let params = notation.pick(i.params, ["QueueName"])
+    params.insert("Attributes", notation.value(attributes))
+    notation.pick(notation.members(sqs("CreateQueue", params)?), ["QueueUrl"])
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let query: Map<str, std.json.Value> = Map.new()
+    query.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    let all: Vec<str> = ["All"]
+    query.insert("AttributeNames", notation.value(all))
+    let attributes = notation.members(notation.at(sqs("GetQueueAttributes", query)?, "Attributes"))
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    for name in attributes.keys_view() {
+        let text = (attributes.get_cloned(name) ?? .Null).as_str() ?? ""
+        // Numbers, `true`, `false` and policies are JSON. Other values are text.
+        let value = (try std.json.Value.parse(text)).ok() ?? notation.value(text)
+        out.insert(name.clone(), value)
+    }
+    out
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let attributes: Map<str, std.json.Value> = Map.new()
+    for name in changed {
+        let value = i.params.get_cloned(name) ?? notation.value(default_of(name))
+        attributes.insert(name.clone(), attribute(value))
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    params.insert("Attributes", notation.value(attributes))
+    let _ = sqs("SetQueueAttributes", params)?
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    let _ = sqs("DeleteQueue", params)?
+}

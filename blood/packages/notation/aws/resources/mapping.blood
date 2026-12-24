@@ -1,0 +1,70 @@
+namespace aws.mapping
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-event-source-mapping.ts
+
+const API: str = "/2015-03-31/event-source-mappings"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind { key: ["UUID"], fixed: ["EventSourceArn"], finds: true }
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let made = aws.function.lambda("POST", API, i.params) catch {
+        fault => if fault.message().contains("already exists") {
+            fail .Exists(fault.message())
+        } else {
+            fail fault
+        },
+    }
+    notation.pick(notation.members(made), ["UUID"])
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let query = "EventSourceArn=${aws.percent(i.text("EventSourceArn"))}&FunctionName=${i.text("FunctionName")}"
+    let page = aws.function.lambda("GET", "$API?$query", Map.new())?
+    for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
+        // A deleted mapping stays in the list for a while.
+        if notation.at(mapping, "State").as_str() != .Some("Deleting") {
+            return notation.pick(notation.members(mapping), ["UUID"])
+        }
+    }
+    fail .NotFound("${i.text("FunctionName")} doesn't read ${i.text("EventSourceArn")}")
+}
+
+/// Waits until the mapping works.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    while true {
+        let mapping = aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
+        let state = notation.at(mapping, "State").as_str() ?? ""
+        if state == "Enabled" || state == "Disabled" {
+            let out = notation.pick(notation.members(mapping), [
+                "UUID", "EventSourceArn", "FunctionArn", "BatchSize", "MaximumBatchingWindowInSeconds",
+                "FunctionResponseTypes", "ScalingConfig", "State",
+            ])
+            out.insert("Enabled", notation.value(state == "Enabled"))
+            return out
+        }
+        aws.Client.wait(1000)
+    }
+    Map.new()
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let params: Map<str, std.json.Value> = Map.new()
+    for name in changed {
+        let default_value = match name {
+            // The default for a queue.
+            "BatchSize" => notation.value(10u64),
+            "MaximumBatchingWindowInSeconds" => notation.value(0u64),
+            "Enabled" => notation.value(true),
+            "FunctionResponseTypes" => notation.value(Vec.new<str>()),
+            _ => notation.value(Map.new<str, str>()),
+        }
+        params.insert(name.clone(), i.params.get_cloned(name) ?? default_value)
+    }
+    let _ = aws.function.lambda("PUT", "$API/${i.text("UUID")}", params)?
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let _ = aws.function.lambda("DELETE", "$API/${i.text("UUID")}", Map.new())?
+}
