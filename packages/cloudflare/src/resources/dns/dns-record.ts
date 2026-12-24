@@ -92,7 +92,7 @@ const dnsRecordSchema = dnsRecord.defineSchema({
   Content: {
     propertyType: "param",
     presence: "optional",
-    value: v.pipe(v.string(), v.nonEmpty()),
+    value: v.pipe(v.string(), v.trim(), v.nonEmpty()),
   },
   /**
    * The parts of a record whose type doesn't take `Content`. For example, a
@@ -158,7 +158,11 @@ const dnsRecordSchema = dnsRecord.defineSchema({
 const takesData = (type: RecordType): type is keyof typeof dataSchemas =>
   type in dataSchemas;
 
-/** Returns why Cloudflare would refuse or ignore a param of the record. */
+/**
+ * Returns why the params don't fit the record's type, or `undefined` when they
+ * do. The reason follows the record's name in the error, such as
+ * `needs Content`.
+ */
 function misplacedParam(
   type: RecordType,
   config: Partial<DNSRecordCreateParams>,
@@ -186,7 +190,10 @@ function misplacedParam(
   return undefined;
 }
 
-/** Checks the params together, and returns them in the form that a read has. */
+/**
+ * Checks the params together. Returns the ones that Cloudflare rewrites, in the
+ * form that a read returns.
+ */
 function storedParams(
   config: Partial<DNSRecordCreateParams>,
 ): Partial<DNSRecordUpdateParams> {
@@ -251,8 +258,8 @@ const readParams = (record: GetRecordOutput) => ({
 });
 
 function readData({ type, data }: GetRecordOutput): DNSRecordData | undefined {
-  // The blueprint's type has the members of every type. Deploy validates the
-  // value that the read returns.
+  // The blueprint types `data` as one object with the optional members of every
+  // record type, so it needs a cast.
   const parts = data as DNSRecordData | undefined;
   return type === "LOC" && parts && "altitude" in parts
     ? { ...parts, altitude: altitudeOf(parts.altitude) }
@@ -260,8 +267,9 @@ function readData({ type, data }: GetRecordOutput): DNSRecordData | undefined {
 }
 
 /**
- * Returns the ID of the record with the name, the type and the value of
- * `params`. A zone has at most one, whatever its other params are.
+ * Returns the ID of the record with the name, type, value and priority of
+ * `params`. A zone can't have two such records, even when their other params
+ * differ.
  */
 async function findIdentical(
   params: DNSRecordCreateParams,
@@ -300,7 +308,7 @@ async function checkName({ ZoneId, RecordName }: DNSRecordCreateParams) {
   }
   if (RecordName === zone || RecordName.endsWith(`.${zone}`)) return;
   throw new Error(
-    `The name ${RecordName} isn't in the Cloudflare zone ${zone}. RecordName must be the whole name, such as ${RecordName}.${zone}.`,
+    `The name ${RecordName} isn't in the Cloudflare zone ${zone}. RecordName must end with the zone's name, such as www.${zone}, or be ${zone} for the zone itself.`,
   );
 }
 
@@ -318,17 +326,18 @@ const alreadyExists = (params: DNSRecordCreateParams) =>
  * other change updates the record in place.
  *
  * Deploy converts the name and the value to the form that Cloudflare stores,
- * such as a host name in lower case without a dot at its end. It updates a
- * record that was changed outside notation back to the config. It leaves the
- * record's tags and settings as they are.
+ * such as a host name in lower case without a dot at its end. When a record
+ * was changed outside notation, deploy sets it back to the config. Deploy
+ * doesn't change the record's tags and settings.
  *
  * Follows the blueprint `cloudflare/dns/record` at version 1.0.0.
  */
 export const DNSRecord = dnsRecordSchema.defineOperations({
-  // There is no `find`, because deploy takes over what `find` returns, also
-  // when the record existed before. A create whose outcome is unknown is
-  // looked up here instead. The check before the create call shows that a
-  // record found after it is the one that the call made.
+  // There is no `find`, because deploy takes over whatever `find` returns, even
+  // a record that it didn't create. Instead, `create` looks for the record
+  // itself when the outcome of its call is unknown. It found no identical
+  // record before the call, so it treats one that it finds afterwards as its
+  // own.
   create: async (params) => {
     await checkName(params);
     if (await findIdentical(params)) throw new Error(alreadyExists(params));
@@ -368,7 +377,14 @@ export const DNSRecord = dnsRecordSchema.defineOperations({
     try {
       await dns.updateRecord({ ...keyRequest(key), ...recordRequest(params) });
     } catch (error) {
-      throw mapToStandardError(error);
+      const known = matchError(error, dns.updateRecord);
+      if (known?.code === "81058") {
+        throw new Error(
+          `The Cloudflare zone ${params.ZoneId} already has another ${params.Type} record for ${params.RecordName} with this value. If your code removes or changes that record, deploy that change first.`,
+          { cause: error },
+        );
+      }
+      throw mapToStandardError(error, { known });
     }
   },
 
@@ -382,7 +398,8 @@ export const DNSRecord = dnsRecordSchema.defineOperations({
     }
   },
 
-  // The cast keeps the derived params in the type of config.
+  // The type of config leaves out each param that is in the return type, so the
+  // cast keeps them.
   deriveParams: ({ config }) => storedParams(config) as {},
 });
 

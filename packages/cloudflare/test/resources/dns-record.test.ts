@@ -285,6 +285,16 @@ describe("reading, updating and deleting a DNSRecord", () => {
     });
   });
 
+  it("explains an update that would make the record identical to another", async () => {
+    mockFetch(identical);
+
+    await expect(
+      record.update!(key, { Content: "192.0.2.1" } as any, params, {} as any),
+    ).rejects.toThrow(
+      "already has another A record for www.example.com with this value. If your code removes or changes that record, deploy that change first.",
+    );
+  });
+
   it("refuses a rename to a name that isn't in the zone, before it writes", async () => {
     mockFetch(zone);
     const changed = { ...params, RecordName: "www.exmaple.com" };
@@ -296,7 +306,8 @@ describe("reading, updating and deleting a DNSRecord", () => {
   });
 });
 
-// Each expected value is what Cloudflare returned for the value beside it.
+// Each expected value is what Cloudflare returned for the value beside it. The
+// exceptions are the last two SVCB values, which Cloudflare refuses.
 describe("the form that Cloudflare stores", () => {
   const at = (config: object) =>
     declare({ ZoneId: "zone", RecordName: "a.example.com", ...config })
@@ -410,6 +421,10 @@ describe("a config that Cloudflare would refuse or partly ignore", () => {
       "has invalid Data. flags: ",
     ],
     [
+      { Type: "CAA", Data: { flags: 0, tag: "issue" } },
+      "The CAA record a.example.com has invalid Data. value: ",
+    ],
+    [
       { Type: "LOC", Data: { ...loc, size: 1.5 } },
       "size: Cloudflare can't store 1.5 metres exactly",
     ],
@@ -423,6 +438,7 @@ describe("a config that Cloudflare would refuse or partly ignore", () => {
   });
 
   it.each([
+    { Content: " " },
     { Ttl: 29 },
     { Ttl: 86401 },
     { Comment: "a\nb" },

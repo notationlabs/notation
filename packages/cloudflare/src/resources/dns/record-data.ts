@@ -52,10 +52,10 @@ const tlsCertificate = v.strictObject({
   certificate: v.string(),
 });
 
-const degrees = (max: number) => integer(max);
 const minutes = integer(59);
-// Cloudflare cuts off what is below a millisecond. It also stores 1.005 as
-// 1.004, because of how the number is multiplied.
+// Cloudflare rounds the seconds to three decimals, multiplies them by 1000 and
+// drops the decimals that are left. It stores 1.005 as 1.004, because
+// 1.005 * 1000 is 1004.9999999999999 in floating point.
 const seconds = v.pipe(
   v.number(),
   v.minValue(0),
@@ -111,11 +111,11 @@ export const dataSchemas = {
   }),
   HTTPS: service,
   LOC: v.strictObject({
-    lat_degrees: degrees(90),
+    lat_degrees: integer(90),
     lat_minutes: minutes,
     lat_seconds: seconds,
     lat_direction: v.picklist(values["data.lat_direction"]),
-    long_degrees: degrees(180),
+    long_degrees: integer(180),
     long_minutes: minutes,
     long_seconds: seconds,
     long_direction: v.picklist(values["data.long_direction"]),
@@ -161,10 +161,18 @@ export const dataSchemas = {
   URI: v.strictObject({ weight: uint16, target: characterString }),
 };
 
-/** The data of a record of any type that has `Data`. */
-export const dataSchema = v.union(
-  Object.values(dataSchemas),
-  "Expected the data of one type of DNS record, with every member that the type has and no other",
-);
+type DataSchemas = typeof dataSchemas;
 
-export type DNSRecordData = v.InferOutput<typeof dataSchema>;
+/** The data of a record of any type that has `Data`. */
+export type DNSRecordData = {
+  [Type in keyof DataSchemas]: v.InferOutput<DataSchemas[Type]>;
+}[keyof DataSchemas];
+
+/**
+ * Accepts any object. The members depend on the record's type, so they are
+ * checked together with it.
+ */
+export const dataSchema = v.custom<DNSRecordData>(
+  (value) => typeof value === "object" && value !== null,
+  "Data must be an object",
+);

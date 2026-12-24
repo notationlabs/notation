@@ -62,9 +62,8 @@ describeWithZone("DNSRecord", () => {
   const project = useProject();
   const nameOf = (label: string) => `${label}.${runPrefix}.${zoneName}`;
 
-  // The names and values are written in other forms than the ones that
-  // Cloudflare returns, so that the second deploy shows that deploy compares
-  // them in the same form.
+  // Some names and values are written differently from how Cloudflare returns
+  // them. The second deploy shows that deploy doesn't treat this as a change.
   const config: Record<string, RecordConfig> = {
     "record:web": {
       Type: "A",

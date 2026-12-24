@@ -217,13 +217,13 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 
 ## DNS
 
-Cloudflare rewrites the name and the value of a record when it stores them, and returns them in the new form. `DNSRecord` (`packages/cloudflare/src/resources/dns/dns-record.ts`) makes the same changes in `deriveParams`, with the functions in `stored-form.ts`, so that a read equals the params. `deriveParams` also checks that the params fit the record's `Type`, so a param that doesn't fit fails the plan.
+Cloudflare rewrites the name and the value of a record when it stores them, and returns them in the new form. `DNSRecord` (`packages/cloudflare/src/resources/dns/dns-record.ts`) makes the same changes in `deriveParams`, with the functions in `stored-form.ts`. Otherwise a read would differ from the params, and every deploy would update the record. `deriveParams` also converts the target of HTTPS, SVCB and NAPTR records to lower case and Punycode, which Cloudflare doesn't do. `read` rounds the altitude of a `LOC` record, because Cloudflare returns 10.1 as 10.10000000000582. `deriveParams` also checks that the params fit the record's `Type`, so a param that doesn't fit fails the plan.
 
-`DNSRecord` has no `find`, because deploy takes over whatever `find` returns, also when the record existed before the first deploy. `create` instead lists the zone's records before the create call, and fails when an identical one exists. When the outcome of the create call is unknown, `create` lists the records again, and an identical record is then the one that it made. If the process stops before deploy records the new record, the next deploy fails and says that the record exists.
+`DNSRecord` has no `find`, because deploy takes over whatever `find` returns, even a record that it didn't create. Instead, `create` lists the zone's records with the same name and type before the create call, and fails when one is identical. When the outcome of the create call is unknown, `create` lists them again, and treats an identical record as the one that it made. If the process stops after Cloudflare creates the record and before deploy saves its ID, the next deploy fails and says that the record exists. The record then has to be deleted by hand.
 
-Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create` and a renaming `update` first read the zone and check that `RecordName` ends with its name.
+Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create`, and an `update` that changes `RecordName`, first read the zone and check that `RecordName` ends with the zone's name.
 
-`update` sends a `PATCH` with every param, and with the default of each one that is unset. The `PATCH` keeps the tags and the settings of the record, which `DNSRecord` doesn't manage, because a Free zone can't have them to test with.
+`update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
 
 ## Containers
 

@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-Each resource records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, or `VectorizeIndex` fails replacement checks rather than destroying live resources in another account.
+Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, or `VectorizeIndex` fails replacement checks rather than destroying live resources in another account.
 
 ## Quickstart
 

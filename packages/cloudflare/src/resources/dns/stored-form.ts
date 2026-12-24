@@ -16,10 +16,10 @@ export function storedHostName(name: string): string {
 }
 
 /**
- * Returns a host name with a dot at its end, as Cloudflare returns the target
- * of HTTPS, SVCB and NAPTR records. Cloudflare keeps the case of these, and
- * doesn't convert them to Punycode, so a name with other characters would not
- * work in DNS.
+ * Returns the target of an HTTPS, SVCB or NAPTR record in lower case and
+ * Punycode, with a dot at its end. Cloudflare adds the dot, but doesn't change
+ * the case or convert the name to Punycode. The conversion is made here,
+ * because a name with characters outside ASCII doesn't work in DNS.
  */
 export function storedRootedHostName(name: string): string {
   const host = storedHostName(name);
@@ -112,7 +112,7 @@ export function storedServiceParams(params: string): string {
   return stored.join(" ");
 }
 
-/** Returns an altitude in metres, which Cloudflare stores in centimetres. */
+/** Rounds an altitude in metres to the centimetre, as Cloudflare stores it. */
 export function altitudeOf(read: number): number {
   // A read returns 10.1 as 10.10000000000582.
   return Math.round(read * 100) / 100;
