@@ -159,7 +159,14 @@ export type WorkerScriptSchema = {
   Key: { AccountId: string; ScriptName: string };
   CreateParams: WorkerScriptParams;
   UpdateParams: Omit<WorkerScriptParams, "AccountId" | "ScriptName">;
-  ReadResult: {};
+  ReadResult: {
+    /**
+     * The version that serves the Worker's traffic. Every update of the Worker
+     * deploys a new version. It is missing from the state of a Worker that
+     * was last deployed before notation recorded it.
+     */
+    VersionId?: string;
+  };
 };
 
 export type WorkerScriptDependencies = {
@@ -356,6 +363,11 @@ const workerScriptSchema = workerScript.defineSchema({
     value: v.array(v.object({ service: v.string() })),
     collect: (items: TailConsumer[][]) => items.flat(),
   },
+  VersionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
 } as const);
 
 const workerRequest = (key: WorkerScriptSchema["Key"]) => ({
@@ -484,6 +496,7 @@ export const WorkerScript = workerScriptSchema
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
+        ...(versionId !== undefined && { VersionId: versionId }),
         CompatibilityDate: version?.compatibility_date,
         CompatibilityFlags: version?.compatibility_flags
           ? sortedFlags(version.compatibility_flags)
@@ -566,12 +579,18 @@ export const WorkerScript = workerScriptSchema
     rejectChange: rejectNamespaceLoss,
   })
   .requireDependencies<WorkerScriptDependencies>()
-  .deriveParams(async ({ deps }) => ({
-    AccountId: accountId(),
-    MainModule: path.basename(deps.code.output.filePath),
-    CodeFilePath: deps.code.output.filePath,
-    CodeSha256: deps.code.output.fileSha256,
-  }));
+  .deriveParams(async ({ deps }) => {
+    const { filePath, fileSha256 } = deps.code.output;
+    return {
+      AccountId: accountId(),
+      // Plan doesn't know the path of a bundle that deploy builds again.
+      MainModule: isUnknownAfterApply(filePath)
+        ? filePath
+        : path.basename(filePath),
+      CodeFilePath: filePath,
+      CodeSha256: fileSha256,
+    };
+  });
 
 export type WorkerScriptInstance = InstanceType<typeof WorkerScript>;
 
