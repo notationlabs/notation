@@ -99,6 +99,11 @@ describeWithZone("DNSRecord", () => {
       RecordName: nameOf("key"),
       Content: '"v=DKIM1\\; p=abc"  "def"',
     },
+    "record:words": {
+      Type: "TXT",
+      RecordName: nameOf("words"),
+      Content: '"a" b "c"',
+    },
     "record:issuer": {
       Type: "CAA",
       RecordName: nameOf("issuer"),

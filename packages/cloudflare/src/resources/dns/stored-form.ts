@@ -69,16 +69,30 @@ export function storedCharacterString(text: string): string {
 const STRING_MAX_BYTES = 255;
 
 /**
- * Returns the content of a TXT record. Text without quotes only loses its
- * outer spaces. Quoted strings get one space between them, and a string that
- * is too long for DNS becomes several.
+ * Returns the content of a TXT record. Content that starts and ends with a
+ * quote is read as in a zone file. Its strings and words become quoted strings
+ * with one space between them, and a string that is too long for DNS becomes
+ * several. Other content only loses its outer spaces, as does content that
+ * isn't valid in a zone file, for Cloudflare to refuse.
  */
 export function storedText(content: string): string {
   const text = content.trim();
-  if (!/^(?:"(?:[^"\\]|\\[^])*"\s*)+$/.test(text)) return text;
+  if (!/^"[^]*"$/.test(text)) return text;
+  // A quoted string, a word without quotes, or what stands between them. A `;`
+  // outside quotes starts a comment, so it doesn't match. Cloudflare refuses a
+  // line break between two strings, but the result has a space in its place.
+  const part =
+    /"((?:[^"\\]|\\[^])*)"|((?:[^ \t\r\n"\\;()]|\\[^])+)|[ \t\r\n]+|[()]/y;
   const strings: string[] = [];
-  for (const [, string] of text.matchAll(/"((?:[^"\\]|\\[^])*)"/g)) {
-    const bytes = escapedBytes(string!);
+  let openParentheses = 0;
+  while (part.lastIndex < text.length) {
+    const match = part.exec(text);
+    if (!match) return text;
+    if (match[0] === "(") openParentheses++;
+    if (match[0] === ")" && --openParentheses < 0) return text;
+    const string = match[1] ?? match[2];
+    if (string === undefined) continue;
+    const bytes = escapedBytes(string);
     // The loop runs once for an empty string, which Cloudflare keeps.
     let start = 0;
     do {
@@ -86,6 +100,7 @@ export function storedText(content: string): string {
       start += STRING_MAX_BYTES;
     } while (start < bytes.length);
   }
+  if (openParentheses > 0) return text;
   return strings.map((string) => `"${string}"`).join(" ");
 }
 
