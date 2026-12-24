@@ -22,7 +22,7 @@ This page lists what each part of the Blood version replaces.
 | `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
 | `return { batchItemFailures }` | `fail`, in a function that a queue calls |
 | `reportBatchItemFailures: true` | Always on |
-| `timeout` and `memory` in `$lambda` | The options of `lambda_with` |
+| `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `bindings` in `$worker` | The `needs` row of the function |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
@@ -45,13 +45,13 @@ node examples/shop/typescript/compare.mjs
 
 ## Not in Blood yet
 
-- **Lambda options:** `concurrency`, and the batch options of a queue mapping.
+- **Lambda functions from other code:** `lambda({ code, handler, runtime })`.
 - **Worker options:** `compatibilityFlags`, `url: false`, `observability`, and bindings other than KV.
 - **Requests:** cookies, a body that isn't JSON, and the raw event.
 - **Responses:** headers, and a status other than 200 without an error.
 - **Queue messages:** text or a number as the whole message.
-- **Queue options:** all except `fifo` and `visibility_timeout`.
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
-- **Planning:** drift detection, `--replace` and credentials.
-- **Protected resources:** TypeScript refuses to replace a KV namespace, because that would delete its keys. Blood plans the replacement.
+- **Workers:** a Blood function can be declared as a Worker, but not built for Cloudflare.
+- **Planning:** showing drift in `plan`, `--replace` and credentials.
+- **State:** Blood keeps the state in a file. It can't read the state of an app that TypeScript deployed.

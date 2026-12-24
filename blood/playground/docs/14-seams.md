@@ -27,21 +27,44 @@ infra program              declares checkout, and the queue Orders
 program for a function     provides Orders, and calls checkout.handle
 ```
 
-`sim` writes a program with the `Sim` layer of each service. A build for the cloud would write the same program with the real layers.
+The programs differ only in the layers that they provide:
 
-The **plan** has a decision for each resource, such as `create` or `replace`.
+| Command | Program | Layer of `Orders` |
+|---|---|---|
+| `sim` | All the functions, on your computer | `Orders.Sim`, which keeps messages in memory |
+| `notation deploy --live` | A Linux program for each function | `Orders.Live`, which sends to SQS |
 
-The **engine** makes the changes. It is a Blood service, so the durable engine can replace the fake one without a change to the CLI:
+This is the program that runs `checkout` on Lambda:
 
 ```blood
-pub service Engine {
-    fn deployed(app: str, stage: str) -> notation.Manifest
-    fn deploy(plan: Plan, wanted: notation.Manifest) fails { EngineError }
-    fn destroy(app: str, stage: str, resources: Vec<notation.Resource>) fails { EngineError }
+pub fn main() needs {
+    std.sys.Env, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Clock
+} {
+    provide { aws.Events.Lambda, aws.Client.Curl, shop.Orders.Live } {
+        while aws.Events.next() is .Some(request) {
+            aws.Events.reply(shop.runtime.checkout.handle(request))
+        }
+    }
 }
 ```
 
+`aws.Events.next` waits for an event from Lambda, and turns it into requests. A batch of ten messages becomes ten requests.
+
+## Deploying
+
+The **plan** has a decision for each resource, such as `create` or `replace`. `deploy` makes the same decisions, and carries them out in the order of the dependencies.
+
+`deploy` uses these services:
+
+| Service | What it does | Layers |
+|---|---|---|
+| `Cloud` | Creates, reads, updates and deletes a resource | `Live`, and `Fake`, which makes no calls |
+| `State` | Records what is deployed, and stops two deploys from running at once | `File` |
+| `aws.Client`, `cloudflare.Client` | Send signed calls | `Curl` |
+
+`Cloud.Fake` replaces only the calls. The planner, the order, the state and the recovery are the same code in both.
+
 ## Not built yet
 
-- The engine.
-- Builds for Lambda and Workers, and the layers that call SQS and KV. So the code, the handler and the runtime have no params in the plan.
+- Builds for Workers, and the layers that call KV.
+- State that a team can share. `State` has a single layer, which writes a file.

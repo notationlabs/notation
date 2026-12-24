@@ -73,6 +73,7 @@ runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256))
 |---|---|---|
 | `timeout` | Seconds | 3 |
 | `memory` | Megabytes | 128 |
+| `concurrency` | Copies of the function that can run at the same time | No limit of its own |
 
 ## :workers: Worker options
 

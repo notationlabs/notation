@@ -49,4 +49,26 @@ SQS can't turn an existing queue into a FIFO queue, so it is replaced. Its dead-
 
 ## Deploy
 
-The engine that will make cloud calls isn't built. `deploy` and `destroy` run a fake one, which says that every operation succeeded and saves the result in `.notation/fake`.
+`deploy` and `destroy` make no cloud calls unless you add `--live`. Without it, every operation succeeds, and the result is saved in `.notation/fake`. The playground's Deploy button does this.
+
+This deploys an app to AWS and Cloudflare:
+
+```sh
+export AWS_REGION=eu-west-2 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
+notation deploy --live
+```
+
+What was deployed is saved in `.notation/state`. Keep this folder, because `notation` finds your resources with it.
+
+`deploy` first builds each Lambda function into a Linux program. This needs [Zig](https://ziglang.org), which links the program, and a line in `workspace.blood` for the programs that `notation` writes:
+
+```blood
+Workspace {
+    members: ["packages/*", "examples/*", "examples/shop/.notation/*"]
+}
+```
+
+If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.
+
+`deploy` also reads the resources that didn't change in the code. If somebody changed or deleted one of them in the AWS console, `deploy` puts it back.
