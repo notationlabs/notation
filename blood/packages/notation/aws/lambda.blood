@@ -41,6 +41,9 @@ pub struct LambdaOptions {
     pub timeout: Option<u64> = .None
     /// Megabytes of memory. Lambda's default is 128.
     pub memory: Option<u64> = .None
+    /// How many copies of the function can run at the same time. AWS keeps them
+    /// free for this function. `0` stops the function from running.
+    pub concurrency: Option<u64> = .None
 }
 
 pub fn LambdaOptions.default() -> LambdaOptions {
@@ -206,6 +209,8 @@ pub fn declare_lambda<E>(
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
     let log_group = notation.output("$function:log-group", "logGroupName")
+    check_range("the function $name", "timeout", options.timeout, 1, 900)
+    check_range("the function $name", "memory", options.memory, 128, 10240)
 
     notation.Infra.declare(notation.Resource {
         id: "$function:role",
@@ -275,8 +280,39 @@ pub fn declare_lambda<E>(
         depends_on: ["$function:role", "$function:zip", "$function:role-policy"],
         generated_name: true,
     })
+    if options.concurrency is .Some(reserved) {
+        notation.Infra.declare(notation.Resource {
+            id: "$function:concurrency",
+            kind: "aws/lambda/LambdaFunctionConcurrency",
+            group: group.clone(),
+            params: notation.params(ConcurrencyParams {
+                function_name: notation.output(function, "FunctionName"),
+                reserved_concurrent_executions: reserved,
+            }),
+        })
+    }
     notation.Infra.add_function(signature.function(name, "Lambda", function))
     Function { id }
+}
+
+/// Refuses a value that AWS would refuse. `owner` is what has the option.
+pub fn check_range(
+    owner: str,
+    option: str,
+    value: Option<u64>,
+    lowest: u64,
+    highest: u64,
+) needs { Infra } {
+    if value is .Some(given) && (given < lowest || given > highest) {
+        notation.Infra.refuse("$owner has $option: $given, but it must be from $lowest to $highest")
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ConcurrencyParams {
+    priv function_name: notation.Output
+    priv reserved_concurrent_executions: u64
 }
 
 /// The ID of a permission's statement, from the ID of its resource. Lambda only
