@@ -231,7 +231,7 @@ A Cloudflare workflow runs the version that its Worker had at the workflow's las
 
 `deriveParams` returns `ScriptName` and `ScriptVersionId` as output refs, and doesn't read the output. When a deploy replaces the Worker, plan doesn't know the new Worker's outputs. If `deriveParams` read one, every derived param would be unknown at plan. An unknown `AccountId` looks like a replace, so `rejectChange` would refuse the deploy.
 
-`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`. After an update, `WorkerScript` waits up to 20 seconds for Cloudflare to list the new version. If Cloudflare takes longer, state keeps the previous `VersionId`, and the workflow stays on the old version until the Worker's next update.
+`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`. After an update, `WorkerScript` waits up to 20 seconds for Cloudflare to list the new version. If Cloudflare takes longer, state keeps the previous `VersionId`, and the workflow stays on the old version until the next update of the Worker or the workflow.
 
 The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
 

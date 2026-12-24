@@ -290,7 +290,8 @@ function sameCrons(a: { cron: string }[], b: { cron: string }[]): boolean {
  *
  * A workflow runs the version that its Worker had when the workflow was last
  * deployed. So deploy updates the workflow each time that it deploys a new
- * version of the Worker. Instances that already started stay on their version.
+ * version of the Worker. Instances that already started stay on their version,
+ * as long as the Worker exists.
  *
  * A change of `WorkflowName` or `Jurisdiction` needs a replace, which deletes
  * the workflow with its instances. Plan and deploy refuse a replace unless

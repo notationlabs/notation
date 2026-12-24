@@ -744,8 +744,8 @@ function deployedVersionOf(
  * and the version.
  * Until then it throws a pending error whose callback context records the
  * version, so that the next attempt only checks again. It also returns after
- * 20 seconds, and on an error that waiting doesn't help, so that the read
- * reports what Cloudflare shows then.
+ * 20 seconds, or when another try wouldn't help. The read then reports what
+ * Cloudflare shows.
  */
 async function awaitDeployment(
   key: WorkerScriptSchema["Key"],
@@ -772,11 +772,13 @@ async function awaitDeployment(
 }
 
 /**
- * Describes how Cloudflare's reads still lag behind the deployment of
- * `versionId`, or returns `undefined` when they show it or when waiting
- * doesn't help.
- * Only for a Worker that this deploy `created` does a 10007 of getWorker,
- * listDeployments or getVersion count as lag.
+ * Returns the reason to keep waiting for the deployment of `versionId`, or
+ * `undefined` when the wait can end. The wait ends when Cloudflare's reads
+ * show the version, or fail in a way that another try doesn't fix.
+ *
+ * A 10007 of getWorker, listDeployments or getVersion is a reason to wait only
+ * for a Worker that this deploy `created`. After an update, any other error of
+ * listDeployments is a reason to wait too.
  */
 async function deploymentLag(
   key: WorkerScriptSchema["Key"],

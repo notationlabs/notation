@@ -78,6 +78,7 @@ These parameters limit the instances of a workflow, and set how long Cloudflare 
 config: {
   WorkflowName: `${app}--${stage}--order-report`,
   ClassName: "OrderReport",
+  Schedules: [{ cron: "0 9 * * MON" }],
   Limits: { steps: 500 },
   Concurrency: { limit: 10 },
   DefaultRetention: {
@@ -87,9 +88,9 @@ config: {
 },
 ```
 
-On Workers Paid, an instance that a schedule starts doesn't count towards `Concurrency` for its first hour. So scheduled instances can overlap, even with `{ limit: 1 }`.
+When you remove `Limits`, `Concurrency` or `DefaultRetention` from your code, the next deploy resets it to the default of your Cloudflare account and plan.
 
-When you remove one of them from your code, the next deploy clears it. The defaults of your Cloudflare account and plan then apply.
+On Workers Paid, an instance that a schedule starts doesn't count towards `Concurrency` for its first hour. So scheduled instances can overlap, even with `{ limit: 1 }`.
 
 A retention is a number of milliseconds, or a number and a unit from `second` to `month`, in lower case. Notation refuses any other unit. Cloudflare would accept `"10 h"` and keep the instance for 10 milliseconds.
 
@@ -97,7 +98,9 @@ A retention is a number of milliseconds, or a number and a unit from `second` to
 
 A workflow runs the version of the Worker that it was last deployed with. Whenever a deploy uploads a new version of the Worker, Notation therefore updates the workflow in the same deploy. Instances that already started finish on the old version.
 
-Notation also updates the workflow in place when any parameter changes except `WorkflowName` and `Jurisdiction`. Cloudflare can't change those two. To apply such a change, Notation has to delete the workflow with its instances, even the running ones, and create it again. `notation plan` and `notation deploy` therefore fail. To keep the instances, declare a second workflow with a new ID and name, and remove the old one from your code when its instances have ended.
+A change of the `WorkerScript`'s ID is different. Deploy then moves the workflow to a new Worker and deletes the old one, so don't rely on running instances to finish.
+
+Notation also updates the workflow in place when any parameter changes except `WorkflowName` and `Jurisdiction`. Cloudflare can't change those two. To apply such a change, Notation has to delete the workflow with its instances, even the running ones, and create it again. `notation plan` and `notation deploy` therefore fail. To keep the instances, change the old workflow back, and declare a second workflow with a new ID and name. Remove `Schedules` from the old workflow, so that only the new one starts instances. When the old instances have ended, remove the old workflow from your code.
 
 If you don't need the instances, replace the workflow. Plan the replace first:
 
@@ -131,4 +134,4 @@ The Workers Free plan has lower limits, such as 1,024 steps. When a value is ove
 
 Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, where most cron tools use 0 for Sunday. Use names such as `MON` to avoid a mistake.
 
-`notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare. When something other than Notation deploys the Worker, such as Wrangler, the workflow stays on its version until Notation next deploys the Worker.
+`notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare. When something other than Notation deploys the Worker, such as Wrangler, the workflow keeps running the previous version. It gets the Worker's current version the next time that Notation updates the workflow or deploys the Worker.
