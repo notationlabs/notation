@@ -103,7 +103,7 @@ export function draw(container, boxes, edges) {
 
   const nodes = new Map(boxes.map((box) => {
     const { x, y, width, height } = place.get(box.key);
-    const round = box.round ? height / 2 : 0;
+    const round = box.round ? height / 2 : 6;
     const node = element("g", { class: `node ${box.className ?? ""}` },
       element("rect", { x, y, width, height, rx: round }),
       element("text", { x: x + BEFORE, y: y + 17, class: box.lines.length ? "title" : "" }, box.title));

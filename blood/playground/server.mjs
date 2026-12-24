@@ -227,7 +227,7 @@ const routes = {
     ]),
   ),
   ...Object.fromEntries(
-    ["shared", "icons", "editor", "graph", "infrastructure", "simulator"].map((name) => [
+    ["shared", "icons", "editor", "files", "graph", "infrastructure", "simulator"].map((name) => [
       `GET /${name}.js`,
       page(`${name}.js`, "text/javascript"),
     ]),

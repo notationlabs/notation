@@ -120,7 +120,7 @@ export function createFiles({ tree, tabs, show }) {
       shown = undefined;
       tree.replaceChildren(...branch(names));
       open = open.filter((tab) => names.includes(tab.name));
-      if (!names.includes(current)) current = open[0]?.name;
+      if (!open.some((tab) => tab.name === current)) current = open[0]?.name;
       render();
     },
   };

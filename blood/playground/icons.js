@@ -5,6 +5,8 @@
 // - AWS and Cloudflare: the npm package @iconify-json/logos 1.2.21. The letters
 //   of `aws.svg` have the color of the text around it. In code, the icon is a
 //   CSS background, which has no such color, so dark mode uses `aws-dark.svg`.
+// - The files, library and close icons: github.com/microsoft/vscode-codicons.
+// - Folders: Heroicons 1. The logo and the folders come from Notation Cloud.
 const LABELS = {
   aws: "AWS",
   cloudflare: "Cloudflare",
@@ -18,6 +20,10 @@ const LABELS = {
 /** Returns the HTML of an icon. `name` is a file in `icons`. */
 export const icon = (name) =>
   `<svg class="icon" role="img" aria-label="${LABELS[name]}"><title>${LABELS[name]}</title><use href="/icons/${name}.svg#icon"/></svg>`;
+
+/** Returns the HTML of an icon that only decorates the text next to it. */
+export const glyph = (name) =>
+  `<svg class="glyph ${name}" aria-hidden="true"><use href="/icons/${name}.svg#icon"/></svg>`;
 
 export const isIcon = (name) => Object.hasOwn(LABELS, name);
 

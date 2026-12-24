@@ -1,62 +1,106 @@
+/* The layout and the colors come from the composer in Notation Cloud. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #111);
-  --text: light-dark(#1a1a1a, #ddd);
-  --quiet: light-dark(#767676, #8b8b8b);
-  --line: light-dark(#e4e4e4, #2b2b2b);
+  --bg: light-dark(#fff, #171717);
+  --panel: light-dark(#fafafa, #1c1c1c);
+  --text: light-dark(#262626, #e5e5e5);
+  --soft: light-dark(#525252, #b5b5b5);
+  --quiet: light-dark(#737373, #8f8f8f);
+  --faint: light-dark(#9ca3af, #6b6b6b);
+  --line: light-dark(#e5e7eb, #2e2e2e);
+  --grid: light-dark(#f2f2f2, #222);
+  --hover: light-dark(#f0f1f3, #262626);
+  --tab: light-dark(#f2f2f2, #2a2a2a);
+  --open: light-dark(#047857, #34d399);
+  --blue: #3b82f6;
+  --chosen: light-dark(#bfdbfe, #1e3a5f);
+  --number: light-dark(#237893, #5a7f8c);
+  --number-on: light-dark(#0b216f, #c6c6c6);
   --blood: light-dark(#b3001b, #ff5c6c);
   --string: light-dark(#1f6f43, #7cc79a);
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mono: Menlo, ui-monospace, SFMono-Regular, monospace;
 }
 * { box-sizing: border-box; margin: 0 }
-body { height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, sans-serif }
-button { all: unset; cursor: pointer }
-button:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--blood); outline-offset: 3px }
-nav { display: flex; gap: 20px; padding: 10px 20px; border-bottom: 1px solid var(--line) }
-nav a, #files button, #views button { color: var(--quiet); text-decoration: none }
-nav a.on, #files .on, #views [aria-selected=true] { color: var(--text) }
-main { flex: 1; min-height: 0 }
+[hidden] { display: none !important }
+body { height: 100dvh; display: grid; grid-template: 53px minmax(0, 1fr) / 52px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+button { all: unset; box-sizing: border-box; cursor: pointer }
+:is(button, a, summary, .node):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+.glyph { flex: none; width: 20px; height: 20px }
 
-#play { display: grid; grid-template-columns: 1fr 1fr }
-#left, #right { min-width: 0; min-height: 0; display: flex; flex-direction: column }
-#left { border-right: 1px solid var(--line) }
-#left { flex-direction: row }
-#files { flex: none; padding: 14px 20px; border-right: 1px solid var(--line); overflow: auto; font: 13px/1.7 var(--mono) }
-#files div { display: grid; place-items: start; align-content: start; margin-bottom: 10px }
-#files div:not(:last-child) button { margin-left: 2ch }
-#editor { position: relative; flex: 1; overflow: auto }
-#editor pre { min-width: max-content; min-height: 100%; padding: 14px 20px 60px; outline: 0; font: 13px/1.6 var(--mono); tab-size: 4; white-space: pre }
+header { grid-column: 1 / -1; padding: 12px; background: var(--panel); border-bottom: 1px solid var(--line) }
+header a { display: inline-block }
+header img { display: block; width: auto; height: 28px }
+nav { padding: 12px 0; display: grid; align-content: start; justify-items: center; gap: 4px; background: var(--panel); border-right: 1px solid var(--line) }
+nav a { padding: 8px; color: var(--faint) }
+nav a:hover, nav [aria-current] { color: var(--soft) }
+nav .glyph { display: block; width: 24px; height: 24px }
 
-#views { display: flex; gap: 20px; padding: 12px 20px 0; font-size: 14px }
-#graph { flex: 0 0 54%; min-height: 0; padding: 20px; display: grid; place-items: center; border-bottom: 1px solid var(--line) }
+.bar { flex: none; height: 42px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--soft) }
+aside { min-height: 0; overflow: auto; background: var(--panel); border-right: 1px solid var(--line) }
+
+#play { min-height: 0; display: grid; grid-template-columns: clamp(198px, 20vw - 52px, 298px) minmax(0, 5fr) minmax(0, 6fr) }
+#files { padding-bottom: 20px; font-size: 12px; line-height: 16px; color: var(--soft); user-select: none }
+#files :is(summary, button) { width: 100%; padding: 4px 12px 4px 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer }
+#files summary { list-style: none }
+#files summary::-webkit-details-marker { display: none }
+#files :is(summary, button):hover { background: var(--hover); color: var(--text) }
+#files summary .glyph { color: var(--blue) }
+#files [open] > summary .folder, #files :not([open]) > summary .folder-open { display: none }
+#files .blood { width: 16px; height: 16px; margin: 0 2px; padding: 1px; color: var(--blood) }
+#files button[aria-current=true] { background: var(--chosen); color: var(--text) }
+#files button:focus { outline: 1px solid var(--blue); outline-offset: -1px }
+
+#code { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line) }
+#tabs { flex: none; height: 42px; margin-left: 8px; padding: 6px 0; display: flex; gap: 4px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid var(--grid) }
+#tabs div { flex: none; padding-right: 4px; display: flex; align-items: center; border-radius: 8px; font-size: 11.5px; color: var(--soft) }
+#tabs div.on { background: var(--tab); color: var(--open) }
+#tabs .preview { font-style: italic }
+#tabs button { height: 100%; padding: 0 4px 0 12px; display: flex; align-items: center; border-radius: 8px }
+#tabs button.close { width: 20px; height: 20px; padding: 3px; border-radius: 50%; color: var(--soft); opacity: 0 }
+#tabs svg { width: 14px; height: 14px }
+#tabs :is(.on, :hover) > button.close, #tabs button.close:focus-visible { opacity: 1 }
+#tabs button.close:hover { background: var(--line) }
+#editor { flex: 1; min-height: 0; display: flex; align-items: start; overflow: auto; font: 12px/18px var(--mono) }
+#editor pre { flex: 1 0 auto; min-height: 100%; padding: 20px 20px 60px 26px; outline: 0; font: inherit; tab-size: 4; white-space: pre }
+.numbers { position: sticky; left: 0; flex: none; width: 36px; min-height: 100%; padding: 20px 0 60px; background: var(--bg); color: var(--number); text-align: right; user-select: none }
+.numbers .on { color: var(--number-on) }
+
+#result { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+#views { height: 100%; display: flex; gap: 20px }
+#views button { display: flex; align-items: center; color: var(--quiet) }
+#views button:hover, #views [aria-selected=true] { color: var(--text) }
+#status { font-size: 12px; font-weight: 300; text-transform: none; white-space: nowrap; color: var(--quiet) }
+#graph, #problem { flex: 0 0 54%; min-height: 0 }
+#graph { padding: 16px; display: grid; place-items: center; background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, transparent 31px, var(--grid) 31px) 0 0 / 32px 32px }
+#graph svg { width: 100%; height: 100%; overflow: visible; font: 13px var(--mono); transition: opacity .15s }
 #graph.stale svg { opacity: .35 }
-#graph svg { width: 100%; height: 100%; font: 13px var(--mono) }
-.node rect { fill: var(--bg); stroke: var(--text) }
-.node text { fill: var(--text); dominant-baseline: central }
 .node { color: var(--text) }
+.node rect { fill: var(--bg); stroke: var(--faint) }
+.node text { fill: var(--text); dominant-baseline: central }
 .node .title { font-weight: 600 }
 .create .mark { fill: var(--string) }
 .update .mark, .replace .mark, .delete-orphan text { fill: var(--blood) }
 .delete-orphan text:not(.mark) { text-decoration: line-through }
-.function { cursor: pointer }
-.function rect { fill: var(--text) }
-.function { color: var(--bg) }
+.function { cursor: pointer; color: var(--bg) }
+.function rect { fill: var(--text); stroke: var(--text) }
 .function text { fill: var(--bg) }
+.function:hover rect { fill: var(--soft); stroke: var(--soft) }
 .node.live rect { stroke: var(--blood); stroke-width: 3 }
 .node.failed rect { fill: var(--blood) }
 .edge { fill: none; stroke: var(--quiet) }
 .edge.dead-letters { stroke-dasharray: 4 4 }
 #dot { fill: var(--blood) }
-
-#terminal { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px; font: 13px/1.6 var(--mono) }
-#log { white-space: pre-wrap; overflow-wrap: anywhere }
-#log .command { margin-top: 14px }
-#log .command:first-child { margin-top: 0 }
-#log .command::before, #prompt::before { content: "$ "; color: var(--quiet) }
+#problem { overflow: auto; padding: 16px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 #log .bad, #problem { color: var(--blood) }
-#problem { flex: 0 0 54%; min-height: 0; overflow: auto; padding: 14px 20px; border-bottom: 1px solid var(--line); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 #problem:empty, #problem:not(:empty) + #graph { display: none }
-#prompt { display: flex; margin-top: 14px; white-space: pre }
+
+#result h2 { border-top: 1px solid var(--line); background: var(--panel) }
+#terminal { flex: 1; min-height: 0; overflow: auto; padding: 2px 16px 16px; background: var(--panel); font: 12px/18px var(--mono) }
+#log { white-space: pre-wrap; overflow-wrap: anywhere }
+#log:not(:empty) { margin-bottom: 14px }
+#log .command:not(:first-child) { margin-top: 14px }
+#log .command::before, #prompt::before { content: "$ "; color: var(--quiet) }
+#prompt { display: flex; white-space: pre }
 #prompt input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: inherit; font: inherit }
 
 .icon { width: 16px; height: 16px; vertical-align: -3px }
@@ -72,17 +116,19 @@ main { flex: 1; min-height: 0 }
 @media (prefers-color-scheme: dark) { .aws { --icon: url(/icons/aws-dark.svg) } }
 .c { color: var(--quiet) } .s { color: var(--string) } .k { color: var(--blood) }
 
-#docs { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 40px; padding: 0 20px; overflow: auto }
-#pages { position: sticky; top: 0; align-self: start; padding: 32px 0; display: grid; gap: 6px }
-#pages a { color: var(--quiet); text-decoration: none }
-#pages a.on { color: var(--text) }
-article { padding: 28px 0 100px }
+#docs { min-height: 0; display: grid; grid-template-columns: clamp(198px, 20vw - 52px, 298px) minmax(0, 1fr) }
+#pages { padding-bottom: 20px }
+#pages a { padding: 4px 16px; display: block; font-size: 12px; line-height: 16px; color: var(--soft); text-decoration: none }
+#pages a:hover { background: var(--hover); color: var(--text) }
+#pages [aria-current] { background: var(--chosen); color: var(--text) }
+#page { overflow: auto; padding: 0 40px }
+article { max-width: 720px; padding: 32px 0 100px }
 article h1 { font-size: 26px; line-height: 1.3; margin-bottom: 16px }
 article h2 { font-size: 18px; margin: 36px 0 10px }
 article p, article ul, article table { margin: 12px 0 }
 article ul { padding-left: 20px }
 article a { color: inherit }
-article pre { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); overflow: auto; font: 13px/1.6 var(--mono) }
+article pre { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: auto; font: 12px/18px var(--mono) }
 article :is(h1, h2, td, p) .icon { margin-right: 8px }
 article h2 .icon { width: 20px; height: 20px; vertical-align: -4px }
 article h1 .icon { width: 24px; height: 24px }
@@ -92,10 +138,13 @@ article th, article td { text-align: left; vertical-align: top; padding: 6px 20p
 article table { border-collapse: collapse; width: 100% }
 
 @media (max-width: 800px) {
+  body { grid-template: 53px minmax(0, 1fr) / minmax(0, 1fr) auto }
+  header { grid-column: 1 }
+  nav { padding: 0 8px; display: flex; align-items: center; border: 0; border-bottom: 1px solid var(--line) }
+  main { grid-column: 1 / -1 }
   #play, #docs { display: block; overflow: auto }
-  #left { flex-direction: column; height: 60dvh; border: 0; border-bottom: 1px solid var(--line) }
-  #files { display: flex; flex-wrap: wrap; gap: 14px 20px; border: 0; border-bottom: 1px solid var(--line) }
-  #files div { margin: 0 }
-  #right { height: 90dvh }
-  #pages { position: static; padding: 20px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px }
+  aside { border: 0; border-bottom: 1px solid var(--line) }
+  #code { height: 60dvh; border: 0; border-bottom: 1px solid var(--line) }
+  #result { height: 90dvh }
+  #page { padding: 0 20px }
 }

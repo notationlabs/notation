@@ -2,7 +2,8 @@ const GROUP_MS = 600;
 
 /**
  * Makes `element` a code editor. It draws the code with `highlight`, so the
- * code can have icons between the letters. A textarea can't show those.
+ * code can have icons between the letters. A textarea can't show those. The
+ * line numbers go in a new element before it.
  */
 export function createEditor(element, { highlight, onChange }) {
   let text = "";
@@ -10,8 +11,22 @@ export function createEditor(element, { highlight, onChange }) {
   let future = [];
   let typedAt = 0;
 
-  // A last line that is empty has no height without another line after it.
-  const render = () => { element.innerHTML = `${highlight(text)}\n`; };
+  const numbers = document.createElement("div");
+  numbers.className = "numbers";
+  numbers.ariaHidden = "true";
+  element.before(numbers);
+
+  function render() {
+    // A last line that is empty has no height without another line after it.
+    element.innerHTML = `${highlight(text)}\n`;
+    const count = text.split("\n").length;
+    while (numbers.children.length > count) numbers.lastChild.remove();
+    while (numbers.children.length < count) {
+      const number = document.createElement("div");
+      number.textContent = numbers.children.length + 1;
+      numbers.append(number);
+    }
+  }
 
   const offsetOf = (node, offset) => {
     const before = document.createRange();
@@ -66,6 +81,13 @@ export function createEditor(element, { highlight, onChange }) {
     placeCaret(entry.caret);
     onChange(text);
   }
+
+  document.addEventListener("selectionchange", () => {
+    numbers.querySelector(".on")?.classList.remove("on");
+    if (!element.contains(getSelection().anchorNode)) return;
+    const line = text.slice(0, selected()[1]).split("\n").length;
+    numbers.children[line - 1]?.classList.add("on");
+  });
 
   let caretBefore = 0;
   element.addEventListener("beforeinput", (event) => {

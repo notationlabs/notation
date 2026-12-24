@@ -3,11 +3,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Notation docs</title>
+<link rel="icon" href="/icons/logo-badge.svg">
 <link rel="stylesheet" href="/style.css">
 
-<nav><a href="/">Playground</a><a href="/docs" class="on">Docs</a></nav>
+<header><a href="/"><img src="/icons/logo.svg" width="161" height="39" alt="Notation"></a></header>
+<nav>
+  <a href="/" title="Playground" aria-label="Playground"><svg class="glyph" aria-hidden="true"><use href="/icons/files.svg#icon"/></svg></a>
+  <a href="/docs" title="Docs" aria-label="Docs" aria-current="page"><svg class="glyph" aria-hidden="true"><use href="/icons/library.svg#icon"/></svg></a>
+</nav>
 
-<main id="docs"><div id="pages"></div><article></article></main>
+<main id="docs">
+  <aside>
+    <h2 class="bar">Docs</h2>
+    <div id="pages"></div>
+  </aside>
+  <div id="page"><article></article></div>
+</main>
 
 <script type="module">
 import { icon, isIcon } from "/icons.js";
@@ -45,7 +56,7 @@ async function showDocs(slug) {
   const pages = await get("/pages");
   const page = pages.find((p) => p.slug === slug) ?? (slug === "reference" ? undefined : pages[0]);
   const list = [...pages.map((p) => [p.slug, title(p.text)]), ["reference", "Reference"]];
-  $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" class="${s === (page?.slug ?? slug) ? "on" : ""}">${escape(name)}</a>`).join("");
+  $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" ${s === (page?.slug ?? slug) ? 'aria-current="page"' : ""}>${escape(name)}</a>`).join("");
   $("article").innerHTML = page ? markdown(page.text) : await referencePage();
 }
 
