@@ -42,6 +42,12 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
     }
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
+        let required: Vec<str> = ["AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+        for name in required {
+            if (std.sys.Env.var(name) ?? "").is_empty() {
+                fail .Refused("the environment variable $name isn't set")
+            }
+        }
         let home = std.sys.Env.var("AWS_REGION") ?? ""
         // IAM has a single address, and its calls are signed for this region.
         let global = call.service == "iam"
