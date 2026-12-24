@@ -221,7 +221,7 @@ A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (
 
 `Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 
-Cloudflare deletes a Worker's routes with the Worker. Deploy moves a route to another Worker before its cleanup deletes the old one, so the route keeps its ID. `WorkersRoute` also sets `blocksDeleteOf: [WorkerScript.type]`, for a deploy that has to delete a Worker before it creates it again.
+Cloudflare deletes a Worker's routes with the Worker. Deploy moves a route to another Worker before its cleanup deletes the old one, so the route keeps its ID. `WorkersRoute` also declares `blocksDeleteOf: [WorkerScript.type]`. This has no effect on a replace of a Worker today, because deploy creates the new Worker before it deletes the old one.
 
 ## DNS
 

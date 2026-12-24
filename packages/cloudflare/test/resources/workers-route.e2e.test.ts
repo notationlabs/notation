@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { matchError } from "@notation/blueprints-core";
 import { DNS } from "@notation/blueprints-cloudflare/dns";
@@ -26,6 +28,11 @@ describeWithZone("WorkersRoute", () => {
     const ids = new Set(
       Object.values(routes).flatMap(({ Script }) => Script ?? []),
     );
+    // Deploy creates each Worker in runtime/, also when no route uses it.
+    rmSync(path.join(project.root, "runtime"), {
+      recursive: true,
+      force: true,
+    });
     for (const id of ids) {
       project.write(
         `runtime/${id}.ts`,

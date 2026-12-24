@@ -46,8 +46,8 @@ const workersRouteSchema = workersRoute.defineSchema({
     propertyType: "param",
     presence: "required",
     // Cloudflare also accepts uppercase letters in the host name, and a pattern
-    // without a path. They are refused so that a host name is written in only
-    // one way, which `checkPatternIsFree` relies on.
+    // without a path. `checkPatternIsFree` relies on a lowercase host name. A
+    // pattern without a path is likely to be a mistake for one that ends in /*.
     value: v.pipe(
       v.string(),
       v.regex(

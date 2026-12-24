@@ -179,10 +179,13 @@ export const ordersAssets = new workersRouting.WorkersRoute("route:orders-assets
 });
 ```
 
-Deploy changes `Pattern` and `Script` on the existing route. It fails when the zone has another route with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way. This also happens in two other cases:
+Deploy changes `Pattern` and `Script` on the existing route. It fails when the zone has another route with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way. This also happens in these cases:
 
 - **You changed the resource ID** – Deploy creates the route under the new ID before it deletes the old one. Change `route:orders` back to the ID that you deployed with.
 - **An earlier deploy stopped while it created the route** – The error gives the ID of the route in Cloudflare. Check that the route is yours, delete it, and deploy again.
+- **You moved a pattern from one route in your code to another** – Deploy changes the second route while the first one still has the pattern. Remove the pattern from the first route in one deploy, and use it in the second route in the next deploy.
+
+**Cloudflare deletes a Worker's routes when the Worker is deleted.** This includes routes that you created outside Notation, for example in the dashboard. Deploy deletes a Worker when you remove it from your code, change its ID or replace it, and it doesn't check for such routes. Declare them as `WorkersRoute` resources, or point them at another Worker first.
 
 ## Service RPC
 
@@ -611,13 +614,13 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 
 | Parameter | Description |
 | :--- | :--- |
-| `ZoneId` | Required ID of the zone. A change deletes the route and creates another one |
+| `ZoneId` | Required ID of the zone. A change deletes the route before it creates the new one, so a wrong ID leaves you without a route until the next deploy that succeeds |
 | `Pattern` | Required URL pattern, with a path. It can start with `http://` or `https://`, and matches both without a scheme |
 | `Script` | Optional name of the Worker. Without it, no Worker answers the URLs |
 
 `*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and the path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
 
-Cloudflare deletes the routes of a Worker that you delete outside Notation. The next deploy creates the Worker and its routes again. Deploy doesn't change a route's request limit failure mode, which you can set in the Cloudflare dashboard.
+Deploy doesn't manage a route's request limit failure mode, which you can set in the Cloudflare dashboard. An update keeps the mode. A route that deploy creates again has the default mode.
 
 ### Stateless Workers reference
 
