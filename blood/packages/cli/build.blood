@@ -39,6 +39,14 @@ priv struct ZipParams {
 pub fn build_functions(
     mut wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    // A Worker needs Blood as WebAssembly. Without this, deploy would stop at the
+    // Worker, after it has made other resources.
+    let workers = [f.id.clone() for f in wanted.functions if f.kind == "Worker"]
+    if !workers.is_empty() {
+        fail EngineError {
+            message: "notation can't build Workers yet, so it can't deploy ${std.text.join(workers, ", ")}",
+        }
+    }
     let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
     if functions.is_empty() {
         return

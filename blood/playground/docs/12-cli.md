@@ -61,6 +61,8 @@ notation deploy --live
 
 What was deployed is saved in `.notation/state`. Keep this folder, because `notation` finds your resources with it.
 
+Workers can't be built yet, so `--live` refuses an app that has one, such as the shop.
+
 `deploy` first builds each Lambda function into a Linux program. This needs [Zig](https://ziglang.org), which links the program, and a line in `workspace.blood` for the programs that `notation` writes:
 
 ```blood
