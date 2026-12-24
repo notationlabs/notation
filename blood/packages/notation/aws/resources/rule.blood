@@ -1,0 +1,155 @@
+namespace aws.rule
+
+// TypeScript: packages/aws/src/resources/event-bridge/rule.ts
+
+/// The rule's own params. The targets have other operations.
+priv fn settings() -> Vec<str> {
+    ["Name", "EventBusName", "ScheduleExpression", "EventPattern", "State", "Description", "RoleArn"]
+}
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("State", notation.value("ENABLED"))
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "Name", max: 64 }),
+        key: ["Name", "EventBusName"],
+        defaults,
+        blocks: ["aws/eventBridge/EventBus"],
+    }
+}
+
+/// The params that name the rule in the operations on its targets.
+priv fn rule_of(i: notation.Instance) -> Map<str, std.json.Value> {
+    let out = notation.pick(i.params, ["EventBusName"])
+    out.insert("Rule", i.get("Name") ?? .Null)
+    out
+}
+
+/// EventBridge can answer 200 and still refuse a target.
+priv fn check_targets(answer: std.json.Value) fails { notation.Fault } {
+    for entry in notation.items(notation.at(answer, "FailedEntries")) {
+        let code = notation.at(entry, "ErrorCode").as_str() ?? ""
+        let text = notation.at(entry, "ErrorMessage").as_str() ?? ""
+        fail .Refused("$code: $text (target ${notation.at(entry, "TargetId").as_str() ?? ""})")
+    }
+}
+
+const TRIES: u64 = 20
+
+/// Calls an operation on the targets, and calls it again if another change to the
+/// rule was in progress.
+priv fn change_targets(
+    operation: str,
+    params: Map<str, std.json.Value>,
+) needs { aws.Client } fails { notation.Fault } {
+    for i in 1..=TRIES {
+        try {
+            check_targets(aws.event_bus_resource.events(operation, params)?)?
+            return
+        } catch {
+            fault => {
+                if i == TRIES || !fault.message().starts_with("ConcurrentModificationException") {
+                    fail fault
+                }
+                aws.Client.wait(1500)
+            },
+        }
+    }
+}
+
+priv fn put_targets(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let params = rule_of(i)
+    params.insert("Targets", i.params.get_cloned("Targets") ?? .Null)
+    change_targets("PutTargets", params)?
+}
+
+priv fn remove_targets(i: notation.Instance, ids: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    if ids.is_empty() {
+        return
+    }
+    let params = rule_of(i)
+    params.insert("Ids", notation.value(ids))
+    change_targets("RemoveTargets", params)?
+}
+
+priv fn targets(i: notation.Instance) -> Vec<std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let found: Vec<std.json.Value> = []
+    let params = rule_of(i)
+    while true {
+        let page = aws.event_bus_resource.events("ListTargetsByRule", params)?
+        for target in notation.items(notation.at(page, "Targets")) {
+            found.push(target.clone())
+        }
+        let next = notation.at(page, "NextToken")
+        if next.is_null() {
+            break
+        }
+        params.insert("NextToken", next)
+    }
+    found
+}
+
+priv fn target_ids(list: Vec<std.json.Value>) -> Vec<str> {
+    [notation.at(target, "Id").as_str() ?? "" for target in list]
+}
+
+priv fn describe(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let key = notation.pick(i.params, ["Name", "EventBusName"])
+    notation.members(aws.event_bus_resource.events("DescribeRule", key)?)
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    // `PutRule` changes a rule that is there, so this looks for it first.
+    let is_there = try {
+        let _ = describe(i)?
+        true
+    } catch {
+        fault => if fault is .NotFound(_) { false } else { fail fault },
+    }
+    if is_there {
+        fail .Exists("there is already a rule ${i.text("Name")}")
+    }
+    let _ = aws.event_bus_resource.events("PutRule", notation.pick(i.params, settings()))?
+    try { put_targets(i)? } catch {
+        fault => {
+            // Without its targets, the rule would match events and lose them.
+            try { delete(i)? } catch {
+                // The rule is there, so the create isn't refused.
+                left => fail .Unknown("${fault.message()}, and the rule could not be deleted: ${left.message()}"),
+            }
+            fail .Refused("the rule was deleted again, because its targets were not put: ${fault.message()}")
+        },
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let found = describe(i)?
+    let names = settings()
+    names.push("Arn")
+    let out = notation.pick(found, names)
+    if (found.get_cloned("EventPattern") ?? .Null).as_str() is .Some(text) {
+        // The app's pattern has no spaces, and AWS can return it with some.
+        let compact = (try std.json.Value.parse(text)).ok() ?? notation.value(text)
+        out.insert("EventPattern", notation.value(compact.encode()))
+    }
+    out.insert("Targets", notation.value(targets(i)?))
+    out
+}
+
+/// `PutRule` removes the settings that it isn't given, so it gets all of them.
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let _ = aws.event_bus_resource.events("PutRule", notation.pick(i.params, settings()))?
+    if changed.contains("Targets") {
+        let wanted = target_ids(notation.items(i.params.get_cloned("Targets") ?? .Null))
+        // A rule can have 5 targets, so the old ones go first.
+        remove_targets(i, [id.clone() for id in target_ids(targets(i)?) if !wanted.contains(id)])?
+        put_targets(i)?
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    // AWS doesn't delete a rule that has targets.
+    remove_targets(i, target_ids(targets(i)?))?
+    let _ = aws.event_bus_resource.events("DeleteRule", notation.pick(i.params, ["Name", "EventBusName"]))?
+}

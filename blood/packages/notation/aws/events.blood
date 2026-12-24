@@ -102,6 +102,8 @@ priv fn turn_of(id: str, event: str) -> Turn {
         return turn
     }
     let body = match json.get_view("detail") {
+        // The detail of a scheduled event is empty, so a `Tick` is the whole event.
+        .Some(_) if text_at(json, "source") == "aws.events" => event.clone(),
         .Some(detail) => detail.encode(),
         .None => event.clone(),
     }
@@ -234,6 +236,7 @@ priv fn http_request(event: std.json.Value) -> notation.Request {
         path: texts_at(event, "pathParameters"),
         query: texts_at(event, "queryStringParameters"),
         headers: texts_at(event, "headers"),
+        claims: texts_at(notation.at(event, "requestContext.authorizer.jwt"), "claims"),
         body,
     }
 }

@@ -1,0 +1,380 @@
+namespace aws
+
+// TypeScript: packages/aws/src/event-bridge/pattern.ts
+// What EventBridge can match:
+// https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-pattern-operators.html
+
+/// Lets infra code pick events by the fields of their detail:
+///
+///     @derive(std.Json, aws.Detail)
+///     pub struct Order { pub id: str, pub total: u64 }
+///
+///     Order.pattern(id: .StartsWith("web-"), total: .AtLeast(100))
+///
+/// `<struct>.pattern` has an option for each field of the struct:
+///
+/// | Field | Option |
+/// |---|---|
+/// | Text | `Text` |
+/// | A number | `Number` |
+/// | A `bool`, or an enum without fields | `Choice` |
+/// | A struct that has this derive | A `Pattern`, such as `Address.pattern(..)` |
+///
+/// An `Option` has the option of what is inside it. So does a list, which matches
+/// if one of its items does. Other fields, such as a map, have no option.
+@deriver(
+    derive_detail,
+    outputs: ["struct {T}.Pattern", "fn {T}.pattern"],
+    forward_derives: ["{T}.Pattern"],
+    uses: [notation.Infra, std.Json, std.Option, std.Vec, Text, Number, Choice, Pattern, any_text, any_number, any_choice, any_detail, pattern_of],
+)
+pub trait Detail {}
+
+/// Which events of type `T` a rule matches.
+pub struct Pattern<T> {
+    /// The fields that have to match, in EventBridge's format.
+    priv fields: std.json.Value
+    priv detail: Option<fn(T) -> ()> = .None
+}
+
+/// What a text has to be.
+pub enum Text {
+    Any
+    Is(str)
+    OneOf(Vec<str>)
+    IsNot(str)
+    NoneOf(Vec<str>)
+    StartsWith(str)
+    EndsWith(str)
+    /// `*` matches any characters, as in `*.png`.
+    Like(str)
+}
+
+/// What a number has to be.
+pub enum Number<T> {
+    Any
+    Is(T)
+    OneOf(Vec<T>)
+    IsNot(T)
+    NoneOf(Vec<T>)
+    Above(T)
+    AtLeast(T)
+    Below(T)
+    AtMost(T)
+    /// Both ends match too.
+    Between { from: T, to: T }
+}
+
+/// What a value that isn't text or a number has to be.
+pub enum Choice<T> {
+    Any
+    Is(T)
+    OneOf(Vec<T>)
+}
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    notation.value(items)
+}
+
+/// `{ <name>: value }`
+priv fn matcher<V: std.Json>(name: str, value: V) -> std.json.Value {
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert(name.clone(), notation.value(value))
+    notation.value(out)
+}
+
+priv fn compare<T: std.Json>(sign: str, number: T) -> std.json.Value {
+    matcher("numeric", list([notation.value(sign), notation.value(number)]))
+}
+
+priv fn Text.matchers(text: Text) -> std.json.Value {
+    match text {
+        .Any => .Null,
+        .Is(x) => list([notation.value(x)]),
+        .OneOf(xs) => notation.value(xs),
+        .IsNot(x) => list([matcher("anything-but", x)]),
+        .NoneOf(xs) => list([matcher("anything-but", xs)]),
+        .StartsWith(x) => list([matcher("prefix", x)]),
+        .EndsWith(x) => list([matcher("suffix", x)]),
+        .Like(x) => list([matcher("wildcard", x)]),
+    }
+}
+
+priv fn Number.matchers<T: std.Json>(number: Number<T>) -> std.json.Value {
+    match number {
+        .Any => .Null,
+        .Is(x) => list([compare("=", x)]),
+        .OneOf(xs) => list([compare("=", x) for x in xs]),
+        .IsNot(x) => list([matcher("anything-but", x)]),
+        .NoneOf(xs) => list([matcher("anything-but", xs)]),
+        .Above(x) => list([compare(">", x)]),
+        .AtLeast(x) => list([compare(">=", x)]),
+        .Below(x) => list([compare("<", x)]),
+        .AtMost(x) => list([compare("<=", x)]),
+        .Between { from, to } => list([matcher("numeric", list([
+            notation.value(">="),
+            notation.value(from),
+            notation.value("<="),
+            notation.value(to),
+        ]))]),
+    }
+}
+
+priv fn Choice.matchers<T: std.Json>(choice: Choice<T>) -> std.json.Value {
+    match choice {
+        .Any => .Null,
+        .Is(x) => list([notation.value(x)]),
+        .OneOf(xs) => notation.value(xs),
+    }
+}
+
+// The derive uses these as the defaults of the options.
+
+pub fn any_text() -> Text {
+    .Any
+}
+
+pub fn any_number<T>() -> Number<T> {
+    .Any
+}
+
+pub fn any_choice<T>() -> Choice<T> {
+    .Any
+}
+
+pub fn any_detail<T>() -> Pattern<T> {
+    Pattern { fields: .Null }
+}
+
+// The options of a pattern only have to be written.
+
+priv fn write_only(at: u64) -> std.json.Bad {
+    std.json.Bad { at, expected: "nothing, because patterns are only written", found: .Other }
+}
+
+impl std.Json for Text {
+    fn to_json(x: Text, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.matchers(), mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Text fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Text fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn absent() -> Text fails { std.json.Bad } {
+        fail write_only(0)
+    }
+}
+
+impl<T: std.Json> std.Json for Number<T> {
+    fn to_json(x: Number<T>, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.matchers(), mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Number<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Number<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn absent() -> Number<T> fails { std.json.Bad } {
+        fail write_only(0)
+    }
+}
+
+impl<T: std.Json> std.Json for Choice<T> {
+    fn to_json(x: Choice<T>, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.matchers(), mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Choice<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Choice<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn absent() -> Choice<T> fails { std.json.Bad } {
+        fail write_only(0)
+    }
+}
+
+impl<T> std.Json for Pattern<T> {
+    fn to_json(x: Pattern<T>, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.fields, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Pattern<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Pattern<T> fails { std.json.Bad } {
+        fail write_only(at)
+    }
+
+    fn absent() -> Pattern<T> fails { std.json.Bad } {
+        fail write_only(0)
+    }
+}
+
+/// Generated `<struct>.pattern` functions call this with the options.
+pub fn pattern_of<T: std.Json, P: std.Json>(options: P) -> Pattern<T> needs { notation.Infra } {
+    let given = notation.members(notation.value(options))
+    let fields: Map<str, std.json.Value> = Map.new()
+    for name in given.keys_view() {
+        let value = given.get_cloned(name) ?? .Null
+        if value.is_null() {
+            continue
+        }
+        // EventBridge would accept a wrong name, and the rule would match nothing.
+        match json_name<T>(name) {
+            .Some(found) => fields.insert(found, value),
+            .None => notation.Infra.refuse("a pattern has the field $name, but no field in the event's JSON has this name in snake_case, camelCase, PascalCase or kebab-case"),
+        }
+    }
+    Pattern { fields: if fields.len() == 0 { .Null } else { notation.value(fields) } }
+}
+
+/// The name that the field `name` has in the JSON of a `T`.
+///
+/// `<struct>.Pattern` gets the attribute `rename` from the struct's fields, but a
+/// deriver can't see `rename_all` on the struct. So this tries its names.
+priv fn json_name<T: std.Json>(name: str) -> Option<str> {
+    let words = name.split("_")
+    let capitals = [capitalized(word) for word in words]
+    let camel = capitals.clone()
+    camel[0] = words[0].clone()
+    for wire in [
+        name.clone(),
+        std.text.join(camel, ""),
+        std.text.join(capitals, ""),
+        std.text.join(words, "-"),
+    ] {
+        if has_field<T>(wire) {
+            return .Some(wire.clone())
+        }
+    }
+    .None
+}
+
+/// Whether the JSON of a `T` has the field `name`. A field that a `T` has refuses
+/// this list, and a field that it doesn't have is ignored.
+priv fn has_field<T: std.Json>(name: str) -> bool {
+    try {
+        let _ = std.json.decode<T>("{\"$name\":[[[[]]]]}")?
+        false
+    } catch {
+        std.json.Bad { found, .. } => found == .OpenList,
+    }
+}
+
+priv fn capitalized(word: str) -> str {
+    if word.is_empty() { "" } else { "${std.text.upper(word[0..1])}${word[1..word.len()]}" }
+}
+
+pub fn derive_detail(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { detail_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+/// The name of the option type for a field of type `ty`, without its namespace,
+/// and the type argument that it takes. It is `.None` if a pattern can't match
+/// the field.
+priv fn option_of(s: std.meta.Schema, ty: std.meta.Ty) -> Option<(str, std.meta.Ty)> {
+    match std.meta.ty_node(s, ty) {
+        .Str => .Some(("text", ty)),
+        .Bool => .Some(("choice", ty)),
+        .Scalar { .. } => .Some(("number", ty)),
+        .Named { def, .. } => {
+            for wrapper in ["std.Option", "std.Vec"] {
+                if std.meta.instance_item(s, ty, wrapper) is .Some(inside) {
+                    return option_of(s, inside)
+                }
+            }
+            match std.meta.def_info(s, def).shape {
+                .Struct { .. } => .Some(("detail", ty)),
+                .Enum { variants, .. } => {
+                    for v in variants {
+                        if !v.fields.is_empty() {
+                            return .None
+                        }
+                    }
+                    .Some(("choice", ty))
+                },
+                _ => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+priv fn detail_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    if !(info.shape is .Struct { .. }) {
+        fail std.meta.Refused { field: "", reason: "the detail of an event with a pattern is a struct" }
+    }
+    let b = std.meta.builder(s)
+    let fields: Vec<std.meta.StructField> = []
+    for f in s.fields() {
+        let .Some((option, arg)) = option_of(s, f.ty) else { continue }
+        let (name, args): (str, Vec<std.meta.Ty>) = match option {
+            "text" => ("aws.Text", []),
+            "number" => ("aws.Number", [arg]),
+            "choice" => ("aws.Choice", [arg]),
+            _ => ("aws.Pattern", [arg]),
+        }
+        let ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: args.clone() })
+        let any = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "aws.any_$option")?,
+            type_args: args,
+            has_member: false,
+            member: "",
+            args: [],
+        })
+        fields.push(std.meta.StructField {
+            name: f.name.clone(),
+            ty,
+            default: .Some(any),
+            source_field: .Some(f.name.clone()),
+        })
+    }
+    let self_ty = std.meta.named_ty(mut b, s.target)
+    let options_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
+    let pattern_ty = std.meta.push_ty(mut b, .Named {
+        def: std.meta.declared_use(s, "aws.Pattern")?,
+        args: [self_ty],
+    })
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let options = std.meta.param(mut b, 0)
+    let body = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "aws.pattern_of")?,
+        type_args: [self_ty, options_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(options)],
+    })
+    std.meta.items(b, [
+        .Struct {
+            name: "${info.name}.Pattern",
+            fields,
+            forward_attrs: [std.meta.ForwardAttr {
+                owner: std.meta.declared_use(s, "std.Json")?,
+                keep: ["rename"],
+            }],
+        },
+        .Fn {
+            name: "${info.name}.pattern",
+            params: [notation.param_sig("options", options_ty)],
+            return_type: pattern_ty,
+            needs: [infra_ty],
+            overflow: .Default,
+            body,
+        },
+    ])
+}

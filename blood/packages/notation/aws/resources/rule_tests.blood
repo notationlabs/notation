@@ -1,0 +1,123 @@
+namespace aws.rule
+
+/// EventBridge with a rule or without one. It keeps the operations that it gets.
+priv struct TestBridge {
+    priv has_rule: bool
+    priv refuses_targets: bool = false
+    priv calls: Vec<str> = []
+}
+
+priv fn TestBridge.answer(mut bridge: TestBridge, call: aws.Call) -> aws.Answer {
+    let operation = call.headers[1].replace("x-amz-target: AWSEvents.", "")
+    bridge.calls.push(operation.clone())
+    let there = bridge.has_rule
+    let body = match operation {
+        "PutRule" => {
+            bridge.has_rule = true
+            "{}"
+        },
+        "DeleteRule" => {
+            bridge.has_rule = false
+            "{}"
+        },
+        "DescribeRule" => "{\"Name\":\"r\",\"Arn\":\"arn\",\"EventPattern\":\"{ \\\"source\\\": [\\\"shop\\\"] }\"}",
+        "ListTargetsByRule" => if call.body.contains("NextToken") {
+            "{\"Targets\":[{\"Id\":\"b\"}]}"
+        } else {
+            "{\"Targets\":[{\"Id\":\"a\"}],\"NextToken\":\"2\"}"
+        },
+        "PutTargets" => if bridge.refuses_targets {
+            "{\"FailedEntryCount\":1,\"FailedEntries\":[{\"TargetId\":\"b\",\"ErrorCode\":\"Odd\"}]}"
+        } else {
+            "{}"
+        },
+        "RemoveTargets" => {
+            bridge.calls.push(call.body.clone())
+            "{}"
+        },
+        _ => "{}",
+    }
+    if !there && operation == "DescribeRule" {
+        return aws.Answer { status: 400, error: "", body: "{\"__type\":\"ResourceNotFoundException\"}" }
+    }
+    aws.Answer { status: 200, error: "", body }
+}
+
+priv layer TestClient(move bridge: std.sync.Shared<std.sync.Mutex<TestBridge>>): aws.Client {
+    fn aws_region() -> str {
+        "eu-west-1"
+    }
+
+    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(bridge) { mut b => b.answer(call) }
+    }
+
+    fn wait(milliseconds: u64) {}
+}
+
+priv fn test_rule() -> notation.Instance {
+    let params = (try std.json.Value.parse("""
+{"Name":"r","EventBusName":"default","EventPattern":"{}","Targets":[{"Id":"b","Arn":"f"}]}
+""")).ok() ?? .Null
+    notation.Instance { id: "r", kind: "aws/eventBridge/rule", params: notation.members(params), outputs: Map.new() }
+}
+
+priv fn test_bridge(has_rule: bool, refuses_targets: bool) -> std.sync.Shared<std.sync.Mutex<TestBridge>> {
+    std.sync.Shared.new_mutex<TestBridge>(TestBridge { has_rule, refuses_targets })
+}
+
+/// The operations that EventBridge got.
+priv fn calls_of(move bridge: std.sync.Shared<std.sync.Mutex<TestBridge>>) -> str {
+    let calls = std.sync.Shared.with_mutex(bridge) { mut b => std.text.join(b.calls, " ") }
+    std.sync.Shared.release_mutex(move bridge)
+    calls
+}
+
+/// How an operation ended.
+priv fn ended(result: Result<Map<str, std.json.Value>, notation.Fault>) -> str {
+    match result {
+        .Ok(_) => "ok",
+        .Err(.NotFound(_)) => "not found",
+        .Err(.Exists(_)) => "exists",
+        .Err(.Unknown(_)) => "unknown",
+        .Err(.Refused(_)) => "refused",
+    }
+}
+
+test "create puts the rule, then its targets" {
+    let bridge = test_bridge(false, false)
+    let end = provide { TestClient(bridge.share()) } { ended(try create(test_rule())) }
+    assert end == "ok"
+    assert calls_of(move bridge) == "DescribeRule PutRule PutTargets"
+}
+
+test "create doesn't change a rule that is there" {
+    let bridge = test_bridge(true, false)
+    let end = provide { TestClient(bridge.share()) } { ended(try create(test_rule())) }
+    assert end == "exists"
+    assert calls_of(move bridge) == "DescribeRule"
+}
+
+test "create deletes the rule if a target is refused" {
+    let bridge = test_bridge(false, true)
+    let end = provide { TestClient(bridge.share()) } { ended(try create(test_rule())) }
+    assert end == "refused"
+    assert calls_of(move bridge).ends_with(" DeleteRule")
+}
+
+test "read returns every page of targets, and the pattern without spaces" {
+    let bridge = test_bridge(true, false)
+    let found = provide { TestClient(bridge.share()) } { (try read(test_rule())).ok() ?? Map.new() }
+    let _ = calls_of(move bridge)
+    assert notation.items(found.get("Targets")?).len() == 2
+    assert found.get("EventPattern")?.as_str() == .Some("{\"source\":[\"shop\"]}")
+    assert found.get("Arn")?.as_str() == .Some("arn")
+}
+
+test "update removes the targets that aren't in the code any more" {
+    let bridge = test_bridge(true, false)
+    let updated = provide { TestClient(bridge.share()) } { (try update(test_rule(), ["Targets"])).is_ok() }
+    assert updated
+    assert calls_of(move bridge)
+        == "PutRule ListTargetsByRule ListTargetsByRule RemoveTargets {\"EventBusName\":\"default\",\"Rule\":\"r\",\"Ids\":[\"a\"]} PutTargets"
+}

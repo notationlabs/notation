@@ -3,6 +3,9 @@ namespace aws
 // TypeScript: packages/aws/src/lambda/lambda.ts
 
 /// Lets infra code declare a function as an AWS Lambda function.
+///
+/// The derive of `Claims` implements this for its type too. That is how this
+/// derive sees that a parameter is claims.
 @deriver(
     derive_lambda,
     attrs: notation.ParamAttrs,
@@ -15,7 +18,7 @@ namespace aws
         notation.read_param,
         notation.read_body,
         notation.replied,
-        notation.finished,
+        notation.replied_nothing,
         notation.failed,
         notation.signature,
         std.Option,
@@ -24,16 +27,19 @@ namespace aws
         LambdaOptions,
         LambdaOptions.default,
         declare_lambda,
+        read_claims,
     ],
 )
 pub trait Lambda {}
 
-/// A declared Lambda function. `E` is the type of its body, or
-/// `notation.Request` if it also takes something else from a request.
+/// A declared Lambda function. `E` is the type of its body, `()` if it takes
+/// nothing, or `notation.Request` if it also takes something else from a request.
+/// `C` is the type of the claims that it takes, or `()`.
 @derive(Copy)
-pub struct Function<E> {
+pub struct Function<E, C = ()> {
     pub id: notation.Id
     pub event: Option<fn(E) -> ()> = .None
+    pub claims: Option<fn(C) -> ()> = .None
 }
 
 @derive(Copy)
@@ -60,6 +66,7 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
             provider: "aws.Provider",
             options: "aws.LambdaOptions",
             default_options: .Some("aws.LambdaOptions.default"),
+            claims: .Some("aws.read_claims"),
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -197,15 +204,45 @@ pub fn offer_to_lambda(
     })
 }
 
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct PermissionParams {
+    priv function_name: notation.Output
+    priv statement_id: str
+    priv action: str
+    priv principal: str
+    priv source_arn: notation.Output
+}
+
+/// Lets the AWS service `principal` call the function for `source`, an ARN. `id`
+/// is the ID of the permission.
+priv fn allow_calls(id: str, function: notation.Id, principal: str, source: notation.Output) needs { Infra } {
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(),
+        kind: "aws/lambda/LambdaPermission",
+        group: .Some(notation.Group { kind: "Lambda", id: function.text() }),
+        params: notation.params(PermissionParams {
+            function_name: notation.output(lambda_resource(function), "FunctionName"),
+            statement_id: statement_id(id),
+            action: "lambda:InvokeFunction",
+            principal: principal.clone(),
+            source_arn: source.clone(),
+        }),
+        depends_on: [lambda_resource(function)],
+        // A permission has no update, so any change replaces it.
+        fixed: ["Action", "Principal", "SourceArn"],
+    })
+}
+
 /// Declares a Lambda function, with its role, policy, log group and code.
 /// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
 ///
 /// The `notation` command builds the code, and gives the zip file its params.
-pub fn declare_lambda<E>(
+pub fn declare_lambda<E, C>(
     name: str,
     signature: notation.Signature,
     options: LambdaOptions,
-) -> Function<E> needs { Infra } {
+) -> Function<E, C> needs { Infra } {
     let id = notation.checked_id("a function", name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })

@@ -4,8 +4,8 @@ pub fn replied<R: std.Json>(result: R) -> Reply {
     .Ok(std.json.encode(result))
 }
 
-/// The reply of a function that returns `()`.
-pub fn finished(_result: ()) -> Reply {
+/// The reply of a function that returns nothing.
+pub fn replied_nothing(result: ()) -> Reply {
     .Ok("null")
 }
 
@@ -71,6 +71,12 @@ pub struct FunctionNode {
     pub options: str
     /// Returns the default options. Without it, the options are required.
     pub default_options: Option<str> = .None
+    /// Reads the claims of a token from a `Request`. With it, a parameter can be
+    /// claims, and `handle` and `declare` take the type of the claims too.
+    ///
+    /// A parameter is claims if its type implements the trait that is derived.
+    /// A deriver can't see which other traits a type implements.
+    pub claims: Option<str> = .None
 }
 
 /// Writes `<fn>.<node>` and `<fn>.handle` for a function.
@@ -84,7 +90,7 @@ pub struct FunctionNode {
 ///
 /// A parameter that is text, a number or a `bool` comes from the path or the
 /// query string, or from a header if it has the attribute `header`. A parameter
-/// of another type is the body.
+/// of another type is the body, or the claims of a token. See `FunctionNode`.
 pub fn derive_function(
     s: std.meta.Schema,
     node: FunctionNode,
@@ -118,7 +124,23 @@ pub fn derive_function(
     let args: Vec<std.meta.CallArg> = []
     let plain: Vec<str> = []
     let body: Option<std.meta.ParamSig> = .None
+    let unit_ty = std.meta.push_ty(mut b, .Unit)
+    let claims_ty = unit_ty
+    let claims_path = ""
     for p in sig.params {
+        if node.claims is .Some(reader) && std.meta.has_impl(s, p.ty) {
+            if !claims_path.is_empty() {
+                fail std.meta.Refused { field: p.name.clone(), reason: "a function takes the claims of one token" }
+            }
+            claims_ty = p.ty
+            if std.meta.ty_node(s, p.ty) is .Named { def, .. } {
+                claims_path = std.meta.def_info(s, def).path.clone()
+            }
+            let read = read_call(s, mut b, reader, p.ty, [request])?
+            let value = std.meta.push_expr(mut b, .Propagate { value: read })
+            args.push(std.meta.CallArg { convention: p.convention, value })
+            continue
+        }
         let header = std.meta.attr_str(p.attrs, "header", "")?
         let read = match plain_type(s, p.ty)? {
             .Some(quoted) => {
@@ -148,21 +170,26 @@ pub fn derive_function(
         args.push(std.meta.CallArg { convention: p.convention, value })
     }
     // A queue can call a function that takes only a body, and the queue's
-    // messages have the type of the body.
-    let event_ty = request_ty
+    // messages have the type of the body. A schedule can call a function that
+    // takes nothing.
+    let event_ty = if sig.params.is_empty() { unit_ty } else { request_ty }
     if body is .Some(p) && sig.params.len() == 1 {
         event_ty = p.ty
     }
+    let handle_args: Vec<std.meta.Ty> = [event_ty]
+    if node.claims.is_some() {
+        handle_args.push(claims_ty)
+    }
     let handle_ty = std.meta.push_ty(mut b, .Named {
         def: std.meta.declared_use(s, node.handle)?,
-        args: [event_ty],
+        args: handle_args.clone(),
     })
     let result = std.meta.fn_call(mut b, s.target, args)
     if !sig.fails.is_empty() {
         result = std.meta.push_expr(mut b, .Propagate { value: result })
     }
     let replied = if std.meta.ty_node(s, sig.return_type) is .Unit {
-        std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.finished")?, [std.meta.read_arg(result)])
+        std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.replied_nothing")?, [std.meta.read_arg(result)])
     } else {
         std.meta.push_expr(mut b, .Call {
             callee: std.meta.declared_use(s, "notation.replied")?,
@@ -188,17 +215,19 @@ pub fn derive_function(
         .None => "",
     }
     let body_e = std.meta.str_lit(mut b, body_name)
+    let claims_e = std.meta.str_lit(mut b, claims_path)
     let signature = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.signature")?, [
         std.meta.read_arg(path_e),
         std.meta.read_arg(needs_e),
         std.meta.read_arg(plain_e),
         std.meta.read_arg(body_e),
+        std.meta.read_arg(claims_e),
     ])
     let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
     let options_e = std.meta.param(mut b, 0)
     let declared = std.meta.push_expr(mut b, .Call {
         callee: declare_fn,
-        type_args: [event_ty],
+        type_args: handle_args.clone(),
         has_member: false,
         member: "",
         args: [
@@ -233,7 +262,7 @@ pub fn derive_function(
         let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, path)?, [])
         let declared_plain = std.meta.push_expr(mut b, .Call {
             callee: declare_fn,
-            type_args: [event_ty],
+            type_args: handle_args.clone(),
             has_member: false,
             member: "",
             args: [
@@ -272,7 +301,7 @@ priv fn read_call(
 
 /// Whether a type that fits in a URL is text, which needs quotes in JSON. It is
 /// `.None` for a type that has to be a body.
-priv fn plain_type(s: std.meta.Schema, ty: std.meta.Ty) -> Option<bool> fails { std.meta.Refused } {
+pub fn plain_type(s: std.meta.Schema, ty: std.meta.Ty) -> Option<bool> fails { std.meta.Refused } {
     match std.meta.ty_node(s, ty) {
         .Str => .Some(true),
         .Bool | .Scalar { .. } => .Some(false),

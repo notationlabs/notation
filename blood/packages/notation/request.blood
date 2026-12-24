@@ -12,10 +12,13 @@ pub struct Request {
     pub query: Map<str, str> = Map.new()
     /// The names are in lower case.
     pub headers: Map<str, str> = Map.new()
+    /// The claims of the token that an authorizer checked.
+    pub claims: Map<str, str> = Map.new()
     pub body: str = ""
 }
 
-/// Why a function didn't run. The caller gets a 400.
+/// Why a function didn't run. The caller gets a 400, or a 403 if the token is
+/// valid but doesn't have the claims that the function takes.
 @derive(std.Json, Error)
 @Error(status: 400)
 pub enum BadRequest {
@@ -23,6 +26,9 @@ pub enum BadRequest {
     UnreadableEvent
     /// A parameter is missing, or has the wrong type.
     UnreadableParameter { name: str }
+    /// A claim of the token is missing, or has the wrong type.
+    @Error(status: 403)
+    UnreadableClaim { name: str }
 }
 
 /// The attributes of a function's parameter, as in `@aws.Lambda(header: "X-Tenant")`.
@@ -51,17 +57,20 @@ pub fn read_param<T: std.Json>(
     } else {
         request.query.get_cloned(name)
     }
+    read_plain<T>(raw, quoted) ?? fail .UnreadableParameter { name: name.clone() }
+}
+
+/// Text as a `T`, or `.None` if it isn't one. `quoted` is whether a `T` is text.
+pub fn read_plain<T: std.Json>(raw: Option<str>, quoted: bool) -> Option<T> {
     // An `Option` reads `null` as `.None`, and other types refuse it.
     let json = match raw {
         .Some(text) => if quoted { std.json.encode(text) } else { text.clone() },
         .None => "null",
     }
     if raw is .Some("null") && !quoted {
-        fail .UnreadableParameter { name: name.clone() }
+        return .None
     }
-    try { std.json.decode<T>(json)? } catch {
-        std.json.Bad { .. } => fail .UnreadableParameter { name: name.clone() },
-    }
+    (try std.json.decode<T>(json)).ok()
 }
 
 /// What a function takes and needs.
@@ -74,16 +83,19 @@ pub struct Signature {
     pub params: Vec<str>
     /// The parameter that is the body.
     pub body: Option<str>
+    /// The full name of the type of the claims that it takes.
+    pub claims: Option<str>
 }
 
 /// Generated functions call this. `needs` and `params` have a space between the
-/// names, and `body` is empty without a body.
-pub fn signature(path: str, needs: str, params: str, body: str) -> Signature {
+/// names, and `body` and `claims` are empty if the function doesn't take them.
+pub fn signature(path: str, needs: str, params: str, body: str, claims: str) -> Signature {
     Signature {
         path: path.clone(),
         needs: words(needs),
         params: words(params),
         body: if body.is_empty() { .None } else { .Some(body.clone()) },
+        claims: if claims.is_empty() { .None } else { .Some(claims.clone()) },
     }
 }
 
@@ -99,6 +111,7 @@ pub fn Signature.function(s: Signature, id: str, kind: str, resource: str) -> Fu
         needs: s.needs.clone(),
         params: s.params.clone(),
         body: s.body.clone(),
+        claims: s.claims.clone(),
         kind: kind.clone(),
         resource: resource.clone(),
     }

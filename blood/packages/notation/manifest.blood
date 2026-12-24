@@ -29,6 +29,10 @@ pub struct Function {
     pub params: Vec<str> = []
     /// The parameter that is the body.
     pub body: Option<str> = .None
+    /// The full name of the type of the claims that it takes. Only a route with
+    /// an authorizer can call such a function.
+    @std.Json(omit_empty)
+    pub claims: Option<str> = .None
     /// What it runs on, `Lambda` or `Worker`.
     pub kind: str
     /// The ID of its main resource, such as `lambda:checkout`.

@@ -1,0 +1,8 @@
+namespace orders
+
+/// What happens to orders.
+@derive(aws.EventBus)
+pub service OrderEvents {
+    fn order_placed(order: Order)
+    fn order_shipped(shipment: Shipment)
+}

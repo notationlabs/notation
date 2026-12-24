@@ -28,17 +28,9 @@ priv struct StageParams {
 
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
-priv struct PermissionParams {
-    priv function_name: notation.Output
-    priv statement_id: str
-    priv action: str
-    priv principal: str
-    priv source_arn: notation.Output
-}
-
-@derive(std.Json)
-@std.Json(rename_all: "PascalCase")
 priv struct RouteParams {
+    @std.Json(omit_empty)
+    priv authorizer_id: Option<notation.Output>
     priv api_id: notation.Output
     priv target: notation.Joined
     priv authorization_scopes: Vec<str>
@@ -116,7 +108,21 @@ priv fn path_params(path: str) -> Vec<str> {
     ]
 }
 
-priv fn check_route(key: str, path: str, function: notation.Function) needs { Infra } {
+/// What a route asks of a request before it calls the function.
+priv struct Guard {
+    /// The ID of the authorizer's resource.
+    priv authorizer: str
+    priv scopes: Vec<str>
+    /// The full name of the type of the token's claims.
+    priv claims: str
+}
+
+priv fn check_route(
+    key: str,
+    path: str,
+    function: notation.Function,
+    guard: Option<Guard>,
+) needs { Infra } {
     for name in path_params(path) {
         if !function.params.contains(name) {
             notation.Infra.refuse("the route $key has {$name}, but ${function.path} has no parameter called $name")
@@ -125,9 +131,20 @@ priv fn check_route(key: str, path: str, function: notation.Function) needs { In
     if key.starts_with("GET ") && function.body is .Some(body) {
         notation.Infra.refuse("the route $key has no body, but ${function.path} takes one, called $body")
     }
+    // A function that takes claims doesn't compile on a route without a guard.
+    if guard is .Some(g) && function.claims is .Some(claims) && claims != g.claims {
+        let given = if g.claims.is_empty() { "no claims" } else { g.claims.clone() }
+        notation.Infra.refuse("the authorizer of the route $key gives $given, but ${function.path} takes $claims")
+    }
 }
 
-priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { Infra } {
+priv fn route(
+    api: Api,
+    method: str,
+    path: str,
+    function: notation.Id,
+    guard: Option<Guard> = .None,
+) needs { Infra } {
     let api_id = api.id.text()
     let name = function.text()
     let api_resource = "api:$api_id"
@@ -137,11 +154,10 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
     // However many routes a function serves, it needs one integration and one
     // permission for each API.
     if !notation.Infra.declared(integration) {
-        let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
         notation.Infra.declare(notation.Resource {
             id: integration.clone(),
             kind: "aws/apiGateway/LambdaIntegration",
-            group: group.clone(),
+            group: .Some(notation.Group { kind: "Lambda", id: name.clone() }),
             params: notation.params(IntegrationParams {
                 api_id: notation.output(api_resource, "ApiId"),
                 integration_type: "AWS_PROXY",
@@ -152,26 +168,25 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
             }),
             depends_on: [api_resource.clone(), lambda.clone()],
         })
-        notation.Infra.declare(notation.Resource {
-            id: "api-permission:$api_id:$name",
-            kind: "aws/lambda/LambdaPermission",
-            group: group.clone(),
-            params: notation.params(PermissionParams {
-                function_name: notation.output(lambda, "FunctionName"),
-                statement_id: statement_id("api-permission:$api_id:$name"),
-                action: "lambda:InvokeFunction",
-                principal: "apigateway.amazonaws.com",
-                source_arn: notation.output(api_resource, "ExecuteApiSourceArn"),
-            }),
-            depends_on: [lambda.clone()],
-            // A permission has no update, so any change replaces it.
-            fixed: ["Action", "Principal", "SourceArn"],
-        })
+        allow_calls(
+            "api-permission:$api_id:$name",
+            function,
+            "apigateway.amazonaws.com",
+            notation.output(api_resource, "ExecuteApiSourceArn"),
+        )
     }
 
     let key = "$method $path"
     if notation.Infra.function(lambda) is .Some(target) {
-        check_route(key, path, target)
+        check_route(key, path, target, guard)
+    }
+    let scopes: Vec<str> = []
+    let authorization = "NONE"
+    let depends_on: Vec<str> = [api_resource.clone(), integration.clone()]
+    if guard is .Some(g) {
+        scopes = g.scopes.clone()
+        authorization = "JWT"
+        depends_on.push(g.authorizer.clone())
     }
     let route_id = "api-route:$api_id:$key"
     notation.Infra.declare(notation.Resource {
@@ -183,10 +198,14 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
             target: notation.Joined {
                 parts: [notation.value("integrations/"), notation.value(notation.output(integration, "IntegrationId"))],
             },
-            authorization_scopes: [],
+            authorizer_id: match guard {
+                .Some(g) => .Some(notation.output(g.authorizer, "AuthorizerId")),
+                .None => .None,
+            },
+            authorization_scopes: scopes,
             route_key: key,
-            authorization_type: "NONE",
+            authorization_type: authorization,
         }),
-        depends_on: [api_resource, integration],
+        depends_on,
     })
 }

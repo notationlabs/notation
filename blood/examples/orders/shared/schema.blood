@@ -1,0 +1,54 @@
+namespace orders
+
+@derive(aws.Claims)
+pub struct Customer {
+    pub sub: str
+    @aws.Claims(name: "cognito:username")
+    pub username: Option<str>
+    @aws.Claims(name: "cognito:groups")
+    pub groups: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Profile {
+    pub name: str
+    pub is_member: bool
+}
+
+@derive(std.Json)
+pub struct Basket {
+    pub total: u64
+    pub address: Address
+}
+
+@derive(std.Json, aws.Detail)
+@std.Json(rename_all: "camelCase")
+pub struct Address {
+    pub street: str
+    pub country: str
+}
+
+@derive(std.Json, aws.Detail)
+pub struct Order {
+    pub customer: str
+    /// In pence.
+    pub total: u64
+    pub address: Address
+}
+
+@derive(std.Json)
+pub struct Shipment {
+    pub customer: str
+    pub carrier: str
+}
+
+/// A file that S3 stored.
+@derive(std.Json)
+pub struct Label {
+    pub object: LabelObject
+}
+
+@derive(std.Json)
+pub struct LabelObject {
+    pub key: str
+}

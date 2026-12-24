@@ -19,6 +19,9 @@ pub fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.K
         "aws/apiGateway/LambdaIntegration" => .Some(gateway.part_kind(.Integration)),
         "aws/apiGateway/Route" => .Some(gateway.part_kind(.Route)),
         "aws/apiGateway/Authorizer" => .Some(gateway.part_kind(.Authorizer)),
+        "aws/eventBridge/EventBus" => .Some(event_bus_resource.kind()),
+        "aws/eventBridge/DefaultEventBus" => .Some(event_bus_resource.default_kind()),
+        "aws/eventBridge/rule" => .Some(rule.kind()),
         _ => .None,
     }
 }
@@ -45,6 +48,9 @@ pub fn create(
         "aws/apiGateway/LambdaIntegration" => gateway.create_part(.Integration, i)?,
         "aws/apiGateway/Route" => gateway.create_part(.Route, i)?,
         "aws/apiGateway/Authorizer" => gateway.create_part(.Authorizer, i)?,
+        "aws/eventBridge/EventBus" => event_bus_resource.create(i)?,
+        "aws/eventBridge/DefaultEventBus" => event_bus_resource.create_default(i)?,
+        "aws/eventBridge/rule" => rule.create(i)?,
         _ => fail not_here(i),
     }
 }
@@ -78,6 +84,8 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } f
         "aws/apiGateway/LambdaIntegration" => gateway.read_part(.Integration, i)?,
         "aws/apiGateway/Route" => gateway.read_part(.Route, i)?,
         "aws/apiGateway/Authorizer" => gateway.read_part(.Authorizer, i)?,
+        "aws/eventBridge/EventBus" | "aws/eventBridge/DefaultEventBus" => event_bus_resource.read(i)?,
+        "aws/eventBridge/rule" => rule.read(i)?,
         _ => fail not_here(i),
     }
 }
@@ -100,6 +108,7 @@ pub fn update(
         "aws/apiGateway/LambdaIntegration" => gateway.update_part(.Integration, i, changed)?,
         "aws/apiGateway/Route" => gateway.update_part(.Route, i, changed)?,
         "aws/apiGateway/Authorizer" => gateway.update_part(.Authorizer, i, changed)?,
+        "aws/eventBridge/rule" => rule.update(i, changed)?,
         _ => fail not_here(i),
     }
 }
@@ -119,6 +128,10 @@ pub fn delete(i: notation.Instance) needs { Client } fails { notation.Fault } {
         "aws/apiGateway/LambdaIntegration" => gateway.delete_part(.Integration, i)?,
         "aws/apiGateway/Route" => gateway.delete_part(.Route, i)?,
         "aws/apiGateway/Authorizer" => gateway.delete_part(.Authorizer, i)?,
+        "aws/eventBridge/EventBus" => event_bus_resource.delete(i)?,
+        // The bus belongs to the account, so only Notation forgets it.
+        "aws/eventBridge/DefaultEventBus" => (),
+        "aws/eventBridge/rule" => rule.delete(i)?,
         _ => fail not_here(i),
     }
 }

@@ -16,7 +16,7 @@ namespace cloudflare
         notation.read_param,
         notation.read_body,
         notation.replied,
-        notation.finished,
+        notation.replied_nothing,
         notation.failed,
         notation.signature,
         std.Option,
