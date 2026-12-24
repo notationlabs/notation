@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, and `Workflow` block accidental account moves.
 
@@ -214,6 +214,22 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 - `read` returns only `AccountId` and `IndexName`. Drift in an immutable field plans a replace without calling `rejectChange`, so a `Config` or `Description` that `read` returned could delete the vectors of an index that was created again outside notation.
 
 `create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy doesn't take over an existing index after a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an index that has the name.
+
+### Metadata indexes
+
+Cloudflare queues each create and delete of a metadata index, and answers before it applies the change. `VectorizeMetadataIndex` (`packages/cloudflare/src/resources/vectorize/vectorize-metadata-index.ts`) sends the call on the first attempt of `create` or `delete`, and then throws a `ResourceOperationPendingError` with the callback context `{ Queued: true }`. Each later attempt only calls `listMetadataIndexes`, every 15 seconds, until two attempts in a row show the change. A single attempt isn't enough, because for about 12 seconds after a change the call returns sometimes the old list and sometimes the new one. Both operations have to wait:
+
+- `create` has to wait, because Cloudflare drops some queued creates without an error. It keeps 10 metadata indexes for each index, and it keeps the first of several creates for the same property. `create` fails when the list has 10 others, or has the property with another type.
+- `delete` has to wait, because Cloudflare refuses a create for a property whose delete is queued, and a replace sends that create next.
+
+If deploy stops while a create is queued, the next deploy sends the create again. Cloudflare drops the second one. A change to the code before Cloudflare has processed an interrupted change can go wrong:
+
+- If the metadata index is removed or gets another `PropertyName` while its create is queued, the delete finds nothing, and the metadata index appears later without a record.
+- If the metadata index is put back while its delete is queued, deploy still finds it and changes nothing, and Cloudflare then deletes it. The deploy after that creates it again.
+
+A list call that fails while an operation waits doesn't fail the operation. The next attempt lists again.
+
+`rejectChange` and `read` protect a metadata index in the same way as an index, because a new metadata index doesn't cover the vectors that are already stored. `rejectChange` allows a replace that only follows from a replace of the index, which `blocksDeleteOf` causes, because the new index is empty.
 
 ## Workers routes
 

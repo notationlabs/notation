@@ -335,11 +335,27 @@ describe("the form that Cloudflare stores", () => {
     ["TXT", '"a""b"  "c"', '"a" "b" "c"'],
     ["TXT", '"a" ""', '"a" ""'],
     ["TXT", '"a\\;b"', '"a;b"'],
+    ["TXT", '"a" b "c"', '"a" "b" "c"'],
+    ["TXT", '"a"b"c"', '"a" "b" "c"'],
+    ["TXT", '"a" é\\;\\ b "c"', '"a" "\\195\\169; b" "c"'],
+    ["TXT", '"a" b\\"', '"a" "b\\""'],
+    ["TXT", '"a" (b "c") "d"', '"a" "b" "c" "d"'],
+    ["TXT", `"a" ${"b".repeat(256)} "c"`, `"a" "${"b".repeat(255)}" "b" "c"`],
+    ["TXT", '"', '"'],
+    ["TXT", '"a" "b', '"a" "b'],
+    ["TXT", '("a" "b")', '("a" "b")'],
     ["TXT", '"ünï"', '"\\195\\188n\\195\\175"'],
     ["TXT", `"${"a".repeat(300)}"`, `"${"a".repeat(255)}" "${"a".repeat(45)}"`],
   ])("writes the %s content %s as %s", async (Type, Content, expected) => {
     expect((await at({ Type, Content })).Content).toBe(expected);
   });
+
+  it.each(['"a" b"', '"a";"b"', '"a" ; "b"', '"a" ( "b"', '"a" ) "b"'])(
+    "leaves the TXT content %s as it is, for Cloudflare to refuse",
+    async (Content) => {
+      expect((await at({ Type: "TXT", Content })).Content).toBe(Content);
+    },
+  );
 
   const service = { priority: 1, target: ".", value: "" };
   const srv = { priority: 1, weight: 2, port: 443 };

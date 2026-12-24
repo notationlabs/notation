@@ -253,7 +253,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `workflows` | `Workflow` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `r2` | `R2Bucket` |
-| `vectorize` | `VectorizeIndex` |
+| `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `dns` | `DNSRecord` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
