@@ -1,4 +1,4 @@
-// Serves the playground and the docs, and reloads the page when Blood code,
+// Serves the playground and the docs, and updates the page when Blood code,
 // the docs or the page change. Run it with `node blood/playground/server.mjs`.
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -108,7 +108,7 @@ function words(command) {
 function execute(command) {
   const [program, ...args] = words(command);
   if (!["notation", "sim", "blood"].includes(program)) {
-    return { code: 127, output: "This page runs notation, sim and blood." };
+    return { code: 127, output: `${program}: command not found. Try notation, sim, blood, clear or reset.` };
   }
   return new Promise((resolve) => {
     // Its own process group, so that the time limit also stops the children.
@@ -218,7 +218,7 @@ const page = (name, type) => (_, response) => {
 
 const routes = {
   "GET /": page("index.html", "text/html"),
-  "GET /docs": page("docs.html", "text/html"),
+  "GET /docs": page("index.html", "text/html"),
   "GET /style.css": page("style.css", "text/css"),
   ...Object.fromEntries(
     fs.readdirSync(path.join(HERE, "icons")).map((name) => [
@@ -227,7 +227,7 @@ const routes = {
     ]),
   ),
   ...Object.fromEntries(
-    ["shared", "icons", "editor", "files", "graph", "infrastructure", "simulator"].map((name) => [
+    ["docs", "editor", "files", "graph", "icons", "infrastructure", "play", "shared", "simulator", "split", "terminal"].map((name) => [
       `GET /${name}.js`,
       page(`${name}.js`, "text/javascript"),
     ]),
@@ -266,7 +266,7 @@ const server = http.createServer(async (request, response) => {
   // The server runs code, so it answers only its own page. The host check
   // stops DNS rebinding, and the origin check stops other sites.
   const { host, origin } = request.headers;
-  const url = request.url.replace(/^\/docs\/[\w-]+$/, "/docs");
+  const url = request.url.replace(/\?.*/, "").replace(/^\/docs\/[\w-]+$/, "/docs");
   const route = routes[`${request.method} ${url}`];
   if (host !== HOST || (request.method === "POST" && origin !== `http://${HOST}`)) {
     response.writeHead(403).end();
@@ -287,27 +287,34 @@ const server = http.createServer(async (request, response) => {
 });
 
 let changed;
+const kinds = new Set();
 function watch(dir) {
-  fs.watch(dir, { recursive: true }, (_, name) => {
+  fs.watch(path.join(BLOOD, dir), { recursive: true }, (_, name) => {
     if (!/^[^.].*\.(blood|html|css|js|svg|md)$/.test(name ?? "") || name.includes("/.")) return;
+    kinds.add(dir === "playground" ? path.extname(name).slice(1) : "blood");
     clearTimeout(changed);
     changed = setTimeout(refresh, 200);
   });
 }
 
+/** Tells the open pages which kinds of files changed. */
 function refresh() {
   return queue(async () => {
-    sync();
-    try {
-      await buildCommands();
-    } catch (error) {
-      console.error(String(error.stdout || error.message));
+    const mine = [...kinds];
+    kinds.clear();
+    if (mine.includes("blood")) {
+      sync();
+      try {
+        await buildCommands();
+      } catch (error) {
+        console.error(String(error.stdout || error.message));
+      }
     }
-    for (const open of pages) open.write("data: changed\n\n");
+    for (const open of pages) open.write(`data: ${JSON.stringify(mine)}\n\n`);
   });
 }
 
 sync();
 await buildCommands();
-for (const dir of ["packages", "examples", "playground"]) watch(path.join(BLOOD, dir));
+for (const dir of ["packages", "examples", "playground"]) watch(dir);
 server.listen(PORT, "localhost", () => console.log(`http://${HOST}`));

@@ -1,30 +1,8 @@
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Notation docs</title>
-<link rel="icon" href="/icons/logo-badge.svg">
-<link rel="stylesheet" href="/style.css">
-
-<header><a href="/"><img src="/icons/logo.svg" width="161" height="39" alt="Notation"></a></header>
-<nav>
-  <a href="/" title="Playground" aria-label="Playground"><svg class="glyph" aria-hidden="true"><use href="/icons/files.svg#icon"/></svg></a>
-  <a href="/docs" title="Docs" aria-label="Docs" aria-current="page"><svg class="glyph" aria-hidden="true"><use href="/icons/library.svg#icon"/></svg></a>
-</nav>
-
-<main id="docs">
-  <aside>
-    <h2 class="bar">Docs</h2>
-    <div id="pages"></div>
-  </aside>
-  <div id="page"><article></article></div>
-</main>
-
-<script type="module">
 import { icon, isIcon } from "/icons.js";
 import { escape, get, highlight } from "/shared.js";
 
 const $ = (selector) => document.querySelector(selector);
+
 function inline(text) {
   return escape(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -52,21 +30,41 @@ function markdown(text) {
 
 const title = (text) => text.match(/^# (?::[\w-]+: )?(.*)/)[1];
 
-async function showDocs(slug) {
-  const pages = await get("/pages");
-  const page = pages.find((p) => p.slug === slug) ?? (slug === "reference" ? undefined : pages[0]);
-  const list = [...pages.map((p) => [p.slug, title(p.text)]), ["reference", "Reference"]];
-  $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" ${s === (page?.slug ?? slug) ? 'aria-current="page"' : ""}>${escape(name)}</a>`).join("");
-  $("article").innerHTML = page ? markdown(page.text) : await referencePage();
-}
+let pages;
+let reference;
+let shown;
 
-async function referencePage() {
-  const items = await get("/reference");
+function referenceHtml(items) {
   const groups = Object.groupBy(items, (item) => item.name.split(".")[0]);
   return `<h1>Reference</h1>${Object.entries(groups).map(([name, list]) =>
     `<h2>${isIcon(name) ? icon(name) : ""}${escape(name)}</h2>${list.map((i) => `<pre tabindex="0"><code>${i.doc ? `<span class="c">/// ${escape(i.doc)}</span>\n` : ""}${highlight(i.sig)}</code></pre>`).join("")}`).join("")}`;
 }
 
-showDocs(location.pathname.split("/")[2]);
-</script>
-</html>
+/** Shows the page `slug`, or the first one if there is no such page. */
+export async function showDocs(slug) {
+  const mine = (shown = { slug });
+  pages ??= get("/pages");
+  const all = await pages;
+  if (mine !== shown) return;
+  const page = all.find((p) => p.slug === slug) ?? (slug === "reference" ? undefined : all[0]);
+  const list = [...all.map((p) => [p.slug, title(p.text)]), ["reference", "Reference"]];
+  $("#pages").innerHTML = list.map(([s, name]) => `<a href="/docs/${s}" ${s === (page?.slug ?? slug) ? 'aria-current="page"' : ""}>${escape(name)}</a>`).join("");
+  const show = (html) => {
+    $("article").innerHTML = html;
+    $("#page").scrollTop = 0;
+  };
+  if (page) return show(markdown(page.text));
+  if (!reference) show("<h1>Reference</h1><p>Loading…</p>");
+  reference ??= get("/reference");
+  const items = await reference;
+  if (mine === shown) show(referenceHtml(items));
+}
+
+/** Forgets what was loaded, and loads the page that is shown again. */
+export async function refreshDocs() {
+  pages = reference = undefined;
+  if ($("#docs").hidden || !shown) return;
+  const { scrollTop } = $("#page");
+  await showDocs(shown.slug);
+  $("#page").scrollTop = scrollTop;
+}

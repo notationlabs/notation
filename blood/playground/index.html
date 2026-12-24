@@ -2,17 +2,19 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
+<!-- Without this, the page is white until the CSS has loaded. -->
+<meta name="color-scheme" content="light dark">
 <title>Notation</title>
-<link rel="icon" href="/icons/logo-badge.svg">
+<link rel="icon" href="/icons/logo.svg">
 <link rel="stylesheet" href="/style.css">
 
-<header><a href="/"><img src="/icons/logo.svg" width="161" height="39" alt="Notation"></a></header>
 <nav>
-  <a href="/" title="Playground" aria-label="Playground" aria-current="page"><svg class="glyph" aria-hidden="true"><use href="/icons/files.svg#icon"/></svg></a>
-  <a href="/docs" title="Docs" aria-label="Docs"><svg class="glyph" aria-hidden="true"><use href="/icons/library.svg#icon"/></svg></a>
+  <a href="/" class="home" aria-label="Notation"><img src="/icons/logo.svg" width="28" height="28" alt=""></a>
+  <a href="/" id="to-play" title="Playground" aria-label="Playground"><svg class="glyph" aria-hidden="true"><use href="/icons/files.svg#icon"/></svg></a>
+  <a href="/docs" id="to-docs" title="Docs" aria-label="Docs"><svg class="glyph" aria-hidden="true"><use href="/icons/library.svg#icon"/></svg></a>
 </nav>
 
-<main id="play">
+<main id="play" hidden>
   <aside>
     <h2 class="bar">Files</h2>
     <div id="files"></div>
@@ -21,196 +23,82 @@
     <div id="tabs"></div>
     <div id="editor"><pre contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Code" spellcheck="false" autocapitalize="off" autocorrect="off"></pre></div>
   </section>
+  <div role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the code"></div>
   <section id="result">
-    <div class="bar">
-      <div id="views" role="tablist">
-        <button role="tab" data-view="infrastructure">Infrastructure</button>
-        <button role="tab" data-view="simulator">Simulator</button>
+    <div id="infrastructure">
+      <div class="bar">
+        <div id="views" role="tablist">
+          <button role="tab" data-view="infrastructure">Infrastructure</button>
+          <button role="tab" data-view="simulator">Simulator</button>
+        </div>
+        <span id="status" role="status"></span>
       </div>
-      <span id="status" role="status"></span>
+      <div id="problem" role="alert"></div>
+      <div id="graph"></div>
     </div>
-    <div id="problem" role="alert"></div>
-    <div id="graph"></div>
-    <h2 class="bar">Terminal</h2>
-    <div id="terminal">
-      <div id="log"></div>
-      <form id="prompt"><input aria-label="Command" spellcheck="false" autocapitalize="off" autocomplete="off"></form>
+    <div role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the graph"></div>
+    <div id="terminal" role="region" aria-label="Terminal">
+      <div class="log" role="log"></div>
+      <form>
+        <span class="ps1"><b>shop</b> $ </span>
+        <div class="shown" aria-hidden="true"></div>
+        <textarea aria-label="Command" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+      </form>
     </div>
   </section>
 </main>
 
+<main id="docs" hidden>
+  <aside>
+    <h2 class="bar">Docs</h2>
+    <div id="pages"></div>
+  </aside>
+  <div id="page"><article></article></div>
+</main>
+
 <script type="module">
-import { get, highlight } from "/shared.js";
-import { createEditor } from "/editor.js";
-import { createFiles } from "/files.js";
-import { drawInfrastructure } from "/infrastructure.js";
-import { callTo, drawSimulation, replay } from "/simulator.js";
+import { refreshDocs, showDocs } from "/docs.js";
+import { refreshPlay, showPlay } from "/play.js";
 
 const $ = (selector) => document.querySelector(selector);
 
-const post = async (url, value = {}) => {
-  const response = await fetch(url, { method: "POST", body: JSON.stringify(value) });
-  if (!response.ok) throw new Error(await response.text());
-  return response.json();
-};
-
-// Code
-
-const editor = createEditor($("#editor pre"), {
-  highlight,
-  onChange(text) {
-    files.find((f) => f.name === current).text = text;
-    list.keep(current);
-    clearTimeout(typing);
-    typing = setTimeout(plan, 400);
-  },
-});
-let files = [];
-let current;
-let typing;
-
-const list = createFiles({
-  tree: $("#files"),
-  tabs: $("#tabs"),
-  show(name) {
-    current = name;
-    $("#editor").hidden = !name;
-    if (name) editor.show(files.find((f) => f.name === name).text);
-  },
-});
-
-const loadFiles = (loaded) => {
-  files = loaded;
-  list.load(files.map((f) => f.name));
-};
-
-$("#editor").onkeydown = (event) => {
-  // Tab writes spaces, so Escape is the way out with the keyboard.
-  if (event.key === "Escape") $("#prompt input").focus();
-};
-
-let plans = 0;
-let planned;
-async function plan() {
-  const mine = ++plans;
-  $("#graph").classList.add("stale");
-  $("#status").textContent = "planning…";
-  let result;
-  try {
-    result = await post("/plan", files);
-  } catch (error) {
-    result = { problem: error.message };
-  }
-  if (mine !== plans) return;
-  $("#problem").textContent = result.problem ?? "";
-  $("#status").textContent = result.problem ? "plan failed" : `${result.manifest.app} · ${result.manifest.stage}`;
-  if (result.problem) return;
-  $("#graph").classList.remove("stale");
-  planned = result;
-  drawGraph();
+function route() {
+  const [, first, slug] = location.pathname.split("/");
+  const docs = first === "docs";
+  $("#play").hidden = docs;
+  $("#docs").hidden = !docs;
+  $("#to-play").ariaCurrent = docs ? null : "page";
+  $("#to-docs").ariaCurrent = docs ? "page" : null;
+  document.title = docs ? "Notation docs" : "Notation";
+  return docs ? showDocs(slug) : showPlay();
 }
 
-// The two views of the infrastructure. The hash keeps the view on a reload.
-
-const simulating = () => location.hash === "#simulator";
-
-function drawGraph() {
-  if (!planned) return;
-  if (simulating()) drawSimulation($("#graph"), planned, ask);
-  else drawInfrastructure($("#graph"), planned);
-}
-
-function showView() {
-  for (const tab of document.querySelectorAll("#views button")) {
-    tab.ariaSelected = String((tab.dataset.view === "simulator") === simulating());
-  }
-  drawGraph();
-}
-
-const openView = (view) => {
-  history.replaceState(null, "", view === "simulator" ? "#simulator" : location.pathname);
-  showView();
-};
-
-const suggestion = () => (simulating() ? callTo("checkout") : "notation plan");
-
-for (const tab of document.querySelectorAll("#views button")) {
-  tab.onclick = () => {
-    const untouched = !input.value || input.value === suggestion();
-    openView(tab.dataset.view);
-    if (untouched) input.value = suggestion();
-  };
-}
-onhashchange = showView;
-
-/** Puts a command in the prompt. */
-function ask(command) {
-  input.value = command;
-  input.focus();
-}
-
-// Terminal
-
-const input = $("#prompt input");
-const past = JSON.parse(sessionStorage.past ?? "[]");
-let recalled = past.length;
-
-function print(text, className = "") {
-  const line = document.createElement("div");
-  line.textContent = text;
-  line.className = className;
-  $("#log").append(line);
-  $("#terminal").scrollTop = 1e9;
-}
-
-let busy = false;
-$("#prompt").onsubmit = async (event) => {
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="/"]');
+  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const command = input.value.trim();
-  if (!command || busy) return;
-  busy = true;
-  input.value = "";
-  if (past.at(-1) !== command) past.push(command);
-  recalled = past.length;
-  sessionStorage.past = JSON.stringify(past.slice(-50));
-  try {
-    if (command === "clear") {
-      $("#log").replaceChildren();
-    } else if (command === "reset") {
-      loadFiles(await post("/reset"));
-      $("#log").replaceChildren();
-      await plan();
-    } else {
-      print(command, "command");
-      const called = /^sim \S+ \S/.test(command);
-      // Show the view that the command is about.
-      if (called && !simulating()) openView("simulator");
-      if (/^notation /.test(command) && simulating()) openView("infrastructure");
-      const { code, output } = await post("/run", { command });
-      if (called && !code) sessionStorage[`call:${output.split(" ")[0]}`] = command;
-      if (called && !code) await replay(output, print);
-      else print(output, code ? "bad" : "");
-      if (/^notation (deploy|destroy)/.test(command)) await plan();
-    }
-  } catch (error) {
-    print(error.message, "bad");
-  }
-  busy = false;
+  if (link.href !== location.href) history.pushState(null, "", link.href);
+  route();
+});
+onpopstate = route;
+route();
+
+/** Puts the new CSS in before the old one goes, so that the page stays styled. */
+function refreshStyle() {
+  const old = $("link[rel=stylesheet]");
+  const next = old.cloneNode();
+  next.href = `/style.css?${Date.now()}`;
+  next.onload = () => old.remove();
+  old.after(next);
+}
+
+// The server sends the kinds of files that changed.
+new EventSource("/changes").onmessage = ({ data }) => {
+  const kinds = JSON.parse(data);
+  if (kinds.some((kind) => ["html", "js", "svg"].includes(kind))) return location.reload();
+  if (kinds.includes("css")) refreshStyle();
+  if (kinds.includes("blood")) refreshPlay();
+  if (kinds.includes("blood") || kinds.includes("md")) refreshDocs();
 };
-
-input.onkeydown = (event) => {
-  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-  if (!step) return;
-  event.preventDefault();
-  recalled = Math.max(0, Math.min(past.length, recalled + step));
-  input.value = past[recalled] ?? "";
-};
-
-$("#terminal").onclick = () => getSelection().isCollapsed && input.focus();
-
-loadFiles(await get("/files"));
-showView();
-input.value = suggestion();
-plan();
 </script>
 </html>

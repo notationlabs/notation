@@ -6,7 +6,8 @@
 //   of `aws.svg` have the color of the text around it. In code, the icon is a
 //   CSS background, which has no such color, so dark mode uses `aws-dark.svg`.
 // - The files, library and close icons: github.com/microsoft/vscode-codicons.
-// - Folders: Heroicons 1. The logo and the folders come from Notation Cloud.
+// - Folders: Heroicons 1.
+// - The logo: the main site, notation-web/views/logo.tsx.
 const LABELS = {
   aws: "AWS",
   cloudflare: "Cloudflare",

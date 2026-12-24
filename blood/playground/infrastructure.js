@@ -1,4 +1,4 @@
-import { draw } from "/graph.js";
+import { draw, withoutShortcuts } from "/graph.js";
 import { iconsOf } from "/icons.js";
 
 const MARKS = { create: "+", update: "~", replace: "+/-", "delete-orphan": "-", noop: "" };
@@ -23,7 +23,8 @@ export function drawInfrastructure(container, { manifest, deployed, plan }) {
     const { decision, replaceOrder } = decisions.get(r.id);
     boxes.get(key).lines.push({
       mark: replaceOrder === "delete-first" ? "-/+" : MARKS[decision],
-      text: r.type.split("/").at(-1),
+      // The box says what it is, so `LambdaFunction` is only `Function`.
+      text: r.type.split("/").at(-1).replace(/^(Lambda|Worker|KV)(?=[A-Z])/, ""),
       tip: [`${r.type} ${r.id}`, JSON.stringify(decisions.get(r.id).params, null, 2)].join("\n"),
       className: decision,
     });
@@ -37,5 +38,6 @@ export function drawInfrastructure(container, { manifest, deployed, plan }) {
       if (to && from !== to) edges.set(`${from}→${to}`, { from, to });
     }
   }
-  draw(container, [...boxes.values()], [...edges.values()]);
+  const all = [...boxes.values()];
+  draw(container, all, withoutShortcuts(all, [...edges.values()]));
 }

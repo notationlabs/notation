@@ -1,18 +1,30 @@
 const SVG = "http://www.w3.org/2000/svg";
-const CHAR = 7.9;
-const LINE = 19;
-const GAP = 44;
+const FONT = "system-ui, sans-serif";
+const TITLE = `600 13px ${FONT}`;
+const TEXT = `12px ${FONT}`;
+
+const PAD = 12;
 const ICON = 16;
-const LOGO = 22;
-// The space around a title: the icon before it, and the logo after it.
-const BEFORE = 12 + ICON + 8;
-const AFTER = 14 + LOGO + 12;
+// The titles and the lines start at the same place, after the icon.
+const INDENT = PAD + ICON + 8;
+const HEAD = 36;
+const LINE = 18;
+const BETWEEN = { x: 48, y: 16 };
+// The space in a provider's frame. The top has the logo.
+const FRAME = { x: 16, top: 42, bottom: 16, between: 12 };
+const LARGEST = 1.25;
 
 export const element = (name, attributes = {}, ...children) => {
   const node = document.createElementNS(SVG, name);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   node.append(...children);
   return node;
+};
+
+const canvas = document.createElement("canvas").getContext("2d");
+const widthOf = (text, font) => {
+  canvas.font = font;
+  return canvas.measureText(text).width;
 };
 
 /** Leaves out the edges that close a loop, so that the rest can be layered. */
@@ -32,10 +44,20 @@ function withoutLoops(boxes, edges) {
   return kept;
 }
 
-/** Puts each box one column after the furthest box that points to it. */
-function columnsOf(boxes, edges) {
-  const column = new Map(boxes.map(({ key }) => [key, 0]));
+/** Leaves out each edge between two boxes that a longer path also connects. */
+export function withoutShortcuts(boxes, edges) {
   const forward = withoutLoops(boxes, edges);
+  const next = Map.groupBy(forward, (edge) => edge.from);
+  const reaches = (from, to) =>
+    (next.get(from) ?? []).some((edge) => edge.to === to || reaches(edge.to, to));
+  const shortcut = ({ from, to }) =>
+    next.get(from).some((edge) => edge.to !== to && reaches(edge.to, to));
+  return edges.filter((edge) => !forward.includes(edge) || !shortcut(edge));
+}
+
+/** Puts each box one column after the furthest box that points to it. */
+function columnsOf(boxes, forward) {
+  const column = new Map(boxes.map(({ key }) => [key, 0]));
   for (let i = 0; i < boxes.length; i++) {
     for (const { from, to } of forward) {
       column.set(to, Math.max(column.get(to), column.get(from) + 1));
@@ -46,46 +68,121 @@ function columnsOf(boxes, edges) {
   return columns.filter(Boolean);
 }
 
-/**
- * Draws `boxes` and the arrows between them. A box is `{ key, title, lines }`,
- * where a line is `{ mark, text, tip, className }`. It can have `icons`, as
- * `{ service, provider }`. Returns the drawn boxes by
- * key, and the edges with their paths.
- */
-export function draw(container, boxes, edges) {
-  const columns = columnsOf(boxes, edges);
-  const size = new Map(boxes.map((box) => [box.key, {
-    width: Math.max(box.title.length * CHAR + BEFORE + AFTER, ...box.lines.map((l) => (l.text.length + 3.8) * CHAR + 24)),
-    height: 34 + (box.lines.length ? box.lines.length * LINE + 6 : 0),
-  }]));
-  const place = new Map();
-  const total = (items) => items.reduce((sum, b) => sum + size.get(b.key).height + 26, -26);
-  const height = Math.max(...columns.map(total), 1);
-  let x = 1;
+function sizeOf({ title, lines }) {
+  const head = INDENT + widthOf(title, TITLE) + PAD;
+  // The mark of a single line goes after the title.
+  if (lines.length < 2) return { width: head + 20, height: HEAD };
+  return {
+    width: Math.max(head, ...lines.map(({ text }) => INDENT + widthOf(text, TEXT) + PAD)),
+    height: HEAD + lines.length * LINE + 8,
+  };
+}
+
+/** Returns where the boxes go, from the top left, and the size of them all. */
+function arrange(boxes, edges) {
+  const keys = new Set(boxes.map((box) => box.key));
+  const forward = withoutLoops(boxes, edges.filter((e) => keys.has(e.from) && keys.has(e.to)));
+  const columns = columnsOf(boxes, forward);
+  const places = new Map();
+  let x = 0;
   for (const items of columns) {
-    // Near the boxes that point to it, so that arrows cross less.
-    const pull = (box) => {
-      const from = edges.filter((e) => e.to === box.key && place.has(e.from));
-      const middle = (e) => place.get(e.from).y + place.get(e.from).height / 2;
-      return from.length ? from.reduce((sum, e) => sum + middle(e), 0) / from.length : height / 2;
-    };
-    const order = new Map(items.map((box) => [box, pull(box)]));
-    items.sort((a, b) => order.get(a) - order.get(b));
-    let y = (height - total(items)) / 2 + 1;
-    const width = Math.max(...items.map((b) => size.get(b.key).width));
-    for (const box of items) {
-      place.set(box.key, { x, y, width, height: size.get(box.key).height });
-      y += size.get(box.key).height + 26;
-    }
-    x += width + GAP;
+    const sizes = items.map(sizeOf);
+    const width = Math.max(...sizes.map((size) => size.width));
+    let y = 0;
+    items.forEach((box, i) => {
+      places.set(box.key, { x, y, width, height: sizes[i].height });
+      y += sizes[i].height + BETWEEN.y;
+    });
+    for (const box of items) places.get(box.key).y -= y / 2;
+    x += width + BETWEEN.x;
   }
 
-  const width = Math.max(1, x - GAP + 2);
-  const svg = element("svg", { viewBox: `0 0 ${width} ${height + 2}`, style: `max-width:${width}px;max-height:${height + 2}px` });
-  svg.append(element("defs", {}, element("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, element("path", { d: "M0 0 8 4 0 8", fill: "none", stroke: "var(--quiet)" }))));
+  const middle = (key) => places.get(key).y + places.get(key).height / 2;
+  // Moves the boxes of a column next to the boxes that `beside` returns, so
+  // that the arrows are straight where they can be.
+  const settle = (items, beside) => {
+    const wanted = new Map(items.map(({ key }) => {
+      const near = beside(key);
+      return [key, near.length ? near.reduce((sum, k) => sum + middle(k), 0) / near.length : middle(key)];
+    }));
+    items.sort((a, b) => wanted.get(a.key) - wanted.get(b.key));
+    let free = -Infinity;
+    let moved = 0;
+    for (const { key } of items) {
+      const place = places.get(key);
+      place.y = Math.max(wanted.get(key) - place.height / 2, free);
+      free = place.y + place.height + BETWEEN.y;
+      moved += middle(key) - wanted.get(key);
+    }
+    for (const { key } of items) places.get(key).y -= moved / items.length;
+  };
+  const before = (key) => forward.filter((e) => e.to === key).map((e) => e.from);
+  const after = (key) => forward.filter((e) => e.from === key).map((e) => e.to);
+  for (let i = 0; i < 3; i++) {
+    for (const items of columns) settle(items, before);
+    for (const items of columns.toReversed()) settle(items, after);
+  }
+
+  const all = [...places.values()];
+  const top = Math.min(...all.map((place) => place.y));
+  for (const place of all) place.y -= top;
+  return { places, width: x - BETWEEN.x, height: Math.max(...all.map((p) => p.y + p.height)) };
+}
+
+function drawBox(box, { x, y, width, height }) {
+  const node = element("g", { class: `node ${box.className ?? ""}` },
+    element("rect", { x, y, width, height, rx: box.round ? height / 2 : 8 }),
+    element("text", { x: x + INDENT, y: y + HEAD / 2, class: "title" }, box.title));
+  if (box.icons) {
+    node.append(element("use", { href: `/icons/${box.icons.service}.svg#icon`, x: x + PAD, y: y + (HEAD - ICON) / 2, width: ICON, height: ICON }));
+  }
+  const single = box.lines.length === 1;
+  box.lines.forEach((line, i) => {
+    const at = single ? y + HEAD / 2 : y + HEAD + (i + 0.5) * LINE;
+    const mark = element("text", { x: single ? x + width - PAD - 4 : x + PAD + ICON / 2, y: at, class: "mark" }, line.mark);
+    const group = element("g", { class: `line ${line.className ?? ""}` }, element("title", {}, line.tip), mark);
+    if (single) node.prepend(element("title", {}, line.tip));
+    else group.append(element("text", { x: x + INDENT, y: at }, line.text));
+    node.append(group);
+  });
+  return node;
+}
+
+/**
+ * Draws `boxes` and the arrows between them, in a frame for each provider. A
+ * box is `{ key, title, lines }`, where a line is `{ mark, text, tip,
+ * className }`. It can have `icons`, as `{ service, provider }`. Returns the
+ * drawn boxes by key, and the edges with their paths.
+ */
+export function draw(container, boxes, edges) {
+  const places = new Map();
+  const frames = [];
+  let height = 0;
+  for (const [provider, inside] of Map.groupBy(boxes, (box) => box.icons?.provider)) {
+    const group = arrange(inside, edges);
+    for (const [key, place] of group.places) {
+      places.set(key, { ...place, x: place.x + FRAME.x, y: place.y + height + FRAME.top });
+    }
+    frames.push({ provider, y: height, width: group.width + 2 * FRAME.x, height: group.height + FRAME.top + FRAME.bottom });
+    height += frames.at(-1).height + FRAME.between;
+  }
+  height = Math.max(1, height - FRAME.between);
+  const width = Math.max(1, ...frames.map((frame) => frame.width));
+
+  const svg = element("svg", {
+    // The strokes on the edge need one more unit on each side.
+    viewBox: `-1 -1 ${width + 2} ${height + 2}`,
+    style: `max-width:${width * LARGEST}px;max-height:${height * LARGEST}px`,
+  });
+  svg.append(element("defs", {}, element("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, element("path", { d: "M1 1 7 4 1 7" }))));
+  for (const frame of frames.filter((frame) => frame.provider)) {
+    svg.append(element("g", { class: "frame" },
+      element("rect", { x: 0, y: frame.y, width, height: frame.height, rx: 12 }),
+      element("use", { href: `/icons/${frame.provider}.svg#icon`, x: FRAME.x, y: frame.y + 13, width: 26, height: 16 })));
+  }
 
   const drawn = edges.map((edge) => {
-    let [a, b] = [place.get(edge.from), place.get(edge.to)];
+    let [a, b] = [places.get(edge.from), places.get(edge.to)];
     const back = b.x < a.x;
     if (back) [a, b] = [b, a];
     const [x1, y1, y2] = [a.x + a.width, a.y + a.height / 2, b.y + b.height / 2];
@@ -101,28 +198,8 @@ export function draw(container, boxes, edges) {
     return { ...edge, path, back };
   });
 
-  const nodes = new Map(boxes.map((box) => {
-    const { x, y, width, height } = place.get(box.key);
-    const round = box.round ? height / 2 : 6;
-    const node = element("g", { class: `node ${box.className ?? ""}` },
-      element("rect", { x, y, width, height, rx: round }),
-      element("text", { x: x + BEFORE, y: y + 17, class: box.lines.length ? "title" : "" }, box.title));
-    if (box.icons) {
-      node.append(
-        element("use", { href: `/icons/${box.icons.service}.svg#icon`, x: x + 12, y: y + 17 - ICON / 2, width: ICON, height: ICON }),
-        element("use", { href: `/icons/${box.icons.provider}.svg#icon`, x: x + width - 12 - LOGO, y: y + 11, width: LOGO, height: 12 }),
-      );
-    }
-    box.lines.forEach((line, i) => {
-      const at = y + 34 + i * LINE + LINE / 2 - 2;
-      node.append(element("g", { class: `line ${line.className ?? ""}` },
-        element("title", {}, line.tip),
-        element("text", { x: x + 12, y: at, class: "mark" }, line.mark),
-        element("text", { x: x + 12 + CHAR * 3.8, y: at }, line.text)));
-    });
-    svg.append(node);
-    return [box.key, node];
-  }));
+  const nodes = new Map(boxes.map((box) => [box.key, drawBox(box, places.get(box.key))]));
+  svg.append(...nodes.values());
   container.replaceChildren(svg);
   return { svg, nodes, edges: drawn };
 }

@@ -49,6 +49,8 @@ export function drawSimulation(container, { manifest }, ask) {
   drawn.svg.append(dot);
   for (const { key, title } of boxes.filter((b) => b.round)) {
     const node = nodes.get(key);
+    const { x, y, width, height } = node.querySelector("rect").getBBox();
+    node.append(element("path", { class: "run", d: `M${x + width - 22} ${y + height / 2 - 4.5}v9l7-4.5z` }));
     node.setAttribute("tabindex", 0);
     node.setAttribute("role", "button");
     node.onclick = () => ask(callTo(title));

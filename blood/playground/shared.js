@@ -22,5 +22,3 @@ export function highlight(code) {
   }
   return html + escape(code.slice(at));
 }
-
-new EventSource("/changes").onmessage = () => location.reload();
