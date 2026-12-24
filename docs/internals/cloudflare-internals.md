@@ -4,7 +4,7 @@
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,dns,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -221,11 +221,9 @@ Cloudflare rewrites the name and the value of a record when it stores them, and 
 
 `DNSRecord` has no `find`, because deploy takes over whatever `find` returns, also when the record existed before the first deploy. `create` instead lists the zone's records before the create call, and fails when an identical one exists. When the outcome of the create call is unknown, `create` lists the records again, and an identical record is then the one that it made. If the process stops before deploy records the new record, the next deploy fails and says that the record exists.
 
-`create` and `update` compare the name in the response with `RecordName`, because Cloudflare adds the zone's name to a name that lacks it. On a difference, `create` deletes the record that it made, and both fail with the right name.
+Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create` and a renaming `update` first read the zone and check that `RecordName` ends with its name.
 
-`update` sends a `PUT`, which resets every member that the request leaves out.
-
-`read` leaves out `Tags`, `Settings` and `PrivateRouting`, because a Free zone can't have them, and the form in which Cloudflare returns them isn't tested.
+`update` sends a `PATCH` with every param, and with the default of each one that is unset. The `PATCH` keeps the tags and the settings of the record, which `DNSRecord` doesn't manage, because a Free zone can't have them to test with.
 
 ## Containers
 

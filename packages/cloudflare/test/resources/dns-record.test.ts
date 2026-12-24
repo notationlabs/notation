@@ -11,6 +11,7 @@ import { calls, fail, mockFetch, ok, type Call } from "../mock-api";
 const RECORDS_URL =
   "https://api.cloudflare.com/client/v4/zones/zone/dns_records";
 const RECORD_URL = `${RECORDS_URL}/rec`;
+const ZONE_URL = "https://api.cloudflare.com/client/v4/zones/zone";
 
 const params = {
   ZoneId: "zone",
@@ -59,18 +60,22 @@ const identical = () => fail(400, 81058, "An identical record already exists.");
 const isList = (call: Call) =>
   call.method === "GET" && call.url.startsWith(`${RECORDS_URL}?`);
 
+const zone = () => ok({ id: "zone", name: "example.com" });
+
 /**
  * Mocks the calls of a create. Each list of the zone's records takes the next
  * response of `lists`, and the create call gets the response `created`.
  */
 function mockCreate(created: () => Response, ...lists: Response[]) {
   mockFetch((call) => {
-    if (isList(call)) return lists.shift() ?? page();
-    return call.method === "DELETE" ? ok({ id: "rec" }) : created();
+    if (call.url === ZONE_URL) return zone();
+    return isList(call) ? (lists.shift() ?? page()) : created();
   });
 }
 
-const methods = () => calls.map((call) => call.method);
+/** The methods of the calls to the zone's records. */
+const methods = () =>
+  calls.filter((call) => call.url !== ZONE_URL).map((call) => call.method);
 
 beforeEach(() => {
   calls.length = 0;
@@ -88,7 +93,7 @@ describe("creating a DNSRecord", () => {
 
     await expect(record.create(params)).resolves.toEqual({ RecordId: "rec" });
 
-    const [list, create] = calls;
+    const [, list, create] = calls;
     expect(Object.fromEntries(new URL(list!.url).searchParams)).toEqual({
       "name.exact": "www.example.com",
       type: "A",
@@ -100,6 +105,7 @@ describe("creating a DNSRecord", () => {
       name: "www.example.com",
       content: "192.0.2.1",
       ttl: 300,
+      proxied: false,
       comment: "Web",
     });
   });
@@ -108,6 +114,20 @@ describe("creating a DNSRecord", () => {
     mockCreate(() => ok(stored), page({ ...stored, content: "192.0.2.2" }));
 
     await expect(record.create(params)).resolves.toEqual({ RecordId: "rec" });
+  });
+
+  it("creates a URI record beside one that differs only in its priority", async () => {
+    const uri = {
+      ZoneId: "zone",
+      Type: "URI",
+      RecordName: "www.example.com",
+      Data: { weight: 1, target: "https://example.com/" },
+      Priority: 20,
+    } satisfies DNSRecordCreateParams;
+    const other = { ...stored, type: "URI", data: uri.Data, priority: 10 };
+    mockCreate(() => ok(stored), page(other));
+
+    await expect(record.create(uri)).resolves.toEqual({ RecordId: "rec" });
   });
 
   it("doesn't take over an identical record", async () => {
@@ -139,7 +159,7 @@ describe("creating a DNSRecord", () => {
       mockCreate(() => fail(400, code, message));
 
       await expect(record.create(params)).rejects.toMatchObject({
-        name: "CloudflareAlreadyExistsError",
+        name: "ResourceAlreadyExistsError",
         message,
       });
     },
@@ -196,27 +216,17 @@ describe("creating a DNSRecord", () => {
     expect(methods()).toEqual(["GET", "POST"]);
   });
 
-  it("deletes the record when RecordName lacks the zone's name, and names the right one", async () => {
-    mockCreate(() => ok(stored));
+  it.each(["www", "www.example.org", "wwwexample.com"])(
+    "refuses the name %s, which isn't in the zone, before it writes",
+    async (RecordName) => {
+      mockCreate(() => ok(stored));
 
-    await expect(
-      record.create({ ...params, RecordName: "www" }),
-    ).rejects.toThrow(
-      "Cloudflare read www as www.example.com. If you mean that name, set RecordName to www.example.com.",
-    );
-    expect(calls.at(-1)).toMatchObject({ method: "DELETE", url: RECORD_URL });
-  });
-
-  it("names the record that it couldn't delete", async () => {
-    mockFetch((call) => {
-      if (isList(call)) return page();
-      return call.method === "POST" ? ok(stored) : fail(500, 1, "failed");
-    });
-
-    await expect(
-      record.create({ ...params, RecordName: "www" }),
-    ).rejects.toThrow("Deploy created the record rec with that name");
-  });
+      await expect(record.create({ ...params, RecordName })).rejects.toThrow(
+        `The name ${RecordName} isn't in the Cloudflare zone example.com.`,
+      );
+      expect(methods()).toEqual([]);
+    },
+  );
 });
 
 describe("reading, updating and deleting a DNSRecord", () => {
@@ -257,32 +267,32 @@ describe("reading, updating and deleting a DNSRecord", () => {
     }
   });
 
-  it("replaces the whole record on an update, so that a removed param is reset", async () => {
+  it("sends every param on an update, so that a removed one gets its default", async () => {
     mockFetch(() => ok(stored));
     const { Ttl: _ttl, Comment: _comment, ...rest } = params;
 
-    await record.update!(key, {} as any, rest, {} as any);
+    await record.update!(key, { Ttl: 1, Comment: "" } as any, rest, {} as any);
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ method: "PUT", url: RECORD_URL });
+    expect(calls[0]).toMatchObject({ method: "PATCH", url: RECORD_URL });
     expect(JSON.parse(calls[0]!.body as string)).toEqual({
       type: "A",
       name: "www.example.com",
       content: "192.0.2.1",
+      ttl: 1,
+      proxied: false,
+      comment: "",
     });
   });
 
-  it("fails a rename to a name without the zone's name", async () => {
-    mockFetch(() => ok({ ...stored, name: "api.example.com" }));
+  it("refuses a rename to a name that isn't in the zone, before it writes", async () => {
+    mockFetch(zone);
+    const changed = { ...params, RecordName: "www.exmaple.com" };
 
     await expect(
-      record.update!(
-        key,
-        {} as any,
-        { ...params, RecordName: "api" },
-        {} as any,
-      ),
-    ).rejects.toThrow("set RecordName to api.example.com");
+      record.update!(key, changed, changed, {} as any),
+    ).rejects.toThrow("www.exmaple.com isn't in the Cloudflare zone");
+    expect(methods()).toEqual([]);
   });
 });
 
@@ -344,6 +354,8 @@ describe("the form that Cloudflare stores", () => {
       { algorithm: 4, type: 2, fingerprint: "ab" },
       { fingerprint: "AB" },
     ],
+    ["SVCB", { ...service, value: 'alpn = "h2"' }, { value: 'alpn = "h2"' }],
+    ["SVCB", { ...service, value: 'alpn="h2' }, { value: 'alpn="h2' }],
   ])("writes the %s data %j with %j", async (Type, Data, changed) => {
     expect((await at({ Type, Data })).Data).toEqual({ ...Data, ...changed });
   });
@@ -393,15 +405,6 @@ describe("a config that Cloudflare would refuse or partly ignore", () => {
     ],
     [{ Type: "TXT", Content: "a", Proxied: true }, "can't be proxied"],
     [{ ...address, Proxied: true, Ttl: 300 }, "its TTL is always automatic"],
-    [{ Type: "TXT", Content: "a", Settings: {} }, "can't have Settings"],
-    [
-      { ...address, Settings: { flatten_cname: true } },
-      "can't have flatten_cname",
-    ],
-    [
-      { Type: "CNAME", Content: "a.example", PrivateRouting: true },
-      "can't have PrivateRouting",
-    ],
     [
       { Type: "CAA", Data: { priority: 1, weight: 1, port: 1, target: "." } },
       "has invalid Data. flags: ",

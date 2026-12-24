@@ -91,18 +91,25 @@ export function storedText(content: string): string {
 
 /**
  * Returns the service parameters of an HTTPS or SVCB record, each as
- * `key="value"` and with one space between them.
+ * `key="value"` and with one space between them. Text that isn't a list of
+ * parameters is returned as it is, for Cloudflare to refuse.
  */
 export function storedServiceParams(params: string): string {
-  const pattern = /([^\s="]+)(?:=(?:"((?:[^"\\]|\\[^])*)"|(\S*)))?/g;
-  return [...params.matchAll(pattern)]
-    .map(([, key, quoted, bare]) => {
-      const value = quoted ?? bare ?? "";
-      return key === "ipv6hint"
+  const param = /([^\s="]+)(?:=(?:"((?:[^"\\]|\\[^])*)"|([^\s"]*)))?(?:\s+|$)/y;
+  const text = params.trim();
+  const stored: string[] = [];
+  while (param.lastIndex < text.length) {
+    const match = param.exec(text);
+    if (!match) return text;
+    const [, key, quoted, bare] = match;
+    const value = quoted ?? bare ?? "";
+    stored.push(
+      key === "ipv6hint"
         ? `${key}="${value.split(",").map(storedIPv6).join(",")}"`
-        : `${key}="${value}"`;
-    })
-    .join(" ");
+        : `${key}="${value}"`,
+    );
+  }
+  return stored.join(" ");
 }
 
 /** Returns an altitude in metres, which Cloudflare stores in centimetres. */

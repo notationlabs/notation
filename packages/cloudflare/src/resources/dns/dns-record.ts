@@ -13,6 +13,7 @@ import {
 } from "@notation/blueprints-cloudflare/dns/record";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { dns } from "src/api/dns";
+import { zones } from "src/api/zones";
 import {
   contentSchemas,
   dataSchema,
@@ -33,9 +34,6 @@ export type DNSRecordUpdateParams = {
   Ttl?: number;
   Proxied?: boolean;
   Comment?: string;
-  Tags?: string[];
-  Settings?: DNSRecordSettings;
-  PrivateRouting?: boolean;
 };
 
 export type DNSRecordCreateParams = DNSRecordUpdateParams & {
@@ -49,17 +47,6 @@ export type DNSRecordSchema = {
   UpdateParams: DNSRecordUpdateParams;
   ReadResult: {};
 };
-
-const settingsSchema = v.strictObject({
-  /** Answers with only IPv4 addresses. For a proxied record. */
-  ipv4_only: v.optional(v.boolean()),
-  /** Answers with only IPv6 addresses. For a proxied record. */
-  ipv6_only: v.optional(v.boolean()),
-  /** Answers with the addresses of the target. For a CNAME record. */
-  flatten_cname: v.optional(v.boolean()),
-});
-
-export type DNSRecordSettings = v.InferOutput<typeof settingsSchema>;
 
 const dnsRecord = resource<DNSRecordSchema>({
   type: "cloudflare/dns/DNSRecord",
@@ -166,37 +153,10 @@ const dnsRecordSchema = dnsRecord.defineSchema({
       v.regex(/^[^\r\n]*$/, "Comment can't have a line break."),
     ),
   },
-  /** Tags such as `team:web`. A Free zone has none. */
-  Tags: {
-    propertyType: "param",
-    presence: "optional",
-    default: [],
-    value: v.array(v.string()),
-  },
-  /** Settings of A, AAAA and CNAME records that a Free zone doesn't have. */
-  Settings: {
-    propertyType: "param",
-    presence: "optional",
-    default: {},
-    value: settingsSchema,
-  },
-  /**
-   * Whether the traffic of a proxied A or AAAA record reaches `Content` over a
-   * private network. Only some accounts have it.
-   */
-  PrivateRouting: {
-    propertyType: "param",
-    presence: "optional",
-    default: false,
-    value: v.boolean(),
-  },
 } as const);
 
 const takesData = (type: RecordType): type is keyof typeof dataSchemas =>
   type in dataSchemas;
-
-const isAddressOrAlias = (type: RecordType) =>
-  type === "A" || type === "AAAA" || type === "CNAME";
 
 /** Returns why Cloudflare would refuse or ignore a param of the record. */
 function misplacedParam(
@@ -217,18 +177,11 @@ function misplacedParam(
       : "can't have Priority";
   }
 
-  if (config.Proxied && !isAddressOrAlias(type)) return "can't be proxied";
+  if (config.Proxied && !["A", "AAAA", "CNAME"].includes(type)) {
+    return "can't be proxied";
+  }
   if (config.Proxied && (config.Ttl ?? 1) !== 1) {
     return "is proxied, so its TTL is always automatic. Remove Ttl, or set it to 1";
-  }
-  if (config.Settings !== undefined && !isAddressOrAlias(type)) {
-    return "can't have Settings";
-  }
-  if (config.Settings?.flatten_cname && type !== "CNAME") {
-    return "can't have flatten_cname, which is for CNAME records";
-  }
-  if (config.PrivateRouting && type !== "A" && type !== "AAAA") {
-    return "can't have PrivateRouting";
   }
   return undefined;
 }
@@ -273,23 +226,19 @@ const keyRequest = (key: DNSRecordKey) => ({
   dns_record_id: key.RecordId,
 });
 
+// Sends the default of a param that config leaves unset, because a PATCH keeps
+// what the request leaves out.
 const recordRequest = (params: DNSRecordCreateParams) => ({
   type: params.Type,
   name: params.RecordName,
   content: params.Content,
   data: params.Data,
   priority: params.Priority,
-  ttl: params.Ttl,
-  proxied: params.Proxied,
-  comment: params.Comment,
-  tags: params.Tags,
-  settings: params.Settings,
-  private_routing: params.PrivateRouting,
+  ttl: params.Ttl ?? 1,
+  proxied: params.Proxied ?? false,
+  comment: params.Comment ?? "",
 });
 
-// Tags, settings and private routing are left out. A Free zone can't have
-// them, so the form in which Cloudflare returns them isn't tested. If it
-// differed from the config, every deploy would update the record.
 const readParams = (record: GetRecordOutput) => ({
   Type: record.type,
   RecordName: record.name,
@@ -311,14 +260,12 @@ function readData({ type, data }: GetRecordOutput): DNSRecordData | undefined {
 }
 
 /**
- * Returns the ID of the record that has the name, the type and the value of
+ * Returns the ID of the record with the name, the type and the value of
  * `params`. A zone has at most one, whatever its other params are.
  */
 async function findIdentical(
   params: DNSRecordCreateParams,
 ): Promise<string | undefined> {
-  const valueOf = ({ Content, Data, Priority }: DNSRecordUpdateParams) =>
-    params.Data ? { Data } : { Content, Priority };
   try {
     const { result } = await dns.listRecords({
       zone_id: params.ZoneId,
@@ -326,19 +273,39 @@ async function findIdentical(
       type: params.Type,
       per_page: 5000,
     });
-    return result.find((record) =>
-      isDeepStrictEqual(valueOf(readParams(record)), valueOf(params)),
-    )?.id;
+    return result.find((record) => {
+      const read = readParams(record);
+      return (["Content", "Data", "Priority"] as const).every(
+        (name) =>
+          params[name] === undefined ||
+          isDeepStrictEqual(read[name], params[name]),
+      );
+    })?.id;
   } catch (error) {
     throw mapToStandardError(error);
   }
 }
 
+/**
+ * Throws unless `RecordName` ends with the zone's name. Cloudflare would
+ * otherwise add the zone's name, and an update with a mistyped name would move
+ * a live record to a name that nobody uses.
+ */
+async function checkName({ ZoneId, RecordName }: DNSRecordCreateParams) {
+  let zone: string;
+  try {
+    zone = storedHostName((await zones.getZone({ zone_id: ZoneId })).name!);
+  } catch (error) {
+    throw mapToStandardError(error);
+  }
+  if (RecordName === zone || RecordName.endsWith(`.${zone}`)) return;
+  throw new Error(
+    `The name ${RecordName} isn't in the Cloudflare zone ${zone}. RecordName must be the whole name, such as ${RecordName}.${zone}.`,
+  );
+}
+
 const alreadyExists = (params: DNSRecordCreateParams) =>
   `The Cloudflare zone ${params.ZoneId} already has an identical ${params.Type} record for ${params.RecordName}. Deploy doesn't take over a record that it didn't create. Delete that record, then deploy again. If an earlier deploy stopped partway, it may have created the record.`;
-
-const wrongName = (sent: string, stored: string) =>
-  `RecordName must be the whole name, with the zone's name at its end. Cloudflare read ${sent} as ${stored}. If you mean that name, set RecordName to ${stored}.`;
 
 /**
  * A DNS record of a Cloudflare zone. Create fails when the zone already has an
@@ -352,8 +319,8 @@ const wrongName = (sent: string, stored: string) =>
  *
  * Deploy converts the name and the value to the form that Cloudflare stores,
  * such as a host name in lower case without a dot at its end. It updates a
- * record that was changed outside notation back to the config, except its
- * tags, its settings and its private routing, which it doesn't compare.
+ * record that was changed outside notation back to the config. It leaves the
+ * record's tags and settings as they are.
  *
  * Follows the blueprint `cloudflare/dns/record` at version 1.0.0.
  */
@@ -363,23 +330,18 @@ export const DNSRecord = dnsRecordSchema.defineOperations({
   // looked up here instead. The check before the create call shows that a
   // record found after it is the one that the call made.
   create: async (params) => {
+    await checkName(params);
     if (await findIdentical(params)) throw new Error(alreadyExists(params));
-    let record: { id: string; name: string };
     try {
-      record = await dns.createRecord({
+      const { id } = await dns.createRecord({
         zone_id: params.ZoneId,
         ...recordRequest(params),
       });
+      return { RecordId: id };
     } catch (error) {
       const known = matchError(error, dns.createRecord);
       if (known?.code === "81058") {
         throw new Error(alreadyExists(params), { cause: error });
-      }
-      // Another record of the name is in the way. Cloudflare's message says
-      // which type. `mapToStandardCreateError` would tell deploy to take that
-      // record over.
-      if (known?.kind === "already exists") {
-        throw mapToStandardError(error, { known });
       }
       const mapped = mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
@@ -387,19 +349,6 @@ export const DNSRecord = dnsRecordSchema.defineOperations({
       if (!created) throw mapped;
       return { RecordId: created };
     }
-    if (record.name !== params.RecordName) {
-      const message = wrongName(params.RecordName, record.name);
-      try {
-        await deleteRecord({ ZoneId: params.ZoneId, RecordId: record.id });
-      } catch (error) {
-        throw new Error(
-          `${message} Deploy created the record ${record.id} with that name and couldn't delete it, so delete it yourself.`,
-          { cause: error },
-        );
-      }
-      throw new Error(message);
-    }
-    return { RecordId: record.id };
   },
 
   read: async (key) => {
@@ -414,37 +363,27 @@ export const DNSRecord = dnsRecordSchema.defineOperations({
     throw new ResourceNotFoundError("DNS record was not found");
   },
 
-  // A PUT resets each member that the request leaves out, so a param that is
-  // removed from config returns to its default.
-  update: async (key, _patch, params) => {
-    let record: { name: string };
+  update: async (key, patch, params) => {
+    if (patch.RecordName !== undefined) await checkName(params);
     try {
-      record = await dns.replaceRecord({
-        ...keyRequest(key),
-        ...recordRequest(params),
-      });
+      await dns.updateRecord({ ...keyRequest(key), ...recordRequest(params) });
     } catch (error) {
       throw mapToStandardError(error);
     }
-    if (record.name !== params.RecordName) {
-      throw new Error(wrongName(params.RecordName, record.name));
-    }
   },
 
-  delete: deleteRecord,
+  delete: async (key) => {
+    try {
+      await dns.deleteRecord(keyRequest(key));
+    } catch (error) {
+      const known = matchError(error, dns.deleteRecord);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
 
   // The cast keeps the derived params in the type of config.
   deriveParams: ({ config }) => storedParams(config) as {},
 });
-
-async function deleteRecord(key: DNSRecordKey): Promise<void> {
-  try {
-    await dns.deleteRecord(keyRequest(key));
-  } catch (error) {
-    const known = matchError(error, dns.deleteRecord);
-    if (known?.kind === "not found") return;
-    throw mapToStandardError(error, { known });
-  }
-}
 
 export type DNSRecordInstance = InstanceType<typeof DNSRecord>;

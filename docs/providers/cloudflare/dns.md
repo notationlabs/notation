@@ -95,12 +95,9 @@ Deploy also fails when Cloudflare doesn't allow the record beside another one of
 | `Ttl` | How long resolvers keep the record: `1` for automatic, or 60 to 86400 seconds. An Enterprise zone allows 30. Defaults to `1`, and a proxied record can't have another value |
 | `Proxied` | Whether the traffic goes through Cloudflare. Only for `A`, `AAAA` and `CNAME`. Defaults to `false` |
 | `Comment` | A note, which isn't in DNS answers. At most 100 characters on a Free zone |
-| `Tags` | Tags such as `team:web`. Not on a Free zone |
-| `Settings` | `ipv4_only`, `ipv6_only` and, for `CNAME`, `flatten_cname`. Not on a Free zone |
-| `PrivateRouting` | Whether a proxied `A` or `AAAA` record reaches `Content` over a private network. Only on accounts with the feature |
 
 It outputs `RecordId`.
 
 Cloudflare rewrites some values when it stores them. For example, it stores the host name `Mail.Example.com.` as `mail.example.com`. Deploy makes the same change before it compares a record with your code, so `RecordName`, `Content` and `Data` in the plan can look different from your code.
 
-`notation plan` finds a record that was changed or deleted outside Notation, and the next deploy restores it. It doesn't compare `Tags`, `Settings` and `PrivateRouting` with Cloudflare.
+`notation plan` finds a record that was changed or deleted outside Notation, and the next deploy restores it. It doesn't change the tags and the settings of a record, which some Cloudflare plans have. Set them in the dashboard.

@@ -277,7 +277,7 @@ describeWithZone("DNSRecord", () => {
     });
 
     await expect(project.notation("deploy")).rejects.toThrow(
-      `set RecordName to ${nameOf("short")}`,
+      `The name ${short} isn't in the Cloudflare zone`,
     );
     expect(await find("short")).toBeUndefined();
   });
