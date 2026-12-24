@@ -4,6 +4,7 @@ import {
   stateless,
   validateParams,
 } from "@notation/resource";
+import { findByTitle } from "./find-namespace";
 import { KVNamespace } from "./kv-namespace";
 
 /** Adopts the namespace with this title, including values created outside Notation. */
@@ -15,22 +16,17 @@ export const StatelessKVNamespace = stateless(KVNamespace, {
     const { AccountId, Title } = params;
 
     async function read(createdId?: string) {
-      let found;
+      const found = await findByTitle(AccountId, Title);
 
-      try {
-        found = await resource.find(params);
-      } catch (error) {
-        if (ResourceNotFoundError.is(error)) return undefined;
-        throw error;
-      }
+      if (!found) return undefined;
 
-      if (createdId !== undefined && found.NamespaceId !== createdId) {
+      if (createdId !== undefined && found.id !== createdId) {
         throw new Error(
           `The title ${Title} now belongs to a different namespace`,
         );
       }
 
-      const key = { AccountId, ...found };
+      const key = { AccountId, NamespaceId: found.id };
       const result = await resource.read(key).catch((error) => {
         if (createdId === undefined || !ResourceNotFoundError.is(error)) {
           throw error;

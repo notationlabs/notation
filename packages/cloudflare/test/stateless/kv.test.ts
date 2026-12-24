@@ -342,6 +342,8 @@ describe("KV deployment recovery", () => {
   it("rediscovers a committed create on a fresh run after a lost reply", async () => {
     const cloud = fakeKV();
     cloud.loseCreateReply = true;
+    // Hides the namespace from the lookup that follows the lost reply.
+    cloud.staleLists = 1;
     await expect(deployKV(config, "dark")).rejects.toThrow();
     cloud.loseCreateReply = false;
     await deployKV(config, "dark");

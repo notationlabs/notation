@@ -115,34 +115,37 @@ describe("KVNamespace", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("finds the namespace that a create with an unknown outcome made, on a later page", async () => {
-    const page = (n: number) =>
-      Array.from({ length: 1000 }, (_, i) => ({
-        id: `id-${n}-${i}`,
-        title: `other-${n}-${i}`,
-      }));
-    mockFetch((call) =>
-      call.url.includes("page=1&")
-        ? ok(page(1))
-        : ok([{ id: "ns1", title: params.Title }]),
-    );
+  it("returns the namespace that a create with an unknown outcome made, from a later page", async () => {
+    const others = Array.from({ length: 1000 }, (_, i) => ({
+      id: `id-${i}`,
+      title: `other-${i}`,
+    }));
+    let created = false;
+    mockFetch((call) => {
+      if (call.method === "POST") {
+        created = true;
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }
+      if (call.url.includes("page=1&")) return ok(others);
+      return ok(created ? [{ id: "ns1", title: params.Title }] : []);
+    });
 
-    await expect(namespace.find!(params)).resolves.toEqual({
+    await expect(namespace.create(params)).resolves.toEqual({
       NamespaceId: "ns1",
     });
-    expect(calls.map((call) => call.url)).toEqual([
-      `${API}/storage/kv/namespaces?page=1&per_page=1000&order=id&direction=asc`,
-      `${API}/storage/kv/namespaces?page=2&per_page=1000&order=id&direction=asc`,
-    ]);
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
   });
 
-  it("finds nothing when no namespace has the title", async () => {
-    mockFetch(() => ok([{ id: "other", title: "other" }]));
+  it("reports the create as unknown when the lookup after it fails", async () => {
+    let created = false;
+    mockFetch((call) => {
+      if (call.method === "POST") created = true;
+      return created ? fail(502, 0, "bad gateway") : ok([]);
+    });
 
-    await expect(namespace.find!(params)).rejects.toBeInstanceOf(
-      ResourceNotFoundError,
+    await expect(namespace.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
     );
-    expect(calls).toHaveLength(1);
   });
 
   it("counts the title's length in Unicode code points", () => {
