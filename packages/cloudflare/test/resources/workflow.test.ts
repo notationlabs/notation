@@ -168,7 +168,6 @@ describe("Workflow", () => {
     expect(JSON.parse(calls[0]!.body as string)).toEqual({
       script_name: "app--dev--api",
       class_name: "OrderWorkflow",
-      schedules: [],
     });
   });
 
@@ -281,7 +280,7 @@ describe("the config of a Workflow", () => {
     "rejects the retention %j",
     (error_retention) => {
       expect(() => declare({ DefaultRetention: { error_retention } })).toThrow(
-        "A duration must be a number, a space and a unit in lower case",
+        "a duration with a unit from second to month in lower case",
       );
     },
   );
@@ -291,7 +290,7 @@ describe("the config of a Workflow", () => {
     (success_retention) => {
       expect(() =>
         declare({ DefaultRetention: { success_retention } }),
-      ).toThrow("Retention must be more than 0 and at most 30 days.");
+      ).toThrow("The most is 30 days.");
     },
   );
 

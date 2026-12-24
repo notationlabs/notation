@@ -1091,6 +1091,22 @@ describe("WorkerScript", () => {
         expect(changes()).toEqual([]);
       });
 
+      // The read could otherwise record the previous version, and a workflow
+      // of the Worker would stay on it.
+      it("has deploy check again when the list of deployments fails", async () => {
+        mockWorkers({
+          [DEPLOYMENTS_AFTER]: () => fail(500, 10013, "unknown error"),
+        });
+
+        const error = await rejection(
+          script.update!(key, {} as any, params, params),
+        );
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.callbackContext).toMatchObject({
+          DeployedVersionId: "v2",
+        });
+      });
+
       // Only a Worker that this deploy created waits on 10007.
       it("returns, and leaves the deployments to the read, when their list says that the Worker doesn't exist", async () => {
         mockWorkers({ [DEPLOYMENTS_AFTER]: workerMissing });

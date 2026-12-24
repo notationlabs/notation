@@ -83,7 +83,7 @@ For `worker()` declarations with `code.type === "file"`, `readEntryExports(file,
 
 A version holds every binding of the Worker, so a binding that it leaves out, a secret too, is gone from it. `WorkerScript` handles secrets as follows:
 
-| Phase   | Behaviour                                                                                                                                                                                                           |
+| Phase   | Behaviour                                                                                                                                                                                                            |
 | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Create  | The version sends every `Secrets` entry as a `secret_text` binding                                                                                                                                                  |
 | Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
@@ -100,7 +100,7 @@ Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Pla
 
 ### Eventual consistency
 
-After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
+After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. After an update, the wait also goes on while `listDeployments` fails in any other way. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
 
 Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
 
@@ -175,12 +175,12 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` (`packages/cloudflare/src/resources/kv/kv-operations.ts`) uses the Blueprints `KV` client (`packages/cloudflare/src/api/kv.ts`) to coordinate eventual consistency across `create` and `update`:
 
-| Phase                    | Behaviour                                                                          |
-| :----------------------- | :--------------------------------------------------------------------------------- |
-| Pre-write check          | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
-| Write                    | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim  |
-| Propagation retry        | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
-| Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text`     |
+| Phase | Behaviour |
+| :--- | :--- |
+| Pre-write check | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
+| Write | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim |
+| Propagation retry | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
+| Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text` |
 
 The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudflare's key list reflects writes and deletes immediately, whereas a value read that misses a key is cached for up to ~60 seconds and would hide the subsequent write from `confirmWrite`. On `create`, `putValue` errors map through `mapToStandardCreateError` and `confirmWrite` errors map through `mapToCreatedError`; on `update`, both map through `mapToStandardError`. Both `NamespaceNotFound` (`10013`, observed for up to ~20 seconds on newly created namespaces) and `confirmWrite` set `retryAfterMs: WRITE_CHECK_INTERVAL_MS` (`2_000` ms, spanning ~60 seconds across the engine's 30-attempt default) and preserve `callbackContext: { Written: true }` once `putValue` succeeds so retries skip the write.
 
@@ -231,7 +231,7 @@ A Cloudflare workflow runs the version that its Worker had at the workflow's las
 
 `deriveParams` returns `ScriptName` and `ScriptVersionId` as output refs, and doesn't read the output. When a deploy replaces the Worker, plan doesn't know the new Worker's outputs. If `deriveParams` read one, every derived param would be unknown at plan. An unknown `AccountId` looks like a replace, so `rejectChange` would refuse the deploy.
 
-`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`.
+`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`. After an update, `WorkerScript` waits up to 20 seconds for Cloudflare to list the new version. If Cloudflare takes longer, state keeps the previous `VersionId`, and the workflow stays on the old version until the Worker's next update.
 
 The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
 
@@ -334,13 +334,13 @@ During `deployStateless`, each driver receives a `StatelessDeployContext` (`unti
 
 `observeWorkerVersion` inspects live state before deciding whether to publish:
 
-| Observed Cloudflare state                                                                                                      | Result                                                                                                                                                 |
-| :----------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listDeployments` returns `10007`, `listVersions` returns `404`/`10007`, or `getVersion` returns a non-throttled pending error | Returns `"pending"` and retries                                                                                                                        |
-| No serving deployment and no uploaded versions                                                                                 | Returns `"empty"`                                                                                                                                      |
-| Gradual rollout or `< 100%` traffic allocation                                                                                 | `versionForUpdate` throws immediately                                                                                                                  |
-| Upload exists with no deployment, or `newest !== serving` (rollback or undeployed upload)                                      | Fails with an explicit reason instead of overwriting                                                                                                   |
-| Single serving version equals `newest`                                                                                         | Fetches `modules`, hashes `content_base64` with SHA-256, and compares `MainModule`, `CodeSha256`, `CompatibilityDate`, and sorted `CompatibilityFlags` |
+| Observed Cloudflare state | Result |
+| :--- | :--- |
+| `listDeployments` returns `10007`, `listVersions` returns `404`/`10007`, or `getVersion` returns a non-throttled pending error | Returns `"pending"` and retries |
+| No serving deployment and no uploaded versions | Returns `"empty"` |
+| Gradual rollout or `< 100%` traffic allocation | `versionForUpdate` throws immediately |
+| Upload exists with no deployment, or `newest !== serving` (rollback or undeployed upload) | Fails with an explicit reason instead of overwriting |
+| Single serving version equals `newest` | Fetches `modules`, hashes `content_base64` with SHA-256, and compares `MainModule`, `CodeSha256`, `CompatibilityDate`, and sorted `CompatibilityFlags` |
 
 Waiting up to 20 seconds (`resumeAfter`) before treating an existing owned Worker as `"empty"` protects interrupted installs. Cloudflare soak tests saw `listDeployments` lag up to 14.3 seconds after a version deploy, so an immediate `"empty"` read could otherwise publish a second copy of an already-published version.
 

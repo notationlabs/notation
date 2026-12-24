@@ -496,7 +496,7 @@ export const WorkerScript = workerScriptSchema
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
-        ...(versionId !== undefined && { VersionId: versionId }),
+        VersionId: versionId,
         CompatibilityDate: version?.compatibility_date,
         CompatibilityFlags: version?.compatibility_flags
           ? sortedFlags(version.compatibility_flags)
@@ -744,8 +744,8 @@ function deployedVersionOf(
  * and the version.
  * Until then it throws a pending error whose callback context records the
  * version, so that the next attempt only checks again. It also returns after
- * 20 seconds, and on any other error, so that the read reports what
- * Cloudflare shows then.
+ * 20 seconds, and on an error that waiting doesn't help, so that the read
+ * reports what Cloudflare shows then.
  */
 async function awaitDeployment(
   key: WorkerScriptSchema["Key"],
@@ -756,9 +756,8 @@ async function awaitDeployment(
   // version, not the previous one or a Worker that seems to be missing. The
   // read itself can't tell this lag from a Worker that is really gone or was
   // changed outside notation, as it isn't given the version that deploy just
-  // deployed. The wait returns instead of throwing after 20 seconds or on
-  // another error, because an error here would fail a create after the
-  // Worker exists.
+  // deployed. The wait ends by returning, because an error here would fail a
+  // create after the Worker exists.
   const lagging = await deploymentLag(key, wait.versionId, created);
   if (!lagging) return;
   const next = nextTry(wait);
@@ -774,7 +773,8 @@ async function awaitDeployment(
 
 /**
  * Describes how Cloudflare's reads still lag behind the deployment of
- * `versionId`, or returns `undefined` when they show it, or fail otherwise.
+ * `versionId`, or returns `undefined` when they show it or when waiting
+ * doesn't help.
  * Only for a Worker that this deploy `created` does a 10007 of getWorker,
  * listDeployments or getVersion count as lag.
  */
@@ -796,10 +796,20 @@ async function deploymentLag(
   try {
     deployment = await latestDeployment(key);
   } catch (error) {
-    return created &&
-      matchError(error, workers.listDeployments)?.code === "10007"
-      ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
-      : undefined;
+    const missing =
+      matchError(error, workers.listDeployments)?.code === "10007";
+    if (created) {
+      return missing
+        ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
+        : undefined;
+    }
+    // Check again after any other error of an update. If the wait ended here,
+    // the read could still get the previous version and record it as
+    // `VersionId`. A workflow of the Worker would then stay on the old code,
+    // and the next deploy wouldn't notice.
+    return missing
+      ? undefined
+      : `Cloudflare couldn't list the deployments of the Worker ${key.ScriptName}`;
   }
   if (deployedVersionId(deployment) !== versionId) {
     return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;

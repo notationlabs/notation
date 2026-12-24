@@ -87,7 +87,9 @@ config: {
 },
 ```
 
-When you remove one of them from your code, the next deploy sets it back to Cloudflare's default.
+On Workers Paid, an instance that a schedule starts doesn't count towards `Concurrency` for its first hour. So scheduled instances can overlap, even with `{ limit: 1 }`.
+
+When you remove one of them from your code, the next deploy clears it. The defaults of your Cloudflare account and plan then apply.
 
 A retention is a number of milliseconds, or a number and a unit from `second` to `month`, in lower case. Notation refuses any other unit. Cloudflare would accept `"10 h"` and keep the instance for 10 milliseconds.
 
@@ -122,11 +124,11 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 | `Jurisdiction` | Optional immutable region that instances run in and store their state in: `"eu"`, `"us"` or `"fedramp"` |
 | `Schedules` | Optional list of `{ cron }`, each a different cron expression in UTC with five fields. An account can have 100 |
 | `Limits` | Optional `{ steps }`, the most steps that an instance can run, from 1 to 25,000. Sleeps don't count |
-| `Concurrency` | Optional `{ limit }`, the most instances that can run at once, from 1 to 50,000. Waiting and paused instances don't count |
+| `Concurrency` | Optional `{ limit }`, the most instances that can run at once, from 1 to 50,000. Waiting and paused instances don't count, and scheduled instances only count after an hour on Workers Paid |
 | `DefaultRetention` | Optional `{ success_retention, error_retention }`, up to 30 days each |
 
 The Workers Free plan has lower limits, such as 1,024 steps. When a value is over the limit of your plan, Cloudflare refuses it without saying which value is wrong.
 
 Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, where most cron tools use 0 for Sunday. Use names such as `MON` to avoid a mistake.
 
-`notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare.
+`notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare. When something other than Notation deploys the Worker, such as Wrangler, the workflow stays on its version until Notation next deploys the Worker.

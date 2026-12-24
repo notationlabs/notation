@@ -15,11 +15,10 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workflows } from "src/api/workflows";
 import type { WorkerScriptInstance } from "src/resources/workers/worker-script";
 
-const MAX_RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
-const MAX_RETENTION_MS = MAX_RETENTION_DAYS * DAY_MS;
+const MAX_RETENTION_MS = 30 * DAY_MS;
 
-const UNIT_MS = {
+const UNIT_MS: Record<string, number> = {
   second: 1_000,
   minute: 60_000,
   hour: 3_600_000,
@@ -28,41 +27,21 @@ const UNIT_MS = {
   month: 30 * DAY_MS,
 };
 
-const DURATION = /^(\d+(?:\.\d+)?) (second|minute|hour|day|week|month)s?$/;
-
-/** Returns the milliseconds of `duration`, or `undefined` when it has another form. */
-function durationMs(duration: string): number | undefined {
-  const [, count, unit] = DURATION.exec(duration) ?? [];
-  if (unit === undefined) return undefined;
-  return Number(count) * UNIT_MS[unit as keyof typeof UNIT_MS];
+/** Returns the milliseconds of `duration`, or `NaN` when it has another form. */
+function durationMs(duration: string): number {
+  const [, count, unit] = /^(\d+(?:\.\d+)?) ([a-z]+?)s?$/.exec(duration) ?? [];
+  return Number(count) * (UNIT_MS[unit ?? ""] ?? NaN);
 }
-
-const retentionRange = `Retention must be more than 0 and at most ${MAX_RETENTION_DAYS} days.`;
 
 // Cloudflare reads a duration with a unit that it doesn't know as
 // milliseconds. "10 h" would keep an instance for 10 milliseconds.
-const retentionSchema = v.union(
-  [
-    v.pipe(
-      v.number(),
-      v.integer("Retention in milliseconds must be a whole number."),
-      v.minValue(1, retentionRange),
-      v.maxValue(MAX_RETENTION_MS, retentionRange),
-    ),
-    v.pipe(
-      v.string(),
-      v.regex(
-        DURATION,
-        'A duration must be a number, a space and a unit in lower case: second, minute, hour, day, week or month, such as "12 hours".',
-      ),
-      v.check((duration) => {
-        const ms = durationMs(duration);
-        // The regex reports a duration that has another form.
-        return ms === undefined || (ms >= 1 && ms <= MAX_RETENTION_MS);
-      }, retentionRange),
-    ),
-  ],
-  'Expected a number of milliseconds, or a duration such as "12 hours".',
+const retentionSchema = v.pipe(
+  v.union([v.pipe(v.number(), v.integer()), v.string()]),
+  v.check((retention) => {
+    const ms =
+      typeof retention === "string" ? durationMs(retention) : retention;
+    return ms >= 1 && ms <= MAX_RETENTION_MS;
+  }, 'Expected a whole number of milliseconds, or a duration with a unit from second to month in lower case, such as "12 hours". The most is 30 days.'),
 );
 
 const schedulesSchema = v.pipe(
@@ -102,7 +81,9 @@ const limitsSchema = v.strictObject({
 const concurrencySchema = v.strictObject({
   /**
    * The most instances that can run at once, from 1 to 50,000. Waiting and
-   * paused instances don't count. The Workers Free plan allows up to 100.
+   * paused instances don't count. On Workers Paid, an instance that a
+   * schedule starts doesn't count for its first hour, so scheduled instances
+   * can overlap. The Workers Free plan allows up to 100.
    */
   limit: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50_000)),
 });
@@ -253,7 +234,7 @@ const putRequest = (params: WorkflowCreateParams): PutWorkflowInput => ({
   script_name: params.ScriptName,
   class_name: params.ClassName,
   jurisdiction: params.Jurisdiction,
-  schedules: params.Schedules ?? [],
+  schedules: params.Schedules,
   limits: params.Limits,
   concurrency: params.Concurrency,
   default_retention: params.DefaultRetention,
@@ -289,7 +270,7 @@ function refusedConfig(
   }
   if (known?.code === "10209") {
     return new Error(
-      `The workflow ${params.WorkflowName} exists in another jurisdiction than ${params.Jurisdiction}, and Cloudflare can't change it. The workflow was probably deleted and created again outside notation. Set Jurisdiction to the one that the workflow has, or delete the workflow and deploy again.`,
+      `The workflow ${params.WorkflowName} exists in another jurisdiction than ${params.Jurisdiction}, and Cloudflare can't change it. The workflow was probably deleted and created again outside notation. To deploy, first delete that workflow in Cloudflare, which also deletes its instances.`,
       { cause: error },
     );
   }

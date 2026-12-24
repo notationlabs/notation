@@ -50,7 +50,7 @@ function fakeCloudflare() {
       const workflow = route.split("/")[1]!;
       const existing = workflows.get(workflow);
       if (method === "PUT") {
-        const { script_name, class_name, schedules } = sent();
+        const { script_name, class_name, schedules = [] } = sent();
         const runs = workers.get(script_name)?.at(-1);
         if (!runs) {
           return fail(500, 10001, "workflows.api.error.internal_server");
