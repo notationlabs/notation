@@ -14,6 +14,7 @@ const LABELS = {
   lambda: "AWS Lambda",
   sqs: "Amazon SQS",
   "api-gateway": "Amazon API Gateway",
+  eventbridge: "Amazon EventBridge",
   workers: "Cloudflare Workers",
   kv: "Workers KV",
 };
@@ -32,6 +33,7 @@ const RESOURCES = [
   ["aws/lambda/", "lambda"],
   ["aws/sqs/", "sqs"],
   ["aws/apiGateway/", "api-gateway"],
+  ["aws/eventBridge/", "eventbridge"],
   ["aws/", "aws"],
   ["cloudflare/workers/", "workers"],
   ["cloudflare/kv/", "kv"],
@@ -50,12 +52,14 @@ const PROVIDED = {
   "aws.Queue": "sqs",
   "aws.queue": "sqs",
   "aws.api": "api-gateway",
+  "aws.EventBus": "eventbridge",
+  "aws.default_event_bus": "eventbridge",
   "cloudflare.Infra": "cloudflare",
   "cloudflare.Worker": "workers",
   "cloudflare.Kv": "kv",
 };
 // The functions that the derives write, such as `checkout.lambda`.
-const DECLARES = { lambda: "lambda", queue: "sqs", worker: "workers", kv: "kv" };
+const DECLARES = { lambda: "lambda", queue: "sqs", event_bus: "eventbridge", worker: "workers", kv: "kv" };
 
 /**
  * Matches the names in code that get an icon. Only names that bring in a

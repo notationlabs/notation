@@ -23,6 +23,10 @@ This page lists what each part of the Blood version replaces.
 | `return { batchItemFailures }` | `fail`, in a function that a queue calls |
 | `reportBatchItemFailures: true` | Always on |
 | `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
+| `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)`, declared with `OrderEvents.event_bus()` |
+| `rule({ pattern, target })` | `events.order_placed.matching(..).subscribe(..)` |
+| `schedule(..)` | `aws.rate(1, .Day).subscribe(..)` and `aws.cron(..)` |
+| `jwtAuthorizer({ issuer, audience })` and `authSchema(claims)` | `api.jwt_authorizer<Customer>(..)`, and a struct with `@derive(aws.Claims)` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `bindings` in `$worker` | The `needs` row of the function |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
@@ -50,7 +54,9 @@ node examples/shop/typescript/compare.mjs
 - **Requests:** cookies, a body that isn't JSON, and the raw event.
 - **Responses:** headers, and a status other than 200 without an error.
 - **Queue messages:** text or a number as the whole message.
-- **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
+- **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
+- **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
+- **Simulator:** events and tokens.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
 - **Workers:** a Blood function can be declared as a Worker, but not built for Cloudflare.
 - **Planning:** showing drift in `plan`, `--replace` and credentials.

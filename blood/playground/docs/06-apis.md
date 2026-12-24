@@ -85,3 +85,42 @@ api.get("/files/{path+}", runtime.file.lambda())
 ```
 
 If several routes match a request, API Gateway uses the most specific one.
+
+## Tokens
+
+An authorizer checks the token of a request before the function runs. This one accepts the tokens that `issuer` makes for `audience`:
+
+```blood
+let customers = api.jwt_authorizer<Customer>(
+    id: "customers",
+    issuer: "https://orders.eu.auth0.com/",
+    audience: ["https://api.orders.example"],
+)
+customers.get("/profile", runtime.profile.lambda())
+```
+
+`Customer` is a struct with the claims that the app uses:
+
+```blood
+@derive(aws.Claims)
+pub struct Customer {
+    pub sub: str
+    @aws.Claims(name: "cognito:username")
+    pub username: Option<str>
+}
+```
+
+A function that takes a `Customer` gets the claims of the token:
+
+```blood
+@derive(aws.Lambda)
+pub fn profile(customer: orders.Customer) -> orders.Profile
+```
+
+Such a function can't be called without a token. `api.get("/profile", runtime.profile.lambda())` doesn't compile, because `api` has no authorizer.
+
+`with_scopes` also needs the token to have one of the scopes:
+
+```blood
+customers.with_scopes(["orders:write"]).post("/orders", runtime.place.lambda())
+```
