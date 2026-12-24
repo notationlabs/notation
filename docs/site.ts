@@ -259,6 +259,7 @@ export const deploy = {
             { label: "Workers", slug: "providers/cloudflare/workers" },
             { label: "Durable Objects", slug: "providers/cloudflare/durable-objects" },
             { label: "Containers", slug: "providers/cloudflare/containers" },
+            { label: "Workflows", slug: "providers/cloudflare/workflows" },
           ],
         },
         {
@@ -269,6 +270,11 @@ export const deploy = {
             { label: "R2", slug: "providers/cloudflare/r2" },
             { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
           ],
+        },
+        {
+          heading: "Networking",
+          icon: "globe",
+          links: [{ label: "DNS", slug: "providers/cloudflare/dns" }],
         },
         {
           heading: "Security",
