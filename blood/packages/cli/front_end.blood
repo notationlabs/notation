@@ -1,0 +1,172 @@
+namespace notation.cli
+
+// TypeScript: `serveGraph` in packages/core/src/orchestrator/serve-graph.ts
+
+/// The app's infra program, in the language that the app is written in. The rest
+/// of the engine doesn't know which one that is.
+pub service FrontEnd {
+    /// What the app declares.
+    fn manifest() -> notation.Manifest fails { EngineError }
+    /// Builds the code of the functions, and returns `wanted` with the params of
+    /// the code.
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError }
+    /// The params of a resource, with the outputs of the resources in `known`. A
+    /// part that needs any other output is `{"$unknown": "after-apply"}`.
+    fn params(
+        resource: notation.Resource,
+        known: Map<str, notation.Instance>,
+    ) -> Map<str, std.json.Value> fails { EngineError }
+}
+
+/// An app in Blood. Its manifest has the params, with references to outputs.
+pub layer FrontEnd.Blood(move stage: Option<str>): FrontEnd needs {
+    Cloud, Progress, std.sys.Process, std.sys.Fs
+} {
+    fn manifest() -> notation.Manifest fails { EngineError } {
+        try {
+            let wanted = notation.host.manifest(stage)?
+            notation.host.check_functions(wanted)?
+            wanted
+        } catch {
+            notation.host.ProgramError { message } => fail EngineError { message },
+        }
+    }
+
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
+        let built = wanted.clone()
+        build_functions(mut built)?
+        built
+    }
+
+    fn params(
+        resource: notation.Resource,
+        known: Map<str, notation.Instance>,
+    ) -> Map<str, std.json.Value> fails { EngineError } {
+        resolve_params(resource, known)
+    }
+}
+
+const NOTATION_JS: str = "node_modules/.bin/notation"
+
+/// An app in TypeScript. Its params can come from any function, so the app keeps
+/// running, and works them out when the engine asks.
+pub layer FrontEnd.TypeScript(move stage: Option<str>): FrontEnd needs { std.sys.Process } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage)?
+    defer close_program(move program)
+
+    fn manifest() -> notation.Manifest fails { EngineError } {
+        let line = std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
+        std.json.decode<notation.Manifest>(line) catch {
+            std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
+        }
+    }
+
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
+        // The program did it before it printed the manifest.
+        wanted.clone()
+    }
+
+    fn params(
+        resource: notation.Resource,
+        known: Map<str, notation.Instance>,
+    ) -> Map<str, std.json.Value> fails { EngineError } {
+        let question = "${to_durable(notation.value(question_for(resource, known))).encode()}\n"
+        let line = std.sync.Shared.with_mutex(program) { mut child =>
+            child.write_all(std.bytes.of_str(question)) catch {
+                std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
+            }
+            read_line(mut child)?
+        }
+        let answer = std.json.decode<Answer>(line) catch {
+            std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print the params of ${resource.id}" },
+        }
+        if answer.error is .Some(message) {
+            fail EngineError { message }
+        }
+        notation.members(from_durable(answer.params))
+    }
+}
+
+@derive(std.Json)
+priv struct Question {
+    priv id: str
+    priv outputs: Map<str, Map<str, std.json.Value>>
+}
+
+@derive(std.Json)
+priv struct Answer {
+    priv params: std.json.Value = .Null
+    priv error: Option<str> = .None
+}
+
+priv fn question_for(resource: notation.Resource, known: Map<str, notation.Instance>) -> Question {
+    let outputs: Map<str, Map<str, std.json.Value>> = Map.new()
+    for id in known.keys_view() {
+        if known.get_view(id) is .Some(instance) {
+            let sent: Map<str, std.json.Value> = Map.new()
+            for (name, value) in entries(instance.outputs) {
+                if !has_unknown(value) {
+                    sent.insert(name.clone(), value.clone())
+                }
+            }
+            outputs.insert(id.clone(), move sent)
+        }
+    }
+    Question { id: resource.id.clone(), outputs: move outputs }
+}
+
+priv fn open_program(
+    stage: Option<str>,
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+    let args: Vec<str> = ["graph"]
+    if stage is .Some(name) {
+        args.push("--stage")
+        args.push(name.clone())
+    }
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: NOTATION_JS.clone(),
+        args: move args,
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail EngineError {
+            message: "could not run $NOTATION_JS. Install the app's packages first",
+        },
+    }
+    std.sync.Shared.new_mutex(move child)
+}
+
+priv fn close_program(
+    move program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move program) { move child =>
+        // The end of its input ends the program.
+        try { let _ = (move child).close_exit()? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+/// Reads a line that the program prints. If it ends instead, this fails with what
+/// it said.
+priv fn read_line(mut child: std.sys.IoChild) -> str fails { EngineError } {
+    let line = std.bytes.Bytes.new()
+    let said = std.bytes.Bytes.new()
+    let text = try {
+        while !is_line(line) && child.read_stdout_some(mut line)? > 0 {}
+        if !is_line(line) {
+            while child.read_stderr_some(mut said)? > 0 {}
+        }
+        line.to_str()?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail EngineError { message: "could not read from $NOTATION_JS" },
+    }
+    if !is_line(line) {
+        fail EngineError { message: (said.to_str() ?? "").trim() }
+    }
+    text
+}
+
+priv fn is_line(bytes: std.bytes.Bytes) -> bool {
+    !bytes.is_empty() && bytes.view_of()[bytes.len() - 1] == '\n'
+}

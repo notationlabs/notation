@@ -335,7 +335,7 @@ pub fn check_change(
 pub fn make_plan(
     records: Vec<Record>,
     wanted: notation.Manifest,
-) -> Plan needs { Cloud } fails { PlanError } {
+) -> Plan needs { Cloud, FrontEnd } fails { PlanError, EngineError } {
     let nodes: Vec<PlanNode> = []
     // The resources whose outputs stay as they are.
     let known: Map<str, notation.Instance> = Map.new()
@@ -352,7 +352,7 @@ pub fn make_plan(
             diff: .None,
             replace_fields: [],
             replace_order: .None,
-            params: resolve_params(resource, known),
+            params: FrontEnd.params(resource, known)?,
             depends_on: resource.depends_on.clone(),
         }
         let kind = kind_for(resource.id, resource.kind, resource.params)?

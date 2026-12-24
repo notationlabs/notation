@@ -3,6 +3,7 @@ import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
+import { graph } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
@@ -189,6 +190,20 @@ program
       output: outputMode(options),
       concurrency: options.concurrency,
     });
+  });
+
+program
+  .command("graph")
+  .option(...configOption)
+  .option(...stageOption)
+  .description(
+    "Print the resource graph as JSON, then read questions about params",
+  )
+  .action(async (options) => {
+    const deployment = resolveDeployment(await load(options), {
+      stage: options.stage,
+    });
+    await graph(deployment);
   });
 
 program

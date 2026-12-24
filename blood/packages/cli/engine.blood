@@ -19,7 +19,7 @@ pub layer Progress.Stdio: Progress needs { std.sys.Stdio } {
 }
 
 /// What an engine uses.
-pub bundle Tools = { Cloud, State, Progress, std.sys.Clock, std.sys.Random }
+pub bundle Tools = { Cloud, FrontEnd, State, Progress, std.sys.Clock, std.sys.Random }
 
 pub struct DeployOptions {
     /// Whether to read each unchanged resource, and put back what was changed
@@ -201,7 +201,7 @@ priv fn apply(
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
-    let params = resolve_params(resource, known)
+    let params = FrontEnd.params(resource, known)?
     for name in params.keys_view() {
         if has_unknown(params.get_cloned(name) ?? .Null) {
             fail EngineError {

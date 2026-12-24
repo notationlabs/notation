@@ -96,7 +96,7 @@ Package {
             if resource.id == "${function.resource}:zip" {
                 resource.params = notation.params(ZipParams {
                     source_file_path: program.clone(),
-                    source_sha256: std.enc.base64_str(std.crypto.sha256(bytes), .Standard),
+                    source_sha256: std.enc.hex_str(std.crypto.sha256(bytes)),
                     file_path: zip.clone(),
                 })
             }

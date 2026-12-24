@@ -97,17 +97,8 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
 }
 
 /// The deployment that the code declares.
-priv fn declared(stage: Option<str>) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { CliError } {
-    if stage is .Some(name) {
-        check_name(name, "stage")?
-    }
-    let wanted = try {
-        let wanted = notation.host.manifest(stage)?
-        notation.host.check_functions(wanted)?
-        wanted
-    } catch {
-        notation.host.ProgramError { message } => fail .Failed(message),
-    }
+priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, EngineError } {
+    let wanted = FrontEnd.manifest()?
     check_name(wanted.app, "app")?
     if wanted.stage.is_empty() {
         fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
@@ -140,34 +131,55 @@ priv fn run(command: Command, wanted: notation.Manifest) needs { Tools } fails {
     }
 }
 
+priv fn live(request: Request) needs {
+    aws.Client, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} fails { CliError, EngineError } {
+    let wanted = declared()?
+    if !(request.command is .Destroy) {
+        wanted = FrontEnd.build(wanted)?
+    }
+    // The TypeScript CLI reads the same variable.
+    let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
+    let deployment = "${wanted.app}:${wanted.stage}"
+    let id = new_id()?
+    provide { State.Sqlite(move file, move deployment, move id) } {
+        run(request.command, wanted)?
+    }
+}
+
 priv fn start(args: Vec<str>) needs {
     std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress
-} fails { CliError } {
+} fails { CliError, EngineError } {
     let request = parse(args)?
-    let wanted = declared(request.stage)?
+    let stage = request.stage.clone()
+    if stage is .Some(name) {
+        check_name(name, "stage")?
+    }
+    if std.sys.Fs.exists("notation.config.ts") ?? false {
+        if !request.live {
+            // The app works out params from outputs, and the fake cloud has none.
+            fail .Failed("A TypeScript app needs --live")
+        }
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage) } {
+            live(request)?
+        }
+        return
+    }
     if request.live {
-        if !(request.command is .Destroy) {
-            try { build_functions(mut wanted)? } catch {
-                EngineError { message } => fail .Failed(message),
-            }
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.Blood(move stage) } {
+            live(request)?
         }
-        // The TypeScript CLI reads the same variable.
-        let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
-        let deployment = "${wanted.app}:${wanted.stage}"
-        let id = new_id() catch { EngineError { message } => fail .Failed(message) }
-        provide {
-            aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, State.Sqlite(move file, move deployment, move id)
-        } {
-            run(request.command, wanted)?
-        }
-    } else {
+        return
+    }
+    provide { Cloud.Fake, FrontEnd.Blood(move stage) } {
+        let wanted = declared()?
         let file = ".notation/fake/${wanted.app}--${wanted.stage}.json"
-        provide { Cloud.Fake, State.File(move file) } {
+        provide { State.File(move file) } {
             run(request.command, wanted)?
         }
-        if request.command is .Deploy | .Destroy {
-            Progress.line("\n$FAKE")
-        }
+    }
+    if request.command is .Deploy | .Destroy {
+        Progress.line("\n$FAKE")
     }
 }
 
@@ -184,6 +196,10 @@ pub fn main() -> u8 needs {
                 2
             },
             CliError.Failed(message) => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+            EngineError { message } => {
                 std.sys.Stdio.eprintln(message)
                 1
             },
