@@ -271,6 +271,11 @@ export const deploy = {
           ],
         },
         {
+          heading: "Networking",
+          icon: "globe",
+          links: [{ label: "DNS", slug: "providers/cloudflare/dns" }],
+        },
+        {
           heading: "Security",
           icon: "layers",
           links: [{ label: "Secrets", slug: "providers/cloudflare/secrets" }],
