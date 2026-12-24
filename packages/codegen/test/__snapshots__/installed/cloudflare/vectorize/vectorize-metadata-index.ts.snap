@@ -8,6 +8,10 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/vectorize/metadata-index";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { vectorize } from "src/api/vectorize";
+import {
+  VectorizeIndex,
+  type VectorizeIndexInstance,
+} from "src/resources/vectorize/vectorize-index";
 
 export type VectorizeMetadataIndexKey = {
   AccountId: string;
@@ -33,15 +37,20 @@ export type VectorizeMetadataIndexSchema = {
   ReadResult: VectorizeMetadataIndexReadResult;
 };
 
-// TODO: depend on cloudflare/vectorize/index, which has no resource in the
-//   package yet.
+// TODO: delete the dependencies that the resource doesn't need.
+export type VectorizeMetadataIndexDependencies = {
+  index: VectorizeIndexInstance;
+};
+
 const vectorizeMetadataIndex = resource<VectorizeMetadataIndexSchema>({
   type: "cloudflare/vectorize/VectorizeMetadataIndex",
   provider: "@notation/cloudflare/resources",
+  // The metadata calls report the parent as gone. Recreating the index under
+  // the same name starts with an empty metadata index list.
+  blocksDeleteOf: [VectorizeIndex.type],
 });
 
 const vectorizeMetadataIndexItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the index. */
   AccountId: {
     propertyType: "param",
@@ -52,7 +61,6 @@ const vectorizeMetadataIndexItems = {
   },
   // TODO: when the cloudflare/vectorize/index doesn't exist, Cloudflare refuses
   //   the call with 3000 not found.
-  // TODO: derive IndexName, or leave it a param that the user sets.
   /** The parent index. */
   IndexName: {
     propertyType: "param",
@@ -210,7 +218,12 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndex
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<VectorizeMetadataIndexDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.index.output.AccountId,
+    IndexName: deps.index.output.IndexName,
+  }));
 
 export type VectorizeMetadataIndexInstance = InstanceType<
   typeof VectorizeMetadataIndex

@@ -154,8 +154,9 @@ pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!slow && !benc
 The accounts need:
 
 - Cloudflare: a token with Edit on Workers Scripts, Workers R2 Storage, Workers
-  KV Storage, Containers, Secrets Store and Account API Tokens. The account
-  needs a workers.dev subdomain, a Secrets Store and the Workers Paid plan.
+  KV Storage, Containers, Secrets Store, Vectorize and Account API Tokens. The
+  account needs a workers.dev subdomain, a Secrets Store and the Workers Paid
+  plan.
 - AWS: an IAM user with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.
