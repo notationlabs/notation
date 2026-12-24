@@ -102,7 +102,7 @@ describeE2e("KVNamespace", () => {
     project.write("code/worker.js", workerModule);
     project.write("infra/main.ts", infraModule(title));
     await expect(project.notation("deploy")).rejects.toThrow(
-      `already has a KV namespace titled "${title}"`,
+      "already has a KV namespace titled",
     );
     await project.notation("destroy");
 

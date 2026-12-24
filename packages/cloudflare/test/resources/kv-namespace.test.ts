@@ -45,9 +45,13 @@ const isList = (call: Call) =>
 beforeEach(() => {
   calls = [];
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+  // Skips the waits between the lookups of a create with an unknown outcome.
+  vi.useFakeTimers();
+  vi.setTimerTickMode("nextTimerAsync");
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -136,7 +140,28 @@ describe("KVNamespace", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
   });
 
-  it("reports the create as unknown when the lookup after it fails", async () => {
+  it("looks again when a lookup after the create fails or doesn't list the namespace yet", async () => {
+    const lookups = [
+      () => fail(502, 0, "bad gateway"),
+      () => ok([]),
+      () => ok([{ id: "ns1", title: params.Title }]),
+    ];
+    let created = false;
+    mockFetch((call) => {
+      if (call.method === "POST") {
+        created = true;
+        throw new TypeError("lost response");
+      }
+      return created ? lookups.shift()!() : ok([]);
+    });
+
+    await expect(namespace.create(params)).resolves.toEqual({
+      NamespaceId: "ns1",
+    });
+    expect(lookups).toHaveLength(0);
+  });
+
+  it("reports the create as unknown when every lookup after it fails", async () => {
     let created = false;
     mockFetch((call) => {
       if (call.method === "POST") created = true;

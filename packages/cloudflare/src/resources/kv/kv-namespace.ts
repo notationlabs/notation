@@ -87,11 +87,28 @@ const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
   namespace_id: key.NamespaceId,
 });
 
+const LOOKUP_ATTEMPTS = 5;
+const LOOKUP_INTERVAL_MS = 1_000;
+
+/**
+ * Looks for the namespace that a create with an unknown outcome may have made.
+ * It looks several times, because the list may not have a new namespace yet,
+ * and the network failure that lost the create's response can also fail the
+ * list call.
+ */
+async function findCreated(account: string, title: string) {
+  for (let attempt = 1; ; attempt++) {
+    const found = await findByTitle(account, title).catch(() => undefined);
+    if (found || attempt === LOOKUP_ATTEMPTS) return found;
+    await new Promise((resolve) => setTimeout(resolve, LOOKUP_INTERVAL_MS));
+  }
+}
+
 /**
  * A Workers KV namespace. Create fails when the account has a namespace with
- * the title, in any jurisdiction. Deploy never takes over a namespace that it
- * didn't create, because a later destroy would then delete it and its keys.
- * Delete deletes the namespace and its keys.
+ * the title, in any jurisdiction. Deploy doesn't take over an existing
+ * namespace, because a later destroy would then delete it and its keys. Delete
+ * deletes the namespace and its keys.
  *
  * Follows the blueprint `cloudflare/kv/namespace` at version 2.1.0.
  */
@@ -99,7 +116,8 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even
   // a namespace that it didn't create. Instead, `create` looks for the title
   // itself when the outcome of its call is unknown. No namespace had the title
-  // before the call, so it treats one that it finds afterwards as its own.
+  // just before the call, so it treats one that it finds afterwards as its own.
+  // This is wrong only if something else created the title in between.
   create: async (params) => {
     if (await findByTitle(params.AccountId, params.Title)) {
       throw new Error(titleTakenMessage(params.AccountId, params.Title));
@@ -122,9 +140,7 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
       }
       const mapped = mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
-      const created = await findByTitle(params.AccountId, params.Title).catch(
-        () => undefined,
-      );
+      const created = await findCreated(params.AccountId, params.Title);
       if (!created) throw mapped;
       return { NamespaceId: created.id };
     }

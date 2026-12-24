@@ -43,7 +43,7 @@ How deploy looks depends on where the resource's key comes from:
 | Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
 | Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken` |
 
-`DNSRecord`, `KVNamespace` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title or the pattern already exists. If the earlier create made it, delete it at Cloudflare and deploy again.
+`DNSRecord`, `KVNamespace` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title or the pattern already exists. If the earlier create made it, delete it at Cloudflare and deploy again. `notation destroy` can't delete it, because its ID was never saved.
 
 **The other classes in the last row can leave a stray resource.** If the earlier create did make the resource, nothing records it, and deploy can't find it again. Deploy prints a warning when it creates such a resource again:
 
