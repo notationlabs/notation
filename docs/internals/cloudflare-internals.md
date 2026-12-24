@@ -217,12 +217,11 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 
 ## Workers routes
 
-A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create:
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` lists the zone's routes first, and fails when a route has the same pattern. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
 
-- `create` lists the zone's routes first, and fails when a route has the same pattern.
-- `find` returns the route with the pattern, so that deploy can recover a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an existing route.
+`Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 
-The blueprint `cloudflare/workers-routing/route` 1.0.0 has no tested create, update or delete, so two operations check the result themselves. `update` fails when it removes `Script` and Cloudflare's answer still names a Worker. `delete` reads the route after a failed delete, and succeeds when the route is gone.
+Cloudflare's error for deleting a missing route isn't known. After a failed delete, `delete` reads the route, and succeeds when the route is gone.
 
 ## Containers
 

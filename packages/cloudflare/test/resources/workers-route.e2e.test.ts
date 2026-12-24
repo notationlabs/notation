@@ -66,8 +66,12 @@ describeWithZone("WorkersRoute", () => {
     await workersRouting.deleteRoute({ zone_id, route_id });
   }
 
-  const scriptName = async (id: string) =>
-    (await project.workerNames()).find((name) => name.includes(`--${id}-`));
+  async function scriptName(id: string): Promise<string> {
+    const names = await project.workerNames();
+    const name = names.find((name) => name.includes(`--${id}-`));
+    if (!name) throw new Error(`Deploy made no Worker ${id}`);
+    return name;
+  }
 
   const api = { Pattern: `${host}/api/*`, Script: "one" };
   // A route that the tests create outside notation.
@@ -166,6 +170,20 @@ describeWithZone("WorkersRoute", () => {
     const updated = (await routes())[Pattern];
     expect(updated?.id).toBe(id);
     expect(updated?.script ?? "").toBe("");
+  });
+
+  it("removes a Worker that was added outside notation to a route without one", async () => {
+    const { id } = (await routes())[quiet.Pattern]!;
+    await workersRouting.replaceRoute({
+      zone_id,
+      route_id: id,
+      pattern: quiet.Pattern,
+      script: await scriptName("one"),
+    });
+
+    await project.notation("deploy");
+
+    expect((await routes())[quiet.Pattern]?.script ?? "").toBe("");
   });
 
   it("creates a route again that was deleted outside notation", async () => {

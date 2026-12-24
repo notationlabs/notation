@@ -125,28 +125,6 @@ describe("creating a WorkersRoute", () => {
   });
 });
 
-describe("finding a WorkersRoute", () => {
-  it("returns the route with exactly the pattern", async () => {
-    mockZone([other, found], missing);
-
-    await expect(route.find!(params)).resolves.toEqual({ RouteId: "route-1" });
-  });
-
-  it("finds no route when none has the pattern", async () => {
-    mockZone([other], missing);
-
-    await expect(route.find!(params)).rejects.toBeInstanceOf(
-      ResourceNotFoundError,
-    );
-  });
-
-  it("doesn't choose between several routes with the pattern", async () => {
-    mockZone([found, { ...found, id: "route-3" }], missing);
-
-    await expect(route.find!(params)).rejects.toThrow("route-1, route-3");
-  });
-});
-
 describe("reading a WorkersRoute", () => {
   it("returns the pattern and the Worker", async () => {
     mockFetch(() => ok(found));
@@ -159,13 +137,13 @@ describe("reading a WorkersRoute", () => {
     expect(requests()).toEqual([["GET", ROUTE_URL]]);
   });
 
-  it.each([undefined, null, ""])(
+  it.each([undefined, null])(
     "returns no Worker for the script %j",
     async (script) => {
       mockFetch(() => ok({ ...found, script }));
 
       await expect(route.read!(key)).resolves.toMatchObject({
-        Script: undefined,
+        Script: "",
       });
     },
   );
@@ -195,15 +173,9 @@ describe("updating a WorkersRoute", () => {
   it("removes the Worker", async () => {
     mockFetch(() => ok({ id: "route-1", pattern: params.Pattern }));
 
-    await expect(update({ Pattern: params.Pattern })).resolves.toBeUndefined();
-  });
+    await update({ Pattern: params.Pattern, Script: "" });
 
-  it("fails when Cloudflare leaves the Worker on the route", async () => {
-    mockFetch(() => ok(found));
-
-    await expect(update({ Pattern: params.Pattern })).rejects.toThrow(
-      "Cloudflare left the Worker app--dev--api on the route example.com/api/*.",
-    );
+    expect(bodyOf(0)).toEqual({ pattern: "example.com/api/*" });
   });
 });
 
@@ -248,13 +220,12 @@ it("names the permission when Cloudflare refuses access", async () => {
 
   mockFetch(noAccess);
   for (const call of [
-    route.create(params),
-    route.find!(params),
-    route.read!(key),
-    route.update!(key, params, params, {} as any),
-    route.delete(key, {} as any),
+    () => route.create(params),
+    () => route.read!(key),
+    () => route.update!(key, params, params, {} as any),
+    () => route.delete(key, {} as any),
   ]) {
-    await expect(call).rejects.toThrow(
+    await expect(call()).rejects.toThrow(
       "Cloudflare refused access to the Workers routes of the zone zone.",
     );
   }
@@ -269,30 +240,26 @@ describe("the config of a WorkersRoute", () => {
     "example.com/*",
     "*.example.com/images/*",
     "*example.com/*",
+    "*/*",
     "https://example.com/Images/a.png",
     "http://*.example.com/*",
   ])("accepts the pattern %s", (Pattern) => {
     expect(() => declare({ Pattern })).not.toThrow();
   });
 
-  it.each(["example.com/*.jpg", "www.*.com/", "example.com/?foo=*", "**/"])(
-    "rejects the pattern %s",
-    (Pattern) => {
-      expect(() => declare({ Pattern })).toThrow(
-        "A route pattern can have `*` only at the start of the host name",
-      );
-    },
-  );
-
   it.each([
+    "",
+    "/images/*",
+    "https://",
+    "example.com/*.jpg",
+    "www.*.com/",
+    "example.com/?foo=*",
     "Example.com/*",
     "https://WWW.example.com/",
     "HTTPS://example.com/",
-  ])("rejects the pattern %s, whose host name isn't lowercase", (Pattern) => {
-    expect(() => declare({ Pattern })).toThrow("must be lowercase");
-  });
-
-  it("rejects an empty script", () => {
-    expect(() => declare({ Script: "" })).toThrow("Script");
+  ])("rejects the pattern %j", (Pattern) => {
+    expect(() => declare({ Pattern })).toThrow(
+      "A route pattern needs a lowercase host name.",
+    );
   });
 });
