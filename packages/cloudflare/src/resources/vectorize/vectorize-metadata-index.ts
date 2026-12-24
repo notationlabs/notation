@@ -13,12 +13,13 @@ import { VectorizeIndex, type VectorizeIndexInstance } from "./vectorize-index";
 
 // Cloudflare queues each create and delete, and usually processes it after one
 // to three minutes. Deploy makes 30 attempts by default, so it waits for about
-// seven minutes.
+// 14 minutes.
 //
-// For about 12 seconds after that, the list call returns sometimes the old list
-// and sometimes the new one. So a change counts as processed when two checks in
-// a row show it. The interval has to stay longer than that time.
-const CHECK_INTERVAL_MS = 15_000;
+// After that, the list call returns sometimes the old list and sometimes the
+// new one, for up to 23 seconds in the blueprint's tests. So a change counts as
+// processed when two checks in a row show it. The interval has to stay longer
+// than that time.
+const CHECK_INTERVAL_MS = 30_000;
 
 // Cloudflare drops a queued create without an error when the creates queued
 // before it bring the index to this many metadata indexes.

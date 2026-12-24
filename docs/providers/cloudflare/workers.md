@@ -168,7 +168,7 @@ You need two things before the route works:
 - **A token permission** – `CLOUDFLARE_API_TOKEN` needs the zone permission `Workers Routes: Edit`.
 - **A proxied DNS record** – The host name needs a DNS record with Cloudflare's proxy turned on. Deploy doesn't check this, and without the record no request reaches the Worker.
 
-When several routes match a URL, Cloudflare uses the most specific pattern. To keep some URLs away from a Worker, add a more specific route without `Script`:
+When several routes match a URL, Cloudflare uses only one of them. A route for a deeper path wins, so `example.com/orders/assets/*` wins over `example.com/orders/*`. To keep some URLs away from a Worker, add such a route without `Script`:
 
 ```ts [infra/routes.ts]
 export const ordersAssets = new workersRouting.WorkersRoute("route:orders-assets", {
@@ -178,6 +178,8 @@ export const ordersAssets = new workersRouting.WorkersRoute("route:orders-assets
   },
 });
 ```
+
+For other patterns, the winner can be a surprise. For example, `example.com/shop*` wins over `example.com/shop/*`, and `*example.com/*` wins over `example.com/*`. When two patterns overlap in such a way, send a request to check which Worker answers.
 
 Deploy changes `Pattern` and `Script` on the existing route. It fails when the zone has another route with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way. This also happens in these cases:
 
