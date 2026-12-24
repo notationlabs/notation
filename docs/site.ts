@@ -259,6 +259,7 @@ export const deploy = {
             { label: "Workers", slug: "providers/cloudflare/workers" },
             { label: "Durable Objects", slug: "providers/cloudflare/durable-objects" },
             { label: "Containers", slug: "providers/cloudflare/containers" },
+            { label: "Workflows", slug: "providers/cloudflare/workflows" },
           ],
         },
         {

@@ -106,21 +106,11 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/workers-routing/route": [
     "TS2307 Cannot find module 'src/api/workers-routing'",
   ],
-  "cloudflare/workflows/concurrency-key": [
-    "TS2307 Cannot find module 'src/api/workflows'",
-  ],
   "cloudflare/workflows/instance": [
-    "TS2307 Cannot find module 'src/api/workflows'",
     "TS2741 Property 'status' is missing in type '{ account_id: string; workflow_name: string; instance_id: string; }' but required in type 'ChangeInstanceStatusInput'.",
     "TS2322 Type '(key: ",
   ],
-  "cloudflare/workflows/script-triggers": [
-    "TS2307 Cannot find module 'src/api/workflows'",
-  ],
-  "cloudflare/workflows/workflow": [
-    "TS2307 Cannot find module 'src/api/workflows'",
-    "TS2322 Type '(key: ",
-  ],
+  "cloudflare/workflows/workflow": ["TS2322 Type '(key: "],
 };
 
 // The blueprints in the layouts of the AWS packages, a package for each

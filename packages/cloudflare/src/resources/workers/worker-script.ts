@@ -159,7 +159,14 @@ export type WorkerScriptSchema = {
   Key: { AccountId: string; ScriptName: string };
   CreateParams: WorkerScriptParams;
   UpdateParams: Omit<WorkerScriptParams, "AccountId" | "ScriptName">;
-  ReadResult: {};
+  ReadResult: {
+    /**
+     * The version that serves the Worker's traffic. Every update of the Worker
+     * deploys a new version. It is missing from the state of a Worker that
+     * was last deployed before notation recorded it.
+     */
+    VersionId?: string;
+  };
 };
 
 export type WorkerScriptDependencies = {
@@ -356,6 +363,11 @@ const workerScriptSchema = workerScript.defineSchema({
     value: v.array(v.object({ service: v.string() })),
     collect: (items: TailConsumer[][]) => items.flat(),
   },
+  VersionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
 } as const);
 
 const workerRequest = (key: WorkerScriptSchema["Key"]) => ({
@@ -484,6 +496,7 @@ export const WorkerScript = workerScriptSchema
       return {
         AccountId: key.AccountId,
         ScriptName: key.ScriptName,
+        VersionId: versionId,
         CompatibilityDate: version?.compatibility_date,
         CompatibilityFlags: version?.compatibility_flags
           ? sortedFlags(version.compatibility_flags)
@@ -566,12 +579,18 @@ export const WorkerScript = workerScriptSchema
     rejectChange: rejectNamespaceLoss,
   })
   .requireDependencies<WorkerScriptDependencies>()
-  .deriveParams(async ({ deps }) => ({
-    AccountId: accountId(),
-    MainModule: path.basename(deps.code.output.filePath),
-    CodeFilePath: deps.code.output.filePath,
-    CodeSha256: deps.code.output.fileSha256,
-  }));
+  .deriveParams(async ({ deps }) => {
+    const { filePath, fileSha256 } = deps.code.output;
+    return {
+      AccountId: accountId(),
+      // Plan doesn't know the path of a bundle that deploy builds again.
+      MainModule: isUnknownAfterApply(filePath)
+        ? filePath
+        : path.basename(filePath),
+      CodeFilePath: filePath,
+      CodeSha256: fileSha256,
+    };
+  });
 
 export type WorkerScriptInstance = InstanceType<typeof WorkerScript>;
 
@@ -725,8 +744,8 @@ function deployedVersionOf(
  * and the version.
  * Until then it throws a pending error whose callback context records the
  * version, so that the next attempt only checks again. It also returns after
- * 20 seconds, and on any other error, so that the read reports what
- * Cloudflare shows then.
+ * 20 seconds, or when another try wouldn't help. The read then reports what
+ * Cloudflare shows.
  */
 async function awaitDeployment(
   key: WorkerScriptSchema["Key"],
@@ -737,9 +756,8 @@ async function awaitDeployment(
   // version, not the previous one or a Worker that seems to be missing. The
   // read itself can't tell this lag from a Worker that is really gone or was
   // changed outside notation, as it isn't given the version that deploy just
-  // deployed. The wait returns instead of throwing after 20 seconds or on
-  // another error, because an error here would fail a create after the
-  // Worker exists.
+  // deployed. The wait ends by returning, because an error here would fail a
+  // create after the Worker exists.
   const lagging = await deploymentLag(key, wait.versionId, created);
   if (!lagging) return;
   const next = nextTry(wait);
@@ -754,10 +772,13 @@ async function awaitDeployment(
 }
 
 /**
- * Describes how Cloudflare's reads still lag behind the deployment of
- * `versionId`, or returns `undefined` when they show it, or fail otherwise.
- * Only for a Worker that this deploy `created` does a 10007 of getWorker,
- * listDeployments or getVersion count as lag.
+ * Returns the reason to keep waiting for the deployment of `versionId`, or
+ * `undefined` when the wait can end. The wait ends when Cloudflare's reads
+ * show the version, or fail in a way that another try doesn't fix.
+ *
+ * A 10007 of getWorker, listDeployments or getVersion is a reason to wait only
+ * for a Worker that this deploy `created`. After an update, any other error of
+ * listDeployments is a reason to wait too.
  */
 async function deploymentLag(
   key: WorkerScriptSchema["Key"],
@@ -777,10 +798,20 @@ async function deploymentLag(
   try {
     deployment = await latestDeployment(key);
   } catch (error) {
-    return created &&
-      matchError(error, workers.listDeployments)?.code === "10007"
-      ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
-      : undefined;
+    const missing =
+      matchError(error, workers.listDeployments)?.code === "10007";
+    if (created) {
+      return missing
+        ? `The deployments of the new Worker ${key.ScriptName} aren't found yet`
+        : undefined;
+    }
+    // Check again after any other error of an update. If the wait ended here,
+    // the read could still get the previous version and record it as
+    // `VersionId`. A workflow of the Worker would then stay on the old code,
+    // and the next deploy wouldn't notice.
+    return missing
+      ? undefined
+      : `Cloudflare couldn't list the deployments of the Worker ${key.ScriptName}`;
   }
   if (deployedVersionId(deployment) !== versionId) {
     return `Cloudflare doesn't list the deployment of the version ${versionId} of the Worker ${key.ScriptName} yet`;

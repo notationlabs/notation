@@ -18,7 +18,9 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  UNKNOWN_AFTER_APPLY,
 } from "@notation/resource";
+import * as std from "@notation/std/resources";
 import { decideAction } from "@notation/reconciler";
 import {
   WorkerScript,
@@ -169,6 +171,28 @@ afterEach(() => {
 });
 
 describe("WorkerScript", () => {
+  it("plans a Worker whose bundle deploy builds again", async () => {
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+    const bundle = new std.fs.File("code", {
+      config: { filePath: "api.mjs" },
+    });
+    bundle.setOutput({
+      filePath: UNKNOWN_AFTER_APPLY,
+      fileSha256: UNKNOWN_AFTER_APPLY,
+    } as any);
+    const planned = new WorkerScript("worker:bundled", {
+      config: { CompatibilityDate: params.CompatibilityDate },
+      dependencies: { code: bundle },
+    });
+
+    await expect(planned.planParams()).resolves.toMatchObject({
+      AccountId: "acc",
+      MainModule: UNKNOWN_AFTER_APPLY,
+      CodeFilePath: UNKNOWN_AFTER_APPLY,
+      CodeSha256: UNKNOWN_AFTER_APPLY,
+    });
+  });
+
   it("creates the Worker with its settings, then deploys a version with the bundle as an ES module, its bindings and its namespaces", async () => {
     mockWorkers();
 
@@ -377,6 +401,7 @@ describe("WorkerScript", () => {
     await expect(script.read!(key, undefined, {} as any)).resolves.toEqual({
       AccountId: "acc",
       ScriptName: "app--dev--api",
+      VersionId: "v1",
       CompatibilityDate: "2026-10-12",
       CompatibilityFlags: ["global_fetch_strictly_public", "nodejs_compat"],
     });
@@ -1064,6 +1089,22 @@ describe("WorkerScript", () => {
           error.callbackContext,
         );
         expect(changes()).toEqual([]);
+      });
+
+      // The read could otherwise record the previous version, and a workflow
+      // of the Worker would stay on it.
+      it("has deploy check again when the list of deployments fails", async () => {
+        mockWorkers({
+          [DEPLOYMENTS_AFTER]: () => fail(500, 10013, "unknown error"),
+        });
+
+        const error = await rejection(
+          script.update!(key, {} as any, params, params),
+        );
+        expect(error).toBeInstanceOf(ResourceOperationPendingError);
+        expect(error.callbackContext).toMatchObject({
+          DeployedVersionId: "v2",
+        });
       });
 
       // Only a Worker that this deploy created waits on 10007.

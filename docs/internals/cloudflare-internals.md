@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Durable Objects, Workflows, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workflows, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workflows,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord`, whose key has the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord`, whose key has the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, and `VectorizeIndex` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, and `Workflow` block accidental account moves.
 
 ## Workers
 
@@ -100,7 +100,7 @@ Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Pla
 
 ### Eventual consistency
 
-After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
+After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. After an update, the wait also goes on while `listDeployments` fails in any other way. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
 
 Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
 
@@ -224,6 +224,20 @@ Cloudflare rewrites the name and the value of a record when it stores them, and 
 Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create`, and an `update` that changes `RecordName`, first read the zone and check that `RecordName` ends with the zone's name.
 
 `update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
+
+## Workflows
+
+A Cloudflare workflow runs the version that its Worker had at the workflow's last `PUT`, so deploy has to send the `PUT` again after each new version of the Worker. The reconciler doesn't update a resource only because its dependency changed. `Workflow` (`packages/cloudflare/src/resources/workflows/workflow.ts`) therefore records the Worker's version in the param `ScriptVersionId`, which it takes from the output `VersionId` of `WorkerScript`. The `PUT` doesn't send the param.
+
+`deriveParams` returns `ScriptName` and `ScriptVersionId` as output refs, and doesn't read the output. When a deploy replaces the Worker, plan doesn't know the new Worker's outputs. If `deriveParams` read one, every derived param would be unknown at plan. An unknown `AccountId` looks like a replace, so `rejectChange` would refuse the deploy.
+
+`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`. After an update, `WorkerScript` waits up to 20 seconds for Cloudflare to list the new version. If Cloudflare takes longer, state keeps the previous `VersionId`, and the workflow stays on the old version until the next update of the Worker or the workflow.
+
+The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
+
+Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
+
+A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
 
 ## Containers
 
