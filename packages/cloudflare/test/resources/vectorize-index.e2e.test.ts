@@ -51,7 +51,8 @@ describeE2e("VectorizeIndex", () => {
       "GET",
       `/vectorize/v2/indexes/${name}`,
     );
-    // A deleted index answers with 410.
+    // Cloudflare returns 410 for the name of a deleted index, and 404 for a
+    // name that it doesn't know.
     if (response.status === 404 || response.status === 410) return undefined;
     if (!response.success) {
       throw new Error(
@@ -86,9 +87,9 @@ describeE2e("VectorizeIndex", () => {
       .sort();
   }
 
-  // Registered first, so it runs after every other cleanup. It is here and
-  // not in the shared check for leftovers, so that the other tests don't
-  // need a token with the Vectorize permission.
+  // Cleanups run in reverse order, so this check is registered first to run
+  // last. It isn't part of the check for leftovers in `useProject`, because
+  // the other e2e tests would then need a token with the Vectorize permission.
   beforeAll(() => {
     project.onCleanup(async () => {
       const left = await indexesOfRun();

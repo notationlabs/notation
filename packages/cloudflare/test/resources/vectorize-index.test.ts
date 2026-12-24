@@ -44,7 +44,10 @@ const found = () =>
     modified_on: "2026-12-01T00:00:00.000000Z",
   });
 
-/** Answers the check for an existing index with `missing`, and the create with `created`. */
+/**
+ * Mocks the calls of a create. The check for an existing index gets the
+ * response `missing`, and the create call gets the response `created`.
+ */
 const mockCreate = (created: () => Response) =>
   mockFetch((call) => (call.method === "GET" ? missing() : created()));
 
@@ -325,7 +328,7 @@ describe("a change to a VectorizeIndex", () => {
   });
 });
 
-/** State in which `index:products` was created with the params. */
+/** Returns a state in which `index:products` has the params `recorded`. */
 function stateWith(recorded: object) {
   const record = {
     version: 1,

@@ -9,8 +9,9 @@ import { vectorize } from "src/api/vectorize";
 const metrics = values["config.metric"];
 const presets = values["config.preset"];
 
-// The objects are strict because Cloudflare ignores the dimensions and the
-// metric of a config that also has a preset.
+// The objects are strict, so that a config with a preset and dimensions is
+// refused. Cloudflare would accept it, and ignore the dimensions and the
+// metric.
 const configSchema = v.union(
   [
     v.strictObject({
@@ -89,8 +90,8 @@ const vectorizeIndexSchema = vectorizeIndex.defineSchema({
     value: v.string(),
   },
   /**
-   * The size of the index's vectors and how a query compares them: either
-   * `dimensions` and `metric`, or a `preset`.
+   * The size of the index's vectors, and how a query compares them. Set
+   * either `dimensions` and `metric`, or `preset`.
    */
   Config: {
     propertyType: "param",
@@ -105,7 +106,6 @@ const keyRequest = (key: VectorizeIndexKey) => ({
   index_name: key.IndexName,
 });
 
-/** Returns whether the account has an index with the key's name. */
 async function indexExists(key: VectorizeIndexKey): Promise<boolean> {
   try {
     await vectorize.getIndex(keyRequest(key));
@@ -122,18 +122,26 @@ const alreadyExists = (key: VectorizeIndexKey) =>
 
 /**
  * A Vectorize index, which stores vectors and finds the ones nearest to a
- * query. Create fails when the account has an index with the name. Cloudflare
- * can't change an index, so a change to any param replaces it, which deletes
- * its vectors. Deploy refuses to do that unless `--override-loss-protection`
- * allows it. Delete deletes the index and its vectors.
+ * query. Create fails when the account already has an index with the name.
+ *
+ * Cloudflare can't change an index, so a change to a param needs a replace,
+ * which deletes the index with its vectors and creates an empty one. Plan and
+ * deploy refuse a replace unless both `--replace` and
+ * `--override-loss-protection` name the index. They always refuse a change of
+ * account. This protection doesn't cover an index that is removed from code
+ * or destroyed with `notation destroy`. Its vectors are deleted with it.
  *
  * Follows the blueprint `cloudflare/vectorize/index` at version 1.1.0.
  */
 export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
-  // Check first, so that deploy doesn't take an existing index over after a
-  // create whose outcome is unknown. This only holds if the attempt reached
-  // the check. If the process stops before it, the next deploy can still take
-  // over an index that has the name.
+  // Check for an existing index first. When the outcome of the create call is
+  // unknown, such as after a timeout, deploy looks for an index with the name
+  // and takes it over. Without the check, that index could be one that existed
+  // before the call.
+  //
+  // Deploy records the create before it runs this function. If the process
+  // stops between the record and the check, the next deploy can still take
+  // over an index that already existed.
   create: async (params) => {
     if (await indexExists(params)) throw new Error(alreadyExists(params));
     try {
@@ -145,8 +153,9 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
       });
     } catch (error) {
       const known = matchError(error, vectorize.createIndex);
-      // A plain error, so that deploy doesn't take the index over: the index
-      // may belong to something that notation doesn't manage.
+      // Throw a plain error, because deploy takes the index over after a
+      // `ResourceAlreadyExistsError`. The index may belong to something that
+      // notation doesn't manage.
       if (known?.kind === "already exists") {
         throw new Error(alreadyExists(params), { cause: error });
       }
@@ -154,9 +163,10 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
     }
   },
 
-  // The read leaves out the description and the config. Drift in an immutable
-  // field plans a replace without calling `rejectChange`, which would delete
-  // the vectors of an index that was created again outside notation.
+  // Return only the key, and leave out the description and the config. Drift in
+  // an immutable field plans a replace, and `rejectChange` isn't called for
+  // that replace. If an index was created again outside notation with another
+  // config, deploy would then delete it with its vectors.
   read: async (key) => {
     if (!(await indexExists(key))) {
       throw new ResourceNotFoundError("Vectorize index was not found");
