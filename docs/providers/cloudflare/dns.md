@@ -104,6 +104,6 @@ Deploy also fails when Cloudflare doesn't allow the record beside another one of
 
 It outputs `RecordId`.
 
-Cloudflare rewrites some values when it stores them. For example, it stores the host name `Mail.Example.com.` as `mail.example.com`. Deploy makes the same change before it compares a record with your code, so `RecordName`, `Content` and `Data` in the plan can look different from your code. In the `value` of an `HTTPS` or `SVCB` record, write a port without leading zeros, and write a space in a numbered key such as `key65333` as `\ `. Otherwise every deploy updates the record.
+Cloudflare rewrites some values when it stores them. For example, it stores the host name `Mail.Example.com.` as `mail.example.com`. Deploy makes the same change before it compares a record with your code, so `RecordName`, `Content` and `Data` in the plan can look different from your code. In the `value` of an `HTTPS` or `SVCB` record, write a port without leading zeros, and put a backslash before a space in a numbered key, such as `'key65333="a\\ b"'` in TypeScript. Otherwise every deploy updates the record.
 
 `notation plan` finds a record that was changed or deleted outside Notation, and the next deploy restores it. Deploy doesn't change a record's tags, or settings such as CNAME flattening, which only some Cloudflare plans have. Set them in the dashboard.
