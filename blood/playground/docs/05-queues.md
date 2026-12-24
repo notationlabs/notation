@@ -1,6 +1,6 @@
 # :sqs: Queues
 
-An SQS queue is a service with the operation `send`. The type of its parameter is the type of the messages:
+An SQS queue is a service with the operation `send`. The type of its parameter, a struct or an enum, is the type of the messages:
 
 ```blood
 @derive(aws.Queue)
@@ -31,7 +31,7 @@ shop.Orders.send(order)
 orders.subscribe(runtime.ship.lambda())
 ```
 
-The event of `ship` must be an `Order`, because the messages are. Otherwise the infra code doesn't compile.
+`ship` must take only an `Order`, because the messages are orders. Otherwise the infra code doesn't compile.
 
 If `ship` fails, the message goes back to the queue. Lambda sends several messages at once, and only those that failed go back.
 

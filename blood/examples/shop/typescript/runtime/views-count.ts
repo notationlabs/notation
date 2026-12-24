@@ -9,7 +9,10 @@ export const count = $worker({
 
 export default {
   async fetch(request, env) {
-    const { page } = await request.json<{ page: string }>();
+    const page = new URL(request.url).searchParams.get("page");
+    if (page === null) {
+      return Response.json({ error: "page is missing" }, { status: 400 });
+    }
     return Response.json(Number((await env.view_counts.get(page)) ?? 0));
   },
 } satisfies WorkerHandler<typeof count>;

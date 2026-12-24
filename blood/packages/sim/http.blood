@@ -1,0 +1,198 @@
+namespace notation.sim
+
+/// A function that answers a request, and what to call it with.
+pub struct Answerer {
+    pub function: str
+    pub request: notation.Request
+    /// The method and the path that it sees, such as `GET /?page=home`.
+    pub line: str
+}
+
+const METHODS: [str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+pub fn is_method(word: str) -> bool {
+    for method in METHODS {
+        if method == word {
+            return true
+        }
+    }
+    false
+}
+
+/// Finds the function that answers a request. `target` is a path of the app's
+/// API, such as `/prices/tea?quantity=2`, or starts with the ID of a Worker,
+/// such as `views-count?page=home`.
+pub fn answerer(
+    manifest: notation.Manifest,
+    method: str,
+    target: str,
+    move request: notation.Request,
+) -> Answerer fails { SimError } {
+    let (path, query) = split_at(target, "?")
+    // API Gateway joins the values of a name that is there twice. A Worker
+    // that asks for a name gets the first value.
+    let to_api = path.starts_with("/")
+    request.query = read_query(query, to_api)?
+    if !to_api {
+        let (worker, _) = split_at(path, "/")
+        let seen = target[worker.len()..target.len()].clone()
+        if !seen.starts_with("/") {
+            seen = "/$seen"
+        }
+        for f in manifest.functions {
+            if f.id == worker && f.kind == "Worker" {
+                return Answerer { function: worker, request, line: "$method $seen" }
+            }
+        }
+        fail .Failed("there is no Worker called $worker. A path of an API starts with a slash")
+    }
+
+    let best: Option<(u64, str, Map<str, str>)> = .None
+    let tied = false
+    for r in manifest.resources {
+        if r.kind != "aws/apiGateway/Route" {
+            continue
+        }
+        let (route_method, pattern) = split_at(route_key(r), " ")
+        if route_method != method {
+            continue
+        }
+        if match_path(pattern, path)? is .Some((score, params)) {
+            let highest = match best {
+                .Some((s, _, _)) => s,
+                .None => 0,
+            }
+            if best.is_some() && score == highest {
+                tied = true
+            } else if best.is_none() || score > highest {
+                tied = false
+                best = .Some((score, route_function(manifest, r), params.clone()))
+            }
+        }
+    }
+    if tied {
+        fail .Failed("more than one route matches $method $path")
+    }
+    match best {
+        .Some((_, function, params)) => {
+            request.path = params.clone()
+            Answerer { function: function.clone(), request, line: "$method $target" }
+        },
+        .None => fail .Failed("no route matches $method $path"),
+    }
+}
+
+/// How to send a request to `function`, such as `GET /prices/{item}`.
+pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> str {
+    if function.kind == "Worker" {
+        return "sim GET '${function.id}?${function.params[0]}=..'"
+    }
+    for r in manifest.resources {
+        if r.kind == "aws/apiGateway/Route" && route_function(manifest, r) == function.id {
+            return "sim ${route_key(r)}"
+        }
+    }
+    "a route of an API, but it doesn't have one"
+}
+
+/// The method and the path of a route, such as `GET /prices/{item}`.
+priv fn route_key(route: notation.Resource) -> str {
+    if route.params.get_view("RouteKey") is .Some(key) {
+        return key.as_str() ?? ""
+    }
+    ""
+}
+
+/// The ID of the function that a route calls, through its integration.
+priv fn route_function(manifest: notation.Manifest, route: notation.Resource) -> str {
+    for r in manifest.resources {
+        if r.kind == "aws/apiGateway/LambdaIntegration" && route.depends_on.contains(r.id) {
+            for f in manifest.functions {
+                if r.depends_on.contains(f.resource) {
+                    return f.id.clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Matches a path with a route's pattern. Returns the values of the names in
+/// `{}`, and a score that is higher for a route that API Gateway prefers.
+priv fn match_path(pattern: str, path: str) -> Option<(u64, Map<str, str>)> fails { SimError } {
+    let wanted = pattern.split("/")
+    let parts = path.split("/")
+    let params: Map<str, str> = Map.new()
+    let score: u64 = 0
+    for i in 0..parts.len() {
+        if i >= wanted.len() {
+            return .None
+        }
+        let want = wanted[i].clone()
+        if want.starts_with("{") && want.ends_with("+}") {
+            let rest = std.text.join(parts.slice(i, parts.len()), "/")
+            if rest.is_empty() {
+                return .None
+            }
+            params.insert(want[1..want.len() - 2].clone(), decoded(rest, false)?)
+            for _ in i..parts.len() {
+                score = score * 3
+            }
+            return .Some((score, params))
+        }
+        if want.starts_with("{") && want.ends_with("}") {
+            if parts[i].is_empty() {
+                return .None
+            }
+            params.insert(want[1..want.len() - 1].clone(), decoded(parts[i], false)?)
+            score = score * 3 + 1
+        } else if want == parts[i] {
+            score = score * 3 + 2
+        } else {
+            return .None
+        }
+    }
+    if wanted.len() == parts.len() { .Some((score, params)) } else { .None }
+}
+
+priv fn read_query(query: str, joined: bool) -> Map<str, str> fails { SimError } {
+    let values: Map<str, str> = Map.new()
+    for pair in query.split("&") {
+        if pair.is_empty() {
+            continue
+        }
+        let (raw_name, raw_value) = split_at(pair, "=")
+        let name = decoded(raw_name, true)?
+        let value = decoded(raw_value, true)?
+        match values.get_cloned(name) {
+            .Some(before) => {
+                if joined {
+                    values.insert(name, "$before,$value")
+                }
+            },
+            .None => values.insert(name, value),
+        }
+    }
+    values
+}
+
+/// Decodes `%20`, and in a query string also `+`.
+priv fn decoded(text: str, query: bool) -> str fails { SimError } {
+    try {
+        let bytes = if query {
+            std.enc.percent_decode_form_bytes(text)?
+        } else {
+            std.enc.percent_decode_bytes(text)?
+        }
+        std.text.from_utf8(bytes)?
+    } catch {
+        std.Malformed { .. } => fail .Failed("$text isn't encoded for a URL"),
+    }
+}
+
+/// The text before and after the first `sep`.
+priv fn split_at(text: str, sep: str) -> (str, str) {
+    let at = text.find(sep) ?? text.len()
+    let rest = if at == text.len() { at } else { at + sep.len() }
+    (text[0..at].clone(), text[rest..text.len()].clone())
+}

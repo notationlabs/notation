@@ -25,6 +25,10 @@ pub struct Function {
     pub path: str
     /// The full names of the services that it needs.
     pub needs: Vec<str>
+    /// The parameters that come from the path or the query string.
+    pub params: Vec<str> = []
+    /// The parameter that is the body.
+    pub body: Option<str> = .None
     /// What it runs on, `Lambda` or `Worker`.
     pub kind: str
     /// The ID of its main resource, such as `lambda:checkout`.

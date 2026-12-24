@@ -1,0 +1,105 @@
+namespace notation
+
+// TypeScript: `LambdaHandler` and `decode()` in packages/aws/src/lambda. A
+// handler there reads `event.pathParameters` and `event.queryStringParameters`,
+// which are not typed.
+
+/// What a function is called with. A queue message has only a body.
+@derive(std.Json, Eq)
+pub struct Request {
+    /// The value of each `{name}` in the route's path.
+    pub path: Map<str, str> = Map.new()
+    pub query: Map<str, str> = Map.new()
+    /// The names are in lower case.
+    pub headers: Map<str, str> = Map.new()
+    pub body: str = ""
+}
+
+/// Why a function didn't run. The caller gets a 400.
+@derive(std.Json, Error)
+@Error(status: 400)
+pub enum BadRequest {
+    /// The body isn't what the function takes.
+    UnreadableEvent
+    /// A parameter is missing, or has the wrong type.
+    UnreadableParameter { name: str }
+}
+
+/// The attributes of a function's parameter, as in `@aws.Lambda(header: "X-Tenant")`.
+pub struct ParamAttrs {
+    /// The header that the parameter's value comes from.
+    pub header: str = ""
+}
+
+/// The body as a `T`. Generated `<fn>.handle` functions call this.
+pub fn read_body<T: std.Json>(request: Request) -> T fails { BadRequest } {
+    try { std.json.decode<T>(request.body)? } catch { std.json.Bad { .. } => fail .UnreadableEvent }
+}
+
+/// The parameter `name` as a `T`, from the header, the path or the query string.
+/// `quoted` is whether a `T` is text. Generated `<fn>.handle` functions call this.
+pub fn read_param<T: std.Json>(
+    request: Request,
+    name: str,
+    header: str,
+    quoted: bool,
+) -> T fails { BadRequest } {
+    let raw = if !header.is_empty() {
+        request.headers.get_cloned(std.text.lower(header))
+    } else if request.path.contains(name) {
+        request.path.get_cloned(name)
+    } else {
+        request.query.get_cloned(name)
+    }
+    // An `Option` reads `null` as `.None`, and other types refuse it.
+    let json = match raw {
+        .Some(text) => if quoted { std.json.encode(text) } else { text.clone() },
+        .None => "null",
+    }
+    if raw is .Some("null") && !quoted {
+        fail .UnreadableParameter { name: name.clone() }
+    }
+    try { std.json.decode<T>(json)? } catch {
+        std.json.Bad { .. } => fail .UnreadableParameter { name: name.clone() },
+    }
+}
+
+/// What a function takes and needs.
+pub struct Signature {
+    /// The function's full name, such as `shop.runtime.checkout`.
+    pub path: str
+    /// The full names of the services that it needs.
+    pub needs: Vec<str>
+    /// The parameters that come from the path or the query string.
+    pub params: Vec<str>
+    /// The parameter that is the body.
+    pub body: Option<str>
+}
+
+/// Generated functions call this. `needs` and `params` have a space between the
+/// names, and `body` is empty without a body.
+pub fn signature(path: str, needs: str, params: str, body: str) -> Signature {
+    Signature {
+        path: path.clone(),
+        needs: words(needs),
+        params: words(params),
+        body: if body.is_empty() { .None } else { .Some(body.clone()) },
+    }
+}
+
+priv fn words(text: str) -> Vec<str> {
+    [word.clone() for word in text.split(" ") if !word.is_empty()]
+}
+
+/// The function that `Infra` keeps, for a signature.
+pub fn Signature.function(s: Signature, id: str, kind: str, resource: str) -> Function {
+    Function {
+        id: id.clone(),
+        path: s.path.clone(),
+        needs: s.needs.clone(),
+        params: s.params.clone(),
+        body: s.body.clone(),
+        kind: kind.clone(),
+        resource: resource.clone(),
+    }
+}

@@ -54,7 +54,7 @@ const DECLARES = { lambda: "lambda", queue: "sqs", worker: "workers", kv: "kv" }
  * provider or declare something get one. Uses such as `Orders.send` don't.
  */
 export const MARKED = new RegExp(
-  `(?<![\\w.])(?:${Object.keys(PROVIDED).join("|").replaceAll(".", "\\.")})\\b` +
+  `(?<![\\w.])(?:${Object.keys(PROVIDED).join("|").replaceAll(".", "\\.")})\\b(?!\\(header)` +
   `|(?<=\\.)(?:${Object.keys(DECLARES).join("|")})(?:_with)?(?=\\()`,
 );
 

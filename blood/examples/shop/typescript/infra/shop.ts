@@ -4,6 +4,7 @@ import { queue } from "@notation/aws/sqs";
 import { kv } from "@notation/cloudflare/resources";
 import { deployment } from "@notation/core";
 import { checkout } from "runtime/checkout";
+import { price } from "runtime/price";
 import { ship } from "runtime/ship";
 import "runtime/views-count";
 import "runtime/views-record";
@@ -21,7 +22,9 @@ export const orders = queue({
 });
 
 const shopApi = api({ id: "shop" });
-router(shopApi).post("/orders", () => checkout);
+const routes = router(shopApi);
+routes.get("/prices/{item}", () => price);
+routes.post("/orders", () => checkout);
 
 eventSourceMapping({
   source: orders,

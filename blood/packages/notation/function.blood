@@ -1,10 +1,5 @@
 namespace notation
 
-/// The event for a function, or `.None` when `raw` isn't an `E`.
-pub fn read_event<E: std.Json>(raw: str) -> Option<E> {
-    (try std.json.decode<E>(raw)).ok()
-}
-
 pub fn replied<R: std.Json>(result: R) -> Reply {
     .Ok(std.json.encode(result))
 }
@@ -60,8 +55,8 @@ priv fn kebab(name: str) -> str {
 pub struct FunctionNode {
     /// The name of the generated function, such as `lambda`.
     pub name: str
-    /// Declares the resources. It takes the function's ID, its path, the paths
-    /// of the services it needs with a space between them, and the options.
+    /// Declares the resources. It takes the function's ID, its `Signature` and
+    /// the options.
     pub declare: str
     /// The type that the generated function returns.
     pub handle: str
@@ -73,14 +68,18 @@ pub struct FunctionNode {
     pub default_options: Option<str> = .None
 }
 
-/// Writes `<fn>.<node>` and `<fn>.handle` for a function that takes an event.
+/// Writes `<fn>.<node>` and `<fn>.handle` for a function.
 ///
 /// Infra code calls `<fn>.<node>` to declare the function, such as
 /// `checkout.lambda()`. If the options have defaults, `<fn>.<node>_with` takes
 /// them. Otherwise `<fn>.<node>` does.
 ///
-/// `<fn>.handle` takes the event as JSON and returns a `Reply`. The program
-/// that runs the function calls it, and provides the services that it needs.
+/// `<fn>.handle` takes a `Request` and returns a `Reply`. The program that runs
+/// the function calls it, and provides the services that it needs.
+///
+/// A parameter that is text, a number or a `bool` comes from the path or the
+/// query string, or from a header if it has the attribute `header`. A parameter
+/// of another type is the body.
 pub fn derive_function(
     s: std.meta.Schema,
     node: FunctionNode,
@@ -90,21 +89,11 @@ pub fn derive_function(
         .Fn { sig, .. } => sig,
         _ => fail std.meta.Refused { field: "", reason: "this derive goes on a function" },
     }
-    if sig.params.len() != 1 {
-        fail std.meta.Refused {
-            field: "",
-            reason: "a function takes only its event, and names the resources that it uses in `needs`",
-        }
-    }
-    let event_ty = sig.params[0].ty
-
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.provider)?)
-    let handle_def = std.meta.declared_use(s, node.handle)?
-    let handle_ty = std.meta.push_ty(mut b, .Named { def: handle_def, args: [event_ty] })
+    let request_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Request")?)
     let reply_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Reply")?)
-    let str_ty = std.meta.push_ty(mut b, .Str)
 
     let need_paths: Vec<str> = []
     let need_tys: Vec<std.meta.Ty> = []
@@ -119,22 +108,51 @@ pub fn derive_function(
         need_tys.push(std.meta.named_ty(mut b, need))
     }
 
-    // match read_event(event) {
-    //     .Some(e) => try { replied(checkout(e)?) } catch { e => failed(e) },
-    //     .None => unreadable(),
-    // }
-    let raw = std.meta.param(mut b, 0)
-    let event = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "notation.read_event")?,
-        type_args: [event_ty],
-        has_member: false,
-        member: "",
-        args: [std.meta.read_arg(raw)],
+    // try { replied(price(read_param(..)?, read_body(..)?)?) } catch { e => failed(e) }
+    let request = std.meta.param(mut b, 0)
+    let args: Vec<std.meta.CallArg> = []
+    let plain: Vec<str> = []
+    let body: Option<std.meta.ParamSig> = .None
+    for p in sig.params {
+        let header = std.meta.attr_str(p.attrs, "header", "")?
+        let read = match plain_type(s, p.ty)? {
+            .Some(quoted) => {
+                if header.is_empty() {
+                    plain.push(p.name.clone())
+                }
+                let name_e = std.meta.str_lit(mut b, p.name)
+                let header_e = std.meta.str_lit(mut b, header)
+                let quoted_e = std.meta.bool_lit(mut b, quoted)
+                read_call(s, mut b, "notation.read_param", p.ty, [request, name_e, header_e, quoted_e])?
+            },
+            .None => {
+                if !header.is_empty() {
+                    fail std.meta.Refused { field: p.name.clone(), reason: "a header is text, a number or a bool" }
+                }
+                if body is .Some(first) {
+                    fail std.meta.Refused {
+                        field: p.name.clone(),
+                        reason: "a function has one body, and `${first.name}` is it already",
+                    }
+                }
+                body = .Some(p.clone())
+                read_call(s, mut b, "notation.read_body", p.ty, [request])?
+            },
+        }
+        let value = std.meta.push_expr(mut b, .Propagate { value: read })
+        args.push(std.meta.CallArg { convention: p.convention, value })
+    }
+    // A queue can call a function that takes only a body, and the queue's
+    // messages have the type of the body.
+    let event_ty = request_ty
+    if body is .Some(p) && sig.params.len() == 1 {
+        event_ty = p.ty
+    }
+    let handle_ty = std.meta.push_ty(mut b, .Named {
+        def: std.meta.declared_use(s, node.handle)?,
+        args: [event_ty],
     })
-    let event_e = std.meta.local(mut b, "__event")
-    let result = std.meta.fn_call(mut b, s.target, [
-        std.meta.CallArg { convention: sig.params[0].convention, value: event_e },
-    ])
+    let result = std.meta.fn_call(mut b, s.target, args)
     if !sig.fails.is_empty() {
         result = std.meta.push_expr(mut b, .Propagate { value: result })
     }
@@ -145,24 +163,28 @@ pub fn derive_function(
         member: "",
         args: [std.meta.read_arg(result)],
     })
-    let unreadable = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.unreadable")?, [])
-    let option = std.meta.declared_use(s, "std.Option")?
-    let bind = std.meta.bind_pat(mut b, "__event")
-    let some_pat = std.meta.push_pat(mut b, .Variant {
-        ty: option,
-        variant: "Some",
-        fields: [std.meta.PatField { name: "value", pat: bind }],
-    })
-    let none_pat = std.meta.push_pat(mut b, .Variant { ty: option, variant: "None", fields: [] })
-    let caught = catch_errors(s, mut b, replied, sig.fails)?
-    let some_arm = std.meta.arm(mut b, some_pat, caught)
-    let none_arm = std.meta.arm(mut b, none_pat, unreadable)
-    let run = std.meta.match_expr(mut b, event, [some_arm, none_arm])
+    let errors = sig.fails.clone()
+    if !sig.params.is_empty() {
+        errors.push(std.meta.declared_use(s, "notation.BadRequest")?)
+    }
+    let run = catch_errors(s, mut b, replied, errors)?
 
     let declare_fn = std.meta.declared_use(s, node.declare)?
     let id_e = std.meta.str_lit(mut b, node_id(info.path))
     let path_e = std.meta.str_lit(mut b, info.path)
     let needs_e = std.meta.str_lit(mut b, std.text.join(need_paths, " "))
+    let plain_e = std.meta.str_lit(mut b, std.text.join(plain, " "))
+    let body_name = match body {
+        .Some(p) => p.name.clone(),
+        .None => "",
+    }
+    let body_e = std.meta.str_lit(mut b, body_name)
+    let signature = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.signature")?, [
+        std.meta.read_arg(path_e),
+        std.meta.read_arg(needs_e),
+        std.meta.read_arg(plain_e),
+        std.meta.read_arg(body_e),
+    ])
     let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
     let options_e = std.meta.param(mut b, 0)
     let declared = std.meta.push_expr(mut b, .Call {
@@ -172,15 +194,14 @@ pub fn derive_function(
         member: "",
         args: [
             std.meta.read_arg(id_e),
-            std.meta.read_arg(path_e),
-            std.meta.read_arg(needs_e),
+            std.meta.read_arg(signature),
             std.meta.read_arg(options_e),
         ],
     })
     let items: Vec<std.meta.Item> = [
         .Fn {
             name: "${info.name}.handle",
-            params: [read_param("event", str_ty)],
+            params: [param_sig("request", request_ty)],
             return_type: reply_ty,
             needs: need_tys,
             overflow: .Default,
@@ -192,7 +213,7 @@ pub fn derive_function(
             } else {
                 "${info.name}.${node.name}"
             },
-            params: [read_param("options", options_ty)],
+            params: [param_sig("options", options_ty)],
             return_type: handle_ty,
             needs: [infra_ty, provider_ty],
             overflow: .Default,
@@ -208,8 +229,7 @@ pub fn derive_function(
             member: "",
             args: [
                 std.meta.read_arg(id_e),
-                std.meta.read_arg(path_e),
-                std.meta.read_arg(needs_e),
+                std.meta.read_arg(signature),
                 std.meta.read_arg(defaults),
             ],
         })
@@ -225,7 +245,43 @@ pub fn derive_function(
     std.meta.items(b, items)
 }
 
-pub fn read_param(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+priv fn read_call(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    reader: str,
+    ty: std.meta.Ty,
+    args: Vec<std.meta.Expr>,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, reader)?,
+        type_args: [ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(arg) for arg in args],
+    })
+}
+
+/// Whether a type that fits in a URL is text, which needs quotes in JSON. It is
+/// `.None` for a type that has to be a body.
+priv fn plain_type(s: std.meta.Schema, ty: std.meta.Ty) -> Option<bool> fails { std.meta.Refused } {
+    match std.meta.ty_node(s, ty) {
+        .Str => .Some(true),
+        .Bool | .Scalar { .. } => .Some(false),
+        .Named { def, args } => {
+            if def.id != std.meta.declared_use(s, "std.Option")?.id {
+                return .None
+            }
+            let inside = plain_type(s, args[0])?
+            if inside.is_none() {
+                fail std.meta.Refused { field: "", reason: "a body can't be optional" }
+            }
+            inside
+        },
+        _ => .None,
+    }
+}
+
+pub fn param_sig(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
     std.meta.ParamSig { name: name.clone(), ty, convention: .Read, attrs: [], refined: .None }
 }
 

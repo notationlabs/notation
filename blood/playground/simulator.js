@@ -2,10 +2,11 @@ import { draw, element } from "/graph.js";
 import { iconsOf } from "/icons.js";
 
 const samples = {
-  checkout: '{"id":"1","item":"tea"}',
-  ship: '{"id":"1","item":"tea"}',
-  "views-record": '{"page":"/"}',
-  "views-count": '{"page":"/"}',
+  price: "GET '/prices/tea?quantity=2'",
+  checkout: `POST /orders '{"id":"1","item":"tea"}'`,
+  ship: `ship '{"id":"1","item":"tea"}'`,
+  "views-record": `POST views-record '{"page":"/"}'`,
+  "views-count": "GET 'views-count?page=/'",
 };
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -21,8 +22,9 @@ const outputsIn = (value) =>
   : value && typeof value === "object" ? Object.values(value).flatMap(outputsIn)
   : [];
 
+/** The command that ran the function last, or an example of one. */
 export const callTo = (name) =>
-  `sim ${name} '${sessionStorage[`event:${name}`] ?? samples[name] ?? "{}"}'`;
+  sessionStorage[`call:${name}`] ?? `sim ${samples[name] ?? `${name} '{}'`}`;
 
 /** Draws the functions, the queues and the stores, and how data moves. */
 export function drawSimulation(container, { manifest }, ask) {

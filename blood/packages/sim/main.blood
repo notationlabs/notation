@@ -1,9 +1,13 @@
 namespace notation.sim
 
 const USAGE: str = """
-sim <function> <event>   run a function, and the functions it sends messages to
+sim <method> <path> [body]   send a request to the app's API
+sim <function> <body>        run a function
 
---stage <name>   use another stage
+Both also run the functions that receive messages.
+
+--header 'Name: value'   send a header, also as -H
+--stage <name>           use another stage
 """
 
 pub enum SimError {
@@ -22,8 +26,10 @@ pub enum Caller {
 /// A call that is waiting to run.
 pub struct Delivery {
     pub function: str
-    pub event: str
+    pub request: notation.Request
     pub caller: Caller
+    /// The method and the path of an HTTP request, or empty.
+    pub line: str = ""
 }
 
 /// One function that ran, and what it did.
@@ -35,7 +41,8 @@ pub struct Step {
 }
 
 priv fn show_step(step: Step) -> str {
-    let out = "${step.call.function} ${step.call.event}\n"
+    let words = [step.call.function.clone(), step.call.line.clone(), step.call.request.body.clone()]
+    let out = "${std.text.join([w.clone() for w in words if !w.is_empty()], " ")}\n"
     for effect in step.outcome.effects {
         match effect {
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
@@ -135,7 +142,7 @@ priv fn deliver(manifest: notation.Manifest, queue: str, event: str, receives: u
     for function in receivers(manifest, queue) {
         waiting.push(Delivery {
             function: function.clone(),
-            event: event.clone(),
+            request: notation.Request { body: event.clone() },
             caller: .Queue { id: queue.clone(), receives },
         })
     }
@@ -150,13 +157,13 @@ priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting:
                 if receives < most {
                     waiting.push(Delivery {
                         function: call.function.clone(),
-                        event: call.event.clone(),
+                        request: call.request.clone(),
                         caller: .Queue { id: id.clone(), receives: receives + 1 },
                     })
                     .Some("retry  $id ${receives + 1} of $most")
                 } else {
-                    deliver(manifest, dead, call.event, 1, mut waiting)
-                    .Some("move   $dead ${call.event}")
+                    deliver(manifest, dead, call.request.body, 1, mut waiting)
+                    .Some("move   $dead ${call.request.body}")
                 }
             },
             .None => .Some("retry  $id until the message expires"),
@@ -165,37 +172,61 @@ priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting:
     .None
 }
 
-/// Runs `function`, then each function that receives a message it sent.
-priv fn call(
-    stage: Option<str>,
-    function: str,
-    event: str,
-) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+/// What the arguments of `sim` ask for.
+priv struct Asked {
+    /// An HTTP method, or the ID of a function.
+    priv first: str
+    /// A path, or the body for the function.
+    priv second: str
+    priv body: str
+    priv headers: Map<str, str>
+    priv stage: Option<str>
+}
+
+/// The call that the arguments ask for.
+priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery fails { SimError } {
+    let request = notation.Request { headers: asked.headers.clone(), body: asked.body.clone() }
+    if is_method(asked.first) {
+        let found = answerer(manifest, asked.first, asked.second, move request)?
+        return Delivery {
+            function: found.function.clone(),
+            request: found.request.clone(),
+            caller: .Http,
+            line: found.line.clone(),
+        }
+    }
+    request.body = asked.second.clone()
+    for f in manifest.functions {
+        if f.id == asked.first {
+            if f.body.is_none() || !f.params.is_empty() {
+                fail .Failed("${f.id} takes a request. Send one with ${how_to_call(manifest, f)}")
+            }
+            let caller: Caller = if answers_http(manifest, f) { .Http } else { .User }
+            return Delivery { function: f.id.clone(), request, caller }
+        }
+    }
+    fail .Failed("there is no function called ${asked.first}")
+}
+
+/// Runs the function that is asked for, then each function that receives a
+/// message it sent.
+priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { SimError } {
     // The sim makes no cloud calls, so it doesn't ask for a real account.
     let manifest = try {
-        notation.host.manifest(stage, ["CLOUDFLARE_ACCOUNT_ID=sim"])?
+        notation.host.manifest(asked.stage, ["CLOUDFLARE_ACCOUNT_ID=sim"])?
     } catch {
         notation.host.ProgramError { message } => fail .Failed(message),
     }
+    let waiting: Vec<Delivery> = [first_call(manifest, asked)?]
     defer notation.host.clear_program()
     write_program(manifest)?
     let store = load_store()
     let steps: Vec<Step> = []
-    let caller: Caller = .User
-    for f in manifest.functions {
-        if f.id == function && answers_http(manifest, f) {
-            caller = .Http
-        }
-    }
-    let waiting: Vec<Delivery> = [Delivery { function: function.clone(), event: event.clone(), caller }]
     let next: u64 = 0
     while next < waiting.len() && steps.len() < MAX_STEPS {
         let call = waiting[next].clone()
         next += 1
-        if ![f.id.clone() for f in manifest.functions].contains(call.function) {
-            fail .Failed("there is no function called ${call.function}")
-        }
-        let request = notation.Call { function: call.function.clone(), event: call.event.clone(), store: store.clone() }
+        let request = notation.Call { function: call.function.clone(), request: call.request.clone(), store: store.clone() }
         let outcome = try {
             notation.host.ask<notation.Outcome>(notation.host.PROGRAM_DIR, ["NOTATION_CALL=${std.json.encode(request)}"])?
         } catch {
@@ -217,21 +248,32 @@ priv fn call(
 
 priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { SimError } {
     let words: Vec<str> = []
+    let headers: Map<str, str> = Map.new()
     let stage: Option<str> = .None
     let i: u64 = 0
     while i < args.len() {
         if args[i] == "--stage" {
             i += 1
             stage = .Some(args.get_cloned(i) ?? fail .Usage)
+        } else if args[i] == "--header" || args[i] == "-H" {
+            i += 1
+            let (name, value) = split_at(args.get_cloned(i) ?? fail .Usage, ":")
+            headers.insert(std.text.lower(name.trim()), value.trim())
         } else {
             words.push(args[i].clone())
         }
         i += 1
     }
-    if words.len() != 2 || words[0].starts_with("-") {
+    if words.len() < 2 || words[0].starts_with("-") || words.len() > (if is_method(words[0]) { 3 } else { 2 }) {
         fail .Usage
     }
-    let steps = call(stage, words[0], words[1])?
+    let steps = call(Asked {
+        first: words[0].clone(),
+        second: words[1].clone(),
+        body: words.get_cloned(2) ?? "",
+        headers,
+        stage,
+    })?
     std.text.join([show_step(step) for step in steps], "\n").trim()
 }
 

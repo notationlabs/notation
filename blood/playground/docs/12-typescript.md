@@ -12,6 +12,10 @@ This page lists what each part of the Blood version replaces.
 | `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
+| `event.pathParameters?.item` | A parameter, `item: str` |
+| `event.queryStringParameters?.quantity` | A parameter, `quantity: Option<u64>` |
+| `event.headers["x-tenant"]` | A parameter with `@aws.Lambda(header: "X-Tenant")` |
+| `checkout.decode(event)`, for the body | A parameter that is a struct, `order: shop.Order` |
 | `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)` |
 | `env` and `policy` in `$lambda` | The `needs` row of the function |
 | `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
@@ -32,7 +36,7 @@ When an event has the wrong shape, `decode()` throws in TypeScript, so the calle
 
 ## The same resources
 
-`examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 25 resources, with the same types, IDs and dependencies. This prints where their plans differ:
+`examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 33 resources, with the same types, IDs and dependencies. This prints where their plans differ:
 
 ```sh
 node examples/shop/typescript/compare.mjs
@@ -42,6 +46,9 @@ node examples/shop/typescript/compare.mjs
 
 - **Lambda options:** `concurrency`, and the batch options of a queue mapping.
 - **Worker options:** `compatibilityFlags`, `url: false`, `observability`, and bindings other than KV.
+- **Requests:** cookies, a body that isn't JSON, and the raw event.
+- **Responses:** headers, and a status other than 200 without an error.
+- **Queue messages:** text or a number as the whole message.
 - **Queue options:** all except `fifo`, `visibility_timeout` and `dead_letter`.
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.

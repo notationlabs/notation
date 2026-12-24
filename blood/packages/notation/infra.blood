@@ -15,6 +15,10 @@ pub service Infra {
     fn contribute(id: str, param: str, value: std.json.Value)
     fn add_function(move function: Function)
     fn offer(move offer: Offer)
+    /// The function whose main resource is `resource`.
+    fn function(resource: str) -> Option<Function>
+    /// Stops the plan, and shows `problem`.
+    fn refuse(move problem: str)
 }
 
 /// What a function gets when it needs `service`.
@@ -38,6 +42,7 @@ pub struct Contribution {
 priv struct Run {
     priv manifest: Manifest
     priv offers: Vec<Offer>
+    priv problems: Vec<str>
 }
 
 priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env } {
@@ -48,6 +53,7 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
             resources: [],
         },
         offers: [],
+        problems: [],
     })
 }
 
@@ -67,7 +73,7 @@ priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) 
 /// infra code can declare functions and resources in any order. Returns what
 /// is wrong.
 priv fn connect(mut run: Run) -> Vec<str> {
-    let problems: Vec<str> = []
+    let problems = run.problems.clone()
     for function in run.manifest.functions.clone() {
         // A function can need a service and also a smaller one inside it. They
         // have the same resource, so the function gets it once.
@@ -137,7 +143,7 @@ priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std
 }
 
 /// Runs infra code as a program that prints a `Manifest` as JSON.
-/// If a function can't be connected, it prints why instead.
+/// If something is wrong, it prints that instead.
 pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio } {
     let run: std.sync.Shared<std.sync.Mutex<Run>> = run_open(app)
     defer run_close(move run)
@@ -174,5 +180,21 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
 
     fn offer(move offer: Offer) {
         std.sync.Shared.with_mutex(run) { mut r => r.offers.push(move offer) }
+    }
+
+    fn function(resource: str) -> Option<Function> {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let found: Option<Function> = .None
+            for function in r.manifest.functions {
+                if function.resource == resource {
+                    found = .Some(function.clone())
+                }
+            }
+            found
+        }
+    }
+
+    fn refuse(move problem: str) {
+        std.sync.Shared.with_mutex(run) { mut r => r.problems.push(move problem) }
     }
 }

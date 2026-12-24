@@ -5,14 +5,18 @@ namespace aws
 /// Lets infra code declare a function as an AWS Lambda function.
 @deriver(
     derive_lambda,
+    attrs: notation.ParamAttrs,
     outputs: ["fn {T}.lambda", "fn {T}.lambda_with", "fn {T}.handle"],
     uses: [
         notation.Infra,
         notation.Reply,
-        notation.read_event,
+        notation.Request,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
         notation.replied,
         notation.failed,
-        notation.unreadable,
+        notation.signature,
         std.Option,
         Function,
         Provider,
@@ -23,7 +27,8 @@ namespace aws
 )
 pub trait Lambda {}
 
-/// A declared Lambda function that takes events of type `E`.
+/// A declared Lambda function. `E` is the type of its body, or
+/// `notation.Request` if it also takes something else from a request.
 @derive(Copy)
 pub struct Function<E> {
     pub id: notation.Id
@@ -158,8 +163,7 @@ pub fn offer_to_lambda(
 /// Blood function is built for Lambda.
 pub fn declare_lambda<E>(
     name: str,
-    path: str,
-    needed: str,
+    signature: notation.Signature,
     options: LambdaOptions,
 ) -> Function<E> needs { Infra } {
     let id = notation.Id.new(name)
@@ -216,12 +220,6 @@ pub fn declare_lambda<E>(
         depends_on: ["$function:role", "$function:zip", "$function:role-policy"],
         generated_name: true,
     })
-    notation.Infra.add_function(notation.Function {
-        id: name.clone(),
-        path: path.clone(),
-        needs: [n.clone() for n in needed.split(" ") if !n.is_empty()],
-        kind: "Lambda",
-        resource: function,
-    })
+    notation.Infra.add_function(signature.function(name, "Lambda", function))
     Function { id }
 }

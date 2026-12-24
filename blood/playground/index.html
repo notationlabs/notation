@@ -170,12 +170,12 @@ $("#prompt").onsubmit = async (event) => {
       await plan();
     } else {
       print(command, "command");
-      const called = command.match(/^sim (\S+) '([^']*)'/);
+      const called = /^sim \S+ \S/.test(command);
       // Show the view that the command is about.
       if (called && !simulating()) openView("simulator");
       if (/^notation /.test(command) && simulating()) openView("infrastructure");
-      if (called) sessionStorage[`event:${called[1]}`] = called[2];
       const { code, output } = await post("/run", { command });
+      if (called && !code) sessionStorage[`call:${output.split(" ")[0]}`] = command;
       if (called && !code) await replay(output, print);
       else print(output, code ? "bad" : "");
       if (/^notation (deploy|destroy)/.test(command)) await plan();

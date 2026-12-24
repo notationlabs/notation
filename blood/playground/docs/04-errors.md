@@ -34,8 +34,8 @@ What an error does depends on what called the function.
 The status goes in the HTTP response, and the body has the error's name and fields:
 
 ```text
-$ sim checkout '{"id":"2","item":"cake"}'
-checkout {"id":"2","item":"cake"}
+$ sim POST /orders '{"id":"2","item":"cake"}'
+checkout POST /orders {"id":"2","item":"cake"}
   fail   SoldOut {"item":"cake"}
   return 409 {"error":"SoldOut","item":"cake"}
 ```
@@ -49,7 +49,7 @@ pub struct TooHeavy {
 }
 ```
 
-If the request isn't an `Order`, `checkout` doesn't run, and the caller gets a 400.
+If the body isn't an `Order`, `checkout` doesn't run, and the caller gets a 400. The same happens if a [parameter](/docs/apis) is missing or has the wrong type.
 
 A Worker answers in the same way.
 

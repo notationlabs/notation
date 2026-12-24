@@ -7,6 +7,7 @@ pub fn infra() needs { aws.Infra, cloudflare.Infra } {
         dead_letter: .Some(failed.after(3)),
     })
     let api = aws.api(.{ id: "shop" })
+    api.get("/prices/{item}", runtime.price.lambda())
     api.post("/orders", runtime.checkout.lambda())
     orders.subscribe(runtime.ship.lambda_with(.{
         timeout: .Some(30),

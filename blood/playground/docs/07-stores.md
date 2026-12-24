@@ -40,8 +40,8 @@ A Worker that only reads needs the inner service:
 
 ```blood
 @derive(cloudflare.Worker)
-pub fn count(visit: shop.Visit) -> u64 needs { shop.ViewCounts.Read } {
-    shop.ViewCounts.Read.get(visit.page) ?? 0
+pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
+    shop.ViewCounts.Read.get(page) ?? 0
 }
 ```
 

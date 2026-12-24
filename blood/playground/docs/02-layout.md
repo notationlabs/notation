@@ -54,8 +54,8 @@ pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
 
 /// Returns how many visits the page has had.
 @derive(cloudflare.Worker)
-pub fn count(visit: shop.Visit) -> u64 needs { shop.ViewCounts.Read } {
-    shop.ViewCounts.Read.get(visit.page) ?? 0
+pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
+    shop.ViewCounts.Read.get(page) ?? 0
 }
 ```
 

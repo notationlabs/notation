@@ -13,6 +13,12 @@ pub struct Receipt {
 }
 
 @derive(std.Json)
+pub struct Price {
+    pub item: str
+    pub pence: u64
+}
+
+@derive(std.Json)
 pub struct Visit {
     pub page: str
 }

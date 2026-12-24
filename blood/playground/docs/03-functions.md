@@ -29,9 +29,9 @@ runtime.checkout.lambda()
 
 On a Worker, the derive adds `.worker` instead. The function's ID is its name, `checkout`. See [Layout](/docs/layout) for functions in a nested namespace.
 
-## Events and results
+## Parameters and results
 
-The event and the result are JSON, so their types derive `std.Json`:
+`order` is the body of a request, or a message from a queue. The body and the result are JSON, so their types derive `std.Json`:
 
 ```blood
 @derive(std.Json)
@@ -41,11 +41,13 @@ pub struct Order {
 }
 ```
 
-A function can also fail. See [Errors](/docs/errors).
+A function can also take values from the path, the query string and the headers. See [APIs](/docs/apis).
+
+A function can fail. See [Errors](/docs/errors).
 
 ## Services
 
-The event is the only parameter. The queues and stores that a function uses go in `needs`:
+The queues and stores that a function uses aren't parameters. They go in `needs`:
 
 ```blood
 needs { shop.Orders, shop.Customers }
@@ -76,6 +78,8 @@ runtime.ship.lambda_with(.{
 | `memory` | Megabytes | 128 |
 
 ## :workers: Worker options
+
+A Worker has its own URL, so it has no routes. It takes its parameters from the query string, the headers and the body.
 
 A Worker always has options, because `compatibility_date` is required. Cloudflare runs the Worker as its runtime behaved on that date. Workers can share the same options:
 

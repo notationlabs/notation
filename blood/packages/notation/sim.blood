@@ -5,7 +5,7 @@ namespace notation
 @derive(std.Json, Eq)
 pub struct Call {
     pub function: str
-    pub event: str
+    pub request: Request
     pub store: Map<str, str>
 }
 
@@ -31,7 +31,7 @@ pub struct Outcome {
 
 /// What the `Sim` layers of an app's services use in place of the cloud.
 pub service Sim {
-    /// The function to run, and its event.
+    /// The function to run, and what to call it with.
     fn call() -> Call
     fn reply(move reply: Reply)
     fn effect(move effect: Effect)
@@ -52,7 +52,7 @@ priv fn sim_open() -> std.sync.Shared<std.sync.Mutex<SimRun>> needs { std.sys.En
         .None => .None,
     }
     std.sync.Shared.new_mutex<SimRun>(SimRun {
-        call: call ?? Call { function: "", event: "", store: Map.new() },
+        call: call ?? Call { function: "", request: Request {}, store: Map.new() },
         outcome: Outcome { reply: .None, effects: [] },
     })
 }

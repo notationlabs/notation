@@ -6,14 +6,18 @@ namespace cloudflare
 /// URL.
 @deriver(
     derive_worker,
+    attrs: notation.ParamAttrs,
     outputs: ["fn {T}.worker", "fn {T}.handle"],
     uses: [
         notation.Infra,
         notation.Reply,
-        notation.read_event,
+        notation.Request,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
         notation.replied,
         notation.failed,
-        notation.unreadable,
+        notation.signature,
         std.Option,
         Endpoint,
         Provider,
@@ -23,7 +27,8 @@ namespace cloudflare
 )
 pub trait Worker {}
 
-/// A declared Worker that takes requests of type `E`.
+/// A declared Worker. `E` is the type of its body, or `notation.Request` if it
+/// also takes something else from a request.
 @derive(Copy)
 pub struct Endpoint<E> {
     pub id: notation.Id
@@ -65,8 +70,7 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
 /// for Workers.
 pub fn declare_worker<E>(
     name: str,
-    path: str,
-    needed: str,
+    signature: notation.Signature,
     options: WorkerOptions,
 ) -> Endpoint<E> needs { Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
@@ -93,12 +97,6 @@ pub fn declare_worker<E>(
         params: Map.new(),
         depends_on: ["worker:$name"],
     })
-    notation.Infra.add_function(notation.Function {
-        id: name.clone(),
-        path: path.clone(),
-        needs: [n.clone() for n in needed.split(" ") if !n.is_empty()],
-        kind: "Worker",
-        resource: "worker:$name",
-    })
+    notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
     Endpoint { id: notation.Id.new(name) }
 }

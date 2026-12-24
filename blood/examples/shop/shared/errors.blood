@@ -7,6 +7,12 @@ pub struct SoldOut {
 }
 
 @derive(std.Json, notation.Error)
+@notation.Error(status: 404)
+pub struct UnknownItem {
+    pub item: str
+}
+
+@derive(std.Json, notation.Error)
 pub struct TooHeavy {
     pub item: str
 }

@@ -83,6 +83,27 @@ pub fn Api.delete<E>(api: Api, path: str, function: Function<E>) needs { Infra }
     route(api, "DELETE", path, function.id)
 }
 
+/// The names in `{}` in a route's path. A name can end in `+`, as in
+/// `/files/{proxy+}`, to match the rest of the path.
+priv fn path_params(path: str) -> Vec<str> {
+    [
+        part[1..part.len() - 1].clone().replace("+", "")
+        for part in path.split("/")
+        if part.starts_with("{") && part.ends_with("}")
+    ]
+}
+
+priv fn check_route(key: str, path: str, function: notation.Function) needs { Infra } {
+    for name in path_params(path) {
+        if !function.params.contains(name) {
+            notation.Infra.refuse("the route $key has {$name}, but ${function.path} has no parameter called $name")
+        }
+    }
+    if key.starts_with("GET ") && function.body is .Some(body) {
+        notation.Infra.refuse("the route $key has no body, but ${function.path} takes one, called $body")
+    }
+}
+
 priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { Infra } {
     let api_id = api.id.text()
     let name = function.text()
@@ -117,6 +138,9 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
     }
 
     let key = "$method $path"
+    if notation.Infra.function(lambda) is .Some(target) {
+        check_route(key, path, target)
+    }
     let route_id = "api-route:$api_id:$key"
     notation.Infra.declare(notation.Resource {
         id: route_id.clone(),

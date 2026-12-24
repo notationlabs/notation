@@ -69,15 +69,6 @@ priv fn no_fields() -> std.json.Value {
     value(Map.new<str, str>())
 }
 
-/// The reply when the event isn't what the function takes.
-pub fn unreadable() -> Reply {
-    .Failed(Failure {
-        error: "UnreadableEvent",
-        fields: no_fields(),
-        status: 400,
-    })
-}
-
 pub fn derive_error(s: std.meta.Schema) -> std.meta.DerivePlan {
     try { error_fns(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
 }

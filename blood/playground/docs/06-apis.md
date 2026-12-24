@@ -4,13 +4,84 @@
 
 ```blood
 let api = aws.api(.{ id: "shop" })
+api.get("/prices/{item}", runtime.price.lambda())
 api.post("/orders", runtime.checkout.lambda())
 ```
 
-The methods are `get`, `post`, `put`, `patch` and `delete`. A function can have several routes:
+The methods are `get`, `post`, `put`, `patch` and `delete`. A function can have several routes, in the same API or in different ones.
+
+## Parameters
+
+The parameters of a function are the parts of the request that it uses. `price` uses the `{item}` in the path, and a quantity from the query string:
 
 ```blood
-let todos = runtime.list.lambda()
-api.get("/todos", todos)
-api.get("/todos/count", todos)
+@derive(aws.Lambda)
+pub fn price(
+    item: str,
+    quantity: Option<u64>,
+) -> shop.Price fails { shop.UnknownItem } {
 ```
+
+```text
+$ sim GET '/prices/tea?quantity=2'
+price GET /prices/tea?quantity=2
+  return 200 {"item":"tea","pence":700}
+```
+
+The type of a parameter decides where it comes from:
+
+| Parameter | Comes from |
+|---|---|
+| Text, a number or a `bool` | The `{name}` in the path. If the path doesn't have it, the query string |
+| The same, with the attribute `header` | A header |
+| Any other type, such as a struct | The body, as JSON |
+
+A function can mix them, but it has only one body:
+
+```blood
+@derive(aws.Lambda)
+pub fn replace_order(
+    id: str,
+    @aws.Lambda(header: "X-Tenant") tenant: str,
+    order: shop.Order,
+) -> shop.Receipt
+```
+
+On a Worker, the attribute is `@cloudflare.Worker(header: "X-Tenant")`.
+
+## Missing and wrong values
+
+If a parameter can be missing, make it an `Option`. This uses 1 without a quantity:
+
+```blood
+quantity ?? 1
+```
+
+If another parameter is missing, or a value has the wrong type, the function doesn't run. The caller gets a 400:
+
+```text
+$ sim GET '/prices/tea?quantity=lots'
+price GET /prices/tea?quantity=lots
+  fail   UnreadableParameter {"name":"quantity"}
+  return 400 {"error":"UnreadableParameter","name":"quantity"}
+```
+
+## Mistakes in a route
+
+The path is in infra code and the parameters are in the function, so `notation plan` compares them:
+
+```text
+the route GET /prices/{id} has {id}, but shop.runtime.price has no parameter called id
+```
+
+It also stops if a `get` route calls a function that takes a body.
+
+## The rest of a path
+
+A name that ends in `+` matches the rest of the path. For a request to `/files/photos/cat.png`, `path` is `photos/cat.png`:
+
+```blood
+api.get("/files/{path+}", runtime.file.lambda())
+```
+
+If several routes match a request, API Gateway uses the most specific one.
