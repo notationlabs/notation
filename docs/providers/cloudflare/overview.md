@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, KV, R2, Vectorize, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, KV, R2, Vectorize, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. [Containers](./containers.md), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Containers](./containers.md), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -226,7 +226,7 @@ The `orders` Worker is public. Anyone who has its URL can call it until you dele
 | :--- | :--- |
 | `@notation/cloudflare/workers` | Worker and Durable Object declarations, binding helpers, and handler types |
 | `@notation/cloudflare/kv` | Schema-validated JSON documents for Workers KV |
-| `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across seven service namespaces |
+| `@notation/cloudflare/resources` | Low-level Cloudflare resource classes, in a namespace for each service |
 | `@notation/cloudflare/services` | Managed `stateStore` for project config |
 | `@notation/cloudflare/stateless` | Stateless KV, Worker, and `stateCoordinator` resources for stateless deployments |
 
@@ -249,6 +249,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | Namespace | Resources |
 | :--- | :--- |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
+| `workersRouting` | `WorkersRoute` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `r2` | `R2Bucket` |
 | `vectorize` | `VectorizeIndex` |

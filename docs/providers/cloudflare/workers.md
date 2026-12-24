@@ -146,6 +146,41 @@ export default {
 
 `workerLoader()` provisions no cloud resource on its own, so deploy creates and deletes nothing for the binding itself.
 
+## Routes
+
+A route sends the requests for a URL pattern to a Worker. The pattern's host name must be in a [zone](https://developers.cloudflare.com/fundamentals/concepts/accounts-and-zones/#zones) of your Cloudflare account, which is a domain that Cloudflare serves DNS for. This route sends the requests for `example.com/orders/` and every path below it to the `orders` Worker:
+
+```ts [infra/routes.ts]
+import { workersRouting } from "@notation/cloudflare/resources";
+import { ordersWorker } from "../runtime/orders";
+
+export const ordersRoute = new workersRouting.WorkersRoute("route:orders", {
+  config: {
+    ZoneId: "023e105f4ecef8ad9ca31a8372d0c353",
+    Pattern: "example.com/orders/*",
+    Script: ordersWorker.scriptName,
+  },
+});
+```
+
+You need two things before the route works:
+
+- **A token permission** – `CLOUDFLARE_API_TOKEN` needs the zone permission `Workers Routes: Edit`.
+- **A proxied DNS record** – The host name needs a DNS record with Cloudflare's proxy turned on. Deploy doesn't check this, and without the record no request reaches the Worker.
+
+When several routes match a URL, Cloudflare uses the most specific pattern. To keep some URLs away from a Worker, add a more specific route without `Script`:
+
+```ts [infra/routes.ts]
+export const ordersAssets = new workersRouting.WorkersRoute("route:orders-assets", {
+  config: {
+    ZoneId: "023e105f4ecef8ad9ca31a8372d0c353",
+    Pattern: "example.com/orders/assets/*",
+  },
+});
+```
+
+Deploy changes `Pattern` and `Script` on the existing route. It fails when the zone already has another route with the pattern, so that it doesn't take traffic from a Worker that you deploy in another way.
+
 ## Service RPC
 
 Declare a `WorkerEntrypoint` subclass before `$worker`, export it as `default`, and pass it to `entrypoint` so calling Workers receive typed RPC methods on `env` instead of a plain `Fetcher`:
@@ -566,6 +601,18 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 | `containers` | Array of `{ namespaceId, image, application }` entries for container-backed Durable Objects |
 
 `containers` holds `ContainerImage` and `ContainerApplication` instances for each container-backed namespace (see [Containers](./containers.md)).
+
+### `WorkersRoute`
+
+`workersRouting.WorkersRoute` (`cloudflare/workers-routing/WorkersRoute`) is exported from `@notation/cloudflare/resources`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `ZoneId` | Required ID of the zone. A change deletes the route and creates another one |
+| `Pattern` | Required URL pattern, unique in the zone. It can start with `http://` or `https://`, and matches both without a scheme |
+| `Script` | Optional name of the Worker. Without it, no Worker answers the URLs |
+
+`*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and the path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
 
 ### Stateless Workers reference
 

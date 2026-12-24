@@ -104,9 +104,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/workers-builds/worker-build-config": [
     "TS2307 Cannot find module 'src/api/workers-builds'",
   ],
-  "cloudflare/workers-routing/route": [
-    "TS2307 Cannot find module 'src/api/workers-routing'",
-  ],
   "cloudflare/workflows/concurrency-key": [
     "TS2307 Cannot find module 'src/api/workflows'",
   ],

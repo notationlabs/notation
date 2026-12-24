@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,kv,r2,vectorize,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `WorkersRoute` declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, and `VectorizeIndex` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, and `VectorizeIndex` block accidental account moves. `WorkersRoute` has `ZoneId` as its secondary key instead, because its calls name only a zone.
 
 ## Workers
 
@@ -214,6 +214,15 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 - `read` returns only `AccountId` and `IndexName`. Drift in an immutable field plans a replace without calling `rejectChange`, so a `Config` or `Description` that `read` returned could delete the vectors of an index that was created again outside notation.
 
 `create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy doesn't take over an existing index after a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an index that has the name.
+
+## Workers routes
+
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create:
+
+- `create` lists the zone's routes first, and fails when a route has the same pattern.
+- `find` returns the route with the pattern, so that deploy can recover a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an existing route.
+
+The blueprint `cloudflare/workers-routing/route` 1.0.0 has no tested create, update or delete, so two operations check the result themselves. `update` fails when it removes `Script` and Cloudflare's answer still names a Worker. `delete` reads the route after a failed delete, and succeeds when the route is gone.
 
 ## Containers
 
