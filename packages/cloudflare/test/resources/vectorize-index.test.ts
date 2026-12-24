@@ -280,7 +280,7 @@ describe("a change to a VectorizeIndex", () => {
     await expect(
       plan({}, { replace: [{ id: "index:products" }] }),
     ).rejects.toThrow(
-      "To replace it, pass --override-loss-protection index:products with --replace.",
+      "declare another one with a new ID and name. To replace it, pass --override-loss-protection index:products with --replace.",
     );
   });
 

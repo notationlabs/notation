@@ -184,10 +184,18 @@ export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
     }
   },
 
-  rejectChange: (_previous, _desired, { replace }) =>
-    replace
-      ? "Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors and creates an empty one. To keep the vectors, leave the index as it is, and declare another one with a new ID and name. To replace the index anyway, run `notation plan` with --replace and --override-loss-protection."
-      : undefined,
+  // This also guards the replace that a changed param forces, which
+  // `rejectReplace` guards in other resources. `--override-loss-protection`
+  // can't allow a change that `rejectReplace` refuses.
+  rejectChange: (_previous, _desired, { replace, requested }) => {
+    if (!replace) return undefined;
+    const message =
+      "Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors and creates an empty one. To keep the vectors, leave the index as it is, and declare another one with a new ID and name.";
+    // For a requested replace, the reconciler adds how to allow it.
+    return requested
+      ? message
+      : `${message} To replace the index anyway, run \`notation plan\` with --replace and --override-loss-protection.`;
+  },
 
   deriveParams: () => ({ AccountId: accountId() }),
 });
