@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, KV, R2, Vectorize, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, and `R2Bucket` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, and `VectorizeIndex` block accidental account moves.
 
 ## Workers
 
@@ -205,6 +205,15 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 `LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
+
+## Vectorize
+
+Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/cloudflare/src/resources/vectorize/vectorize-index.ts`) has no `update`, and each of its params is immutable. A replace deletes the index with its vectors, so two rules keep a deploy from replacing it by accident:
+
+- `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow. The guard is not `rejectReplace`, except for `AccountId`, because the flag can't allow a change that `rejectReplace` refuses.
+- `read` returns only `AccountId` and `IndexName`. Drift in an immutable field plans a replace without calling `rejectChange`, so a `Config` or `Description` that `read` returned could delete the vectors of an index that was created again outside notation.
+
+`create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy doesn't take over an existing index after a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an index that has the name.
 
 ## Containers
 

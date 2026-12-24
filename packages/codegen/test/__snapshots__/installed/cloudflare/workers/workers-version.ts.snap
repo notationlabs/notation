@@ -9,6 +9,7 @@ import { values } from "@notation/blueprints-cloudflare/workers/version";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
 import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
 
 export type WorkersVersionKey = {
   AccountId: string;
@@ -68,13 +69,12 @@ export type WorkersVersionSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type WorkersVersionDependencies = {
   bucket: R2BucketInstance;
+  index: VectorizeIndexInstance;
 };
 
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns VersionId.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
-//   package yet.
-// TODO: depend on cloudflare/vectorize/index, which has no resource in the
 //   package yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
