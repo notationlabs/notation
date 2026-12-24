@@ -75,7 +75,7 @@ If a deploy stops partway, run the same command again:
 @pm.run("notation", "deploy --stage prod")
 ```
 
-The new deploy skips the resources that the old one finished, and takes over a create that was cut off. How soon it starts depends on how the old deploy stopped:
+The new deploy skips the resources that the old one finished, and takes over a create that was cut off when it can [identify the resource](../core/recovery.md#unfinished-creates). How soon it starts depends on how the old deploy stopped:
 
 | How the deploy stopped | When a re-run starts |
 | :--- | :--- |

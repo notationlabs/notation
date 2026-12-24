@@ -140,7 +140,7 @@ On the first `notation deploy`, Notation creates the [managed state store](./sta
 
 `notation plan` compares your declarations with those records and the live resources. `notation deploy` locks the stage while it applies changes in dependency order.
 
-If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off (see [Recovery](./recovery.md)).
+If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off when it can identify the resource (see [Recovery](./recovery.md)).
 
 ## Supported providers
 

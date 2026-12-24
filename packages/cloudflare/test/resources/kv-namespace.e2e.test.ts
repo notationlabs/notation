@@ -86,6 +86,30 @@ describeE2e("KVNamespace", () => {
     symlinkSync(target, link, "dir");
   });
 
+  it("fails to deploy a namespace whose title another namespace has, and leaves that namespace", async () => {
+    const existing = await api<{ id: string }>(
+      "POST",
+      "/storage/kv/namespaces",
+      { title },
+    );
+    expect(existing.errors).toEqual([]);
+    const { id } = existing.result!;
+    const deleteExisting = async () => {
+      await api("DELETE", `/storage/kv/namespaces/${id}`);
+    };
+    project.onCleanup(deleteExisting);
+
+    project.write("code/worker.js", workerModule);
+    project.write("infra/main.ts", infraModule(title));
+    await expect(project.notation("deploy")).rejects.toThrow(
+      "already has a KV namespace titled",
+    );
+    await project.notation("destroy");
+
+    expect((await getNamespace(id)).result).toMatchObject({ id, title });
+    await deleteExisting();
+  });
+
   it("creates the namespace, and a Worker that reads and writes it through the binding", async () => {
     project.write("code/worker.js", workerModule);
     project.write("infra/main.ts", infraModule(title));

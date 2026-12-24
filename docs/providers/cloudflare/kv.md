@@ -358,7 +358,7 @@ Returns `Promise<StandardSchemaV1.InferOutput<S> | undefined>`. Pass Cloudflare 
 
 `Title` must be `1` to `512` Unicode code points (`😀` counts as 1) and unique within the Cloudflare account, in any jurisdiction; titles that differ only by case are different titles. Updates rename in place. `Jurisdiction` accepts `"eu"`, `"fedramp"`, or `"us"`. Reference `NamespaceId` via `.outputRef("NamespaceId")`.
 
-Creation checks whether a namespace with `Title` already exists and fails rather than adopting unmanaged namespaces. Changing `AccountId` or `Jurisdiction` is blocked to avoid deleting stored keys; forced `--replace` requires `--override-loss-protection <id>` (see [`notation destroy`](../../cli/destroy.md)).
+Creation checks whether a namespace with `Title` already exists and fails rather than adopting unmanaged namespaces. If a deploy stops while it creates the namespace, the next deploy can fail this way too, and `notation destroy` doesn't delete that namespace. Delete it at Cloudflare, then deploy again. Changing `AccountId` or `Jurisdiction` is blocked to avoid deleting stored keys; forced `--replace` requires `--override-loss-protection <id>` (see [`notation destroy`](../../cli/destroy.md)).
 
 ### `KVValue`
 

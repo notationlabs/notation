@@ -243,6 +243,8 @@ describe("KV deployment recovery", () => {
   it.each(["create", "update"])(
     "recovers a KV %s at every HTTP boundary",
     async (operation) => {
+      vi.useFakeTimers();
+      vi.setTimerTickMode("nextTimerAsync");
       await interruptEachRequest(
         async () => {
           const cloud = fakeKV();
@@ -342,7 +344,12 @@ describe("KV deployment recovery", () => {
   it("rediscovers a committed create on a fresh run after a lost reply", async () => {
     const cloud = fakeKV();
     cloud.loseCreateReply = true;
+    // Hides the namespace from the lookups that follow the lost reply.
+    cloud.staleLists = Infinity;
+    vi.useFakeTimers();
+    vi.setTimerTickMode("nextTimerAsync");
     await expect(deployKV(config, "dark")).rejects.toThrow();
+    cloud.staleLists = 0;
     cloud.loseCreateReply = false;
     await deployKV(config, "dark");
     expect(writes()).toEqual(["POST", "PUT"]);

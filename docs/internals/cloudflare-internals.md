@@ -192,7 +192,7 @@ The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudfla
 
 ### Namespace protection
 
-`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) resolves namespaces by title through `findByTitle`, which paginates `kv.listNamespaces` (`per_page: 1000`, `order: "id"`, `direction: "asc"`). `findByTitle` scans every page rather than stopping at the first match and throws `Ambiguous title: <title>` if more than one namespace shares `Title`. `create` checks `findByTitle` first (mapped via `mapToStandardError`) and converts `already exists` (`10014`) from `kv.createNamespace` and `kv.updateNamespace` into a plain `Error` so stateful deploy never adopts an unmanaged namespace. `read` omits `Jurisdiction` so immutable field differences never trigger replacement, and `rejectChange` uses `refuseReplace(...)`.
+`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) resolves namespaces by title through `findByTitle`, which paginates `kv.listNamespaces` (`per_page: 1000`, `order: "id"`, `direction: "asc"`). `findByTitle` scans every page rather than stopping at the first match and throws `Ambiguous title: <title>` if more than one namespace shares `Title`. `create` checks `findByTitle` first (mapped via `mapToStandardError`) and converts `already exists` (`10014`) from `kv.createNamespace` and `kv.updateNamespace` into a plain `Error`. The class has no `find`, because deploy calls `find` before every create and takes over what it returns, and a later destroy would delete a namespace that deploy didn't create. When the outcome of the create call is unknown, `create` looks for the title up to 5 times, a second apart, and treats a match as the namespace that it made. If it finds none, or if the process stops before deploy saves the ID, a namespace that Cloudflare created has no record. The next deploy then fails, `destroy` doesn't delete the namespace, and it has to be deleted by hand. `read` omits `Jurisdiction` so immutable field differences never trigger replacement, and `rejectChange` uses `refuseReplace(...)`.
 
 ## R2
 
@@ -336,13 +336,13 @@ During `deployStateless`, each driver receives a `StatelessDeployContext` (`unti
 
 ### Stateless KV recovery
 
-`KVNamespace` defines `find` and `read` directly. `KVValue` gets `read` and `update` from `kvOperations`. The resource builder preserves these methods in the instance type, so removing one breaks the corresponding driver at compile time.
+`KVNamespace` defines `read` directly. `KVValue` gets `read` and `update` from `kvOperations`. The resource builder preserves these methods in the instance type, so removing one breaks the corresponding driver at compile time.
 
 `StatelessKVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.stateless.ts`) accepts only `Title` and reconciles by exact title lookup:
 
-- **Lookup and verification** – `read()` calls `resource.find(params)` (`findByTitle`, scanning every page and failing with `Ambiguous title` on duplicates), then calls `resource.read(key)` and checks `live.Title === Title` (throwing `Lookup mismatch: Title` if the namespace was renamed concurrently).
-- **Create and propagation** – When no matching namespace exists, `deploy` creates it inside `context.change("create", ...)` and polls `read(created.NamespaceId)` via `context.until`, throwing `ResourceOperationPendingError` (`retryAfterMs: 1000`) until Cloudflare lists and returns that ID. If `find` returns a different `NamespaceId` than `created.NamespaceId`, `deploy` aborts instead of adopting the wrong namespace.
-- **Ambiguous creates** – If `create` throws `ResourceCreationUnknownError`, the run stops without retrying the write; the next deploy finds and adopts the namespace by `Title`.
+- **Lookup and verification** – `read()` calls `findByTitle` (scanning every page and failing with `Ambiguous title` on duplicates), then calls `resource.read(key)` and checks `live.Title === Title` (throwing `Lookup mismatch: Title` if the namespace was renamed concurrently).
+- **Create and propagation** – When no matching namespace exists, `deploy` creates it inside `context.change("create", ...)` and polls `read(created.NamespaceId)` via `context.until`, throwing `ResourceOperationPendingError` (`retryAfterMs: 1000`) until Cloudflare lists and returns that ID. If `findByTitle` returns a different ID than `created.NamespaceId`, `deploy` aborts instead of adopting the wrong namespace.
+- **Ambiguous creates** – `create` looks for the title after a call with an unknown outcome. If no lookup finds the namespace, it throws `ResourceCreationUnknownError` and the run stops without retrying the write; the next deploy finds and adopts the namespace by `Title`.
 
 `StatelessKVValue` (`packages/cloudflare/src/resources/kv/kv-value.stateless.ts`) avoids negative-read caching and waits out new-namespace lag:
 

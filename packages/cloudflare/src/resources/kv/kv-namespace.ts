@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
   values,
@@ -9,6 +13,7 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { kv } from "src/api/kv";
 import { refuseReplace } from "src/resources/refuse-replace";
+import { findByTitle } from "./find-namespace";
 
 export type KVNamespaceSchema = {
   Key: { AccountId: string; NamespaceId: string };
@@ -77,55 +82,42 @@ const kvNamespaceSchema = kvNamespace.defineSchema({
 const titleTakenMessage = (account: string, title: string) =>
   `The Cloudflare account ${account} already has a KV namespace titled ${JSON.stringify(title)}. Give this namespace another title, or delete the other namespace if you no longer need it. If a previous deploy failed partway, the namespace may be the one it made, so check it before you delete it.`;
 
-/** The largest page that Cloudflare accepts for the namespace list. */
-const LIST_PAGE_SIZE = 1000;
-
-/** Returns `undefined` if the account has no namespace with the title. */
-async function findByTitle(account: string, title: string) {
-  let match: { id: string } | undefined;
-  for (let page = 1; ; page++) {
-    let namespaces;
-    try {
-      ({ result: namespaces } = await kv.listNamespaces({
-        account_id: account,
-        page,
-        per_page: LIST_PAGE_SIZE,
-        order: "id",
-        direction: "asc",
-      }));
-    } catch (error) {
-      throw mapToStandardError(error);
-    }
-
-    for (const namespace of namespaces) {
-      if (namespace.title !== title) continue;
-
-      if (match) throw new Error(`Ambiguous title: ${title}`);
-
-      match = namespace;
-    }
-
-    if (namespaces.length < LIST_PAGE_SIZE) return match;
-  }
-}
-
 const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
   account_id: key.AccountId,
   namespace_id: key.NamespaceId,
 });
 
+const LOOKUP_ATTEMPTS = 5;
+const LOOKUP_INTERVAL_MS = 1_000;
+
+/**
+ * Looks for the namespace that a create with an unknown outcome may have made.
+ * It looks several times, because the list may not have a new namespace yet,
+ * and the network failure that lost the create's response can also fail the
+ * list call.
+ */
+async function findCreated(account: string, title: string) {
+  for (let attempt = 1; ; attempt++) {
+    const found = await findByTitle(account, title).catch(() => undefined);
+    if (found || attempt === LOOKUP_ATTEMPTS) return found;
+    await new Promise((resolve) => setTimeout(resolve, LOOKUP_INTERVAL_MS));
+  }
+}
+
 /**
  * A Workers KV namespace. Create fails when the account has a namespace with
- * the title, in any jurisdiction. Delete deletes the namespace and its keys.
+ * the title, in any jurisdiction. Deploy doesn't take over an existing
+ * namespace, because a later destroy would then delete it and its keys. Delete
+ * deletes the namespace and its keys.
  *
  * Follows the blueprint `cloudflare/kv/namespace` at version 2.1.0.
  */
 export const KVNamespace = kvNamespaceSchema.defineOperations({
-  // Check the title first, so that `find` doesn't adopt a namespace that
-  // existed before. This only holds if the attempt reached the check. If the
-  // process stops before it, `find` can still match an existing namespace by
-  // title. The check's errors go to `mapToStandardError`, not the create's
-  // mapper, because the create call hasn't been made when the check throws.
+  // There is no `find`, because deploy takes over whatever `find` returns, even
+  // a namespace that it didn't create. Instead, `create` looks for the title
+  // itself when the outcome of its call is unknown. No namespace had the title
+  // just before the call, so it treats one that it finds afterwards as its own.
+  // This is wrong only if something else created the title in between.
   create: async (params) => {
     if (await findByTitle(params.AccountId, params.Title)) {
       throw new Error(titleTakenMessage(params.AccountId, params.Title));
@@ -146,16 +138,12 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
           cause: error,
         });
       }
-      throw mapToStandardCreateError(error, { known });
+      const mapped = mapToStandardCreateError(error, { known });
+      if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
+      const created = await findCreated(params.AccountId, params.Title);
+      if (!created) throw mapped;
+      return { NamespaceId: created.id };
     }
-  },
-
-  find: async (params) => {
-    const namespace = await findByTitle(params.AccountId, params.Title);
-    if (!namespace) {
-      throw new ResourceNotFoundError("No KV namespace has the title");
-    }
-    return { NamespaceId: namespace.id };
   },
 
   read: async (key) => {
