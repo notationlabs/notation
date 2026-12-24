@@ -214,7 +214,7 @@ describeWithZone("WorkersRoute", () => {
   it("creates a Worker and its route again after the Worker was deleted outside notation", async () => {
     await workers.deleteWorker({
       account_id: accountId,
-      id: await scriptName("one"),
+      worker_id: await scriptName("one"),
     });
     expect((await routes())[api.Pattern]).toBeUndefined();
 
