@@ -1,0 +1,145 @@
+namespace notation.cli
+
+// TypeScript: `compileApp` in packages/cli/src/compile.ts, which bundles each
+// function's module.
+
+const BUILD_DIR: str = ".notation/build"
+
+/// Links the program of a Lambda function. Blood compiles for Linux, but a Mac
+/// has no C library for Linux, and Zig comes with one.
+const LINKER: str = """
+#!/bin/sh
+for a in "$$@"; do
+  case "$$a" in @*.rsp) link=yes ;; esac
+done
+[ "$$link" ] || exec clang "$$@"
+n=$$#
+while [ $$n -gt 0 ]; do
+  a=$$1; shift; n=$$((n-1))
+  case "$$a" in
+    --target=*) set -- "$$@" -target aarch64-linux-gnu.2.34 ;;
+    -Wl,--push-state|-Wl,--pop-state) ;;
+    *) set -- "$$@" "$$a" ;;
+  esac
+done
+exec zig cc "$$@"
+"""
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct ZipParams {
+    priv source_file_path: str
+    priv source_sha256: str
+    priv file_path: str
+}
+
+/// Builds the program of each Lambda function, and tells the function's zip file
+/// where it is.
+pub fn build_functions(
+    mut wanted: notation.Manifest,
+) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
+    if functions.is_empty() {
+        return
+    }
+    let dir = notation.host.LAMBDA_DIR
+    let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
+    let name = "${package.replace("-", "_")}_lambda"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all(BUILD_DIR)?
+        std.sys.write_text("$BUILD_DIR/linux-cc", LINKER.trim())?
+        std.sys.write_text("$dir/package.blood", """
+Package {
+    name: "$name"
+    deps: [Dep { name: "$package" }, Dep { name: "notation" }]
+}
+""")?
+        for function in functions {
+            std.sys.write_text("$dir/${function.id}.blood", lambda_program(name, function))?
+        }
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
+    }
+    defer notation.host.clear_programs()
+    command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
+    let here = command("pwd", [])?
+    for function in functions {
+        Progress.line("Building ${function.id}")
+        let folder = "$BUILD_DIR/${function.id}"
+        let program = "$folder/bootstrap"
+        let zip = "$folder.zip"
+        command("mkdir", ["-p", folder.clone()])?
+        command("env", [
+            "BLOOD_CC=${here.trim()}/$BUILD_DIR/linux-cc",
+            "blood", "build", "$name.${module(function)}.main",
+            "--target", "aarch64-unknown-linux-gnu",
+            "-o", program.clone(),
+        ])?
+        // The same program must make the same zip file, so its time is fixed.
+        command("touch", ["-t", "198001010000", program.clone()])?
+        command("rm", ["-f", zip.clone()])?
+        command("zip", ["-X", "-q", "-j", zip.clone(), program.clone()])?
+        let bytes = std.sys.Fs.read(program) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not read $program" },
+        }
+        for resource in mut wanted.resources {
+            if resource.id == "${function.resource}:zip" {
+                resource.params = notation.params(ZipParams {
+                    source_file_path: program.clone(),
+                    source_sha256: std.enc.base64_str(std.crypto.sha256(bytes), .Standard),
+                    file_path: zip.clone(),
+                })
+            }
+        }
+    }
+}
+
+priv fn module(function: notation.Function) -> str {
+    function.id.replace("-", "_")
+}
+
+/// Blood gives a program the machine's sockets and files only in `main`, so each
+/// function has its own.
+priv fn lambda_program(name: str, function: notation.Function) -> str {
+    let layers: Vec<str> = ["aws.Events.Lambda"]
+    if !function.needs.is_empty() {
+        layers.push("aws.Client.Curl")
+    }
+    for need in function.needs {
+        layers.push("$need.Live")
+    }
+    """
+// Written by `notation`.
+namespace $name.${module(function)}
+
+pub fn main() needs {
+    std.sys.Env, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Clock
+} {
+    provide { ${std.text.join(layers, ", ")} } {
+        while aws.Events.next() is .Some(request) {
+            aws.Events.reply(${function.path}.handle(request))
+        }
+    }
+}
+"""
+}
+
+/// Runs a program, and returns what it prints.
+priv fn command(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { EngineError } {
+    try {
+        std.sys.Process.run(std.sys.Command {
+            program: program.clone(),
+            args: args.clone(),
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?.stdout
+    } catch {
+        std.sys.Nonzero { output, .. } => fail EngineError {
+            message: "${output.stdout}${output.stderr}".trim(),
+        },
+        std.sys.IoError { .. } => fail EngineError { message: "could not run $program" },
+    }
+}

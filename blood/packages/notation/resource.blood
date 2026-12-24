@@ -18,6 +18,9 @@ pub struct Kind {
     pub updates: bool = true
     /// The value that the cloud gives to a param that is left out.
     pub defaults: Map<str, std.json.Value> = Map.new()
+    /// The outputs that an update can change. Others stay the same until the
+    /// resource is replaced.
+    pub changing: Vec<str> = []
     /// Whether the resource can be found without the part of its key that the
     /// cloud chooses.
     pub finds: bool = false
@@ -117,4 +120,37 @@ pub fn at(value: std.json.Value, path: str) -> std.json.Value {
         found = found.get(name) catch { NotFound => return .Null }
     }
     found
+}
+
+/// Whether two values are the same. Unlike `==`, it ignores the order of the
+/// members of an object.
+pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Object { keys, values }, .Object { keys: others, .. }) => {
+            if keys.len() != others.len() {
+                return false
+            }
+            for i in 0..keys.len() {
+                match b.get_view(keys[i]) {
+                    .Some(other) => if !same(values[i], other) {
+                        return false
+                    },
+                    .None => return false,
+                }
+            }
+            true
+        },
+        (.List { items: x }, .List { items: y }) => {
+            if x.len() != y.len() {
+                return false
+            }
+            for i in 0..x.len() {
+                if !same(x[i], y[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => a == b,
+    }
 }

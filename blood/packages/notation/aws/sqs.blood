@@ -6,7 +6,7 @@ namespace aws
 /// `fn send(order: Order)`.
 @deriver(
     derive_queue,
-    outputs: ["layer {T}.Sim", "fn {T}.queue", "fn {T}.queue_with"],
+    outputs: ["layer {T}.Sim", "layer {T}.Live", "fn {T}.queue", "fn {T}.queue_with"],
     uses: [
         notation.Infra,
         notation.Sim,
@@ -16,6 +16,11 @@ namespace aws
         QueueOptions.default,
         declare_queue,
         sim_send,
+        Client,
+        live_send,
+        std.sys.Clock,
+        std.sys.Env,
+        std.sys.Stdio,
     ],
 )
 pub trait Queue {}
@@ -90,6 +95,18 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         member: "",
         args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
     })
+    let live = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "aws.live_send")?,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
+    })
+    let live_needs: Vec<std.meta.Ty> = []
+    let service_names: Vec<str> = ["aws.Client", "std.sys.Clock", "std.sys.Env", "std.sys.Stdio"]
+    for name in service_names {
+        live_needs.push(std.meta.named_ty(mut b, std.meta.declared_use(s, name)?))
+    }
     let declare_fn = std.meta.declared_use(s, "aws.declare_queue")?
     let with_options = std.meta.push_expr(mut b, .Call {
         callee: declare_fn,
@@ -112,6 +129,12 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
             params: [],
             needs: [sim_ty],
             ops: [std.meta.ImplFn { name: "send", overflow: .Default, body: send }],
+        },
+        .Layer {
+            name: "${info.name}.Live",
+            params: [],
+            needs: live_needs,
+            ops: [std.meta.ImplFn { name: "send", overflow: .Default, body: live }],
         },
         .Fn {
             name: "${info.name}.queue",
@@ -138,6 +161,40 @@ pub fn sim_send<T: std.Json>(id: str, message: T) needs { notation.Sim } {
         resource: queue_resource(notation.Id.new(id)),
         body: std.json.encode(message),
     })
+}
+
+/// The environment variable that has the URL of a queue.
+priv fn url_variable(id: str) -> str {
+    id.replace("-", "_")
+}
+
+/// The `Live` layers of queues call this, in a function on Lambda. If SQS
+/// doesn't take the message, it stops the function, and Lambda counts the call
+/// as failed.
+pub fn live_send<T: std.Json>(id: str, message: T) needs {
+    Client, std.sys.Clock, std.sys.Env, std.sys.Stdio
+} {
+    let url = std.sys.Env.var(url_variable(id)) ?? ""
+    let body = std.json.encode(message)
+    let params: Map<str, str> = Map.new()
+    params.insert("QueueUrl", url.clone())
+    params.insert("MessageBody", body.clone())
+    if url.ends_with(".fifo") {
+        // All messages are in one group, so the queue keeps all of them in
+        // order. The deduplication ID is new each time, so that sending the same
+        // message twice sends two messages.
+        let unique = std.crypto.sha256(std.bytes.of_str("$body${std.sys.Clock.now()}"))
+        params.insert("MessageGroupId", "all")
+        params.insert("MessageDeduplicationId", std.enc.hex_str(unique))
+    }
+    try {
+        let _ = json_call("sqs", "1.0", "AmazonSQS.SendMessage", notation.params(params))?
+    } catch {
+        fault => {
+            std.sys.Stdio.eprintln("could not send to $id: ${fault.message()}")
+            assert false
+        },
+    }
 }
 
 @derive(std.Json)
@@ -189,7 +246,7 @@ pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNod
     let id = node.id
     offer_to_lambda(
         path,
-        name.replace("-", "_"),
+        url_variable(name),
         notation.output(queue_resource(id), "QueueUrl"),
         ["sqs:SendMessage"],
         notation.output(queue_resource(id), "QueueArn"),

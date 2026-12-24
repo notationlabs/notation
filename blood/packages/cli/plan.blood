@@ -63,32 +63,73 @@ pub struct PlanError {
     pub message: str
 }
 
-/// Groups resources into levels, where each resource comes in a later level
-/// than those it depends on. Resources keep their order within a level.
-priv fn levels(resources: Vec<notation.Resource>) -> Vec<Vec<notation.Resource>> fails { PlanError } {
+/// A resource and those it depends on.
+pub struct Link {
+    pub id: str
+    pub depends_on: Vec<str>
+}
+
+/// The IDs, with each one after those it depends on. IDs that don't depend on
+/// each other keep their order.
+pub fn in_order(links: Vec<Link>) -> Vec<str> fails { PlanError } {
     let known: Set<str> = Set.new()
-    for r in resources {
-        if !known.insert(r.id.clone()) {
-            fail PlanError { message: "Duplicate resource id: ${r.id}" }
+    for link in links {
+        if !known.insert(link.id.clone()) {
+            fail PlanError { message: "Duplicate resource id: ${link.id}" }
         }
     }
-    let out: Vec<Vec<notation.Resource>> = []
+    let out: Vec<str> = []
     let placed: Set<str> = Set.new()
     while placed.len() < known.len() {
-        let level: Vec<notation.Resource> = []
-        for r in resources {
-            let waits = [id.len() for id in r.depends_on if known.contains(id) && !placed.contains(id)]
-            if waits.is_empty() && !placed.contains(r.id) {
-                level.push(r.clone())
+        let level: Vec<str> = []
+        let waiting: Vec<str> = []
+        for link in links {
+            if placed.contains(link.id) {
+                continue
+            }
+            let waits = [id.len() for id in link.depends_on if known.contains(id) && !placed.contains(id)]
+            if waits.is_empty() {
+                level.push(link.id.clone())
+            } else {
+                waiting.push(link.id.clone())
             }
         }
         if level.is_empty() {
-            fail PlanError { message: "These resources depend on each other in a loop." }
+            fail PlanError { message: "These resources depend on each other in a loop: ${std.text.join(waiting, ", ")}" }
         }
-        for r in level {
-            placed.insert(r.id.clone())
+        for id in level {
+            placed.insert(id.clone())
+            out.push(id.clone())
         }
-        out.push(move level)
+    }
+    out
+}
+
+/// The resources that the code declares, with each one after those it needs.
+pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
+    let ids = in_order([Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in wanted.resources])?
+    let out: Vec<notation.Resource> = []
+    for id in ids {
+        for resource in wanted.resources {
+            if resource.id == id {
+                out.push(resource.clone())
+            }
+        }
+    }
+    out
+}
+
+/// The deployed resources, with each one before those it needs. This is the
+/// order to delete them in.
+pub fn deletion_order(records: Vec<Record>) -> Vec<Record> fails { PlanError } {
+    let ids = in_order([Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in records])?
+    let out: Vec<Record> = []
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        if record_of(records, ids[i]) is .Some(record) {
+            out.push(move record)
+        }
     }
     out
 }
@@ -99,167 +140,250 @@ priv fn unknown() -> std.json.Value {
     notation.value(marker)
 }
 
-/// Replaces each value that comes from a resource in `renewed` with
-/// `{"$unknown": "after-apply"}`.
-priv fn resolve(value: std.json.Value, renewed: Set<str>) -> std.json.Value {
-    let is_output = value.get_view("$$output").is_some() || value.get_view("$$text").is_some()
-    if is_output {
-        for id in notation.outputs_in(value) {
-            if renewed.contains(id) {
-                return unknown()
-            }
-        }
-        return value.clone()
+/// Whether a value has a part that is only known after deploy.
+pub fn has_unknown(value: std.json.Value) -> bool {
+    if value.get_view("$$unknown").is_some() {
+        return true
     }
     match value {
         .List { items } => {
-            let out: Vec<std.json.Value> = [resolve(items[i], renewed) for i in 0..items.len()]
+            for i in 0..items.len() {
+                if has_unknown(items[i]) {
+                    return true
+                }
+            }
+            false
+        },
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                if has_unknown(values[i]) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Puts the outputs of `known` in place of the references to them. A reference
+/// to any other resource becomes `{"$unknown": "after-apply"}`.
+pub fn resolve(
+    value: std.json.Value,
+    known: Map<str, notation.Instance>,
+) -> std.json.Value needs { Cloud } {
+    if value.get_view("$$output") is .Some(of) {
+        let id = notation.at(of, "resource").as_str() ?? ""
+        let name = notation.at(of, "name").as_str() ?? ""
+        return match known.get_cloned(id) {
+            .Some(instance) => Cloud.output(instance, name) ?? unknown(),
+            .None => unknown(),
+        }
+    }
+    if value.get_view("$$text") is .Some(parts) {
+        let text = ""
+        for part in notation.items(parts) {
+            let resolved = resolve(part, known)
+            if has_unknown(resolved) {
+                return unknown()
+            }
+            text.push(resolved.as_str() ?? resolved.encode())
+        }
+        return notation.value(text)
+    }
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                out.push(resolve(items[i], known))
+            }
             .List { items: out.items }
         },
         .Object { keys, values } => {
             let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
-            let out: Vec<std.json.Value> = [resolve(values[i], renewed) for i in 0..values.len()]
+            let out: Vec<std.json.Value> = []
+            for i in 0..values.len() {
+                out.push(resolve(values[i], known))
+            }
             .Object { keys: names.items, values: out.items }
         },
         _ => value.clone(),
     }
 }
 
-priv fn resolve_params(resource: notation.Resource, renewed: Set<str>) -> Map<str, std.json.Value> {
+pub fn resolve_params(
+    resource: notation.Resource,
+    known: Map<str, notation.Instance>,
+) -> Map<str, std.json.Value> needs { Cloud } {
     let out: Map<str, std.json.Value> = Map.new()
     for name in resource.params.keys_view() {
         if resource.params.get_view(name) is .Some(value) {
-            out.insert(name.clone(), resolve(value, renewed))
+            out.insert(name.clone(), resolve(value, known))
         }
     }
     out
 }
 
-priv fn compare(before: Map<str, std.json.Value>, after: Map<str, std.json.Value>) -> Diff {
-    let diff = Diff { added: Map.new(), deleted: Map.new(), updated: Map.new() }
-    for name in after.keys_view() {
-        if after.get_view(name) is .Some(value) {
-            match before.get_view(name) {
-                .None => diff.added.insert(name.clone(), value.to_owned()),
-                .Some(old) if old != value => diff.updated.insert(name.clone(), value.to_owned()),
-                .Some(_) => (),
-            }
-        }
+/// What deploy has to do to a resource that is there.
+pub struct Change {
+    pub decision: Decision
+    pub diff: Diff
+    /// The names of the params that differ.
+    pub names: Vec<str>
+    pub replace_fields: Vec<ReplaceField>
+    pub order: Option<ReplaceOrder>
+}
+
+/// Compares the params of a deployed resource with those that the code gives
+/// it. Plan and deploy both decide with this.
+pub fn compare(
+    kind: notation.Kind,
+    record: Record,
+    after: Map<str, std.json.Value>,
+) -> Change {
+    let change = Change {
+        decision: .Noop,
+        diff: Diff { added: Map.new(), deleted: Map.new(), updated: Map.new() },
+        names: [],
+        replace_fields: [],
+        order: .None,
     }
+    let before = record.params
+    let generated = match kind.name {
+        .Some(rule) => rule.param.clone(),
+        .None => "",
+    }
+    let names: Vec<str> = [name.clone() for name in after.keys_view()]
     for name in before.keys_view() {
         if !after.contains(name) {
-            diff.deleted.insert(name.clone(), .Null)
+            names.push(name.clone())
         }
     }
-    diff
-}
-
-priv fn replace_fields(resource: notation.Resource, diff: Diff) -> Vec<ReplaceField> {
-    let fields: Vec<ReplaceField> = []
-    for name in resource.fixed {
-        let changed = diff.added.contains(name) || diff.deleted.contains(name)
-        if diff.updated.get_view(name) is .Some(value) {
-            fields.push(ReplaceField { name: name.clone(), known: value != unknown() })
-        } else if changed {
-            fields.push(ReplaceField { name: name.clone(), known: true })
-        }
-    }
-    fields
-}
-
-priv fn plan_resource(
-    resource: notation.Resource,
-    deployed: notation.Manifest,
-    renewed: Set<str>,
-) -> PlanNode fails { PlanError } {
-    let node = PlanNode {
-        id: resource.id.clone(),
-        kind: resource.kind.clone(),
-        decision: .Create,
-        diff: .None,
-        replace_fields: [],
-        replace_order: .None,
-        params: resolve_params(resource, renewed),
-        depends_on: resource.depends_on.clone(),
-    }
-    for old in deployed.resources {
-        if old.id != resource.id {
+    for name in names {
+        if name == generated && !after.contains(name) {
+            // Deploy made this name, so it isn't in the code.
             continue
         }
-        if old.kind != resource.kind {
-            fail PlanError {
-                message: "${resource.id} is deployed as ${old.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
-            }
+        let left_out = kind.defaults.get_cloned(name) ?? .Null
+        let old = before.get_cloned(name) ?? left_out.clone()
+        let new = after.get_cloned(name) ?? left_out.clone()
+        if notation.same(old, new) && !record.pending.contains(name) {
+            continue
         }
-        let diff = compare(old.params, node.params)
-        if diff.added.is_empty() && diff.deleted.is_empty() && diff.updated.is_empty() {
-            node.decision = .Noop
-            return node
+        change.names.push(name.clone())
+        if kind.fixed.contains(name) || kind.key.contains(name) || !kind.updates {
+            change.replace_fields.push(ReplaceField { name: name.clone(), known: !has_unknown(new) })
         }
-        node.replace_fields = replace_fields(resource, diff)
-        node.diff = .Some(move diff)
-        if node.replace_fields.is_empty() {
-            node.decision = .Update
+        if !before.contains(name) {
+            change.diff.added.insert(name.clone(), move new)
+        } else if after.contains(name) {
+            change.diff.updated.insert(name.clone(), move new)
         } else {
-            node.decision = .Replace
-            node.replace_order = .Some(if resource.generated_name { .CreateFirst } else { .DeleteFirst })
+            change.diff.deleted.insert(name.clone(), .Null)
         }
-        return node
     }
-    node
+    if !change.replace_fields.is_empty() {
+        change.decision = .Replace
+        change.order = .Some(if kind.name.is_some() { .CreateFirst } else { .DeleteFirst })
+    } else if !change.names.is_empty() {
+        change.decision = .Update
+    }
+    change
 }
 
-/// Plans the changes that make `deployed` match `wanted`.
-pub fn make_plan(deployed: notation.Manifest, wanted: notation.Manifest) -> Plan fails { PlanError } {
-    let nodes: Vec<PlanNode> = []
-    // Resources whose outputs change, as the deploy creates or replaces them.
-    let renewed: Set<str> = Set.new()
-    let in_code: Set<str> = Set.new()
-    for level in levels(wanted.resources)? {
-        for resource in level {
-            let node = plan_resource(resource, deployed, renewed)?
-            if node.decision == .Create || node.decision == .Replace {
-                renewed.insert(node.id.clone())
-            }
-            in_code.insert(node.id.clone())
-            nodes.push(move node)
+/// What the engine has to know about the resource's type.
+pub fn kind_for(
+    id: str,
+    kind: str,
+    params: Map<str, std.json.Value>,
+) -> notation.Kind needs { Cloud } fails { PlanError } {
+    match Cloud.kind(kind, params) {
+        .Some(found) => found,
+        .None => fail PlanError { message: "Notation doesn't have the type of $id, $kind" },
+    }
+}
+
+/// Refuses a change of the resource's type, and a replacement that would lose
+/// data.
+pub fn check_change(
+    resource: notation.Resource,
+    record: Record,
+    kind: notation.Kind,
+    change: Change,
+) fails { PlanError } {
+    if record.kind != resource.kind {
+        fail PlanError {
+            message: "${resource.id} is deployed as ${record.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
         }
     }
-
-    let orphans = [r.clone() for r in deployed.resources if !in_code.contains(r.id)]
-    let groups = levels(orphans)?
-    let i = groups.len()
-    while i > 0 {
-        i -= 1
-        for r in groups[i] {
-            nodes.push(PlanNode {
-                id: r.id.clone(),
-                kind: r.kind.clone(),
-                decision: .DeleteOrphan,
-                diff: .None,
-                replace_fields: [],
-                replace_order: .None,
-                params: r.params.clone(),
-                depends_on: r.depends_on.clone(),
-            })
+    if change.decision == .Replace && kind.keep is .Some(reason) {
+        let fields = std.text.join([f.name.clone() for f in change.replace_fields], ", ")
+        fail PlanError {
+            message: "${resource.id} would be replaced because $fields changed, and $reason. Change it back, or give the new resource another id.",
         }
+    }
+}
+
+/// Plans the changes that make what `records` has match `wanted`.
+pub fn make_plan(
+    records: Vec<Record>,
+    wanted: notation.Manifest,
+) -> Plan needs { Cloud } fails { PlanError } {
+    let nodes: Vec<PlanNode> = []
+    // The resources whose outputs stay as they are.
+    let known: Map<str, notation.Instance> = Map.new()
+    let in_code: Set<str> = Set.new()
+    for record in records {
+        known.insert(record.id.clone(), record.instance())
+    }
+    for resource in wanted_in_order(wanted)? {
+        in_code.insert(resource.id.clone())
+        let node = PlanNode {
+            id: resource.id.clone(),
+            kind: resource.kind.clone(),
+            decision: .Create,
+            diff: .None,
+            replace_fields: [],
+            replace_order: .None,
+            params: resolve_params(resource, known),
+            depends_on: resource.depends_on.clone(),
+        }
+        let kind = kind_for(resource.id, resource.kind, resource.params)?
+        if record_of(records, resource.id) is .Some(record) && record.last_operation != .Creating {
+            let change = compare(kind, record, node.params)
+            check_change(resource, record, kind, change)?
+            node.decision = change.decision
+            if change.decision != .Noop {
+                node.diff = .Some(change.diff)
+                node.replace_fields = change.replace_fields
+                node.replace_order = change.order
+            }
+        }
+        if node.decision == .Create || node.decision == .Replace {
+            let _ = known.remove(node.id)
+        } else if node.decision == .Update && known.get_cloned(node.id) is .Some(instance) {
+            for name in kind.changing {
+                let _ = instance.outputs.remove(name)
+                instance.outputs.insert(name.clone(), unknown())
+            }
+            known.insert(node.id.clone(), move instance)
+        }
+        nodes.push(move node)
+    }
+    let orphans = [r.clone() for r in records if !in_code.contains(r.id)]
+    for record in deletion_order(orphans)? {
+        nodes.push(PlanNode {
+            id: record.id.clone(),
+            kind: record.kind.clone(),
+            decision: .DeleteOrphan,
+            diff: .None,
+            replace_fields: [],
+            replace_order: .None,
+            params: record.params.clone(),
+            depends_on: record.depends_on.clone(),
+        })
     }
     Plan { nodes: move nodes }
-}
-
-/// The deployed resources, in the order that destroy deletes them.
-pub fn destroy_order(deployed: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
-    let out: Vec<notation.Resource> = []
-    for level in levels(deployed.resources)? {
-        for resource in level {
-            out.push(resource.clone())
-        }
-    }
-    let reversed: Vec<notation.Resource> = []
-    while out.len() > 0 {
-        reversed.push(out.pop() catch { NotFound => break })
-    }
-    reversed
 }
 
 priv fn count(plan: Plan, decision: Decision) -> u64 {

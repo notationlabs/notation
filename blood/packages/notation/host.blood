@@ -45,14 +45,34 @@ pub fn ask<T: std.Json>(dir: str, env: Vec<str>) -> T needs { std.sys.Process } 
 /// has to list it as a member, as `<app>/.notation/*`.
 pub const PROGRAM_DIR: str = ".notation/sim"
 
-/// Deletes the program that `sim` wrote. If the app changes, a program that is
-/// left there can stop the app from compiling.
-pub fn clear_program() needs { std.sys.Fs } {
-    if std.sys.Fs.exists(PROGRAM_DIR) ?? false {
-        try { std.sys.Fs.remove_tree(PROGRAM_DIR)? } catch {
-            std.sys.IoError { .. } => (),
+/// Where `notation` writes the programs that it builds for Lambda.
+pub const LAMBDA_DIR: str = ".notation/lambda"
+
+/// Deletes the programs that `sim` and `notation` wrote. If the app changes, a
+/// program that is left there can stop the app from compiling.
+pub fn clear_programs() needs { std.sys.Fs } {
+    let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR]
+    for dir in dirs {
+        if std.sys.Fs.exists(dir) ?? false {
+            try { std.sys.Fs.remove_tree(dir)? } catch {
+                std.sys.IoError { .. } => (),
+            }
         }
     }
+}
+
+/// The name in the app's `package.blood`.
+pub fn package_name() -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("package.blood") ?? ""
+    for line in text.lines() {
+        if line.trim().starts_with("name:") {
+            let parts = line.split("\"")
+            if parts.len() > 1 {
+                return .Some(parts[1].clone())
+            }
+        }
+    }
+    .None
 }
 
 /// Runs the infra program of the package in the working directory.
@@ -60,7 +80,7 @@ pub fn manifest(
     stage: Option<str>,
     env: Vec<str> = [],
 ) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { ProgramError } {
-    clear_program()
+    clear_programs()
     let settings = env.clone()
     if stage is .Some(name) {
         settings.push("NOTATION_STAGE=$name")

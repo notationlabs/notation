@@ -4,7 +4,7 @@ namespace notation.sim
 /// `Sim` layers of the services that the function needs. A program for the
 /// cloud would provide their real layers instead.
 priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs } fails { SimError } {
-    let package = package_name()?
+    let package = notation.host.package_name() ?? fail .Failed("package.blood has no name")
     let dir = notation.host.PROGRAM_DIR
     let name = "${package.replace("-", "_")}_sim"
     try {
@@ -37,20 +37,4 @@ priv fn program(name: str, functions: Vec<notation.Function>) -> str {
     }
     out.push("    }\n}\n")
     out
-}
-
-/// The name in the app's `package.blood`.
-priv fn package_name() -> str needs { std.sys.Fs } fails { SimError } {
-    let text = try { std.sys.Fs.read_text("package.blood")? } catch {
-        std.sys.IoError { .. } | std.Malformed { .. } => fail .Failed("there is no package.blood here"),
-    }
-    for line in text.lines() {
-        if line.trim().starts_with("name:") {
-            let parts = line.split("\"")
-            if parts.len() > 1 {
-                return parts[1].clone()
-            }
-        }
-    }
-    fail .Failed("package.blood has no name")
 }

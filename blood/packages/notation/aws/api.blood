@@ -21,6 +21,7 @@ priv struct ApiParams {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct StageParams {
+    priv api_id: notation.Output
     priv stage_name: str
     priv auto_deploy: bool
 }
@@ -28,6 +29,8 @@ priv struct StageParams {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct PermissionParams {
+    priv function_name: notation.Output
+    priv statement_id: str
     priv action: str
     priv principal: str
     priv source_arn: notation.Output
@@ -36,9 +39,24 @@ priv struct PermissionParams {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct RouteParams {
+    priv api_id: notation.Output
+    priv target: notation.Joined
     priv authorization_scopes: Vec<str>
     priv route_key: str
     priv authorization_type: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct IntegrationParams {
+    priv api_id: notation.Output
+    priv integration_type: str
+    priv integration_method: str
+    /// The function's ARN. TypeScript gives the longer invocation URI, which has
+    /// the region in it. An HTTP API takes both.
+    priv integration_uri: notation.Output
+    priv payload_format_version: str
+    priv connection_type: str
 }
 
 /// Declares an HTTP API, with a default stage that deploys each change.
@@ -57,7 +75,11 @@ pub fn api(options: ApiOptions) -> Api needs { Infra } {
         id: "api:${options.id}:stage",
         kind: "aws/apiGateway/Stage",
         group: group.clone(),
-        params: notation.params(StageParams { stage_name: "$$default", auto_deploy: true }),
+        params: notation.params(StageParams {
+            api_id: notation.output("api:${options.id}", "ApiId"),
+            stage_name: "$$default",
+            auto_deploy: true,
+        }),
         depends_on: ["api:${options.id}"],
         fixed: ["StageName"],
     })
@@ -120,7 +142,14 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
             id: integration.clone(),
             kind: "aws/apiGateway/LambdaIntegration",
             group: group.clone(),
-            params: Map.new(),
+            params: notation.params(IntegrationParams {
+                api_id: notation.output(api_resource, "ApiId"),
+                integration_type: "AWS_PROXY",
+                integration_method: "POST",
+                integration_uri: notation.output(lambda, "FunctionArn"),
+                payload_format_version: "2.0",
+                connection_type: "INTERNET",
+            }),
             depends_on: [api_resource.clone(), lambda.clone()],
         })
         notation.Infra.declare(notation.Resource {
@@ -128,6 +157,8 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
             kind: "aws/lambda/LambdaPermission",
             group: group.clone(),
             params: notation.params(PermissionParams {
+                function_name: notation.output(lambda, "FunctionName"),
+                statement_id: statement_id("api-permission:$api_id:$name"),
                 action: "lambda:InvokeFunction",
                 principal: "apigateway.amazonaws.com",
                 source_arn: notation.output(api_resource, "ExecuteApiSourceArn"),
@@ -148,6 +179,10 @@ priv fn route(api: Api, method: str, path: str, function: notation.Id) needs { I
         kind: "aws/apiGateway/Route",
         group: .Some(notation.Group { kind: "API Gateway/Route", id: route_id }),
         params: notation.params(RouteParams {
+            api_id: notation.output(api_resource, "ApiId"),
+            target: notation.Joined {
+                parts: [notation.value("integrations/"), notation.value(notation.output(integration, "IntegrationId"))],
+            },
             authorization_scopes: [],
             route_key: key,
             authorization_type: "NONE",

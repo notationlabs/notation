@@ -9,9 +9,10 @@ notation destroy   delete every resource in the stage
 
 --stage <name>   use another stage
 --json           print the plan as JSON
+--live           use the real cloud
 """
 
-const FAKE: str = "The engine is a fake, so this made no cloud calls."
+const FAKE: str = "This made no cloud calls. Add --live to use the real cloud."
 
 pub enum CliError {
     Usage(str)
@@ -49,15 +50,26 @@ priv fn check_name(name: str, label: str) fails { CliError } {
     }
 }
 
-priv fn parse(args: Vec<str>) -> (Command, Option<str>) fails { CliError } {
+priv struct Request {
+    priv command: Command
+    priv stage: Option<str>
+    /// Whether to use the real cloud. This is an option while the engine is new,
+    /// so that nobody deploys by mistake.
+    priv live: bool
+}
+
+priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let words: Vec<str> = []
     let stage: Option<str> = .None
     let json = false
+    let live = false
     let i: u64 = 0
     while i < args.len() {
         let word = args[i].clone()
         if word == "--json" {
             json = true
+        } else if word == "--live" {
+            live = true
         } else if word == "--stage" {
             i += 1
             stage = .Some(args.get_cloned(i) ?? fail .Usage("--stage needs a name"))
@@ -70,66 +82,94 @@ priv fn parse(args: Vec<str>) -> (Command, Option<str>) fails { CliError } {
     }
     let name = std.text.join(words, " ")
     if name == "plan" {
-        return (.Plan { json }, stage)
+        return Request { command: .Plan { json }, stage, live }
     }
     if json {
         fail .Usage("only plan has --json")
     }
     if name == "deploy" {
-        return (.Deploy, stage)
+        return Request { command: .Deploy, stage, live }
     }
     if name == "destroy" {
-        return (.Destroy, stage)
+        return Request { command: .Destroy, stage, live }
     }
     fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" })
 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Process, std.sys.Fs, Engine, Progress } fails { CliError } {
-    let (command, stage) = parse(args)?
+/// The deployment that the code declares.
+priv fn declared(stage: Option<str>) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { CliError } {
     if stage is .Some(name) {
         check_name(name, "stage")?
     }
-    try {
+    let wanted = try {
         let wanted = notation.host.manifest(stage)?
         notation.host.check_functions(wanted)?
-        check_name(wanted.app, "app")?
-        if wanted.stage.is_empty() {
-            fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
-        }
-        check_name(wanted.stage, "stage")?
-        let deployed = Engine.deployed(wanted.app, wanted.stage)
-        let deployment = "${wanted.app}:${wanted.stage}"
+        wanted
+    } catch {
+        notation.host.ProgramError { message } => fail .Failed(message),
+    }
+    check_name(wanted.app, "app")?
+    if wanted.stage.is_empty() {
+        fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
+    }
+    check_name(wanted.stage, "stage")?
+    wanted
+}
+
+priv fn run(command: Command, wanted: notation.Manifest) needs { Tools } fails { CliError } {
+    let deployment = "${wanted.app}:${wanted.stage}"
+    try {
         match command {
-            .Plan { json: true } => Progress.line(std.json.encode(make_plan(deployed, wanted)?)),
+            .Plan { json: true } => Progress.line(std.json.encode(make_plan(State.records()?, wanted)?)),
             .Plan { .. } => {
                 Progress.line("Planning $deployment\n")
-                Progress.line(show_plan(make_plan(deployed, wanted)?))
+                Progress.line(show_plan(make_plan(State.records()?, wanted)?))
             },
             .Deploy => {
-                let plan = make_plan(deployed, wanted)?
                 Progress.line("Deploying $deployment")
-                Engine.deploy(plan, wanted)?
-                Progress.line("\n$FAKE")
+                deploy(wanted, .{})?
             },
             .Destroy => {
-                let resources = destroy_order(deployed)?
                 Progress.line("Destroying $deployment\n")
-                Engine.destroy(wanted.app, wanted.stage, resources)?
-                Progress.line("\n$FAKE")
+                destroy()?
             },
         }
     } catch {
-        notation.host.ProgramError { message } => fail .Failed(message),
         PlanError { message } => fail .Failed(message),
         EngineError { message } => fail .Failed(message),
-        _ => ?,
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
-    provide { Progress.Stdio, Engine.Fake } {
+priv fn start(args: Vec<str>) needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress
+} fails { CliError } {
+    let request = parse(args)?
+    let wanted = declared(request.stage)?
+    let folder = if request.live { "state" } else { "fake" }
+    let file = ".notation/$folder/${wanted.app}--${wanted.stage}.json"
+    if request.live {
+        try { build_functions(mut wanted)? } catch {
+            EngineError { message } => fail .Failed(message),
+        }
+        provide { aws.Client.Curl, Cloud.Live, State.File(move file) } {
+            run(request.command, wanted)?
+        }
+    } else {
+        provide { Cloud.Fake, State.File(move file) } {
+            run(request.command, wanted)?
+        }
+        if request.command is .Deploy | .Destroy {
+            Progress.line("\n$FAKE")
+        }
+    }
+}
+
+pub fn main() -> u8 needs {
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} {
+    provide { Progress.Stdio } {
         try {
-            run(std.os.args())?
+            start(std.os.args())?
             0
         } catch {
             CliError.Usage(message) => {

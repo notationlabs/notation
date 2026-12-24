@@ -51,7 +51,8 @@ priv fn collect_outputs(value: std.json.Value, mut found: Vec<str>) {
     }
 }
 
-/// Adds `more` to `value`. Objects merge at every depth, and lists join.
+/// Adds `more` to `value`. Objects merge at every depth. Lists join, and are
+/// sorted by content, so that the order of the infra code doesn't matter.
 pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
     match (value, more) {
         (.List { items: a }, .List { items: b }) => {
@@ -59,6 +60,7 @@ pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
             for i in 0..b.len() {
                 items.push(b[i].clone())
             }
+            items.sort_by { x, y => x.encode().cmp(y.encode()) }
             .List { items: items.items }
         },
         (.Object { keys, values }, .Object { .. }) => {
@@ -82,6 +84,23 @@ pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
             .Object { keys: out_keys.items, values: out_values.items }
         },
         _ => more.clone(),
+    }
+}
+
+/// The name of a member that `value` and `more` give different values to, such as
+/// `Variables.orders`. The name is empty if they are not objects.
+pub fn conflict(value: std.json.Value, more: std.json.Value) -> Option<str> {
+    match (value, more) {
+        (.List { .. }, .List { .. }) => .None,
+        (.Object { keys, values }, .Object { .. }) => {
+            for i in 0..keys.len() {
+                if more.get_view(keys[i]) is .Some(added) && conflict(values[i], added) is .Some(inside) {
+                    return .Some(if inside.is_empty() { keys[i].clone() } else { "${keys[i]}.$inside" })
+                }
+            }
+            .None
+        },
+        _ => if same(value, more) { .None } else { .Some("") },
     }
 }
 

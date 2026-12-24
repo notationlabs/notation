@@ -218,7 +218,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fa
         notation.host.ProgramError { message } => fail .Failed(message),
     }
     let waiting: Vec<Delivery> = [first_call(manifest, asked)?]
-    defer notation.host.clear_program()
+    defer notation.host.clear_programs()
     write_program(manifest)?
     let store = load_store()
     let steps: Vec<Step> = []

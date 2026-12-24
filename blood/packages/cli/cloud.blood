@@ -1,0 +1,118 @@
+namespace notation.cli
+
+/// What the engine does to resources in the cloud. Each operation gets the
+/// resource with every param resolved.
+pub service Cloud {
+    /// What the engine has to know about a type, or `.None` if Notation doesn't
+    /// have the type.
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind>
+    /// Makes the resource, and returns the part of its key that the cloud chose.
+    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// Looks for a resource without the part of its key that the cloud chose,
+    /// and returns that part. Only for a type that `finds`.
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// The params and the outputs that the resource has in the cloud.
+    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// Changes the params in `changed` to what `i` has.
+    fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault }
+    fn delete(i: notation.Instance) fails { notation.Fault }
+    /// An output that other resources refer to.
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
+}
+
+priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+    if kind.starts_with("aws/") {
+        return aws.kind_of(kind, params)
+    }
+    match kind {
+        "std/fs/Zip" => .Some(notation.Kind { key: ["filePath"], changing: ["fileSha256"] }),
+        "std/fs/File" => .Some(notation.Kind { key: ["filePath"] }),
+        // The operations of these types aren't written yet.
+        "cloudflare/kv/KVNamespace" => .Some(notation.Kind {
+            key: ["NamespaceId"],
+            fixed: ["AccountId"],
+            finds: true,
+            keep: .Some("this deletes its keys and values"),
+        }),
+        "cloudflare/workers/WorkerScript" => .Some(notation.Kind {
+            name: .Some(notation.NameRule { param: "ScriptName", max: 63 }),
+            key: ["ScriptName"],
+        }),
+        "cloudflare/workers/WorkerSubdomain" => .Some(notation.Kind { key: ["ScriptName"] }),
+        _ => .None,
+    }
+}
+
+/// The real cloud.
+pub layer Cloud.Live: Cloud needs { aws.Client, std.sys.Fs } {
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        kind_of(kind, params)
+    }
+
+    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if i.kind == "std/fs/Zip" { Map.new() } else { aws.create(i)? }
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        aws.find(i)?
+    }
+
+    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if i.kind == "std/fs/Zip" { read_zip(i)? } else { aws.read(i)? }
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault } {
+        if i.kind != "std/fs/Zip" {
+            aws.update(i, changed)?
+        }
+    }
+
+    fn delete(i: notation.Instance) fails { notation.Fault } {
+        if i.kind != "std/fs/Zip" {
+            aws.delete(i)?
+        }
+    }
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+        i.get(name)
+    }
+}
+
+/// The archive of a function's program, which `build_functions` made.
+priv fn read_zip(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
+    let path = i.text("filePath")
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => fail .Refused("could not read $path"),
+    }
+    let out = i.params.clone()
+    out.insert("fileSha256", notation.value(std.enc.base64_str(std.crypto.sha256(bytes), .Standard)))
+    out
+}
+
+/// A cloud where every operation succeeds, without any calls. The playground
+/// uses it.
+pub layer Cloud.Fake: Cloud {
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        kind_of(kind, params)
+    }
+
+    fn create(_i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        Map.new()
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        fail .NotFound("there is no ${i.id}")
+    }
+
+    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        i.params.clone()
+    }
+
+    fn update(_i: notation.Instance, _changed: Vec<str>) fails { notation.Fault } {}
+
+    fn delete(_i: notation.Instance) fails { notation.Fault } {}
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+        .Some(i.get(name) ?? notation.value("fake:${i.id}:$name"))
+    }
+}

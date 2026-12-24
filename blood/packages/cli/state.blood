@@ -1,0 +1,158 @@
+namespace notation.cli
+
+// TypeScript: packages/state/src/state.ts
+
+/// What deploy last did to a resource.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Record {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    pub group: Option<notation.Group> = .None
+    /// The params that the resource was given, with every output resolved.
+    pub params: Map<str, std.json.Value>
+    /// What the cloud returned.
+    pub outputs: Map<str, std.json.Value> = Map.new()
+    pub depends_on: Vec<str> = []
+    pub last_operation: Operation = .Create
+    pub last_operation_at: str = ""
+    /// The resource was made or changed, but not read after that.
+    pub needs_read: bool = false
+    /// The params that an update started to change. The cloud may have the old
+    /// or the new values.
+    pub pending: Vec<str> = []
+    /// The old instances that a replacement left, which deploy still has to
+    /// delete.
+    pub retired: Vec<Retired> = []
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum Operation {
+    /// A create started. The resource may be there or not.
+    Creating
+    Create
+    Update
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Retired {
+    pub params: Map<str, std.json.Value>
+    pub outputs: Map<str, std.json.Value>
+    pub retired_at: str
+}
+
+/// The records of a deployment. The durable engine will be another layer.
+pub service State {
+    fn records() -> Vec<Record> fails { EngineError }
+    /// Adds the record, or replaces the one with the same ID.
+    fn write(record: Record) fails { EngineError }
+    fn remove(id: str) fails { EngineError }
+    /// Stops other deploys of the same deployment until `unlock`.
+    fn lock() fails { EngineError }
+    fn unlock()
+}
+
+pub struct EngineError {
+    pub message: str
+}
+
+@derive(std.Json)
+priv struct StateFile {
+    priv resources: Vec<Record>
+}
+
+/// Keeps the records in the JSON file at `path`.
+pub layer State.File(move path: str): State needs { std.sys.Fs } {
+    let file: str = same_text(path)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        load(file)?
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        let records = load(file)?
+        let found = false
+        for i in 0..records.len() {
+            if records[i].id == record.id {
+                records[i] = record.clone()
+                found = true
+            }
+        }
+        if !found {
+            records.push(record.clone())
+        }
+        save(file, move records)?
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        save(file, [r.clone() for r in load(file)? if r.id != id])?
+    }
+
+    fn lock() fails { EngineError } {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
+            std.sys.Fs.close(std.sys.Fs.open("$file.lock", .CreateNew)?)?
+        } catch {
+            std.sys.IoError { .. } => fail EngineError {
+                message: "Another deploy is running. If it isn't, because it was stopped, delete $file.lock",
+            },
+        }
+    }
+
+    fn unlock() {
+        try { std.sys.Fs.remove("$file.lock")? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+priv fn same_text(text: str) -> str {
+    text.clone()
+}
+
+priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError } {
+    if !(std.sys.Fs.exists(path) ?? true) {
+        return []
+    }
+    // A file that can't be read must not look like an empty one, because deploy
+    // would then make every resource again.
+    let state = try {
+        std.json.decode<StateFile>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => fail EngineError {
+            message: "could not read the state in $path",
+        },
+    }
+    state.resources
+}
+
+/// Replaces the file in one step, so that it is never half written.
+priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { EngineError } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text("$path.new", std.json.encode(StateFile { resources: move records }))?
+        std.sys.Fs.rename("$path.new", path)?
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not write the state to $path" },
+    }
+}
+
+pub fn Record.instance(r: Record) -> notation.Instance {
+    notation.Instance {
+        id: r.id.clone(),
+        kind: r.kind.clone(),
+        params: r.params.clone(),
+        outputs: r.outputs.clone(),
+    }
+}
+
+/// The record with the ID.
+pub fn record_of(records: Vec<Record>, id: str) -> Option<Record> {
+    for record in records {
+        if record.id == id {
+            return .Some(record.clone())
+        }
+    }
+    .None
+}

@@ -57,16 +57,40 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
     })
 }
 
-priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) {
+/// Returns what is wrong, if something is.
+priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) -> Option<str> {
     for resource in mut run.manifest.resources {
         if resource.id == id {
-            let merged = match resource.params.get_view(param) {
-                .Some(before) => merge(before, value),
-                .None => value.clone(),
+            let before = resource.params.get_cloned(param) ?? value.clone()
+            if conflict(before, value) is .Some(inside) {
+                let name = if inside.is_empty() { param.clone() } else { "$param.$inside" }
+                return .Some("two parts of the infra code give $id different values for $name")
             }
+            let merged = if resource.params.contains(param) { merge(before, value) } else { value.clone() }
             resource.params.insert(param.clone(), merged)
+            return .None
         }
     }
+    .Some("the infra code adds $param to $id, but doesn't declare it")
+}
+
+/// The outputs in the params that no resource can have.
+priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
+    let ids: Set<str> = Set.new()
+    for resource in resources {
+        ids.insert(resource.id.clone())
+    }
+    let problems: Vec<str> = []
+    for resource in resources {
+        for name in resource.params.keys_view() {
+            for id in outputs_in(resource.params.get_cloned(name) ?? .Null) {
+                if !ids.contains(id) {
+                    problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
+                }
+            }
+        }
+    }
+    problems
 }
 
 /// The IDs that more than one resource has. Resources that belong to one of
@@ -127,9 +151,14 @@ priv fn connect(mut run: Run) -> Vec<str> {
                 problems.push("${function.path} is a ${function.kind}, but only a ${std.text.join(kinds, " or a ")} can use $need")
             }
             for c in contributions {
-                contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value)
+                if contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value) is .Some(problem) {
+                    problems.push(problem)
+                }
             }
         }
+    }
+    for problem in missing_outputs(run.manifest.resources) {
+        problems.push(problem.clone())
     }
     problems
 }
@@ -197,7 +226,11 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
     }
 
     fn contribute(id: str, param: str, value: std.json.Value) {
-        std.sync.Shared.with_mutex(run) { mut r => contribute_to(mut r, id, param, value) }
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if contribute_to(mut r, id, param, value) is .Some(problem) {
+                r.problems.push(problem)
+            }
+        }
     }
 
     fn add_function(move function: Function) {

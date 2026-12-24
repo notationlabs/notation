@@ -92,11 +92,47 @@ priv struct Statement {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct FunctionParams {
+    priv role: notation.Output
+    priv package_type: str
+    priv code_file_path: notation.Output
+    @std.Json(rename: "CodeSha256")
+    priv code_sha256: notation.Output
+    priv runtime: str
+    priv handler: str
+    priv architectures: Vec<str>
     @std.Json(omit_empty)
     priv timeout: Option<u64>
     @std.Json(omit_empty)
     priv memory_size: Option<u64>
     priv logging_config: LoggingConfig
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RoleParams {
+    priv assume_role_policy_document: str
+}
+
+/// Lets Lambda use the role.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct TrustPolicy {
+    priv version: str
+    priv statement: Vec<TrustStatement>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct TrustStatement {
+    priv effect: str
+    priv principal: ServicePrincipal
+    priv action: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ServicePrincipal {
+    priv service: str
 }
 
 @derive(std.Json)
@@ -159,8 +195,7 @@ pub fn offer_to_lambda(
 /// Declares a Lambda function, with its role, policy, log group and code.
 /// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
 ///
-/// The code, handler and runtime have no params yet, as they depend on how a
-/// Blood function is built for Lambda.
+/// The `notation` command builds the code, and gives the zip file its params.
 pub fn declare_lambda<E>(
     name: str,
     signature: notation.Signature,
@@ -175,7 +210,16 @@ pub fn declare_lambda<E>(
         id: "$function:role",
         kind: "aws/lambda/LambdaIamRole",
         group: group.clone(),
-        params: Map.new(),
+        params: notation.params(RoleParams {
+            assume_role_policy_document: notation.value(TrustPolicy {
+                version: "2012-10-17",
+                statement: [TrustStatement {
+                    effect: "Allow",
+                    principal: ServicePrincipal { service: "lambda.amazonaws.com" },
+                    action: "sts:AssumeRole",
+                }],
+            }).encode(),
+        }),
         generated_name: true,
     })
     notation.Infra.declare(notation.Resource {
@@ -213,6 +257,15 @@ pub fn declare_lambda<E>(
         kind: "aws/lambda/LambdaFunction",
         group: group.clone(),
         params: notation.params(FunctionParams {
+            role: notation.output("$function:role", "Arn"),
+            package_type: "Zip",
+            code_file_path: notation.output("$function:zip", "filePath"),
+            code_sha256: notation.output("$function:zip", "fileSha256"),
+            // The code is a Linux program called `bootstrap`, which Lambda runs
+            // without a language runtime.
+            runtime: "provided.al2023",
+            handler: "bootstrap",
+            architectures: ["arm64"],
             timeout: options.timeout,
             memory_size: options.memory,
             logging_config: LoggingConfig { log_format: "Text", log_group },
@@ -222,4 +275,24 @@ pub fn declare_lambda<E>(
     })
     notation.Infra.add_function(signature.function(name, "Lambda", function))
     Function { id }
+}
+
+/// The ID of a permission's statement, from the ID of its resource. Lambda only
+/// allows letters, digits, `-` and `_` in it, and 100 characters
+/// (packages/aws/src/resources/utils/statement-id.ts).
+pub fn statement_id(id: str) -> str {
+    let safe = std.bytes.Bytes.new()
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let kept = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        safe.push_byte(if kept { c } else { '_' })
+    }
+    let text = safe.to_str() ?? ""
+    if text == id && id.len() <= 100 {
+        return text
+    }
+    let hash = std.crypto.sha256(std.bytes.of_str(id))
+    let end = std.enc.hex_str(hash)
+    let start = if text.len() > 87 { text[0..87].clone() } else { text }
+    "$start-${end[0..12]}"
 }
