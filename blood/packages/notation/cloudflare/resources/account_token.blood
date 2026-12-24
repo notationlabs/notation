@@ -1,0 +1,242 @@
+namespace cloudflare.account_token
+
+// TypeScript: packages/cloudflare/src/resources/tokens/account-token.ts
+//
+// TypeScript turns the names of permission groups into IDs when it plans. Here
+// the params keep the names, and a create or an update looks up the IDs.
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        name: .Some(notation.NameRule { param: "Name", max: 120 }),
+        key: ["AccountId", "TokenId"],
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/tokens"
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "${path(i)?}/${cloudflare.segment(i.text("TokenId"))?}"
+}
+
+/// Makes a call, and says which permission is missing if Cloudflare refuses it.
+priv fn ask(call: cloudflare.Call) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+    cloudflare.ask(call) catch {
+        cloudflare.Failure { fault, code } => fail if code == "9109" {
+            notation.Fault.Refused("${fault.message()}. The API token in CLOUDFLARE_API_TOKEN needs the Account API Tokens: Edit permission on the account.")
+        } else {
+            fault
+        },
+    }
+}
+
+/// Cloudflare refuses a time with milliseconds.
+priv fn in_seconds(time: str) -> str {
+    let dot = time.find(".") catch { NotFound => return time.clone() }
+    "${time[0..dot]}Z"
+}
+
+/// Cloudflare would make a token that has expired already, and then not find it.
+priv fn check_expiry(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let .Some(time) = cloudflare.param(i, "ExpiresOn").as_str() else { return }
+    let expires = std.time.parse_rfc3339(time) catch {
+        std.Malformed { .. } => fail .Refused("ExpiresOn is $time. Use an ISO 8601 time in UTC, such as 2027-01-01T00:00:00Z."),
+    }
+    if expires <= cloudflare.Client.now() {
+        fail .Refused("ExpiresOn is $time, which has passed. Set ExpiresOn to a time in the future, or remove it.")
+    }
+}
+
+/// The ID of the permission group. Groups for different kinds of resource can
+/// have the same name, and then the resources of the policy decide.
+priv fn group_id(
+    i: notation.Instance,
+    name: str,
+    resources: Map<str, std.json.Value>,
+) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+    let groups = notation.items(ask(cloudflare.Call {
+        path: "${path(i)?}/permission_groups?name=${cloudflare.percent(name)}",
+    })?)
+    if groups.is_empty() {
+        fail .Refused("Cloudflare has no API token permission group named \"$name\". Use the name that the dashboard shows when you create a token, such as \"Workers Scripts Write\".")
+    }
+    let wanted = scopes(resources)
+    let fits = [group.clone() for group in groups if has_scopes(group, wanted)]
+    if groups.len() > 1 && fits.len() != 1 {
+        fail .Refused("More than one API token permission group is named \"$name\", and the resources of the policy don't pick one. Give each kind of resource its own policy.")
+    }
+    let group = if fits.len() == 1 { fits[0].clone() } else { groups[0].clone() }
+    if notation.at(group, "is_selectable").as_bool() == .Some(false) {
+        fail .Refused("Cloudflare doesn't let a token that the API creates have the permission group \"$name\". Remove it from the token's policies.")
+    }
+    notation.at(group, "id")
+}
+
+/// The kinds of the resources, such as `com.cloudflare.api.account`. An account
+/// that has a map stands for the resources in the map.
+priv fn scopes(resources: Map<str, std.json.Value>) -> Vec<str> {
+    let names: Vec<str> = []
+    for key in resources.keys_view() {
+        let below = notation.members(resources.get_cloned(key) ?? .Null)
+        if below.len() == 0 {
+            names.push(key.clone())
+        }
+        for inner in below.keys_view() {
+            names.push(inner.clone())
+        }
+    }
+    [name[0..name.rfind(".") ?? name.len()].clone() for name in names]
+}
+
+priv fn has_scopes(group: std.json.Value, wanted: Vec<str>) -> bool {
+    let there = [scope.as_str() ?? "" for scope in notation.items(notation.at(group, "scopes"))]
+    !wanted.any({ scope => !there.contains(scope) })
+}
+
+/// The members that a create and an update send.
+priv fn request(
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let policies: Vec<std.json.Value> = []
+    for policy in notation.items(cloudflare.param(i, "Policies")) {
+        let resources = notation.members(notation.at(policy, "resources"))
+        for key in resources.keys_view() {
+            let value = resources.get_cloned(key) ?? .Null
+            // Cloudflare answers this with an internal error.
+            if value.is_object() && value.len() == 0 {
+                fail .Refused("A policy maps the resource \"$key\" to an empty map. Map it to \"*\", or to a map of at least one resource below it.")
+            }
+        }
+        let groups: Vec<std.json.Value> = []
+        for name in notation.items(notation.at(policy, "permissionGroups")) {
+            groups.push(cloudflare.object([("id", group_id(i, name.as_str() ?? "", resources)?)]))
+        }
+        policies.push(cloudflare.object([
+            ("effect", notation.at(policy, "effect")),
+            ("permission_groups", notation.value(groups)),
+            ("resources", notation.at(policy, "resources")),
+        ]))
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("name", cloudflare.param(i, "Name"))
+    out.insert("policies", notation.value(policies))
+    let ranges = notation.at(cloudflare.param(i, "Condition"), "requestIp")
+    if !ranges.is_null() {
+        let request_ip = cloudflare.object([
+            ("in", notation.at(ranges, "in")),
+            ("not_in", notation.at(ranges, "notIn")),
+        ])
+        out.insert("condition", cloudflare.object([("request_ip", request_ip)]))
+    }
+    let times: Vec<(str, str)> = [("ExpiresOn", "expires_on"), ("NotBefore", "not_before")]
+    for time in times {
+        if cloudflare.param(i, time.0).as_str() is .Some(text) {
+            out.insert(time.1.clone(), notation.value(in_seconds(text)))
+        }
+    }
+    out
+}
+
+/// Makes the token. It doesn't return the token's value, as the engine would
+/// write it to the state. `roll` gives a value.
+///
+/// There is no `find`, as Cloudflare lets several tokens have the same name.
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    check_expiry(i)?
+    let call = cloudflare.Call { method: "POST", path: path(i)?, body: std.json.encode(request(i)?) }
+    let made = ask(call) catch {
+        fault => if fault is .Unknown(_) {
+            fail .Unknown("${fault.message()}. If Cloudflare created the API token \"${i.text("Name")}\", deploy can't tell it from another token with the same name, and doesn't delete it. Delete a token with this name that the deployment doesn't track.")
+        } else {
+            fail fault
+        },
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("TokenId", notation.at(made, "id"))
+    out
+}
+
+/// Gives the token a new value and returns it. The old value stops working.
+/// The value is a secret, so it must not get into the state.
+pub fn roll(i: notation.Instance) -> str needs { cloudflare.Client } fails { notation.Fault } {
+    let value = ask(cloudflare.Call { method: "PUT", path: "${one(i)?}/value" })?
+    let .Some(text) = value.as_str() else {
+        fail .Unknown("Cloudflare gave no value for the API token of ${i.id}")
+    }
+    text
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let token = ask(cloudflare.Call { path: one(i)? })?
+    let out = cloudflare.key_of(i, ["AccountId", "TokenId"])
+    out.insert("Name", notation.at(token, "name"))
+    let policies: Vec<std.json.Value> = []
+    for policy in notation.items(notation.at(token, "policies")) {
+        let names = [
+            notation.at(group, "name")
+            for group in notation.items(notation.at(policy, "permission_groups"))
+        ]
+        policies.push(cloudflare.object([
+            ("effect", notation.at(policy, "effect")),
+            ("permissionGroups", notation.value(names)),
+            ("resources", notation.at(policy, "resources")),
+        ]))
+    }
+    out.insert("Policies", cloudflare.in_order_of(i, "Policies", notation.value(policies)))
+    out.insert("Condition", read_condition(i, token))
+    let times: Vec<(str, str)> = [("ExpiresOn", "expires_on"), ("NotBefore", "not_before")]
+    for time in times {
+        let found = notation.at(token, time.1)
+        if found.is_null() {
+            continue
+        }
+        let declared = cloudflare.param(i, time.0)
+        let same = declared.as_str() is .Some(text) && in_seconds(text) == (found.as_str() ?? "")
+        out.insert(time.0.clone(), if same { declared } else { found })
+    }
+    out
+}
+
+/// The IP ranges of the token. It is an empty object, and not left out, if there
+/// are none, so that ranges that someone removed show as a change.
+priv fn read_condition(i: notation.Instance, token: std.json.Value) -> std.json.Value {
+    let found = notation.at(token, "condition.request_ip")
+    let ranges = without_empty(notation.at(found, "in"), notation.at(found, "not_in"))
+    let declared = notation.at(cloudflare.param(i, "Condition"), "requestIp")
+    let wanted = without_empty(notation.at(declared, "in"), notation.at(declared, "notIn"))
+    if cloudflare.sorted(wanted, true) == cloudflare.sorted(ranges, true) {
+        let condition = cloudflare.param(i, "Condition")
+        return if condition.is_null() { ranges } else { condition }
+    }
+    if ranges.len() == 0 { ranges } else { cloudflare.object([("requestIp", ranges)]) }
+}
+
+/// An empty list doesn't restrict a token, so it is the same as none.
+priv fn without_empty(allowed: std.json.Value, refused: std.json.Value) -> std.json.Value {
+    let empty = std.json.Value.Null
+    cloudflare.object([
+        ("in", if allowed.len() == 0 { empty.clone() } else { allowed.clone() }),
+        ("notIn", if refused.len() == 0 { empty.clone() } else { refused.clone() }),
+    ])
+}
+
+/// Sends the whole token, as Cloudflare replaces it. An empty condition and a
+/// time that is `null` remove what the token has.
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    let body = request(i)?
+    if !body.contains("condition") {
+        body.insert("condition", cloudflare.object([]))
+    }
+    let times: Vec<str> = ["expires_on", "not_before"]
+    for time in times {
+        if !body.contains(time) {
+            body.insert(time.clone(), .Null)
+        }
+    }
+    let _ = ask(cloudflare.Call { method: "PUT", path: one(i)?, body: std.json.encode(body) })?
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = ask(cloudflare.Call { method: "DELETE", path: one(i)? })?
+}

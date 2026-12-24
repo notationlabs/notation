@@ -1,0 +1,121 @@
+namespace cloudflare.r2_custom_domain
+
+// TypeScript: packages/cloudflare/src/resources/r2/r2-custom-domain.ts
+
+const PATH: str = "/domains/custom"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        key: ["AccountId", "Jurisdiction", "BucketName", "Domain"],
+        fixed: ["ZoneId"],
+        // The delete of a bucket detaches its domains.
+        blocks: ["cloudflare/r2/R2Bucket"],
+    }
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "$PATH/${cloudflare.segment(i.text("Domain"))?}"
+}
+
+/// Cloudflare answers ciphers with TLS 1.3 with an internal error.
+priv fn check_ciphers(i: notation.Instance) fails { notation.Fault } {
+    if cloudflare.param(i, "MinTLS").as_str() == .Some("1.3") && !cloudflare.param(i, "Ciphers").is_null() {
+        fail .Refused("A custom domain with MinTLS 1.3 can't set Ciphers, because TLS 1.3 cipher suites can't be configured. Leave Ciphers out, or set MinTLS to 1.2 or lower.")
+    }
+}
+
+/// Fails if the domain is attached to a bucket already, so that Notation never
+/// detaches a domain that something else attached.
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    check_ciphers(i)?
+    let body = cloudflare.object([
+        ("domain", cloudflare.param(i, "Domain")),
+        ("zoneId", cloudflare.param(i, "ZoneId")),
+        ("enabled", cloudflare.param(i, "Enabled")),
+        ("minTLS", cloudflare.param(i, "MinTLS")),
+        ("ciphers", cloudflare.param(i, "Ciphers")),
+    ])
+    let request = cloudflare.r2_bucket.call(i, "POST", PATH, body)?
+    let _ = cloudflare.r2_bucket.ask_new(request) catch {
+        cloudflare.Failure { fault, code } => fail match code {
+            "10051" => notation.Fault.Refused("Cloudflare refused the domain ${i.text("Domain")} for the zone. The domain must be in the zone given by ZoneId."),
+            "10052" => notation.Fault.Refused("The domain ${i.text("Domain")} is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again."),
+            // Cloudflare fails the same input with this on every try.
+            "10001" => notation.Fault.Refused("Cloudflare refused the custom domain ${i.text("Domain")} with an internal error. Cloudflare does this for a wildcard domain, and for a cipher name that it doesn't support."),
+            _ => fault,
+        },
+    }
+    wait_for_certificate(i)?
+    Map.new()
+}
+
+/// Waits up to 10 minutes for the certificate, which takes up to 8. A slow
+/// certificate or a failed read doesn't fail the deploy, as the domain is
+/// attached. `Status` has the state.
+priv fn wait_for_certificate(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = cloudflare.r2_bucket.call(i, "GET", one(i)?, .Null)?
+    for _ in 0..20 {
+        let found = (try cloudflare.api(request)).ok() ?? .Null
+        let ssl = notation.at(found, "status.ssl").as_str() ?? ""
+        if ssl != "initializing" && ssl != "pending" {
+            return
+        }
+        cloudflare.Client.wait(30_000)
+    }
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let found = cloudflare.api(cloudflare.r2_bucket.call(i, "GET", one(i)?, .Null)?)?
+    let out = cloudflare.key_of(i, ["AccountId", "Jurisdiction", "BucketName", "Domain"])
+    let names: Vec<(str, str)> = [
+        ("zoneId", "ZoneId"),
+        ("zoneName", "ZoneName"),
+        ("enabled", "Enabled"),
+        ("minTLS", "MinTLS"),
+        ("ciphers", "Ciphers"),
+        ("status", "Status"),
+    ]
+    for name in names {
+        let value = notation.at(found, name.0)
+        if !value.is_null() {
+            out.insert(name.1.clone(), value)
+        }
+    }
+    out
+}
+
+/// Sends every param. Cloudflare turns the domain on if `enabled` is left out,
+/// and removes the ciphers if `minTLS` is sent without them.
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    check_ciphers(i)?
+    let tls = cloudflare.param(i, "MinTLS")
+    if changed.contains("MinTLS") && tls.is_null() {
+        fail .Refused("Cloudflare can't remove MinTLS from the custom domain ${i.text("Domain")}. Set MinTLS back, or set it to another version. \"1.0\" allows every TLS version.")
+    }
+    let ciphers = cloudflare.param(i, "Ciphers")
+    if ciphers.is_null() {
+        ciphers = notation.value(Vec.new<str>())
+    }
+    let body = cloudflare.object([
+        ("enabled", cloudflare.param(i, "Enabled")),
+        ("minTLS", tls),
+        ("ciphers", ciphers),
+    ])
+    let request = cloudflare.r2_bucket.call(i, "PUT", one(i)?, body)?
+    let _ = cloudflare.r2_bucket.ask_new(request) catch {
+        cloudflare.Failure { fault, code } => fail if code == "10001" {
+            notation.Fault.Refused("Cloudflare refused the TLS settings of the custom domain ${i.text("Domain")} with an internal error. Cloudflare does this for a cipher name that it doesn't support.")
+        } else {
+            fault
+        },
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = cloudflare.r2_bucket.call(i, "DELETE", one(i)?, .Null)?
+    let _ = cloudflare.ask(request) catch {
+        // The domain is attached to another bucket now, which keeps it.
+        cloudflare.Failure { code, .. } if code == "10052" => .Null,
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}

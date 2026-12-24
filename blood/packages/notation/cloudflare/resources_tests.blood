@@ -1,0 +1,194 @@
+namespace cloudflare
+
+// These tests make no calls to Cloudflare. `Client.Echo` answers the calls. It
+// refuses a call that writes, with the call's body as the message, so that a
+// test can see what was sent.
+
+priv fn good(result: str) -> Answer {
+    Answer { status: 200, body: "{\"success\":true,\"errors\":[],\"result\":$result}" }
+}
+
+priv fn bad(status: u64, code: u64, message: str) -> Answer {
+    let text = notation.value(message).encode()
+    Answer { status, body: "{\"success\":false,\"errors\":[{\"code\":$code,\"message\":$text}],\"result\":null}" }
+}
+
+const RULES: str = r#"{"rules":[
+    {"id":"other","enabled":true,"conditions":{},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}},
+    {"id":"mine","enabled":true,"conditions":{"prefix":"logs/"},"deleteObjectsTransition":{"condition":{"type":"Date","date":"2031-06-15T00:00:00.000Z"}}}
+]}"#
+
+const TOKEN: str = r#"{"id":"t1","name":"app","expires_on":"2031-01-01T00:00:00Z","policies":[
+    {"id":"p2","effect":"allow","permission_groups":[{"id":"g2","name":"B"},{"id":"g1","name":"A"}],"resources":{"com.cloudflare.api.account.a":"*"}}
+]}"#
+
+const DEPLOYMENTS: str = r#"{"deployments":[{"versions":[{"version_id":"v1","percentage":90},{"version_id":"v2","percentage":10}]}]}"#
+
+priv fn echo(call: Call) -> Answer {
+    if call.method != "GET" {
+        return bad(400, 1, call.body)
+    }
+    match call.path.split("?")[0] {
+        "/accounts/a/storage/kv/namespaces" => good(r#"[{"id":"n1","title":"taken"}]"#),
+        "/accounts/a/storage/kv/namespaces/n1/keys" => good(r#"[{"name":"taken key"}]"#),
+        "/accounts/a/storage/kv/namespaces/n1/values/taken%20key" => Answer { status: 200, body: r#"{"a":1,"b":2}"# },
+        "/accounts/a/r2/buckets/taken" => good(r#"{"name":"taken"}"#),
+        "/accounts/a/r2/buckets/b/lifecycle" => good(RULES),
+        "/accounts/a/tokens/t1" => good(TOKEN),
+        "/accounts/a/workers/workers/w" => good(r#"{"logpush":true,"observability":{"enabled":false},"tail_consumers":[{"name":"y"},{"name":"x"}]}"#),
+        "/accounts/a/workers/scripts/w/deployments" => good(DEPLOYMENTS),
+        "/accounts/a/workers/workers/w/versions/v1" => good(r#"{"compatibility_date":"2026-01-01","bindings":[{"type":"secret_text","name":"KEPT"}]}"#),
+        _ => bad(404, 10007, "missing"),
+    }
+}
+
+priv layer Client.Echo: Client {
+    fn send(call: Call) -> Answer fails { notation.Fault } { echo(call) }
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+/// Always answers that calls come too fast.
+priv layer Client.Busy: Client {
+    fn send(call: Call) -> Answer fails { notation.Fault } { bad(200, 971, "Please wait") }
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv fn instance(kind: str, params: str) -> notation.Instance {
+    let text = "{\"id\":\"x\",\"type\":\"cloudflare/$kind\",\"params\":$params,\"outputs\":{}}"
+    std.json.decode<notation.Instance>(text) catch {
+        std.json.Bad { .. } => notation.Instance { id: "bad", kind: "bad", params: Map.new(), outputs: Map.new() },
+    }
+}
+
+/// What a create or an update failed with, such as `Refused: a message`.
+priv fn told(fault: notation.Fault) -> str {
+    let name = match fault {
+        .NotFound(_) => "NotFound",
+        .Exists(_) => "Exists",
+        .Unknown(_) => "Unknown",
+        .Refused(_) => "Refused",
+    }
+    "$name: ${fault.message()}"
+}
+
+priv fn creating(i: notation.Instance) -> str needs { Client, std.sys.Fs } {
+    match (try create(i)) {
+        .Ok(_) => "created",
+        .Err(fault) => told(fault),
+    }
+}
+
+priv fn updating(i: notation.Instance, changed: Vec<str>) -> str needs { Client, std.sys.Fs } {
+    match (try update(i, changed)) {
+        .Ok(_) => "updated",
+        .Err(fault) => told(fault),
+    }
+}
+
+test "a create refuses what is there already" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let title = creating(instance("kv/KVNamespace", r#"{"AccountId":"a","Title":"taken"}"#))
+        assert title.starts_with("Refused: The Cloudflare account already has a KV namespace")
+        let key = creating(instance("kv/KVValue", r#"{"AccountId":"a","NamespaceId":"n1","Key":"taken key","Value":"v"}"#))
+        assert key.starts_with("Refused: The KV namespace n1 already has the key")
+        let bucket = creating(instance("r2/R2Bucket", r#"{"AccountId":"a","BucketName":"taken"}"#))
+        assert bucket.starts_with("Refused: A bucket named taken already exists")
+        let rule = creating(instance("r2/R2LifecycleRule", r#"{"AccountId":"a","BucketName":"b","RuleId":"mine","Enabled":true,"AbortMultipartUploadsTransition":{"Condition":{"Type":"Age","MaxAge":1}}}"#))
+        assert rule.starts_with("Refused: The bucket b already has a lifecycle rule")
+    }
+}
+
+test "types with data are never replaced" {
+    for name in ["KVNamespace", "R2Bucket"] {
+        let kind = kind_of(if name == "R2Bucket" { "cloudflare/r2/R2Bucket" } else { "cloudflare/kv/KVNamespace" }, Map.new())
+        assert kind is .Some(found) && found.keep.is_some()
+    }
+}
+
+test "a path never has an empty part" {
+    provide { Client.Echo, std.sys.MemFs } {
+        for account in ["", "a"] {
+            let i = instance("kv/KVNamespace", "{\"AccountId\":\"$account\",\"NamespaceId\":\"\"}")
+            assert (try delete(i)).err() is .Some(fault) && fault is .Refused(text) && !text.contains("DELETE")
+        }
+    }
+}
+
+test "an update of a lifecycle rule keeps the other rules" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let i = instance("r2/R2LifecycleRule", r#"{"AccountId":"a","BucketName":"b","RuleId":"mine","Enabled":false,"DeleteObjectsTransition":{"Condition":{"Type":"Date","Date":"2031-06-16"}}}"#)
+        let sent = updating(i, ["Enabled"])
+        assert sent.contains(r#""id":"other""#)
+        assert sent.contains(r#"{"id":"mine","enabled":false,"conditions":{},"deleteObjectsTransition":{"condition":{"type":"Date","date":"2031-06-16"}}}"#)
+        let found = read(i)?
+        assert notation.value(found.get_cloned("DeleteObjectsTransition") ?? .Null).encode() == r#"{"Condition":{"Type":"Date","Date":"2031-06-15"}}"#
+        assert (found.get_cloned("Prefix") ?? .Null).as_str() == .Some("logs/")
+    }
+}
+
+test "the order of names and items isn't a change" {
+    provide { Client.Echo } {
+        let json = r#"{"b":2,"a":1}"#
+        let value = instance("kv/KVJsonValue", "{\"AccountId\":\"a\",\"NamespaceId\":\"n1\",\"Key\":\"taken key\",\"Value\":$json}")
+        assert (read(value)?.get_cloned("Value") ?? .Null).encode() == json
+        let policies = r#"[{"effect":"allow","permissionGroups":["A","B"],"resources":{"com.cloudflare.api.account.a":"*"}}]"#
+        let token = instance("tokens/AccountToken", "{\"AccountId\":\"a\",\"TokenId\":\"t1\",\"Policies\":$policies,\"ExpiresOn\":\"2031-01-01T00:00:00.000Z\"}")
+        let found = read(token)?
+        assert (found.get_cloned("Policies") ?? .Null).encode() == policies
+        assert (found.get_cloned("ExpiresOn") ?? .Null).as_str() == .Some("2031-01-01T00:00:00.000Z")
+    }
+}
+
+test "a read of a Worker never returns the value of a secret" {
+    provide { Client.Echo } {
+        let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w","Secrets":{"KEPT":"s1","LOST":"s2"},"TailConsumers":[{"service":"x"},{"service":"y"}]}"#)
+        let found = notation.value(read(i)?).encode()
+        assert found.contains(r#""Secrets":{"KEPT":null}"#)
+        assert !found.contains("s1") && !found.contains("s2")
+        assert found.contains(r#""TailConsumers":[{"service":"x"},{"service":"y"}]"#)
+        assert found.contains(r#""Logpush":true"#)
+    }
+}
+
+test "an update refuses to end a gradual rollout" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w"}"#)
+        assert updating(i, ["Bindings"]).contains("gradual rollout: 90% on version v1, 10% on version v2")
+        assert updating(i, ["CodeFilePath"]) == "updated"
+    }
+}
+
+/// An environment with no variables.
+priv layer Client.NoEnv: std.sys.Env {
+    fn var(name: str) -> Option<str> { .None }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(i: u64) -> Option<str> { .None }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+test "curl doesn't run without an API token" {
+    provide { std.sys.Host } {
+        provide { Client.NoEnv } {
+            provide { Client.Curl } {
+                assert (try Client.send(Call { path: "/user" })).err() is .Some(fault)
+                    && fault is .Refused(text) && text.starts_with("Set CLOUDFLARE_API_TOKEN")
+            }
+        }
+    }
+}
+
+test "the token and the body aren't arguments of curl" {
+    let args = std.text.join(curl_args(Call { method: "POST", path: "/x", body: "a secret" }), " ")
+    assert args.contains("{{CLOUDFLARE_API_TOKEN}}") && !args.contains("a secret")
+}
+
+test "a rate limit is an answer that changed nothing" {
+    provide { Client.Busy } {
+        let i = instance("kv/KVNamespace", r#"{"AccountId":"a","NamespaceId":"n1"}"#)
+        assert (try delete(i)).err() is .Some(fault) && fault is .Refused(text) && text.ends_with("Please wait (971)")
+    }
+}

@@ -1,0 +1,199 @@
+namespace cloudflare.kv_value
+
+// TypeScript: packages/cloudflare/src/resources/kv/kv-operations.ts
+
+/// How a type stores its `Value` as the text of a key.
+@derive(Copy, Eq)
+pub enum Form {
+    Text
+    Json
+}
+
+pub fn kind() -> notation.Kind {
+    notation.Kind { key: ["AccountId", "NamespaceId", "Key"] }
+}
+
+const NAMESPACE_NOT_FOUND: str = "10013"
+
+/// A write takes up to a minute to reach every location, and a new namespace up
+/// to 20 seconds.
+const CHECKS: u64 = 30
+const PAUSE: u64 = 2000
+
+priv fn namespace_path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/storage/kv/namespaces/${cloudflare.segment(i.text("NamespaceId"))?}"
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${namespace_path(i)?}/values/${cloudflare.segment(i.text("Key"))?}"
+}
+
+/// The text to store. JSON has its names in order, so that equal values have
+/// equal text.
+priv fn encoded(form: Form, i: notation.Instance) -> str fails { notation.Fault } {
+    let value = cloudflare.param(i, "Value")
+    match form {
+        .Json => cloudflare.sorted(value, false).encode(),
+        .Text => {
+            let .Some(text) = value.as_str() else {
+                fail .Refused("the Value of ${i.id} isn't text. Use KVJsonValue for JSON.")
+            }
+            text
+        },
+    }
+}
+
+/// Whether the namespace has the key. The list shows a write at once. A read can
+/// show an older answer for a minute, and a read that finds no key would make
+/// the next reads find none either.
+priv fn is_there(
+    keys: str,
+    key: str,
+) -> bool needs { cloudflare.Client } fails { cloudflare.Failure } {
+    let cursor = ""
+    while true {
+        let next = if cursor.is_empty() { "" } else { "&cursor=${cloudflare.percent(cursor)}" }
+        let page = cloudflare.ask_page(cloudflare.Call {
+            path: "$keys?prefix=${cloudflare.percent(key)}$next",
+        })?
+        for item in notation.items(notation.at(page, "result")) {
+            if notation.at(item, "name").as_str() == .Some(key.clone()) {
+                return true
+            }
+        }
+        cursor = notation.at(page, "result_info.cursor").as_str() ?? ""
+        if cursor.is_empty() {
+            break
+        }
+    }
+    false
+}
+
+priv fn put(
+    path: str,
+    text: str,
+) needs { cloudflare.Client } fails { cloudflare.Failure } {
+    let _ = cloudflare.ask(cloudflare.Call {
+        method: "PUT",
+        path: path.clone(),
+        body: text.clone(),
+        field: .Some("value"),
+    })?
+}
+
+priv fn stored(path: str) -> str needs { cloudflare.Client } fails { cloudflare.Failure } {
+    cloudflare.ask_page(cloudflare.Call { path: path.clone(), raw: true })?.as_str() ?? ""
+}
+
+/// Waits until a read returns the text that was written.
+priv fn confirm(
+    i: notation.Instance,
+    text: str,
+) needs { cloudflare.Client } fails { notation.Fault } {
+    let path = path(i)?
+    for _ in 0..CHECKS {
+        match (try stored(path)) {
+            .Ok(found) => {
+                if found == text {
+                    return
+                }
+            },
+            .Err(failure) => {
+                if !(failure.fault is .NotFound(_)) {
+                    // The key is written, so the operation isn't refused.
+                    fail .Unknown(failure.fault.message())
+                }
+            },
+        }
+        cloudflare.Client.wait(PAUSE)
+    }
+    fail .Unknown("the KV key \"${i.text("Key")}\" doesn't return the value that was written. Something else, such as a Worker, may be writing the key.")
+}
+
+/// Writes a key that isn't there. Returns whether it was there.
+priv fn put_new(
+    i: notation.Instance,
+    path: str,
+    keys: str,
+    text: str,
+) -> bool needs { cloudflare.Client } fails { cloudflare.Failure } {
+    if is_there(keys, i.text("Key"))? {
+        return true
+    }
+    put(path, text)?
+    false
+}
+
+/// Refuses a key that is there already, and doesn't overwrite it.
+pub fn create(
+    form: Form,
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let text = encoded(form, i)?
+    let path = path(i)?
+    let keys = "${namespace_path(i)?}/keys"
+    for _ in 0..CHECKS {
+        match (try put_new(i, path, keys, text)) {
+            .Ok(true) => fail .Refused("The KV namespace ${i.text("NamespaceId")} already has the key \"${i.text("Key")}\". Give ${i.id} another key, or delete the existing key and deploy again. If a previous deploy failed partway, the key may be the one it wrote, so check it before you delete it."),
+            .Ok(false) => {
+                confirm(i, text)?
+                return Map.new()
+            },
+            .Err(failure) => {
+                if failure.code != NAMESPACE_NOT_FOUND {
+                    fail failure.fault.clone()
+                }
+            },
+        }
+        cloudflare.Client.wait(PAUSE)
+    }
+    fail .Refused("Cloudflare doesn't find the KV namespace ${i.text("NamespaceId")}. It may have been deleted outside Notation.")
+}
+
+pub fn read(
+    form: Form,
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let path = path(i)?
+    let text = stored(path) catch {
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+    let out = cloudflare.key_of(i, ["AccountId", "NamespaceId", "Key"])
+    out.insert("Value", decoded(form, i, text))
+    out
+}
+
+/// The value that the text stands for. Text that isn't JSON is returned as text,
+/// so that it shows as a change and a deploy writes the key again.
+priv fn decoded(form: Form, i: notation.Instance, text: str) -> std.json.Value {
+    if form == .Text {
+        return notation.value(text)
+    }
+    let declared = cloudflare.param(i, "Value")
+    if cloudflare.sorted(declared, false).encode() == text {
+        return declared
+    }
+    (try std.json.Value.parse(text)).ok() ?? notation.value(text)
+}
+
+/// Writes the whole key. This removes an expiry or metadata that it was given
+/// outside Notation.
+pub fn update(
+    form: Form,
+    i: notation.Instance,
+    changed: Vec<str>,
+) needs { cloudflare.Client } fails { notation.Fault } {
+    if !changed.contains("Value") {
+        return
+    }
+    let text = encoded(form, i)?
+    let path = path(i)?
+    put(path, text) catch {
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+    confirm(i, text)?
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+}

@@ -1,0 +1,118 @@
+namespace cloudflare.kv_namespace
+
+// TypeScript: packages/cloudflare/src/resources/kv/kv-namespace.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        key: ["AccountId", "NamespaceId"],
+        fixed: ["Jurisdiction"],
+        finds: true,
+        keep: .Some("Replacing this KV namespace would delete it and its keys. A namespace can't move to another account or jurisdiction. If CLOUDFLARE_ACCOUNT_ID changed, set it back, or deploy to another stage. To change the jurisdiction, remove the namespace from your code and deploy, then add it back and deploy again."),
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/storage/kv/namespaces"
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "${path(i)?}/${cloudflare.segment(i.text("NamespaceId"))?}"
+}
+
+priv fn taken(title: str) -> notation.Fault {
+    .Refused("The Cloudflare account already has a KV namespace titled \"$title\". Give this namespace another title, or delete the other namespace if you no longer need it. If a previous deploy failed partway, the namespace may be the one it made, so check it before you delete it.")
+}
+
+/// The largest page that Cloudflare accepts.
+const PAGE: u64 = 1000
+
+/// The ID of the namespace that has the title, in any jurisdiction.
+priv fn with_title(
+    i: notation.Instance,
+    title: str,
+) -> Option<str> needs { cloudflare.Client } fails { notation.Fault } {
+    let found: Option<str> = .None
+    let page: u64 = 0
+    while true {
+        page += 1
+        let list = notation.items(cloudflare.api(cloudflare.Call {
+            path: "${path(i)?}?page=$page&per_page=$PAGE&order=id&direction=asc",
+        })?)
+        for item in list {
+            if notation.at(item, "title").as_str() == .Some(title.clone()) {
+                if found.is_some() {
+                    fail .Refused("more than one KV namespace is titled \"$title\"")
+                }
+                found = notation.at(item, "id").as_str()
+            }
+        }
+        if list.len() < PAGE {
+            break
+        }
+    }
+    found
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let title = cloudflare.param(i, "Title").as_str() ?? ""
+    let .Some(id) = with_title(i, title)? else {
+        fail .NotFound("no KV namespace is titled \"$title\"")
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("NamespaceId", notation.value(id))
+    out
+}
+
+/// Refuses a title that is there already, and doesn't fail with `Exists`, as the
+/// namespace may belong to something that Notation doesn't manage.
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let title = cloudflare.param(i, "Title").as_str() ?? ""
+    // `find` takes any namespace with the title. This check comes first, so that
+    // `find` can only see one that this create made.
+    if with_title(i, title)?.is_some() {
+        fail taken(title)
+    }
+    let path = path(i)?
+    let made = cloudflare.ask(cloudflare.Call {
+        method: "POST",
+        path,
+        body: cloudflare.object([
+            ("title", notation.value(title)),
+            ("jurisdiction", cloudflare.param(i, "Jurisdiction")),
+        ]).encode(),
+    }) catch {
+        cloudflare.Failure { fault, code } => fail if code == "10014" { taken(title) } else { fault },
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("NamespaceId", notation.at(made, "id"))
+    out
+}
+
+/// Leaves out the jurisdiction, as TypeScript does. If Cloudflare returned it in
+/// another form than it was sent, it would look like a change that needs a
+/// replacement.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let found = cloudflare.api(cloudflare.Call { path: one(i)? })?
+    let out = cloudflare.key_of(i, ["AccountId", "NamespaceId"])
+    out.insert("Title", notation.at(found, "title"))
+    out
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    if !changed.contains("Title") {
+        return
+    }
+    let title = cloudflare.param(i, "Title").as_str() ?? ""
+    let path = one(i)?
+    let _ = cloudflare.ask(cloudflare.Call {
+        method: "PUT",
+        path,
+        body: cloudflare.object([("title", notation.value(title))]).encode(),
+    }) catch {
+        cloudflare.Failure { fault, code } => fail if code == "10014" { taken(title) } else { fault },
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: one(i)? })?
+}

@@ -1,0 +1,321 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/api/{client,errors}.ts, and the clients in
+// @notation/blueprints-cloudflare, which list the errors of each call.
+
+/// A call to Cloudflare's API.
+pub struct Call {
+    pub method: str = "GET"
+    /// The path after `/client/v4`, with its query string.
+    pub path: str
+    pub headers: Vec<str> = []
+    pub body: str = ""
+    /// The field of a form that has the body. Without it, the body is JSON.
+    pub field: Option<str> = .None
+    /// Whether a good answer is a stored value, and not JSON with a `result`.
+    pub raw: bool = false
+}
+
+pub struct Answer {
+    pub status: u64
+    /// The seconds to wait before the next call, if Cloudflare says so.
+    pub retry_after: Option<u64> = .None
+    pub body: str
+}
+
+/// Sends calls to Cloudflare.
+pub service Client {
+    /// Fails only if there is no answer.
+    fn send(call: Call) -> Answer fails { notation.Fault }
+    fn wait(milliseconds: u64)
+    fn now() -> std.time.Timestamp
+}
+
+/// Sends calls with `curl`. Blood has its own TLS, but it isn't ready for
+/// production.
+///
+/// `curl` gets the API token from the environment, and the body from its input.
+/// The body can have a secret in it, so neither is in the list of processes or
+/// in a file.
+pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        if (std.sys.Env.var("CLOUDFLARE_API_TOKEN") ?? "").is_empty() {
+            fail .Refused("Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a Worker.")
+        }
+        let output = run_curl(curl_args(call), call.body)?
+        let reason = output.stderr.trim()
+        match output.status {
+            .Code(0) => (),
+            // `curl` stops with these before it sends the request.
+            .Code(2) | .Code(5) | .Code(6) | .Code(7) | .Code(35) | .Code(60) => {
+                fail .Refused("could not connect to Cloudflare: $reason")
+            },
+            // The connection can also break in the middle of an answer.
+            _ => fail .Unknown("Cloudflare didn't answer: $reason"),
+        }
+        let end = output.stdout.rfind("\n") ?? 0
+        let words = output.stdout[end..output.stdout.len()].trim().split(" ")
+        Answer {
+            status: std.num.parse_u64(words[0]) ?? 0,
+            retry_after: if words.len() > 1 { (try std.num.parse_u64(words[1])).ok() } else { .None },
+            body: output.stdout[0..end].clone(),
+        }
+    }
+
+    fn wait(milliseconds: u64) {
+        std.time.sleep(std.time.millis(milliseconds.to_i64()))
+    }
+
+    fn now() -> std.time.Timestamp {
+        std.sys.Clock.wall()
+    }
+}
+
+priv fn curl_args(call: Call) -> Vec<str> {
+    let args: Vec<str> = [
+        // Leaves out `~/.curlrc`, which could print the token.
+        "--disable",
+        "--silent", "--show-error",
+        "--connect-timeout", "20",
+        "--max-time", "120",
+        "--request", call.method.clone(),
+        "--variable", "%CLOUDFLARE_API_TOKEN",
+        "--expand-header", "authorization: Bearer {{CLOUDFLARE_API_TOKEN}}",
+        "--write-out", "\n%{http_code} %header{retry-after}",
+    ]
+    for header in call.headers {
+        args.push("--header")
+        args.push(header.clone())
+    }
+    if call.field is .Some(field) {
+        args.push("--form")
+        args.push("$field=@-;filename=blob;type=application/octet-stream")
+    } else if !call.body.is_empty() {
+        args.push("--header")
+        args.push("content-type: application/json")
+        args.push("--data-binary")
+        args.push("@-")
+    }
+    args.push("https://api.cloudflare.com/client/v4${call.path}")
+    args
+}
+
+priv fn run_curl(
+    move args: Vec<str>,
+    input: str,
+) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "curl",
+        args: move args,
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail .Refused("could not run curl"),
+    }
+    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
+    if !written {
+        // `curl` reads all of its input before it connects. It must not take a
+        // part of the body for the whole.
+        std.sys.IoChild.abort(move child)
+        fail .Refused("could not give the request to curl")
+    }
+    std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail .Unknown("curl stopped before Cloudflare answered"),
+    }
+}
+
+/// A call that failed.
+pub struct Failure {
+    pub fault: notation.Fault
+    /// Cloudflare's code for the error, or empty text. What a code means depends
+    /// on the call.
+    pub code: str
+}
+
+/// The codes, with the status 404, that mean the resource isn't there. Other
+/// codes with this status mean that something else is missing, such as a tail
+/// Worker.
+priv fn is_missing(code: str) -> bool {
+    let codes: Vec<str> = [
+        // A KV key and a KV namespace.
+        "10009", "10013",
+        // An R2 bucket and a custom domain.
+        "10006", "10053",
+        // A Worker and a version.
+        "10007", "10071",
+        // A Secrets Store, or a secret in it.
+        "1001",
+        // An API token.
+        "1003",
+    ]
+    codes.contains(code)
+}
+
+/// Whether the same call can succeed later. Cloudflare can report a rate limit
+/// with any status, even 200.
+priv fn can_try_later(call: Call, status: u64, code: str, message: str) -> bool {
+    let text = std.text.lower(message)
+    let limited = status == 429
+        || code == "971"
+        || text.contains("rate limit")
+        || text.contains("ratelimit")
+        || text.contains("throttling your request")
+        || text.contains("throttled your request")
+    // R2 blocks the name of a deleted bucket for 60 seconds.
+    let blocked = status == 409 && code == "10073"
+    limited || blocked || (status == 503 && call.method == "GET")
+}
+
+const TRIES: u64 = 30
+
+/// Makes the call, and makes it again while Cloudflare says that it can succeed
+/// later. Returns the whole answer, which has the `result` and, for a list, the
+/// `result_info`.
+pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure } {
+    let tries: u64 = 0
+    while true {
+        tries += 1
+        let answer = Client.send(call) catch {
+            fault => fail Failure { fault, code: "" },
+        }
+        let good = answer.status >= 200 && answer.status < 300
+        if good && call.raw {
+            return .Str(answer.body.clone())
+        }
+        let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
+        if good && notation.at(json, "success").as_bool() != .Some(false) {
+            return json
+        }
+        let (code, reason) = error_of(json, answer.status)
+        if can_try_later(call, answer.status, code, reason) && tries < TRIES {
+            let seconds = answer.retry_after ?? 5
+            Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
+            continue
+        }
+        let place = call.path.split("?")[0].clone()
+        let end = if code.is_empty() { "" } else { " ($code)" }
+        let message = "${call.method} $place: $reason$end"
+        let fault: notation.Fault = if answer.status == 404 && is_missing(code) {
+            .NotFound(message)
+        } else if answer.status >= 500 {
+            .Unknown(message)
+        } else {
+            .Refused(message)
+        }
+        fail Failure { fault, code }
+    }
+    .Null
+}
+
+/// The code and the message of the first error in an answer.
+priv fn error_of(json: std.json.Value, status: u64) -> (str, str) {
+    let errors = notation.items(notation.at(json, "errors"))
+    if errors.is_empty() {
+        return ("", "HTTP $status")
+    }
+    let code = notation.at(errors[0], "code")
+    let text = if code.is_null() { "" } else { code.as_str() ?? code.encode() }
+    (text, notation.at(errors[0], "message").as_str() ?? "HTTP $status")
+}
+
+/// Makes the call as `ask_page` does, and returns the `result`.
+pub fn ask(call: Call) -> std.json.Value needs { Client } fails { Failure } {
+    notation.at(ask_page(call)?, "result")
+}
+
+/// Makes a call whose errors have no special meaning for the resource.
+pub fn api(call: Call) -> std.json.Value needs { Client } fails { notation.Fault } {
+    ask(call) catch {
+        Failure { fault, .. } => fail fault,
+    }
+}
+
+/// A part of a path. An empty part, `.` or `..` would give the path of another
+/// resource, such as the whole list.
+pub fn segment(text: str) -> str fails { notation.Fault } {
+    if text.is_empty() || text == "." || text == ".." {
+        fail .Refused("Cloudflare can't have a resource with the name or ID \"$text\"")
+    }
+    percent(text)
+}
+
+/// Encodes every character that has a meaning in a URL.
+pub fn percent(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+/// The path of the account that the resource is in.
+pub fn account_path(i: notation.Instance) -> str fails { notation.Fault } {
+    let account = i.text("AccountId")
+    if account.is_empty() {
+        fail .Refused("${i.id} has no AccountId")
+    }
+    "/accounts/${percent(account)}"
+}
+
+/// The value of a param in the code. `Instance.get` prefers an output, which can
+/// have the value from before a change.
+pub fn param(i: notation.Instance, name: str) -> std.json.Value {
+    i.params.get_cloned(name) ?? .Null
+}
+
+/// The params and outputs in `names`, for the result of a read.
+pub fn key_of(i: notation.Instance, names: Vec<str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        if i.get(name) is .Some(value) && !value.is_null() {
+            out.insert(name.clone(), value)
+        }
+    }
+    out
+}
+
+/// A JSON object with the members that have a value.
+pub fn object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out: Map<str, std.json.Value> = Map.new()
+    for pair in pairs {
+        if !pair.1.is_null() {
+            out.insert(pair.0.clone(), pair.1.clone())
+        }
+    }
+    notation.value(out)
+}
+
+/// The value with the members of its objects in the order of their names. With
+/// `lists`, it also puts lists in order, and keeps an item that is there twice
+/// once.
+pub fn sorted(value: std.json.Value, lists: bool) -> std.json.Value {
+    match value {
+        .List { .. } => {
+            let items = [sorted(item, lists) for item in notation.items(value)]
+            if lists {
+                items.sort_by { a, b => a.encode().cmp(b.encode()) }
+                items.dedup()
+            }
+            notation.value(items)
+        },
+        .Object { .. } => {
+            let from = notation.members(value)
+            let names = [name.clone() for name in from.keys_view()]
+            names.sort()
+            let out: Map<str, std.json.Value> = Map.new()
+            for name in names {
+                out.insert(name.clone(), sorted(from.get_cloned(name) ?? .Null, lists))
+            }
+            notation.value(out)
+        },
+        _ => value.clone(),
+    }
+}
+
+/// Returns `found`, or the param `name` if they are the same apart from the
+/// order of their items. Cloudflare can return a list in another order than it
+/// was sent, which isn't a change.
+pub fn in_order_of(i: notation.Instance, name: str, found: std.json.Value) -> std.json.Value {
+    let declared = param(i, name)
+    if sorted(declared, true) == sorted(found, true) { declared } else { found.clone() }
+}

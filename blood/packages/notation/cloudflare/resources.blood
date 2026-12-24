@@ -1,0 +1,115 @@
+namespace cloudflare
+
+// Finds the operations of a resource by its type.
+
+/// What the engine has to know about a type of Cloudflare resource. It is
+/// `.None` for a type that isn't here.
+pub fn kind_of(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+    match kind {
+        "cloudflare/kv/KVNamespace" => .Some(kv_namespace.kind()),
+        "cloudflare/kv/KVValue" => .Some(kv_value.kind()),
+        "cloudflare/kv/KVJsonValue" => .Some(kv_value.kind()),
+        "cloudflare/r2/R2Bucket" => .Some(r2_bucket.kind()),
+        "cloudflare/r2/R2PublicAccess" => .Some(r2_public_access.kind()),
+        "cloudflare/r2/R2LifecycleRule" => .Some(r2_lifecycle_rule.kind()),
+        "cloudflare/r2/R2CustomDomain" => .Some(r2_custom_domain.kind()),
+        "cloudflare/workers/WorkerScript" => .Some(worker_script.kind()),
+        "cloudflare/workers/WorkerSubdomain" => .Some(worker_subdomain.kind()),
+        "cloudflare/secrets-store/SecretsStore" => .Some(secrets_store.kind()),
+        "cloudflare/secrets-store/SecretsStoreSecret" => .Some(secrets_store_secret.kind()),
+        "cloudflare/tokens/AccountToken" => .Some(account_token.kind()),
+        _ => .None,
+    }
+}
+
+priv fn not_here(i: notation.Instance) -> notation.Fault {
+    .Refused("Notation can't do this with ${i.kind}")
+}
+
+/// Makes the resource, and returns the part of its key that Cloudflare chose.
+pub fn create(
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/kv/KVNamespace" => kv_namespace.create(i)?,
+        "cloudflare/kv/KVValue" => kv_value.create(.Text, i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.create(.Json, i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.create(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.create(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.create(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.create(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.create(i)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.create(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.create(i)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.create(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.create(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// Looks for the resource without the part of its key that Cloudflare chose, and
+/// returns that part.
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/kv/KVNamespace" => kv_namespace.find(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.find(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// The resource's params and outputs in Cloudflare.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/kv/KVNamespace" => kv_namespace.read(i)?,
+        "cloudflare/kv/KVValue" => kv_value.read(.Text, i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.read(.Json, i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.read(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.read(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.read(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.read(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.read(i)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.read(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.read(i)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.read(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.read(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// Changes the params in `changed` to what `i` has.
+pub fn update(
+    i: notation.Instance,
+    changed: Vec<str>,
+) needs { Client, std.sys.Fs } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/kv/KVNamespace" => kv_namespace.update(i, changed)?,
+        "cloudflare/kv/KVValue" => kv_value.update(.Text, i, changed)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.update(.Json, i, changed)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.update(i, changed)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.update(i, changed)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.update(i, changed)?,
+        "cloudflare/workers/WorkerScript" => worker_script.update(i, changed)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.update(i, changed)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.update(i, changed)?,
+        "cloudflare/tokens/AccountToken" => account_token.update(i, changed)?,
+        _ => fail not_here(i),
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/kv/KVNamespace" => kv_namespace.delete(i)?,
+        "cloudflare/kv/KVValue" => kv_value.delete(i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.delete(i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.delete(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.delete(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.delete(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.delete(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.delete(i)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.delete(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.delete(i),
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.delete(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.delete(i)?,
+        _ => fail not_here(i),
+    }
+}

@@ -1,0 +1,75 @@
+namespace cloudflare.worker_subdomain
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-subdomain.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind { key: ["AccountId", "ScriptName"] }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/workers/workers/${cloudflare.segment(i.text("ScriptName"))?}"
+}
+
+priv fn turn_on(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let previews = cloudflare.param(i, "PreviewsEnabled").as_bool() ?? true
+    let subdomain = cloudflare.object([
+        ("enabled", notation.value(true)),
+        ("previews_enabled", notation.value(previews)),
+    ])
+    let _ = cloudflare.api(cloudflare.Call {
+        method: "PATCH",
+        path: path(i)?,
+        body: cloudflare.object([("subdomain", subdomain)]).encode(),
+    })?
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    turn_on(i)?
+    // Cloudflare can report the address as off for a while.
+    for _ in 0..15 {
+        let worker = (try cloudflare.api(cloudflare.Call { path: path(i)? })).ok() ?? .Null
+        if notation.at(worker, "subdomain.enabled").as_bool() == .Some(true) {
+            break
+        }
+        cloudflare.Client.wait(2000)
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let name = i.text("ScriptName")
+    let worker = cloudflare.api(cloudflare.Call { path: path(i)? })?
+    if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
+        fail .NotFound("the Worker $name isn't served on workers.dev")
+    }
+    let account_call = cloudflare.Call { path: "${cloudflare.account_path(i)?}/workers/subdomain" }
+    let account = cloudflare.api(account_call) catch {
+        // The account has no subdomain, but the Worker is there.
+        notation.Fault.NotFound(_) => .Null,
+        _ => ?,
+    }
+    let subdomain = notation.at(account, "subdomain").as_str() ?? ""
+    if subdomain.is_empty() {
+        fail .Refused("the Cloudflare account has no workers.dev subdomain")
+    }
+    let out = cloudflare.key_of(i, ["AccountId", "ScriptName"])
+    out.insert("Url", notation.value("https://$name.$subdomain.workers.dev"))
+    if i.params.contains("PreviewsEnabled") {
+        out.insert("PreviewsEnabled", notation.at(worker, "subdomain.previews_enabled"))
+    }
+    out
+}
+
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    turn_on(i)?
+}
+
+/// Leaves preview URLs as they are.
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let subdomain = cloudflare.object([("enabled", notation.value(false))])
+    let _ = cloudflare.api(cloudflare.Call {
+        method: "PATCH",
+        path: path(i)?,
+        body: cloudflare.object([("subdomain", subdomain)]).encode(),
+    })?
+}
