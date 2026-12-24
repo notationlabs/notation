@@ -151,7 +151,7 @@ priv fn start(args: Vec<str>) needs {
         try { build_functions(mut wanted)? } catch {
             EngineError { message } => fail .Failed(message),
         }
-        provide { aws.Client.Curl, Cloud.Live, State.File(move file) } {
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, State.File(move file) } {
             run(request.command, wanted)?
         }
     } else {

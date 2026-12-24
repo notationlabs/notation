@@ -24,51 +24,62 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
     if kind.starts_with("aws/") {
         return aws.kind_of(kind, params)
     }
+    if kind.starts_with("cloudflare/") {
+        return cloudflare.kind_of(kind, params)
+    }
     match kind {
         "std/fs/Zip" => .Some(notation.Kind { key: ["filePath"], changing: ["fileSha256"] }),
         "std/fs/File" => .Some(notation.Kind { key: ["filePath"] }),
-        // The operations of these types aren't written yet.
-        "cloudflare/kv/KVNamespace" => .Some(notation.Kind {
-            key: ["NamespaceId"],
-            fixed: ["AccountId"],
-            finds: true,
-            keep: .Some("this deletes its keys and values"),
-        }),
-        "cloudflare/workers/WorkerScript" => .Some(notation.Kind {
-            name: .Some(notation.NameRule { param: "ScriptName", max: 63 }),
-            key: ["ScriptName"],
-        }),
-        "cloudflare/workers/WorkerSubdomain" => .Some(notation.Kind { key: ["ScriptName"] }),
         _ => .None,
     }
 }
 
+priv fn is_cloudflare(i: notation.Instance) -> bool {
+    i.kind.starts_with("cloudflare/")
+}
+
 /// The real cloud.
-pub layer Cloud.Live: Cloud needs { aws.Client, std.sys.Fs } {
+pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } {
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         kind_of(kind, params)
     }
 
     fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if i.kind == "std/fs/Zip" { Map.new() } else { aws.create(i)? }
+        if i.kind == "std/fs/Zip" {
+            Map.new()
+        } else if is_cloudflare(i) {
+            cloudflare.create(i)?
+        } else {
+            aws.create(i)?
+        }
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        aws.find(i)?
+        if is_cloudflare(i) { cloudflare.find(i)? } else { aws.find(i)? }
     }
 
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if i.kind == "std/fs/Zip" { read_zip(i)? } else { aws.read(i)? }
+        if i.kind == "std/fs/Zip" {
+            read_zip(i)?
+        } else if is_cloudflare(i) {
+            cloudflare.read(i)?
+        } else {
+            aws.read(i)?
+        }
     }
 
     fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault } {
-        if i.kind != "std/fs/Zip" {
+        if is_cloudflare(i) {
+            cloudflare.update(i, changed)?
+        } else if i.kind != "std/fs/Zip" {
             aws.update(i, changed)?
         }
     }
 
     fn delete(i: notation.Instance) fails { notation.Fault } {
-        if i.kind != "std/fs/Zip" {
+        if is_cloudflare(i) {
+            cloudflare.delete(i)?
+        } else if i.kind != "std/fs/Zip" {
             aws.delete(i)?
         }
     }

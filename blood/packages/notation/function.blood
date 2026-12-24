@@ -4,6 +4,11 @@ pub fn replied<R: std.Json>(result: R) -> Reply {
     .Ok(std.json.encode(result))
 }
 
+/// The reply of a function that returns `()`.
+pub fn finished(_result: ()) -> Reply {
+    .Ok("null")
+}
+
 /// The ID of the function or the service at `path`: its name, after the
 /// namespaces that are inside `runtime`. `shop.runtime.views.count` is
 /// `views-count`, and `shop.ViewCounts` is `view-counts`. A service inside
@@ -156,13 +161,17 @@ pub fn derive_function(
     if !sig.fails.is_empty() {
         result = std.meta.push_expr(mut b, .Propagate { value: result })
     }
-    let replied = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "notation.replied")?,
-        type_args: [sig.return_type],
-        has_member: false,
-        member: "",
-        args: [std.meta.read_arg(result)],
-    })
+    let replied = if std.meta.ty_node(s, sig.return_type) is .Unit {
+        std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.finished")?, [std.meta.read_arg(result)])
+    } else {
+        std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "notation.replied")?,
+            type_args: [sig.return_type],
+            has_member: false,
+            member: "",
+            args: [std.meta.read_arg(result)],
+        })
+    }
     let errors = sig.fails.clone()
     if !sig.params.is_empty() {
         errors.push(std.meta.declared_use(s, "notation.BadRequest")?)

@@ -15,6 +15,7 @@ namespace aws
         notation.read_param,
         notation.read_body,
         notation.replied,
+        notation.finished,
         notation.failed,
         notation.signature,
         std.Option,
