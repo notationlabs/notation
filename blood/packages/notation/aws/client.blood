@@ -193,9 +193,17 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
 
 /// The name and the message of an error, from JSON or XML.
 priv fn error_of(answer: Answer) -> (str, str) {
+    if answer.error == "InvalidSignatureException" || answer.body.contains("SignatureDoesNotMatch") {
+        // AWS's own message repeats the request, with the session token.
+        return ("InvalidSignature", "AWS doesn't accept the signature of the call. Check the keys and the clock.")
+    }
     let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
     if !json.is_object() {
-        return (between(answer.body, "<Code>", "</Code>"), between(answer.body, "<Message>", "</Message>"))
+        let code = between(answer.body, "<Code>", "</Code>")
+        if code.is_empty() {
+            return (if answer.error.is_empty() { "HTTP ${answer.status}" } else { answer.error.clone() }, "the answer had no message")
+        }
+        return (code, between(answer.body, "<Message>", "</Message>"))
     }
     let name = answer.error.clone()
     if name.is_empty() {

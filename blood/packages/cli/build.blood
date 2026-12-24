@@ -6,7 +6,8 @@ namespace notation.cli
 const BUILD_DIR: str = ".notation/build"
 
 /// Links the program of a Lambda function. Blood compiles for Linux, but a Mac
-/// has no C library for Linux, and Zig comes with one.
+/// has no C library for Linux, and Zig comes with one. The flags that this leaves
+/// out are those that Zig's linker doesn't know.
 const LINKER: str = """
 #!/bin/sh
 for a in "$$@"; do
@@ -18,7 +19,7 @@ while [ $$n -gt 0 ]; do
   a=$$1; shift; n=$$((n-1))
   case "$$a" in
     --target=*) set -- "$$@" -target aarch64-linux-gnu.2.34 ;;
-    -Wl,--push-state|-Wl,--pop-state) ;;
+    -Wl,--push-state|-Wl,--pop-state|-Wl,-z,nopack-relative-relocs) ;;
     *) set -- "$$@" "$$a" ;;
   esac
 done
@@ -137,8 +138,14 @@ priv fn command(program: str, args: Vec<str>) -> str needs { std.sys.Process } f
             timeout_ns: 0,
         })?.stdout
     } catch {
-        std.sys.Nonzero { output, .. } => fail EngineError {
-            message: "${output.stdout}${output.stderr}".trim(),
+        std.sys.Nonzero { output, .. } => {
+            let printed = "${output.stdout}${output.stderr}"
+            if printed.contains("expected exactly one build entry") {
+                fail EngineError {
+                    message: "Blood can't find the programs that notation writes. Add the app's folder, followed by /.notation/*, to members in workspace.blood",
+                }
+            }
+            fail EngineError { message: printed.trim() }
         },
         std.sys.IoError { .. } => fail EngineError { message: "could not run $program" },
     }

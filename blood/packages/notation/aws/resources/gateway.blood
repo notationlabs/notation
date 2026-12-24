@@ -193,7 +193,9 @@ pub fn read_part(
 
 /// The path of the part itself.
 priv fn one(part: Part, i: notation.Instance) -> str {
-    "${part.path(i)}/${aws.percent(i.text(part.key()))}"
+    // The key isn't encoded. `curl` and AWS sign an encoded `$default` in different
+    // ways, and the other keys have only letters, digits, `-` and `_`.
+    "${part.path(i)}/${i.text(part.key())}"
 }
 
 pub fn update_part(

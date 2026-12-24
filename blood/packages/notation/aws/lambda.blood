@@ -124,6 +124,7 @@ priv struct TrustPolicy {
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct TrustStatement {
+    priv sid: str
     priv effect: str
     priv principal: ServicePrincipal
     priv action: str
@@ -214,6 +215,7 @@ pub fn declare_lambda<E>(
             assume_role_policy_document: notation.value(TrustPolicy {
                 version: "2012-10-17",
                 statement: [TrustStatement {
+                    sid: "AllowAssumeRole",
                     effect: "Allow",
                     principal: ServicePrincipal { service: "lambda.amazonaws.com" },
                     action: "sts:AssumeRole",
