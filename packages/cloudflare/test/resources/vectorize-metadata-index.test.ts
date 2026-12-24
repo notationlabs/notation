@@ -174,7 +174,7 @@ describe("create", () => {
 
     expect(error.constructor).toBe(Error);
     expect(error.message).toContain(
-      "Its type is Number, and the type in config is string.",
+      "The type in config is string, and Cloudflare has the type Number.",
     );
   });
 

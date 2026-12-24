@@ -20,8 +20,8 @@ import { VectorizeIndex, type VectorizeIndexInstance } from "./vectorize-index";
 // a row show it. The interval has to stay longer than that time.
 const CHECK_INTERVAL_MS = 15_000;
 
-// Cloudflare drops a queued create without an error when the index already has
-// this many metadata indexes.
+// Cloudflare drops a queued create without an error when the creates queued
+// before it bring the index to this many metadata indexes.
 const MAX_METADATA_INDEXES = 10;
 
 // Cloudflare also accepts other spellings, such as `String` and `bool`. They
@@ -208,7 +208,7 @@ async function checkCreated(
       throw queued(notYet, { seen: true });
     }
     throw new Error(
-      `${alreadyExists(params)} Its type is ${created.indexType}, and the type in config is ${params.IndexType}.`,
+      `The type in config is ${params.IndexType}, and Cloudflare has the type ${created.indexType}. ${alreadyExists(params)}`,
     );
   }
   if (stored.length >= MAX_METADATA_INDEXES) {
