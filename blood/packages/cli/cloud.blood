@@ -85,7 +85,7 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     }
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
-        i.get(name)
+        i.output(name)
     }
 }
 
@@ -124,6 +124,6 @@ pub layer Cloud.Fake: Cloud {
     fn delete(_i: notation.Instance) fails { notation.Fault } {}
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
-        .Some(i.get(name) ?? notation.value("fake:${i.id}:$name"))
+        .Some(i.output(name) ?? notation.value("fake:${i.id}:$name"))
     }
 }

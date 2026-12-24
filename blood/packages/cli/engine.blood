@@ -445,6 +445,27 @@ priv fn update(
     done("update", i)
 }
 
+/// The value without the members that are `null`, at every depth. AWS gives a
+/// setting that isn't set as `null`.
+priv fn without_nulls(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [without_nulls(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let kept: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() {
+                if !values[i].is_null() {
+                    kept.insert(keys[i].clone(), without_nulls(values[i]))
+                }
+            }
+            notation.value(kept)
+        },
+        _ => value.clone(),
+    }
+}
+
 /// Reads an unchanged resource, and puts back what was changed outside the code.
 priv fn undo_drift(
     resource: notation.Resource,
@@ -464,7 +485,8 @@ priv fn undo_drift(
     let changed: Vec<str> = []
     for name in params.keys_view() {
         // A read doesn't return every param.
-        if live.get_cloned(name) is .Some(value) && !notation.same(value, params.get_cloned(name) ?? .Null) {
+        if live.get_cloned(name) is .Some(value)
+            && !notation.same(without_nulls(value), without_nulls(params.get_cloned(name) ?? .Null)) {
             changed.push(name.clone())
         }
     }

@@ -206,7 +206,7 @@ pub fn declare_lambda<E>(
     signature: notation.Signature,
     options: LambdaOptions,
 ) -> Function<E> needs { Infra } {
-    let id = notation.Id.new(name)
+    let id = notation.checked_id("a function", name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
     let log_group = notation.output("$function:log-group", "logGroupName")

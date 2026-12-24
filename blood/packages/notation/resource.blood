@@ -70,8 +70,17 @@ pub fn Fault.message(f: Fault) -> str {
     }
 }
 
-/// The param or output `name`.
+/// A param of the resource, or an output if there is no such param. During an
+/// update the outputs are still the old ones, so the params come first.
 pub fn Instance.get(i: Instance, name: str) -> Option<std.json.Value> {
+    match i.params.get_cloned(name) {
+        .Some(value) => .Some(value),
+        .None => i.outputs.get_cloned(name),
+    }
+}
+
+/// What the cloud has for `name`, for the resources that refer to it.
+pub fn Instance.output(i: Instance, name: str) -> Option<std.json.Value> {
     match i.outputs.get_cloned(name) {
         .Some(value) => .Some(value),
         .None => i.params.get_cloned(name),

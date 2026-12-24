@@ -99,5 +99,5 @@ pub fn declare_worker<E>(
         depends_on: ["worker:$name"],
     })
     notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
-    Endpoint { id: notation.Id.new(name) }
+    Endpoint { id: notation.checked_id("a function", name) }
 }
