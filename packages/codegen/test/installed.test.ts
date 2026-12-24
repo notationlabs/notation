@@ -73,7 +73,6 @@ const typeErrors: Record<string, string[]> = {
     "TS2307 Cannot find module 'src/api/artifacts'",
     "TS2322 Type '(key: ",
   ],
-  "cloudflare/dns/record": ["TS2307 Cannot find module 'src/api/dns'"],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],

@@ -151,7 +151,7 @@ Each provider has its own package, so your project installs only the ones it use
 | Provider | Package | Used for |
 | :--- | :--- | :--- |
 | :logo{name=aws} [AWS](../providers/aws/overview.md) | `@notation/aws` | Lambda, API Gateway, SQS and EventBridge |
-| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2, Vectorize and Secrets |
+| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2, Vectorize, DNS and Secrets |
 | :logo{src="../logos/infisical.svg"} [Infisical](../providers/infisical/sources.md) | `@notation/infisical` | Secrets |
 | :logo{src="../logos/1password.svg"} [1Password](../providers/1password/sources.md) | `@notation/1password` | Secrets |
 
