@@ -19,18 +19,53 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ## Implementing a blueprint
 
-1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
+1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one. Do the work there. Read the blueprint without its proofs, which are a large part of the file. Each note keeps its `status`:
+
+   ```sh
+   jq 'walk(if type == "object" then del(.proof) else . end)' <blueprint JSON file>
+   ```
+
 2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` by throwing what one of the provider package's error mappers returns, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
    - Make the calls that the create makes after the resource exists, such as setting a log group's retention, in their own `try`, whose `catch` ends with `throw mapToCreatedError(error)`.
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
+   - Remove from the read each immutable field that isn't a key, unless a replace of the resource loses no data. See "Drift in an immutable field".
+   - Set the `default` of an optional field to the blueprint's `readWhenNeverSet` value. Otherwise, a change from no value to that value counts as a change.
+   - Write a field with a `requiredWhen` as a union of strict objects when the draft made each part of it optional. Then a config that the provider refuses, or partly ignores, fails before deploy calls the provider.
+   - Remove the outputs that change by themselves, such as counts, and the outputs that need another call, unless a user needs them.
    - Delete the dependencies that the resource doesn't need.
-   - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
+   - Export the resource from the service's `index.ts`, and work through "Files to change with a new resource".
 4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
-5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
-6. Report each fact you needed that the blueprint lacked.
+5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, update or refused replace, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. In an e2e test, `notation plan` prints JSON, because it has no terminal.
+6. When the e2e test passes, commit, push and open the PR as a draft. CI then runs the full suite while you review. On your machine, run only the tests that the change affects. The full suite takes much longer there than in CI, and slows down every other agent. Don't edit code or build while tests are running, because the tests load the files that you change.
+7. Review and finish the PR as the execute-plan skill describes. Two reviews are usually enough for one resource. Do another only when the last one found a bug. After the last change, check that CI passes, and run the e2e test again if the resource changed.
+8. Report each fact you needed that the blueprint lacked.
+
+### Resources that store data
+
+A replace of a resource such as a bucket, a namespace or an index deletes the data in it. `R2Bucket`, `KVNamespace` and `VectorizeIndex` show how to protect it:
+
+- **Refuse a replace.** Use `rejectReplace` on a field whose change must never replace the resource, such as the account. `--override-loss-protection` can't allow that change. Use the resource's `rejectChange` for a replace that the user may allow with the flag.
+- **Don't take over an existing resource.** Read the resource before the create call, and fail when it exists. Otherwise, deploy may take it over when the outcome of the create is unknown. Throw a plain error for an `already exists` error, because deploy takes the resource over after a `ResourceAlreadyExistsError`.
+
+### Drift in an immutable field
+
+When a read returns an immutable field that differs from the config, deploy plans a replace. It doesn't call `rejectReplace` or `rejectChange` for that replace, so the guards above don't protect the data. Leave such a field out of the read of a resource that stores data, and say in a comment and in the docs which differences deploy doesn't notice. The read can still return the fields that deploy can update.
+
+Also check that the provider returns a field in the form that the config has. For example, Cloudflare returns the dimensions of a Vectorize index that was created from a preset. If the read returned them, each deploy would replace the index.
+
+### Files to change with a new resource
+
+- `src/api/<service>.ts` in the provider package, when the service has no client yet, and `src/resources/index.ts`.
+- `packages/codegen/test/installed.test.ts`, which pins the drafts and their type errors. A new client or resource also changes the drafts of other blueprints that refer to it. Remove the type errors that are gone from the list, update the snapshots with `pnpm exec vitest run packages/codegen/test/installed.test.ts -u`, and check that the diff only shows changes that your resource explains.
+- The service's page in `docs/providers/<provider>`, with its entry in `docs/site.ts` when the page is new.
+- The lists of services and resources in `docs/providers/<provider>/overview.md`, `docs/core/introduction.md` and `docs/internals/<provider>-internals.md`.
+- `CONTRIBUTING.md`, when the e2e test needs another permission.
+- A changeset in `.changeset`.
+
+A Worker binding for the resource is separate work. Say in the docs when `$worker` can't bind the resource yet.
 
 ### Error mappers
 
