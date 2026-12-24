@@ -34,8 +34,7 @@ export type ParamsRequest = {
 };
 
 export type ParamsResponse =
-  | { params: unknown; error?: undefined }
-  | { error: string };
+  { params: unknown; error?: undefined } | { error: string };
 
 /**
  * Lets an engine that isn't written in TypeScript deploy an app that is. Writes

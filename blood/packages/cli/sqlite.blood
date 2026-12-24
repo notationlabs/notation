@@ -152,10 +152,12 @@ priv fn record_states(
     // deployment and a colon.
     let first = store_id(deployment, "")
     let end = "${first[0..first.len() - 1]};"
-    texts(db.query_params(
+    let states = texts(db.query_params(
         "SELECT state FROM stores WHERE store_name = ? AND store_id >= ? AND store_id < ? ORDER BY store_id",
         [text(RECORDS), text(first), text(end)],
     )?)
+    // TypeScript adds a row when it looks for a resource that has no record.
+    [state.clone() for state in states if state != "null"]
 }
 
 priv fn read_record(state: str) -> Record fails { EngineError } {

@@ -6,24 +6,24 @@ This page lists what each part of the Blood version replaces.
 
 | TypeScript | Blood |
 |---|---|
-| `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)`, declared with `Orders.queue()`. Without a service, `aws.queue<Order>(id: ..)` |
+| `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)` and `@aws.Queue(id: ..)`, declared with `Orders.queue()`. Without a service, `aws.queue<Order>(id: ..)` |
 | `infra/consumed.ts`, a function that declares resources | `infra/consume.blood`, the same |
 | `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `orders.dead_letters(failed, after: 3)` |
 | `api({ id })` | `aws.api(id: ..)` |
 | `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
-| `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
+| `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)` and `@cloudflare.Kv(id: ..)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
 | `event.pathParameters?.item` | A parameter, `item: str` |
 | `event.queryStringParameters?.quantity` | A parameter, `quantity: Option<u64>` |
 | `event.headers["x-tenant"]` | A parameter with `@aws.Lambda(header: "X-Tenant")` |
 | `checkout.decode(event)`, for the body | A parameter that is a struct, `order: shop.Order` |
-| `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)` |
+| `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)`. Its ID is its name, or the option `id` of `lambda_with` |
 | `env` and `policy` in `$lambda` | The `needs` row of the function |
 | `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
 | `return { batchItemFailures }` | `fail`, in a function that a queue calls |
 | `reportBatchItemFailures: true` | Always on |
 | `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
-| `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)`, declared with `OrderEvents.event_bus()` |
+| `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)` and `@aws.EventBus(id: ..)`, declared with `OrderEvents.event_bus()` |
 | `rule({ pattern, target })` | `events.order_placed.matching(..).subscribe(..)` |
 | `schedule(..)` | `aws.rate(1, .Day).subscribe(..)` and `aws.cron(..)` |
 | `jwtAuthorizer({ issuer, audience })` and `authSchema(claims)` | `api.jwt_authorizer<Customer>(..)`, and a struct with `@derive(aws.Claims)` |
@@ -38,6 +38,46 @@ This page lists what each part of the Blood version replaces.
 A Lambda function in TypeScript receives a batch of SQS records and decodes each one. In Blood it receives one decoded message.
 
 When an event has the wrong shape, `decode()` throws in TypeScript, so the caller gets a 500 unless the handler catches it. In Blood the caller gets a 400.
+
+## Switching a deployed app
+
+Both CLIs read and write the same state, and make the same names for resources. So the Blood version of an app can take over from the TypeScript version. This is the plan for the shop's queue and API, deployed from TypeScript:
+
+```text
+$ notation plan --live
+-/+ replace std/fs/Zip lambda:checkout:zip (delete, then create)
+    filePath forces replacement
+~ update aws/lambda/LambdaFunction lambda:checkout
+...
+Plan: 0 to create, 3 to update, 3 to replace, 0 to recreate, 0 to delete, 20 unchanged.
+```
+
+The functions get new code, because they are now Blood programs. The zip files are local files. The queues, the API, the roles and the log groups stay as they are, and so does the API's URL.
+
+Going back is the same. The TypeScript CLI's `plan` then also shows the integrations and routes as `may force replacement`, because it doesn't know the function's params until the zip file is made. Its `deploy` only updates the functions.
+
+Use the same app name, stage and IDs in both versions, and run both in the same folder or with the same `NOTATION_DATABASE_PATH`.
+
+## A TypeScript app with the Blood CLI
+
+The Blood CLI can also deploy an app that is still in TypeScript. In a folder with a `notation.config.ts`, it asks the app for its resources instead of looking for a Blood program:
+
+```text
+                     which resources?
+  notation (Blood)  ───────────────────▶  notation graph (TypeScript)
+                    ◀───────────────────
+                      IDs, types, dependencies
+
+                     params of lambda:checkout,
+                     given these outputs?
+                    ───────────────────▶
+                    ◀───────────────────
+                      Role, Environment, CodeSha256
+```
+
+The TypeScript program keeps running during a deploy, because the params of a TypeScript resource can come from any function, such as `map`.
+
+This works with an app whose state is in the local file. It needs `--live`, and it refuses an app that uses credentials.
 
 ## The same resources
 
@@ -60,4 +100,4 @@ node examples/shop/typescript/compare.mjs
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
 - **Workers:** a Blood function can be declared as a Worker, but not built for Cloudflare.
 - **Planning:** showing drift in `plan`, `--replace` and credentials.
-- **State:** Blood keeps the state in a file. It can't read the state of an app that TypeScript deployed.
+- **State:** the shared state on Cloudflare. Blood uses only the local file.

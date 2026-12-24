@@ -6,6 +6,7 @@ An event bus is a service. Each operation is an event, and its parameter is the 
 
 ```blood
 @derive(aws.EventBus)
+@aws.EventBus(id: "order-events")
 pub service OrderEvents {
     fn order_placed(order: Order)
     fn order_shipped(shipment: Shipment)

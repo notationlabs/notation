@@ -366,6 +366,15 @@ pub fn make_plan(
                 node.replace_order = change.order
             }
         }
+        if kind.name is .Some(rule) && !node.params.contains(rule.param) {
+            let name = unknown()
+            // A resource that deploy creates gets a new name.
+            let stays = node.decision == .Update || node.decision == .Noop
+            if stays && record_of(records, resource.id) is .Some(record) {
+                name = record.params.get_cloned(rule.param) ?? unknown()
+            }
+            node.params.insert(rule.param.clone(), move name)
+        }
         if node.decision == .Create || node.decision == .Replace {
             let _ = known.remove(node.id)
         } else if node.decision == .Update && known.get_cloned(node.id) is .Some(instance) {

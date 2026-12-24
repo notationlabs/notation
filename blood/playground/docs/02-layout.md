@@ -64,13 +64,27 @@ pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
 
 ## IDs
 
-The ID of a resource comes from its name:
+Every resource has an ID, which says which deployed resource belongs to which part of the code. A queue, a store or an event bus has its ID above the service:
 
-| Name | ID |
+```blood
+@derive(aws.Queue)
+@aws.Queue(id: "orders")
+pub service Orders {
+    fn send(order: Order)
+}
+```
+
+You can rename the service or move it, and the queue stays as it is. If you change the ID, the next deploy replaces the queue, and the messages in it are lost.
+
+The ID of a function comes from its name, after the `runtime` namespace:
+
+| Function | ID |
 |---|---|
 | `shop.runtime.checkout` | `checkout` |
 | `shop.runtime.views.count` | `views-count` |
-| `shop.Orders` | `orders` |
-| `shop.ViewCounts.Read` | `view-counts`, the store of `ViewCounts` |
 
-So functions in different files can have the same name. If you rename a function or a service, or move it to another namespace, the next deploy replaces it. A replaced queue or store loses what is in it.
+To rename a function that is deployed, give it the ID that it had:
+
+```blood
+api.post("/orders", runtime.place_order.lambda_with(id: .Some("checkout")))
+```

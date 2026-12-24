@@ -4,6 +4,7 @@ A Workers KV namespace is a service with the operations `get` and `put`:
 
 ```blood
 @derive(cloudflare.Kv)
+@cloudflare.Kv(id: "view-counts")
 pub service ViewCounts {
     fn get(page: str) -> Option<u64>
     fn put(page: str, count: u64)
@@ -27,10 +28,11 @@ shop.ViewCounts.put(visit.page, total)
 
 ## Read-only access
 
-A service inside another one uses the same store. `ViewCounts.Read` has only `get`:
+A service inside another one uses the same store, so it has the same ID. `ViewCounts.Read` has only `get`:
 
 ```blood
 @derive(cloudflare.Kv)
+@cloudflare.Kv(id: "view-counts")
 pub service ViewCounts.Read {
     fn get(page: str) -> Option<u64>
 }

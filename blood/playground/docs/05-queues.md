@@ -4,10 +4,13 @@ An SQS queue is a service with the operation `send`. The type of its parameter, 
 
 ```blood
 @derive(aws.Queue)
+@aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
 ```
+
+The ID identifies the queue across deploys. If you change it, the next deploy makes a new queue and deletes the old one.
 
 Infra code declares the queue with `queue`, or with `queue_with` to set options:
 

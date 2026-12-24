@@ -132,7 +132,7 @@ priv fn run(command: Command, wanted: notation.Manifest) needs { Tools } fails {
 }
 
 priv fn live(request: Request) needs {
-    aws.Client, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let wanted = declared()?
     if !(request.command is .Destroy) {

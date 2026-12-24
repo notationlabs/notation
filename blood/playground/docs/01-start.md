@@ -6,6 +6,7 @@ The shop has a queue of orders. In Blood, something outside the program is a ser
 
 ```blood
 @derive(aws.Queue)
+@aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }

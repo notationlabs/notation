@@ -58,8 +58,9 @@ The **plan** has a decision for each resource, such as `create` or `replace`. `d
 
 | Service | What it does | Layers |
 |---|---|---|
+| `FrontEnd` | Says what the app declares, and builds its functions | `Blood` and `TypeScript` |
 | `Cloud` | Creates, reads, updates and deletes a resource | `Live`, and `Fake`, which makes no calls |
-| `State` | Records what is deployed, and stops two deploys from running at once | `File` |
+| `State` | Records what is deployed, and stops two deploys from running at once | `Sqlite`, and `File` for the fake cloud |
 | `aws.Client`, `cloudflare.Client` | Send signed calls | `Curl` |
 
 `Cloud.Fake` replaces only the calls. The planner, the order, the state and the recovery are the same code in both.
@@ -67,4 +68,4 @@ The **plan** has a decision for each resource, such as `create` or `replace`. `d
 ## Not built yet
 
 - Builds for Workers, and the layers that call KV.
-- State that a team can share. `State` has a single layer, which writes a file.
+- State that a team can share. Both layers of `State` write a file on your computer.

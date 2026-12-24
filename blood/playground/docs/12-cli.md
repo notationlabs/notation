@@ -59,7 +59,7 @@ export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 notation deploy --live
 ```
 
-What was deployed is saved in `.notation/state`. Keep this folder, because `notation` finds your resources with it.
+What was deployed is saved in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. The TypeScript CLI uses the same file, so you can [switch between the two](/docs/typescript).
 
 Workers can't be built yet, so `--live` refuses an app that has one, such as the shop.
 

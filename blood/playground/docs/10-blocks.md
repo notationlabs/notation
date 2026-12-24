@@ -63,6 +63,7 @@ A block can also bring functions and services. This one keeps a log, with a queu
 namespace audit
 
 @derive(aws.Queue)
+@aws.Queue(id: "audit-log")
 pub service Log {
     fn send(entry: Entry)
 }
