@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -25,6 +26,9 @@ const found = {
 const other = { id: "route-2", pattern: "example.com/*", script: "site" };
 
 const route = new WorkersRoute("route:api", { config: params });
+
+const TAKEN =
+  "A route with the same pattern already exists (used by Worker: other). Either delete the existing route or try a different pattern.";
 
 const missing = () =>
   fail(404, 10007, "This Worker does not exist on your account.");
@@ -77,7 +81,7 @@ describe("creating a WorkersRoute", () => {
   });
 
   it("leaves out the script of a route without a Worker", async () => {
-    mockZone([], () => ok({ id: "route-1", pattern: params.Pattern }));
+    mockZone([], () => ok({ ...found, script: null }));
 
     await route.create({ ZoneId: "zone", Pattern: params.Pattern });
 
@@ -86,7 +90,7 @@ describe("creating a WorkersRoute", () => {
 
   it.each([
     ["another-worker", "runs the Worker another-worker"],
-    [undefined, "runs no Worker"],
+    [null, "runs no Worker"],
   ])(
     "doesn't take over a route with the pattern whose Worker is %s",
     async (script, description) => {
@@ -99,6 +103,14 @@ describe("creating a WorkersRoute", () => {
       expect(calls).toHaveLength(1);
     },
   );
+
+  it("fails when a route with the pattern appears after the check", async () => {
+    mockZone([], () => fail(409, 10020, TAKEN));
+
+    const error = await route.create(params).catch((e) => e);
+    expect(error.message).toBe(TAKEN);
+    expect(error).not.toBeInstanceOf(ResourceAlreadyExistsError);
+  });
 
   it("reports a create whose response was a server error as unknown", async () => {
     mockZone([], () => fail(500, 10001, "internal"));
@@ -137,16 +149,11 @@ describe("reading a WorkersRoute", () => {
     expect(requests()).toEqual([["GET", ROUTE_URL]]);
   });
 
-  it.each([undefined, null])(
-    "returns no Worker for the script %j",
-    async (script) => {
-      mockFetch(() => ok({ ...found, script }));
+  it("returns an empty Script for a route without a Worker", async () => {
+    mockFetch(() => ok({ ...found, script: null }));
 
-      await expect(route.read!(key)).resolves.toMatchObject({
-        Script: "",
-      });
-    },
-  );
+    await expect(route.read!(key)).resolves.toMatchObject({ Script: "" });
+  });
 
   it("reports a missing route as not found", async () => {
     mockFetch(missing);
@@ -174,7 +181,7 @@ describe("updating a WorkersRoute", () => {
   });
 
   it("removes the Worker", async () => {
-    mockZone([found], () => ok({ id: "route-1", pattern: params.Pattern }));
+    mockZone([found], () => ok({ ...found, script: null }));
 
     await update({ Pattern: params.Pattern, Script: "" });
 
@@ -202,23 +209,17 @@ describe("deleting a WorkersRoute", () => {
     expect(requests()).toEqual([["DELETE", ROUTE_URL]]);
   });
 
-  it("succeeds when the delete fails and the route is gone", async () => {
-    mockFetch(missing);
+  it("succeeds when the route is already gone", async () => {
+    mockFetch(() =>
+      fail(404, 10009, "The route you are trying to access does not exist."),
+    );
 
     await expect(remove()).resolves.toBeUndefined();
-    expect(requests()).toEqual([
-      ["DELETE", ROUTE_URL],
-      ["GET", ROUTE_URL],
-    ]);
+    expect(requests()).toEqual([["DELETE", ROUTE_URL]]);
   });
 
-  it.each([
-    ["still exists", () => ok(found)],
-    ["can't be read", () => fail(500, 10001, "read failed")],
-  ])("fails with the delete's error when the route %s", async (_name, read) => {
-    mockFetch((call) =>
-      call.method === "DELETE" ? fail(400, 1, "refused") : read(),
-    );
+  it("fails with Cloudflare's error in every other case", async () => {
+    mockFetch(() => fail(400, 1, "refused"));
 
     await expect(remove()).rejects.toMatchObject({ message: "refused" });
   });

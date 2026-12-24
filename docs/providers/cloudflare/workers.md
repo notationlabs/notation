@@ -617,6 +617,8 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 
 `*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and the path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
 
+Cloudflare deletes the routes of a Worker that you delete outside Notation. The next deploy creates the Worker and its routes again. Deploy doesn't change a route's request limit failure mode, which you can set in the Cloudflare dashboard.
+
 ### Stateless Workers reference
 
 `@notation/cloudflare/stateless` exports `workers.WorkerScript`, `workers.WorkerSubdomain`, and `stateCoordinator`:

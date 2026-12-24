@@ -14,7 +14,7 @@ import { fail, mockFetch, ok } from "../mock-api";
 const scope = { app: "shop", stage: "dev" };
 const Pattern = "example.com/api/*";
 
-type Route = { id: string; pattern: string; script?: string };
+type Route = { id: string; pattern: string; script: string | null };
 
 let directory: string;
 let runtime: NodeDurableRuntime;
@@ -36,11 +36,18 @@ beforeEach(async () => {
     const id = url.split("/workers/routes")[1]!.slice(1);
     if (!id && method === "GET") return ok([...routes.values()]);
     if (id && !routes.has(id)) {
-      return fail(404, 10007, "This Worker does not exist on your account.");
+      return method === "GET"
+        ? fail(404, 10007, "This Worker does not exist on your account.")
+        : fail(
+            404,
+            10009,
+            "The route you are trying to access does not exist.",
+          );
     }
     if (method === "POST" || method === "PUT") {
       const route = {
         id: id || `route-${routes.size + 1}`,
+        script: null,
         ...JSON.parse(body as string),
       };
       routes.set(route.id, route);
@@ -114,5 +121,9 @@ it("removes a Worker that was added outside notation to a route without one", as
 
   await run("deploy", {});
 
-  expect(routes.get("route-1")).toEqual({ id: "route-1", pattern: Pattern });
+  expect(routes.get("route-1")).toEqual({
+    id: "route-1",
+    pattern: Pattern,
+    script: null,
+  });
 });

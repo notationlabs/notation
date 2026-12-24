@@ -2,12 +2,10 @@ import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import { CloudflareError } from "@notation/blueprints-cloudflare";
-import type {
-  GetRouteOutput,
-  ListRoutesOutput,
-} from "@notation/blueprints-cloudflare/workers-routing";
+import type { ListRoutesOutput } from "@notation/blueprints-cloudflare/workers-routing";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workersRouting } from "src/api/workers-routing";
+import { WorkerScript } from "../workers";
 
 export type WorkersRouteSchema = {
   Key: { ZoneId: string; RouteId: string };
@@ -19,6 +17,8 @@ export type WorkersRouteSchema = {
 const workersRoute = resource<WorkersRouteSchema>({
   type: "cloudflare/workers-routing/WorkersRoute",
   provider: "@notation/cloudflare/resources",
+  // Cloudflare deletes a Worker's routes with the Worker.
+  blocksDeleteOf: [WorkerScript.type],
 });
 
 const workersRouteSchema = workersRoute.defineSchema({
@@ -45,9 +45,9 @@ const workersRouteSchema = workersRoute.defineSchema({
   Pattern: {
     propertyType: "param",
     presence: "required",
-    // Cloudflare also accepts an uppercase host name, and a pattern without a
-    // path. They are refused so that each route has only one way to write its
-    // pattern, which `checkPatternIsFree` and the drift check compare.
+    // Cloudflare also accepts uppercase letters in the host name, and a pattern
+    // without a path. They are refused so that a host name is written in only
+    // one way, which `checkPatternIsFree` relies on.
     value: v.pipe(
       v.string(),
       v.regex(
@@ -89,11 +89,20 @@ function explainAccess(mapped: unknown, zoneId: string): unknown {
   );
 }
 
+// The provider's error codes, which the blueprint doesn't have yet.
+const hasCode = (error: unknown, code: string) =>
+  error instanceof CloudflareError && error.code === code;
+
 // Cloudflare ignores the case of the host name, but not of the path.
 const lowerHost = (pattern: string) =>
   pattern.replace(/^(https?:\/\/)?[^/]*/i, (start) => start.toLowerCase());
 
-/** Throws when a route other than `ownId` has the pattern. */
+/**
+ * Throws when a route other than `ownId` has the pattern. Cloudflare refuses a
+ * pattern that another route has, but only when the host names have the same
+ * case. It accepts `example.com/*` beside `Example.com/*`, and the new route
+ * can then take the traffic of the other one.
+ */
 async function checkPatternIsFree(
   zoneId: string,
   pattern: string,
@@ -112,19 +121,6 @@ async function checkPatternIsFree(
   throw new Error(
     `The zone ${zoneId} already has a route with the pattern ${pattern}, which ${taken.script ? `runs the Worker ${taken.script}` : "runs no Worker"}. Its ID is ${taken.id}. If you changed the resource ID of this route in your code, change it back. Otherwise, use another pattern, or delete the existing route and deploy again. An earlier deploy that stopped partway may have made it.`,
   );
-}
-
-/** Returns `undefined` when the zone has no route with the ID. */
-async function getRoute(
-  key: WorkersRouteSchema["Key"],
-): Promise<GetRouteOutput | undefined> {
-  try {
-    return await workersRouting.getRoute(keyRequest(key));
-  } catch (error) {
-    const known = matchError(error, workersRouting.getRoute);
-    if (known?.kind === "not found") return undefined;
-    throw explainAccess(mapToStandardError(error, { known }), key.ZoneId);
-  }
 }
 
 /**
@@ -151,17 +147,30 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
       });
       return { RouteId: route.id };
     } catch (error) {
+      // Something else created a route with the pattern after the check. This
+      // is a plain error, because deploy takes over an existing resource after
+      // a ResourceAlreadyExistsError.
+      if (hasCode(error, "10020")) {
+        throw new Error((error as Error).message, { cause: error });
+      }
       throw explainAccess(mapToStandardCreateError(error), params.ZoneId);
     }
   },
 
   read: async (key) => {
-    const route = await getRoute(key);
-    if (!route) throw new ResourceNotFoundError("Workers route was not found");
-    return { ...key, Pattern: route.pattern, Script: route.script ?? "" };
+    try {
+      const route = await workersRouting.getRoute(keyRequest(key));
+      return { ...key, Pattern: route.pattern, Script: route.script ?? "" };
+    } catch (error) {
+      const known = matchError(error, workersRouting.getRoute);
+      if (known?.kind !== "not found") {
+        throw explainAccess(mapToStandardError(error, { known }), key.ZoneId);
+      }
+    }
+    throw new ResourceNotFoundError("Workers route was not found");
   },
 
-  // The PUT replaces the route, so it sends both params.
+  // The PUT needs the pattern, and removes the Worker when it has no `script`.
   update: async (key, _patch, params) => {
     await checkPatternIsFree(key.ZoneId, params.Pattern, key.RouteId);
     try {
@@ -175,17 +184,11 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
     }
   },
 
-  // Cloudflare's error for deleting a missing route isn't known, so read the
-  // route after a failed delete.
   delete: async (key) => {
     try {
       await workersRouting.deleteRoute(keyRequest(key));
     } catch (error) {
-      const gone = await getRoute(key).then(
-        (route) => !route,
-        () => false,
-      );
-      if (gone) return;
+      if (hasCode(error, "10009")) return; // The route is already gone.
       throw explainAccess(mapToStandardError(error), key.ZoneId);
     }
   },

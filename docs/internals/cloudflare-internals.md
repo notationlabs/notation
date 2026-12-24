@@ -217,11 +217,11 @@ Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/clo
 
 ## Workers routes
 
-A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but only when the host names have the same case: it accepts `example.com/*` beside `Example.com/*`. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
 
 `Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 
-Cloudflare's error for deleting a missing route isn't known. After a failed delete, `delete` reads the route, and succeeds when the route is gone.
+Cloudflare deletes a Worker's routes with the Worker. Deploy moves a route to another Worker before its cleanup deletes the old one, so the route keeps its ID. `WorkersRoute` also sets `blocksDeleteOf: [WorkerScript.type]`, for a deploy that has to delete a Worker before it creates it again.
 
 ## DNS
 

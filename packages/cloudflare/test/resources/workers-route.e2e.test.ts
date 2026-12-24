@@ -2,8 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { matchError } from "@notation/blueprints-core";
 import { DNS } from "@notation/blueprints-cloudflare/dns";
 import { apiToken } from "src/api/client";
+import { workers } from "src/api/workers";
 import { workersRouting } from "src/api/workers-routing";
-import { describeE2e, runPrefix, useProject } from "../e2e";
+import { accountId, describeE2e, runPrefix, useProject } from "../e2e";
 
 // A zone in the test account. The tests use names under it that start with
 // `runPrefix`, and leave every other name alone.
@@ -20,9 +21,12 @@ describeWithZone("WorkersRoute", () => {
 
   type RouteConfig = { Pattern: string; Script?: string };
 
-  /** Writes a project with the Workers `one` and `two`, and `routes`. */
+  /** Writes a project with `routes` and the Workers that they name. */
   function writeProject(routes: Record<string, RouteConfig>) {
-    for (const id of ["one", "two"]) {
+    const ids = new Set(
+      Object.values(routes).flatMap(({ Script }) => Script ?? []),
+    );
+    for (const id of ids) {
       project.write(
         `runtime/${id}.ts`,
         `
@@ -44,8 +48,7 @@ describeWithZone("WorkersRoute", () => {
       "infra/main.ts",
       `
       import { workersRouting } from "@notation/cloudflare/resources";
-      import { one } from "../runtime/one";
-      import { two } from "../runtime/two";
+      ${[...ids].map((id) => `import { ${id} } from "../runtime/${id}";`).join("\n")}
 
       ${declarations.join("\n")}
       `,
@@ -121,8 +124,7 @@ describeWithZone("WorkersRoute", () => {
 
     const created = await routes();
     expect(created[api.Pattern]?.script).toBe(await scriptName("one"));
-    expect(created[quiet.Pattern]).toBeDefined();
-    expect(created[quiet.Pattern]?.script ?? "").toBe("");
+    expect(created[quiet.Pattern]).toMatchObject({ script: null });
   });
 
   it("sends the requests that match the pattern to the Worker", async () => {
@@ -151,7 +153,23 @@ describeWithZone("WorkersRoute", () => {
     expect(await routes()).toEqual(before);
   });
 
-  it("changes the pattern and the Worker in place", async () => {
+  it("removes a Worker that was added outside notation to a route without one", async () => {
+    const { id } = (await routes())[quiet.Pattern]!;
+    await workersRouting.replaceRoute({
+      zone_id,
+      route_id: id,
+      pattern: quiet.Pattern,
+      script: await scriptName("one"),
+    });
+
+    await project.notation("deploy");
+
+    expect((await routes())[quiet.Pattern]).toMatchObject({ id, script: null });
+  });
+
+  // Cloudflare deletes a Worker's routes with the Worker, so this also shows
+  // that deploy moves the route to `two` before it deletes `one`.
+  it("changes the pattern and the Worker in place, and deletes the old Worker", async () => {
     const { id } = (await routes())[api.Pattern]!;
     const Pattern = `${host}/v2/*`;
     writeProject({
@@ -166,31 +184,18 @@ describeWithZone("WorkersRoute", () => {
       id,
       script: await scriptName("two"),
     });
+    expect(await project.workerNames()).toEqual([await scriptName("two")]);
   });
 
-  it("removes the Worker from a route in place", async () => {
+  it("removes the Worker from a route in place, and deletes the Worker", async () => {
     const Pattern = `${host}/v2/*`;
     const { id } = (await routes())[Pattern]!;
     writeProject({ "route:api": { Pattern }, "route:quiet": quiet });
     await project.notation("deploy");
 
     const updated = (await routes())[Pattern];
-    expect(updated?.id).toBe(id);
-    expect(updated?.script ?? "").toBe("");
-  });
-
-  it("removes a Worker that was added outside notation to a route without one", async () => {
-    const { id } = (await routes())[quiet.Pattern]!;
-    await workersRouting.replaceRoute({
-      zone_id,
-      route_id: id,
-      pattern: quiet.Pattern,
-      script: await scriptName("one"),
-    });
-
-    await project.notation("deploy");
-
-    expect((await routes())[quiet.Pattern]?.script ?? "").toBe("");
+    expect(updated).toMatchObject({ id, script: null });
+    expect(await project.workerNames()).toEqual([]);
   });
 
   it("creates a route again that was deleted outside notation", async () => {
@@ -204,6 +209,18 @@ describeWithZone("WorkersRoute", () => {
     const again = (await routes())[api.Pattern];
     expect(again?.script).toBe(await scriptName("one"));
     expect(again?.id).not.toBe(id);
+  });
+
+  it("creates a Worker and its route again after the Worker was deleted outside notation", async () => {
+    await workers.deleteWorker({
+      account_id: accountId,
+      id: await scriptName("one"),
+    });
+    expect((await routes())[api.Pattern]).toBeUndefined();
+
+    await project.notation("deploy");
+
+    expect((await routes())[api.Pattern]?.script).toBe(await scriptName("one"));
   });
 
   it("fails to deploy a pattern that another route has, and leaves that route", async () => {
