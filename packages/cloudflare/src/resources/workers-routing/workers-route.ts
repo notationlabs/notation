@@ -45,9 +45,9 @@ const workersRouteSchema = workersRoute.defineSchema({
   Pattern: {
     propertyType: "param",
     presence: "required",
-    // Cloudflare also accepts uppercase letters in the host name, and a pattern
-    // without a path. `checkPatternIsFree` relies on a lowercase host name. A
-    // pattern without a path is likely to be a mistake for one that ends in /*.
+    // Cloudflare also accepts uppercase letters in the host name, but then
+    // sends no requests to the route. It also accepts a pattern without a path,
+    // which is likely to be a mistake for one that ends in /*.
     value: v.pipe(
       v.string(),
       v.regex(
@@ -93,15 +93,15 @@ function explainAccess(mapped: unknown, zoneId: string): unknown {
 const hasCode = (error: unknown, code: string) =>
   error instanceof CloudflareError && error.code === code;
 
-// Cloudflare ignores the case of the host name, but not of the path.
 const lowerHost = (pattern: string) =>
   pattern.replace(/^(https?:\/\/)?[^/]*/i, (start) => start.toLowerCase());
 
 /**
- * Throws when a route other than `ownId` has the pattern. Cloudflare refuses a
- * pattern that another route has, but only when the host names have the same
- * case. It accepts `example.com/*` beside `Example.com/*`, and the new route
- * can then take the traffic of the other one.
+ * Throws when a route other than `ownId` has the pattern. Cloudflare also
+ * refuses such a pattern, but its error doesn't give the ID of the other route,
+ * and it accepts a pattern that differs in the case of the host name. In our
+ * tests, a route with uppercase letters in its host name got no requests. It is
+ * refused all the same, because Cloudflare's docs say that it matches them.
  */
 async function checkPatternIsFree(
   zoneId: string,
