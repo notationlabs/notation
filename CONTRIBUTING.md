@@ -110,8 +110,9 @@ A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 
 `pok test e2e` leaves out the tests with the tag `slow`. Today they are the
 tests of the Cloudflare container resources, which build and push images and
-wait for rollouts, and the `R2CustomDomain` test, which waits for a
-certificate. Run them with `pok test slow e2e` when you change the code they
+wait for rollouts, the `R2CustomDomain` test, which waits for a certificate,
+and the `VectorizeMetadataIndex` test, which waits for Cloudflare to process
+each change. Run them with `pok test slow e2e` when you change the code they
 test.
 
 Both commands run a turbo task for each package that has end-to-end tests.
