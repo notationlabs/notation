@@ -1168,9 +1168,13 @@ export type ResourceOperationsOptions<
    * not keep the attribute unique and several resources match, it throws an
    * error that names them, so that deploy never takes over one of several.
    *
-   * Deploy calls it to get the key of a resource that it takes over, to look
-   * up a create with an unknown outcome, and to delete the resource of a
-   * "creating" record.
+   * Deploy calls it before every create, and takes over the resource that it
+   * returns instead of calling `create`. A later destroy then deletes that
+   * resource. Leave `find` out of a class that must not take over a resource
+   * that deploy didn't create.
+   *
+   * Deploy also calls it to look up a create with an unknown outcome, and to
+   * delete the resource of a "creating" record.
    */
   find?: (params: T["params"]) => Promise<T["primaryKey"] & {}>;
   read?: (
