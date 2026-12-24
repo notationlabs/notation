@@ -148,8 +148,10 @@ priv fn start(args: Vec<str>) needs {
     let folder = if request.live { "state" } else { "fake" }
     let file = ".notation/$folder/${wanted.app}--${wanted.stage}.json"
     if request.live {
-        try { build_functions(mut wanted)? } catch {
-            EngineError { message } => fail .Failed(message),
+        if !(request.command is .Destroy) {
+            try { build_functions(mut wanted)? } catch {
+                EngineError { message } => fail .Failed(message),
+            }
         }
         provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, State.File(move file) } {
             run(request.command, wanted)?
