@@ -74,9 +74,11 @@ export const byPrice = new vectorize.VectorizeMetadataIndex("metadata:price", {
 });
 ```
 
-Deploy the metadata indexes before you insert vectors. A metadata index covers only the vectors that are inserted or upserted after it is created. If the index already has vectors, upsert them again, or a filter on the property won't find them.
+Deploy the metadata indexes before you insert vectors. A metadata index covers only the vectors that are inserted or upserted after it is created. If the index already has vectors, upsert them again. Until then, a filter treats them as if they didn't have the property.
 
 Cloudflare queues each create and delete of a metadata index. Deploy and destroy wait until Cloudflare has processed it, which usually takes one to three minutes. Changes that are queued together are processed at about the same time. If deploy stops waiting, run it again.
+
+Don't change a metadata index in your code while an interrupted change to it may still be queued. Run the same deploy again first. Otherwise a queued create can leave a metadata index that Notation has no record of, and a queued delete can remove one that your code has again.
 
 An index can have 10 metadata indexes. To swap one of 10 for another property, remove the old one from your code and deploy, then add the new one and deploy again.
 
@@ -94,7 +96,7 @@ To change the type of a property, replace the metadata index:
    @pm.run("notation", "plan --replace metadata:category --override-loss-protection metadata:category")
    ```
 
-2. Run the `notation deploy` command at the end of the plan. Until step 3 is done, filters on the property don't find the vectors that are already stored.
+2. Run the `notation deploy` command at the end of the plan. Until step 3 is done, filters treat the vectors that are already stored as if they didn't have the property.
 3. Upsert your vectors again.
 
 ## Change an index
@@ -103,7 +105,7 @@ Cloudflare can't change an index after it is created, not even its description. 
 
 To move to another embedding model and keep search working, use a second index:
 
-1. Declare another `VectorizeIndex` with a new ID and a new `IndexName`, and deploy.
+1. Declare another `VectorizeIndex` with a new ID and a new `IndexName`. Declare its metadata indexes too, with new IDs, and deploy.
 2. Insert the vectors of the new model into the new index, and change your queries to use it.
 3. Remove the old index from your code, and deploy. Deploy deletes the old index and its vectors.
 
@@ -146,6 +148,6 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 
 For a string, Cloudflare indexes only the first 64 bytes of the value.
 
-Deploy fails when the property already has a metadata index that Notation didn't create. Delete that one first.
+Deploy fails when the property already has a metadata index that Notation didn't create. Delete that one first. Don't declare the same property of an index twice, because deploy can't always notice it. Both declarations then share a metadata index, and removing either of them deletes it.
 
-`notation plan` finds a metadata index that was deleted outside Notation, and the next deploy creates it again. It doesn't compare the type with Cloudflare, so it doesn't notice a metadata index that was deleted and created again with another type.
+`notation plan` finds a metadata index that was deleted outside Notation, and the next deploy creates it again. The new one doesn't cover the vectors that are already stored. Plan doesn't compare the type with Cloudflare, so it doesn't notice a metadata index that was deleted and created again with another type.

@@ -222,7 +222,12 @@ Cloudflare queues each create and delete of a metadata index, and answers before
 - `create` has to wait, because Cloudflare drops some queued creates without an error. It keeps 10 metadata indexes for each index, and it keeps the first of several creates for the same property. `create` fails when the list has 10 others, or has the property with another type.
 - `delete` has to wait, because Cloudflare refuses a create for a property whose delete is queued, and a replace sends that create next.
 
-If deploy stops while a create is queued, the next deploy sends the create again. Cloudflare drops the second one. If the metadata index is also removed from the code before Cloudflare processes the create, the delete finds nothing, and the metadata index appears later without a record.
+If deploy stops while a create is queued, the next deploy sends the create again. Cloudflare drops the second one. A change to the code before Cloudflare has processed an interrupted change can go wrong:
+
+- If the metadata index is removed or gets another `PropertyName` while its create is queued, the delete finds nothing, and the metadata index appears later without a record.
+- If the metadata index is put back while its delete is queued, deploy still finds it and changes nothing, and Cloudflare then deletes it. The deploy after that creates it again.
+
+A list call that fails while an operation waits doesn't fail the operation. The next attempt lists again.
 
 `rejectChange` and `read` protect a metadata index in the same way as an index, because a new metadata index doesn't cover the vectors that are already stored. `rejectChange` allows a replace that only follows from a replace of the index, which `blocksDeleteOf` causes, because the new index is empty.
 

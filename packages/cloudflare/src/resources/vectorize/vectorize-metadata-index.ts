@@ -7,11 +7,7 @@ import {
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type { ListMetadataIndexesOutput } from "@notation/blueprints-cloudflare/vectorize";
-import {
-  mapToCreatedError,
-  mapToStandardCreateError,
-  mapToStandardError,
-} from "src/api/errors";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { vectorize } from "src/api/vectorize";
 import { VectorizeIndex, type VectorizeIndexInstance } from "./vectorize-index";
 
@@ -149,7 +145,7 @@ const nameOf = (key: VectorizeMetadataIndexKey) =>
   `metadata index on ${JSON.stringify(key.PropertyName)} of the Vectorize index ${key.IndexName}`;
 
 const alreadyExists = (key: VectorizeMetadataIndexKey) =>
-  `The ${nameOf(key)} already exists, and deploy didn't create it. Delete it, then deploy again.`;
+  `The ${nameOf(key)} already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, then deploy again.`;
 
 /**
  * Returns the pending error of an attempt that waits for Cloudflare to process
@@ -157,25 +153,31 @@ const alreadyExists = (key: VectorizeMetadataIndexKey) =>
  * the call was sent, so that the attempt only reads the list. `Seen` is true
  * when the list showed the change in this attempt.
  */
-const queued = (message: string, { seen = false } = {}) =>
+const queued = (
+  message: string,
+  { seen = false, cause }: { seen?: boolean; cause?: unknown } = {},
+) =>
   new ResourceOperationPendingError(message, {
+    cause,
     retryAfterMs: CHECK_INTERVAL_MS,
     callbackContext: { Queued: true, Seen: seen },
   });
 
 /**
- * Adds the callback context of {@link queued} to a pending error of the list
- * call, such as after a rate limit. Without the context, the next attempt
- * would send the create or delete again. Returns every other error unchanged.
+ * Lists the metadata indexes in an attempt that waits. An error of the call
+ * becomes a pending error, because the create or delete was already sent, and
+ * a failed read says nothing about it.
  */
-function stillQueued(error: unknown): unknown {
-  if (!ResourceOperationPendingError.is(error)) return error;
-  return new ResourceOperationPendingError(error.message, {
-    retryAfterMs: error.retryAfterMs,
-    throttled: error.throttled,
-    callbackContext: { Queued: true },
-    cause: error,
-  });
+async function listWhileQueued(
+  key: VectorizeMetadataIndexKey,
+): Promise<StoredMetadataIndex[] | undefined> {
+  try {
+    return await listMetadataIndexes(key);
+  } catch (error) {
+    throw queued(error instanceof Error ? error.message : String(error), {
+      cause: error,
+    });
+  }
 }
 
 /**
@@ -189,15 +191,7 @@ async function checkCreated(
   seen: boolean,
 ): Promise<void> {
   const notYet = `Cloudflare hasn't created the ${nameOf(params)} yet.`;
-  let stored: StoredMetadataIndex[] | undefined;
-  try {
-    stored = await listMetadataIndexes(params);
-  } catch (error) {
-    const pending = stillQueued(error);
-    throw ResourceOperationPendingError.is(pending)
-      ? pending
-      : mapToCreatedError(error);
-  }
+  const stored = await listWhileQueued(params);
   if (!stored) {
     throw new Error(
       `The Vectorize index ${params.IndexName} was deleted before Cloudflare created its metadata index on ${JSON.stringify(params.PropertyName)}.`,
@@ -238,7 +232,7 @@ async function checkCreated(
  * replace, and the new metadata index doesn't cover the vectors that are
  * already stored. Plan and deploy refuse such a replace unless both
  * `--replace` and `--override-loss-protection` name the metadata index. They
- * allow it when the Vectorize index is replaced and keeps its name.
+ * allow a replace that is only needed because the Vectorize index is replaced.
  *
  * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.3.0.
  */
@@ -267,12 +261,12 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
         });
       } catch (error) {
         const known = matchError(error, vectorize.createMetadataIndex);
-        // Throw a plain error, because deploy takes the metadata index over
-        // after a `ResourceAlreadyExistsError`.
-        if (known?.kind === "already exists") {
-          throw new Error(alreadyExists(params), { cause: error });
+        // The check above found no metadata index, so this one is most likely
+        // from an earlier attempt of this create whose response was lost. The
+        // list can lack it for some seconds. Wait for it, as after a create.
+        if (known?.kind !== "already exists") {
+          throw mapToStandardCreateError(error, { known });
         }
-        throw mapToStandardCreateError(error, { known });
       }
       throw queued(`Cloudflare hasn't created the ${nameOf(params)} yet.`);
     },
@@ -312,12 +306,7 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
         throw queued(notYet);
       }
 
-      let stored: StoredMetadataIndex[] | undefined;
-      try {
-        stored = await listMetadataIndexes(key);
-      } catch (error) {
-        throw stillQueued(error);
-      }
+      const stored = await listWhileQueued(key);
       if (!stored) return;
       if (stored.some((entry) => entry.propertyName === key.PropertyName)) {
         throw queued(notYet);
@@ -340,7 +329,7 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
       );
       if (!changed && !requested) return undefined;
       const message =
-        "Cloudflare can't change a metadata index, so a replace deletes it and creates one that doesn't cover the vectors that are already stored. Queries that filter on the property won't find those vectors until you upsert them again.";
+        "Cloudflare can't change a metadata index, so a replace deletes it and creates one that doesn't cover the vectors that are already stored. Until you upsert those vectors again, a filter treats them as if they didn't have the property.";
       // For a requested replace, the reconciler adds how to allow it.
       return requested
         ? message

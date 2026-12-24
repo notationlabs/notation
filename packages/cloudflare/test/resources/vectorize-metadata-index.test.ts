@@ -75,6 +75,11 @@ const sent = () => calls.map((call) => `${call.method} ${call.url}`);
 const queued = { Queued: true, Seen: false };
 const seen = { Queued: true, Seen: true };
 
+const listErrors: [name: string, response: () => Response][] = [
+  ["a rate limit", () => fail(400, 971, "Please wait")],
+  ["a server error", () => fail(502, 10001, "bad gateway")],
+];
+
 beforeEach(() => {
   calls.length = 0;
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
@@ -147,18 +152,19 @@ describe("create", () => {
 
     expect(error.constructor).toBe(Error);
     expect(error.message).toBe(
-      'The metadata index on "category" of the Vectorize index products already exists, and deploy didn\'t create it. Delete it, then deploy again.',
+      'The metadata index on "category" of the Vectorize index products already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, then deploy again.',
     );
     expect(sent()).toEqual([`GET ${URL}/list`]);
   });
 
-  it("doesn't take over a metadata index that appears after the check", async () => {
+  it("waits when Cloudflare has the metadata index and the list lacks it", async () => {
+    // As after a create whose response was lost.
     mock(() => list(), exists);
 
     const error = await failure(metadataIndex.create(params));
 
-    expect(error.constructor).toBe(Error);
-    expect(error.message).toContain("already exists");
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error.callbackContext).toEqual(queued);
   });
 
   it("fails when Cloudflare applied an earlier create with another type", async () => {
@@ -226,25 +232,18 @@ describe("create", () => {
     expect(sent()).toEqual([`GET ${URL}/list`]);
   });
 
-  it("reports the create as unknown when a check after it fails", async () => {
-    mock(() => fail(502, 10001, "bad gateway"));
+  it.each(listErrors)(
+    "keeps waiting, and doesn't send the create again, after %s of the list",
+    async (_name, response) => {
+      mock(response);
 
-    await expect(metadataIndex.create(params, queued)).rejects.toBeInstanceOf(
-      ResourceCreationUnknownError,
-    );
-  });
+      const error = await failure(metadataIndex.create(params, seen));
 
-  it("doesn't send the create again after a rate limit of the list", async () => {
-    mock(() => fail(400, 971, "Please wait"));
-
-    const error = await failure(metadataIndex.create(params, queued));
-
-    expect(error).toBeInstanceOf(ResourceOperationPendingError);
-    expect(error).toMatchObject({
-      throttled: true,
-      callbackContext: { Queued: true },
-    });
-  });
+      expect(error).toBeInstanceOf(ResourceOperationPendingError);
+      expect(error.callbackContext).toEqual(queued);
+      expect(sent()).toEqual([`GET ${URL}/list`]);
+    },
+  );
 
   it("sends the create on the next attempt after a rate limit of the check", async () => {
     mock(() => fail(400, 971, "Please wait"));
@@ -349,16 +348,18 @@ describe("delete", () => {
     await expect(remove()).resolves.toBeUndefined();
   });
 
-  it("doesn't send the delete again after a rate limit of the list", async () => {
-    mock(() => fail(400, 971, "Please wait"));
+  it.each(listErrors)(
+    "keeps waiting, and doesn't send the delete again, after %s of the list",
+    async (_name, response) => {
+      mock(response);
 
-    const error = await failure(remove(queued));
+      const error = await failure(remove(seen));
 
-    expect(error).toMatchObject({
-      throttled: true,
-      callbackContext: { Queued: true },
-    });
-  });
+      expect(error).toBeInstanceOf(ResourceOperationPendingError);
+      expect(error.callbackContext).toEqual(queued);
+      expect(sent()).toEqual([`GET ${URL}/list`]);
+    },
+  );
 });
 
 describe("the config of a VectorizeMetadataIndex", () => {
