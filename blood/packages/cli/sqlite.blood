@@ -1,0 +1,324 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/durable/{stores,deployment-hold}.ts. The
+// tables are those of @notation/durable, which keeps each record as a row of
+// `stores`.
+
+const RECORDS: str = "notation/resource-state"
+
+const HOLDS: str = "notation/deployment-hold"
+
+/// How long the deployment stays locked after the last write. TypeScript renews
+/// a lease of 60 seconds from a timer. This engine renews it at each write, and
+/// a single operation in the cloud can take longer than that.
+const LEASE_MILLIS: i64 = 300000
+
+/// Who is deploying. TypeScript reads and writes the same row.
+@derive(std.Json)
+priv struct Hold {
+    priv holder: Option<Holder>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Holder {
+    priv execution_id: str
+    /// Milliseconds since 1970.
+    priv expires_at: i64
+}
+
+/// Keeps the records in the database at `path`, where the TypeScript CLI keeps
+/// them. `deployment` is the app and the stage, such as `shop:dev`, and `run` is
+/// a new ID for this run of the CLI.
+pub layer State.Sqlite(move path: str, move deployment: str, move run: str): State needs {
+    std.sys.Fs, std.sys.Clock, std.sys.Random
+} {
+    let file: str = same_text(path)
+    let id: str = same_text(deployment)
+    let execution: str = same_text(run)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        if !(std.sys.Fs.exists(file) ?? true) {
+            return []
+        }
+        let db = open(file)?
+        defer db.close()
+        let states = record_states(mut db, id) catch { fault => fail unreadable(file, fault) }
+        let out: Vec<Record> = []
+        for state in states {
+            out.push(read_record(state)?)
+        }
+        out
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        let state = to_durable(notation.value(record)).encode()
+        commit(file, id, execution, UPSERT, [
+            text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
+        ])?
+    }
+
+    fn remove(record: str) fails { EngineError } {
+        commit(file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
+            text(RECORDS), text(store_id(id, record)),
+        ])?
+    }
+
+    fn lock() fails { EngineError } {
+        try { std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")? } catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not make the folder of $file" },
+        }
+        let db = open(file)?
+        defer db.close()
+        let row = new_id()?
+        let free = take_hold(mut db, row, id, execution) catch { fault => fail unreadable(file, fault) }
+        if !free {
+            fail EngineError { message: "Another deploy of $id is running. Run the command again when it has finished." }
+        }
+    }
+
+    fn unlock() {
+        try {
+            commit(file, id, execution, UPSERT, [
+                text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
+            ])?
+        } catch {
+            // The lease ends by itself.
+            EngineError { .. } => (),
+        }
+    }
+}
+
+const STORES: str = """
+CREATE TABLE IF NOT EXISTS stores (
+  instance_id TEXT PRIMARY KEY,
+  store_name TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  UNIQUE (store_name, store_id)
+)
+"""
+
+/// Adds a row, or replaces the state of the row that is there.
+const UPSERT: str = """
+INSERT INTO stores (instance_id, store_name, store_id, version, state) VALUES (?, ?, ?, 1, ?)
+ON CONFLICT (store_name, store_id) DO UPDATE SET version = version + 1, state = excluded.state
+"""
+
+priv fn unreadable(path: str, fault: bsqlite.Error) -> EngineError {
+    EngineError { message: "could not use the state in $path: ${bsqlite.error_text(fault)}" }
+}
+
+priv fn open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { EngineError } {
+    let db = bsqlite.Database.open_rw(path) catch { fault => fail unreadable(path, fault) }
+    db.set_busy_timeout(std.time.millis(5000))
+    db
+}
+
+pub fn new_id() -> str needs { std.sys.Clock, std.sys.Random } fails { EngineError } {
+    let id = std.Uuid.v7() catch {
+        std.os.Errno { .. } => fail EngineError { message: "could not get random bytes" },
+    }
+    id.text()
+}
+
+priv fn text(value: str) -> bsqlite.OwnedVal {
+    .Text(std.bytes.of_str(value))
+}
+
+/// The ID of a record's row. TypeScript encodes the deployment's ID as a part of
+/// a URL, which changes only the colon, because of what a name can contain.
+priv fn store_id(deployment: str, record: str) -> str {
+    "${deployment.replace(":", "%3A")}:$record"
+}
+
+/// The text in the first column of each row.
+priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..rows.rows.len() {
+        if rows.cell(i, 0) is .Some(.Text(bytes)) {
+            out.push(std.text.from_utf8_slice(bytes) ?? "")
+        }
+    }
+    out
+}
+
+priv fn record_states(
+    mut db: bsqlite.Database,
+    deployment: str,
+) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    // A semicolon comes after a colon, so this finds the IDs that start with the
+    // deployment and a colon.
+    let first = store_id(deployment, "")
+    let end = "${first[0..first.len() - 1]};"
+    texts(db.query_params(
+        "SELECT state FROM stores WHERE store_name = ? AND store_id >= ? AND store_id < ? ORDER BY store_id",
+        [text(RECORDS), text(first), text(end)],
+    )?)
+}
+
+priv fn read_record(state: str) -> Record fails { EngineError } {
+    let value = std.json.Value.parse(state) catch {
+        std.json.Bad { .. } => fail EngineError { message: "a record in the state is not JSON" },
+    }
+    let id = notation.at(value, "id").as_str() ?? ""
+    if value.get_view("kind").is_some() {
+        fail EngineError {
+            message: "$id is the source of a credential, which only the TypeScript CLI can deploy for now",
+        }
+    }
+    std.json.decode<Record>(from_durable(value).encode()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "the state has a record of $id that notation can't read" },
+    }
+}
+
+/// Runs a statement, if this deploy still has the deployment, and renews its
+/// lease.
+priv fn commit(
+    path: str,
+    deployment: str,
+    execution: str,
+    sql: str,
+    params: Vec<bsqlite.OwnedVal>,
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError } {
+    let row = new_id()?
+    let db = open(path)?
+    defer db.close()
+    let kept = db.transaction_immediate() { db =>
+        let ours = match read_hold(mut db, deployment)? {
+            .Some(holder) => holder.execution_id == execution,
+            .None => false,
+        }
+        if ours {
+            write_hold(mut db, row, deployment, execution)?
+            let _ = db.exec_params(sql, params)?
+        }
+        ours
+    } catch { fault => fail unreadable(path, fault) }
+    if !kept {
+        fail EngineError { message: "Another deploy of $deployment started, so this one stopped" }
+    }
+}
+
+/// Returns false if another deploy has the deployment.
+priv fn take_hold(
+    mut db: bsqlite.Database,
+    row: str,
+    deployment: str,
+    execution: str,
+) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec(STORES)?
+    db.transaction_immediate() { db =>
+        let free = match read_hold(mut db, deployment)? {
+            .Some(holder) => holder.expires_at <= now_millis(),
+            .None => true,
+        }
+        if free {
+            write_hold(mut db, row, deployment, execution)?
+        }
+        free
+    }?
+}
+
+priv fn read_hold(
+    mut db: bsqlite.Database,
+    deployment: str,
+) -> Option<Holder> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = texts(db.query_params(
+        "SELECT state FROM stores WHERE store_name = ? AND store_id = ?",
+        [text(HOLDS), text(deployment)],
+    )?)
+    if rows.is_empty() {
+        return .None
+    }
+    // Before leases, the holder was text. TypeScript reads that as expired too.
+    let hold = std.json.decode<Hold>(rows[0]) catch { std.json.Bad { .. } => return .None }
+    hold.holder
+}
+
+priv fn write_hold(
+    mut db: bsqlite.Database,
+    row: str,
+    deployment: str,
+    execution: str,
+) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let hold = Hold {
+        holder: .Some(Holder { execution_id: execution.clone(), expires_at: now_millis() + LEASE_MILLIS }),
+    }
+    let _ = db.exec_params(UPSERT, [
+        text(row), text(HOLDS), text(deployment), text(std.json.encode(hold)),
+    ])?
+}
+
+priv fn now_millis() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1000000
+}
+
+// @notation/durable writes JSON with sorted names. A value that JSON doesn't
+// have is an object with a `$type`, such as `{"$type":"undefined"}` or
+// `{"$type":"date","value":"2026-12-24T11:26:21.000Z"}`.
+
+priv fn tag_of(value: std.json.Value) -> str {
+    notation.at(value, "$$type").as_str() ?? ""
+}
+
+priv fn is_tag(name: str) -> bool {
+    match name {
+        "undefined" | "bigint" | "date" | "map" | "set" | "error" | "object" => true,
+        _ => false,
+    }
+}
+
+/// The value without the members that are `undefined`. Other values with a tag
+/// keep it, so that they are written back as they were.
+priv fn from_durable(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [from_durable(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            match tag_of(value) {
+                "undefined" => return .Null,
+                "object" => return from_durable(notation.at(value, "value")),
+                _ => (),
+            }
+            let kept: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() {
+                if tag_of(values[i]) != "undefined" {
+                    kept.insert(keys[i].clone(), from_durable(values[i]))
+                }
+            }
+            notation.value(kept)
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn to_durable(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [to_durable(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, .. } => {
+            let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
+            names.sort()
+            let sorted: Map<str, std.json.Value> = Map.new()
+            for name in names {
+                sorted.insert(name.clone(), to_durable(value.get(name) ?? .Null))
+            }
+            let out = notation.value(sorted)
+            if !names.contains("$$type") || is_tag(tag_of(value)) {
+                return out
+            }
+            // A member of the user's own is called `$type`.
+            let wrapped: Map<str, std.json.Value> = Map.new()
+            wrapped.insert("$$type", notation.value("object"))
+            wrapped.insert("value", move out)
+            notation.value(wrapped)
+        },
+        _ => value.clone(),
+    }
+}

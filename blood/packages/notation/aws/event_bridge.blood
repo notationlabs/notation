@@ -6,6 +6,7 @@ namespace aws
 /// event, whose detail is the parameter:
 ///
 ///     @derive(aws.EventBus)
+///     @aws.EventBus(id: "order-events")
 ///     pub service OrderEvents {
 ///         fn order_placed(order: Order)
 ///         fn order_shipped(shipment: Shipment)
@@ -24,6 +25,7 @@ namespace aws
 /// `shop`. If you rename either, rules in other apps stop matching the events.
 @deriver(
     derive_event_bus,
+    attrs: notation.ServiceAttrs,
     outputs: [
         "struct {T}.Bus",
         "layer {T}.Sim",
@@ -136,7 +138,7 @@ priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
     let event_def = std.meta.declared_use(s, "aws.Event")?
     let bus_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
 
-    let id_e = std.meta.str_lit(mut b, notation.node_id(info.path))
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "aws.EventBus")?)
     let path_e = std.meta.str_lit(mut b, info.path)
     let source_e = std.meta.str_lit(mut b, info.path.split(".")[0])
     let detail = std.meta.param(mut b, 0)

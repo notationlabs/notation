@@ -16,6 +16,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
         key: ["AccountId", "ScriptName"],
+        hidden: ["CodeFilePath"],
         defaults,
         keep: .Some("A Worker can't move to another Cloudflare account, and replacing it would delete the one in the old account. Set CLOUDFLARE_ACCOUNT_ID back. To deploy to the other account, first destroy this deployment with the old account, or deploy to another stage."),
     }

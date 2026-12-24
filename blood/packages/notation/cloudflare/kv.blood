@@ -9,9 +9,11 @@ namespace cloudflare
 ///     fn put(key: str, value: u64)
 ///
 /// A service inside another one uses the same namespace. So `ViewCounts.Read`
-/// can have only `get`, for functions that don't write to `ViewCounts`.
+/// can have only `get`, for functions that don't write to `ViewCounts`. Both
+/// have the same ID.
 @deriver(
     derive_kv,
+    attrs: notation.ServiceAttrs,
     outputs: ["layer {T}.Sim", "fn {T}.kv"],
     uses: [notation.Infra, notation.Sim, Provider, declare_kv, sim_get, sim_put],
 )
@@ -59,7 +61,7 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Provider")?)
     let unit_ty = std.meta.push_ty(mut b, .Unit)
-    let id_e = std.meta.str_lit(mut b, notation.node_id(info.path))
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "cloudflare.Kv")?)
     let path_e = std.meta.str_lit(mut b, notation.outer_service(info.path))
 
     let ops: Vec<std.meta.ImplFn> = []

@@ -36,16 +36,49 @@ impl std.Show for Id {
 /// The ID that infra code gives to `declared_by`, such as `aws.api`. An ID that
 /// isn't valid stops the plan.
 pub fn checked_id(declared_by: str, text: str) -> Id needs { Infra } {
-    let valid = !text.is_empty() && text.len() <= 64
+    if is_id(text) {
+        return Id.new(text)
+    }
+    Infra.refuse("the ID \"$text\" of $declared_by must be $ID_RULE")
+    Id.new("invalid")
+}
+
+const ID_RULE: str = "1 to 64 letters, digits, hyphens or underscores"
+
+priv fn is_id(text: str) -> bool {
     for i in 0..text.len() {
         let c = text.byte(i)
         let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
         let digit = c >= 48 && c <= 57
-        valid = valid && (letter || digit || c == '-' || c == '_')
+        if !(letter || digit || c == '-' || c == '_') {
+            return false
+        }
     }
-    if valid {
-        return Id.new(text)
+    !text.is_empty() && text.len() <= 64
+}
+
+/// The attribute of a derive that goes on a service.
+pub struct ServiceAttrs {
+    /// The ID of the resource. Changing it replaces the resource.
+    pub id: str = ""
+}
+
+/// The ID in the attribute of the service that a derive is on, which is for the
+/// trait `derived`, such as `aws.Queue`.
+pub fn service_id(s: std.meta.Schema, derived: str) -> str fails { std.meta.Refused } {
+    let id = ""
+    if std.meta.def_info(s, s.target).shape is .Service { attrs, .. } {
+        for attr in attrs {
+            if std.meta.def_info(s, attr.by).path == derived {
+                id = std.meta.attr_str(attr.args, "id", "")?
+            }
+        }
     }
-    Infra.refuse("the ID \"$text\" of $declared_by must be 1 to 64 letters, digits, hyphens or underscores")
-    Id.new("invalid")
+    if id.is_empty() {
+        fail std.meta.Refused { field: "", reason: "the service needs an ID, such as `@$derived(id: \"orders\")`" }
+    }
+    if !is_id(id) {
+        fail std.meta.Refused { field: "", reason: "the ID \"$id\" must be $ID_RULE" }
+    }
+    id
 }

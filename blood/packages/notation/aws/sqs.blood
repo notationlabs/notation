@@ -3,9 +3,15 @@ namespace aws
 // TypeScript: packages/aws/src/sqs/queue.ts
 
 /// Makes a service an SQS queue. Its operation is `send`, which takes a message:
-/// `fn send(order: Order)`.
+///
+///     @derive(aws.Queue)
+///     @aws.Queue(id: "orders")
+///     pub service Orders {
+///         fn send(order: Order)
+///     }
 @deriver(
     derive_queue,
+    attrs: notation.ServiceAttrs,
     outputs: ["layer {T}.Sim", "layer {T}.Live", "fn {T}.queue", "fn {T}.queue_with"],
     uses: [
         notation.Infra,
@@ -115,7 +121,7 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         // A function would take it from a request, not from the body.
         fail std.meta.Refused { field: "", reason: "the messages of a queue are a struct or an enum" }
     }
-    let id = notation.node_id(info.path)
+    let id = notation.service_id(s, "aws.Queue")?
 
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)

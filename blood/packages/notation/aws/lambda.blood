@@ -42,8 +42,10 @@ pub struct Function<E, C = ()> {
     pub claims: Option<fn(C) -> ()> = .None
 }
 
-@derive(Copy)
 pub struct LambdaOptions {
+    /// The function's ID. Without it, the ID comes from the function's name, as
+    /// `views-count` for `runtime.views.count`. Changing it replaces the function.
+    pub id: Option<str> = .None
     /// Seconds that the function may run for each event. Lambda's default is 3.
     pub timeout: Option<u64> = .None
     /// Megabytes of memory. Lambda's default is 128.
@@ -239,10 +241,11 @@ priv fn allow_calls(id: str, function: notation.Id, principal: str, source: nota
 ///
 /// The `notation` command builds the code, and gives the zip file its params.
 pub fn declare_lambda<E, C>(
-    name: str,
+    default_id: str,
     signature: notation.Signature,
     options: LambdaOptions,
 ) -> Function<E, C> needs { Infra } {
+    let name = options.id.clone() ?? default_id.clone()
     let id = notation.checked_id("a function", name)
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })

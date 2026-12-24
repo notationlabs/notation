@@ -102,6 +102,7 @@ test "a function gets the detail of an event, and a schedule's event as a Tick" 
 }
 
 @derive(EventBus)
+@EventBus(id: "test-events")
 priv service TestEvents {
     fn order_placed(order: TestOrder)
 }

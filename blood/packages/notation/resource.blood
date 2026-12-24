@@ -14,6 +14,9 @@ pub struct Kind {
     /// The params that can only change by replacing the resource. The params in
     /// `key` are always fixed.
     pub fixed: Vec<str> = []
+    /// The params that only an operation needs, such as the path of a file. They
+    /// aren't saved, and a change of them alone does nothing.
+    pub hidden: Vec<str> = []
     /// Whether the cloud can change the resource at all.
     pub updates: bool = true
     /// The value that the cloud gives to a param that is left out.

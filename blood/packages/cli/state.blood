@@ -2,28 +2,35 @@ namespace notation.cli
 
 // TypeScript: packages/state/src/state.ts
 
-/// What deploy last did to a resource.
+/// What deploy last did to a resource. This is TypeScript's `StateNode`, with
+/// the same names, so that either version can deploy what the other one did.
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Record {
     pub id: str
     @std.Json(rename: "type")
     pub kind: str
-    pub group: Option<notation.Group> = .None
+    /// The package that has the type.
+    pub provider: str
+    pub group: Option<notation.Group>
+    /// The params that the code gives, without a generated name. TypeScript
+    /// makes the resource from this when the code no longer has it.
+    pub config: Map<str, std.json.Value>
     /// The params that the resource was given, with every output resolved.
     pub params: Map<str, std.json.Value>
     /// What the cloud returned.
-    pub outputs: Map<str, std.json.Value> = Map.new()
+    pub output: Map<str, std.json.Value> = Map.new()
     pub depends_on: Vec<str> = []
-    pub last_operation: Operation = .Create
-    pub last_operation_at: str = ""
+    /// An update that started. The cloud may have the old or the new values.
+    @std.Json(omit_empty)
+    pub pending_update: Option<PendingUpdate> = .None
     /// The resource was made or changed, but not read after that.
     pub needs_read: bool = false
-    /// The params that an update started to change. The cloud may have the old
-    /// or the new values.
-    pub pending: Vec<str> = []
+    pub last_operation: Operation = .Create
+    pub last_operation_at: str = ""
     /// The old instances that a replacement left, which deploy still has to
     /// delete.
+    @std.Json(omit_empty)
     pub retired: Vec<Retired> = []
 }
 
@@ -38,13 +45,23 @@ pub enum Operation {
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
+pub struct PendingUpdate {
+    pub depends_on: Vec<str>
+    /// The params that change.
+    pub fields: Vec<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Retired {
+    pub config: Map<str, std.json.Value>
     pub params: Map<str, std.json.Value>
-    pub outputs: Map<str, std.json.Value>
+    pub output: Map<str, std.json.Value>
+    pub depends_on: Vec<str>
     pub retired_at: str
 }
 
-/// The records of a deployment. The durable engine will be another layer.
+/// The records of a deployment.
 pub service State {
     fn records() -> Vec<Record> fails { EngineError }
     /// Adds the record, or replaces the one with the same ID.
@@ -64,7 +81,7 @@ priv struct StateFile {
     priv resources: Vec<Record>
 }
 
-/// Keeps the records in the JSON file at `path`.
+/// Keeps the records in the JSON file at `path`, for the fake cloud.
 pub layer State.File(move path: str): State needs { std.sys.Fs } {
     let file: str = same_text(path)
 
@@ -143,8 +160,25 @@ pub fn Record.instance(r: Record) -> notation.Instance {
         id: r.id.clone(),
         kind: r.kind.clone(),
         params: r.params.clone(),
-        outputs: r.outputs.clone(),
+        outputs: r.output.clone(),
     }
+}
+
+/// The resources that this one may use, with those of an update that didn't
+/// finish and of the old instances.
+pub fn Record.needs(r: Record) -> Vec<str> {
+    let out = r.depends_on.clone()
+    if r.pending_update is .Some(update) {
+        for id in update.depends_on {
+            out.push(id.clone())
+        }
+    }
+    for old in r.retired {
+        for id in old.depends_on {
+            out.push(id.clone())
+        }
+    }
+    out
 }
 
 /// The record with the ID.

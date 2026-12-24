@@ -37,6 +37,9 @@ pub struct Endpoint<E> {
 }
 
 pub struct WorkerOptions {
+    /// The function's ID. Without it, the ID comes from the function's name, as
+    /// `views-count` for `runtime.views.count`. Changing it replaces the function.
+    pub id: Option<str> = .None
     /// Cloudflare runs the Worker as its runtime behaved on this date.
     pub compatibility_date: std.time.Date
 }
@@ -48,9 +51,6 @@ priv struct ScriptParams {
 }
 
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
-    if notation.node_id(std.meta.def_info(s, s.target).path).contains("_") {
-        return .Refuse { field: "", reason: "a Worker's name and namespace can't have an underscore" }
-    }
     try {
         notation.derive_function(s, .{
             name: "worker",
@@ -70,10 +70,14 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
 /// The code has no params yet, as those depend on how a Blood function is built
 /// for Workers.
 pub fn declare_worker<E>(
-    name: str,
+    default_id: str,
     signature: notation.Signature,
     options: WorkerOptions,
 ) -> Endpoint<E> needs { Infra } {
+    let name = options.id.clone() ?? default_id.clone()
+    if name.contains("_") {
+        notation.Infra.refuse("the ID \"$name\" of a Worker can't have an underscore. Set another with the option id")
+    }
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
         id: "worker:$name:code",

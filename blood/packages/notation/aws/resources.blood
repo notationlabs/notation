@@ -113,6 +113,14 @@ pub fn update(
     }
 }
 
+/// An output of the resource, or a value that is made from its outputs.
+pub fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+    if i.kind == "aws/lambda/LambdaFunction" && name == "InvocationUri" {
+        return function.invocation_uri(i.output("FunctionArn")?)
+    }
+    i.output(name)
+}
+
 pub fn delete(i: notation.Instance) needs { Client } fails { notation.Fault } {
     match i.kind {
         "aws/lambda/LambdaLogGroup" => log_group.delete(i)?,

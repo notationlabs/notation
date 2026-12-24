@@ -85,7 +85,7 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     }
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
-        i.output(name)
+        aws.output(i, name)
     }
 }
 

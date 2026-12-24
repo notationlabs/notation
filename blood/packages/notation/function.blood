@@ -9,12 +9,11 @@ pub fn replied_nothing(result: ()) -> Reply {
     .Ok("null")
 }
 
-/// The ID of the function or the service at `path`: its name, after the
-/// namespaces that are inside `runtime`. `shop.runtime.views.count` is
-/// `views-count`, and `shop.ViewCounts` is `view-counts`. A service inside
-/// another one has the ID of the outer one.
-pub fn node_id(path: str) -> str {
-    let parts = outer_service(path).split(".")
+/// The ID of the function at `path`, unless its options give another: its name,
+/// after the namespaces that are inside `runtime`. `shop.runtime.views.count` is
+/// `views-count`.
+priv fn function_id(path: str) -> str {
+    let parts = path.split(".")
     // Without a `runtime` namespace, only the app's own is left out.
     let start: u64 = 1
     for i in 0..parts.len() {
@@ -206,7 +205,7 @@ pub fn derive_function(
     let run = catch_errors(s, mut b, replied, errors)?
 
     let declare_fn = std.meta.declared_use(s, node.declare)?
-    let id_e = std.meta.str_lit(mut b, node_id(info.path))
+    let id_e = std.meta.str_lit(mut b, function_id(info.path))
     let path_e = std.meta.str_lit(mut b, info.path)
     let needs_e = std.meta.str_lit(mut b, std.text.join(need_paths, " "))
     let plain_e = std.meta.str_lit(mut b, std.text.join(plain, " "))

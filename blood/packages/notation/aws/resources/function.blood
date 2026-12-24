@@ -9,7 +9,18 @@ pub fn kind() -> notation.Kind {
         name: .Some(notation.NameRule { param: "FunctionName", max: 64 }),
         key: ["FunctionName"],
         fixed: ["PackageType"],
+        hidden: ["CodeFilePath"],
     }
+}
+
+/// The address that API Gateway calls the function at. TypeScript:
+/// `getLambdaInvocationUri` in packages/aws/src/resources/templates/arn.ts.
+pub fn invocation_uri(arn: std.json.Value) -> Option<std.json.Value> {
+    let text = arn.as_str() ?? return .None
+    let region_name = text.split(":").get_cloned(3) ?? return .None
+    .Some(notation.value(
+        "arn:aws:apigateway:$region_name:lambda:path/2015-03-31/functions/$text/invocations",
+    ))
 }
 
 /// The params that Lambda has under the same name.

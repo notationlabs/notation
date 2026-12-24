@@ -121,7 +121,7 @@ priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
             id: record.id.clone(),
             kind: record.kind.clone(),
             params: old.params.clone(),
-            outputs: old.outputs.clone(),
+            outputs: old.output.clone(),
         }
         Progress.line("… delete ${i.id} ${i.kind} (the instance that a replace retired)")
         delete_instance(i)?
@@ -243,9 +243,16 @@ priv fn apply(
         if options.detect_drift {
             undo_drift(resource, record, params, kind)?
         }
-        if !same_ids(record.depends_on, resource.depends_on) {
-            record.depends_on = resource.depends_on.clone()
-            State.write(record)?
+        let provider = provider_of(resource.kind)
+        if !same_ids(record.depends_on, resource.depends_on)
+            || record.provider != provider
+            || record.group != resource.group {
+            // Read again, because putting drift back writes the record too.
+            let latest = record_of(State.records()?, resource.id) ?? record.clone()
+            latest.depends_on = resource.depends_on.clone()
+            latest.provider = move provider
+            latest.group = resource.group.clone()
+            State.write(latest)?
         }
         return
     }
@@ -262,8 +269,10 @@ priv fn apply(
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
+            config: record.config.clone(),
             params: record.params.clone(),
-            outputs: record.outputs.clone(),
+            output: record.output.clone(),
+            depends_on: record.needs(),
             retired_at: now(),
         })
         create(resource, params, retired, .Some(record))?
@@ -273,6 +282,34 @@ priv fn apply(
     delete_retired(record)?
     delete_record(record)?
     create(resource, params, [], .None)?
+}
+
+/// The package that has the type in TypeScript, which the record names.
+priv fn provider_of(kind: str) -> str {
+    "@notation/${kind.split("/")[0]}/resources"
+}
+
+/// The params that a record keeps.
+priv fn saved(kind: str, params: Map<str, std.json.Value>) -> Map<str, std.json.Value> needs { Cloud } {
+    let out = params.clone()
+    if Cloud.kind(kind, params) is .Some(found) {
+        for name in found.hidden {
+            let _ = out.remove(name)
+        }
+    }
+    out
+}
+
+/// The params that the code gives. Deploy adds those that it makes, such as a
+/// generated name.
+priv fn config_of(resource: notation.Resource, params: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in resource.params.keys_view() {
+        if params.get_cloned(name) is .Some(value) {
+            out.insert(name.clone(), move value)
+        }
+    }
+    out
 }
 
 priv fn same_ids(a: Vec<str>, b: Vec<str>) -> bool {
@@ -320,9 +357,11 @@ priv fn create(
     let record = Record {
         id: resource.id.clone(),
         kind: resource.kind.clone(),
+        provider: provider_of(resource.kind),
         group: resource.group.clone(),
-        params: params.clone(),
-        outputs: Map.new(),
+        config: saved(resource.kind, config_of(resource, params)),
+        params: saved(resource.kind, params),
+        output: Map.new(),
         depends_on: resource.depends_on.clone(),
         last_operation: .Creating,
         last_operation_at: now(),
@@ -332,14 +371,15 @@ priv fn create(
     // the resource.
     State.write(record)?
     let i = record.instance()
+    i.params = params.clone()
     started("create", i)
     try {
-        record.outputs = Cloud.create(i)?
+        record.output = Cloud.create(i)?
         record.needs_read = true
     } catch {
         notation.Fault.Exists(text) => {
             match look(i)? {
-                .Some(outputs) => record.outputs = move outputs,
+                .Some(outputs) => record.output = move outputs,
                 .None => fail EngineError { message: "${i.id} failed: $text" },
             }
         },
@@ -379,14 +419,14 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
             fault => fail failed(i, fault),
         }
         let next = record.clone()
-        for (name, value) in entries(record.outputs) {
+        for (name, value) in entries(record.output) {
             if !outputs.contains(name) {
                 outputs.insert(name.clone(), value.clone())
             }
         }
-        next.outputs = move outputs
+        next.output = move outputs
         next.needs_read = false
-        next.pending = []
+        next.pending_update = .None
         State.write(next)?
         return next
     }
@@ -402,14 +442,18 @@ priv fn recover(record: Record) -> Option<Record> needs { Tools } fails { Engine
         .None => return .None,
     }
     let next = record.clone()
+    let missing: Vec<str> = []
     for name in record.params.keys_view() {
         if outputs.get_cloned(name) is .Some(value) {
             next.params.insert(name.clone(), value)
         } else {
-            next.pending.push(name.clone())
+            missing.push(name.clone())
         }
     }
-    next.outputs = move outputs
+    next.output = move outputs
+    if !missing.is_empty() {
+        next.pending_update = .Some(PendingUpdate { depends_on: record.depends_on.clone(), fields: move missing })
+    }
     next.last_operation = .Create
     State.write(next)?
     .Some(next)
@@ -422,22 +466,27 @@ priv fn update(
     changed: Vec<str>,
 ) needs { Tools } fails { EngineError } {
     let before = record.clone()
-    before.pending = changed.clone()
+    before.pending_update = .Some(PendingUpdate {
+        depends_on: resource.depends_on.clone(),
+        fields: changed.clone(),
+    })
     State.write(before)?
     let next = Record {
         id: resource.id.clone(),
         kind: resource.kind.clone(),
+        provider: provider_of(resource.kind),
         group: resource.group.clone(),
-        params: params.clone(),
-        outputs: record.outputs.clone(),
+        config: saved(resource.kind, config_of(resource, params)),
+        params: saved(resource.kind, params),
+        output: record.output.clone(),
         depends_on: resource.depends_on.clone(),
         last_operation: .Update,
         last_operation_at: now(),
         needs_read: true,
-        pending: [],
         retired: record.retired.clone(),
     }
     let i = next.instance()
+    i.params = params.clone()
     started("update", i)
     try { Cloud.update(i, changed)? } catch { fault => fail failed(i, fault) }
     State.write(next)?

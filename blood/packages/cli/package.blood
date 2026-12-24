@@ -2,5 +2,8 @@ Package {
     name: "notation_cli"
     version: "0.1.0"
     entry: "notation.cli.main"
-    deps: [Dep { name: "notation", source: .Path { path: "../notation" } }]
+    deps: [
+        Dep { name: "notation", source: .Path { path: "../notation" } },
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
+    ]
 }

@@ -145,18 +145,23 @@ priv fn start(args: Vec<str>) needs {
 } fails { CliError } {
     let request = parse(args)?
     let wanted = declared(request.stage)?
-    let folder = if request.live { "state" } else { "fake" }
-    let file = ".notation/$folder/${wanted.app}--${wanted.stage}.json"
     if request.live {
         if !(request.command is .Destroy) {
             try { build_functions(mut wanted)? } catch {
                 EngineError { message } => fail .Failed(message),
             }
         }
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, State.File(move file) } {
+        // The TypeScript CLI reads the same variable.
+        let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
+        let deployment = "${wanted.app}:${wanted.stage}"
+        let id = new_id() catch { EngineError { message } => fail .Failed(message) }
+        provide {
+            aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, State.Sqlite(move file, move deployment, move id)
+        } {
             run(request.command, wanted)?
         }
     } else {
+        let file = ".notation/fake/${wanted.app}--${wanted.stage}.json"
         provide { Cloud.Fake, State.File(move file) } {
             run(request.command, wanted)?
         }

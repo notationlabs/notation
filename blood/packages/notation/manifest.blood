@@ -64,4 +64,13 @@ pub struct Group {
     @std.Json(rename: "type")
     pub kind: str
     pub id: str
+    /// The groups that contain this one, from the outermost.
+    pub parents: Vec<GroupId> = []
+}
+
+@derive(std.Json, Eq)
+pub struct GroupId {
+    @std.Json(rename: "type")
+    pub kind: str
+    pub id: str
 }

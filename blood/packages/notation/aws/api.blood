@@ -44,9 +44,9 @@ priv struct IntegrationParams {
     priv api_id: notation.Output
     priv integration_type: str
     priv integration_method: str
-    /// The function's ARN. TypeScript gives the longer invocation URI, which has
-    /// the region in it. An HTTP API takes both.
     priv integration_uri: notation.Output
+    /// An HTTP API takes this and doesn't keep it.
+    priv passthrough_behavior: str
     priv payload_format_version: str
     priv connection_type: str
 }
@@ -162,7 +162,8 @@ priv fn route(
                 api_id: notation.output(api_resource, "ApiId"),
                 integration_type: "AWS_PROXY",
                 integration_method: "POST",
-                integration_uri: notation.output(lambda, "FunctionArn"),
+                integration_uri: notation.output(lambda, "InvocationUri"),
+                passthrough_behavior: "WHEN_NO_MATCH",
                 payload_format_version: "2.0",
                 connection_type: "INTERNET",
             }),

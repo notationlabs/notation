@@ -122,7 +122,7 @@ pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fail
 /// The deployed resources, with each one before those it needs. This is the
 /// order to delete them in.
 pub fn deletion_order(records: Vec<Record>) -> Vec<Record> fails { PlanError } {
-    let ids = in_order([Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in records])?
+    let ids = in_order([Link { id: r.id.clone(), depends_on: r.needs() } for r in records])?
     let out: Vec<Record> = []
     let i = ids.len()
     while i > 0 {
@@ -253,6 +253,10 @@ pub fn compare(
         .Some(rule) => rule.param.clone(),
         .None => "",
     }
+    let pending = match record.pending_update {
+        .Some(update) => update.fields.clone(),
+        .None => [],
+    }
     let names: Vec<str> = [name.clone() for name in after.keys_view()]
     for name in before.keys_view() {
         if !after.contains(name) {
@@ -264,10 +268,13 @@ pub fn compare(
             // Deploy made this name, so it isn't in the code.
             continue
         }
+        if kind.hidden.contains(name) {
+            continue
+        }
         let left_out = kind.defaults.get_cloned(name) ?? .Null
         let old = before.get_cloned(name) ?? left_out.clone()
         let new = after.get_cloned(name) ?? left_out.clone()
-        if notation.same(old, new) && !record.pending.contains(name) {
+        if notation.same(old, new) && !pending.contains(name) {
             continue
         }
         change.names.push(name.clone())
