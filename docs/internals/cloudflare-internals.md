@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Durable Objects, Workflows, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workflows, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workflows,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord`, whose key has the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord`, whose key has the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, and `VectorizeIndex` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, and `Workflow` block accidental account moves.
 
 ## Workers
 
@@ -83,7 +83,7 @@ For `worker()` declarations with `code.type === "file"`, `readEntryExports(file,
 
 A version holds every binding of the Worker, so a binding that it leaves out, a secret too, is gone from it. `WorkerScript` handles secrets as follows:
 
-| Phase   | Behaviour                                                                                                                                                                                                            |
+| Phase   | Behaviour                                                                                                                                                                                                           |
 | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Create  | The version sends every `Secrets` entry as a `secret_text` binding                                                                                                                                                  |
 | Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
@@ -175,12 +175,12 @@ Checking the source state record prevents silent data loss, and `listAccountName
 
 `kvOperations` (`packages/cloudflare/src/resources/kv/kv-operations.ts`) uses the Blueprints `KV` client (`packages/cloudflare/src/api/kv.ts`) to coordinate eventual consistency across `create` and `update`:
 
-| Phase | Behaviour |
-| :--- | :--- |
-| Pre-write check | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
-| Write | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim |
-| Propagation retry | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
-| Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text` |
+| Phase                    | Behaviour                                                                          |
+| :----------------------- | :--------------------------------------------------------------------------------- |
+| Pre-write check          | Calls `keyExists` via paginated `kv.listKeys` on `create` when `!context?.Written` |
+| Write                    | Sends raw UTF-8 bytes via `kv.putValue` so `\n` and `\r\n` are preserved verbatim  |
+| Propagation retry        | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
+| Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text`     |
 
 The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudflare's key list reflects writes and deletes immediately, whereas a value read that misses a key is cached for up to ~60 seconds and would hide the subsequent write from `confirmWrite`. On `create`, `putValue` errors map through `mapToStandardCreateError` and `confirmWrite` errors map through `mapToCreatedError`; on `update`, both map through `mapToStandardError`. Both `NamespaceNotFound` (`10013`, observed for up to ~20 seconds on newly created namespaces) and `confirmWrite` set `retryAfterMs: WRITE_CHECK_INTERVAL_MS` (`2_000` ms, spanning ~60 seconds across the engine's 30-attempt default) and preserve `callbackContext: { Written: true }` once `putValue` succeeds so retries skip the write.
 
@@ -224,6 +224,20 @@ Cloudflare rewrites the name and the value of a record when it stores them, and 
 Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create`, and an `update` that changes `RecordName`, first read the zone and check that `RecordName` ends with the zone's name.
 
 `update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
+
+## Workflows
+
+A Cloudflare workflow runs the version that its Worker had at the workflow's last `PUT`, so deploy has to send the `PUT` again after each new version of the Worker. The reconciler doesn't update a resource only because its dependency changed. `Workflow` (`packages/cloudflare/src/resources/workflows/workflow.ts`) therefore records the Worker's version in the param `ScriptVersionId`, which it takes from the output `VersionId` of `WorkerScript`. The `PUT` doesn't send the param.
+
+`deriveParams` returns `ScriptName` and `ScriptVersionId` as output refs, and doesn't read the output. When a deploy replaces the Worker, plan doesn't know the new Worker's outputs. If `deriveParams` read one, every derived param would be unknown at plan. An unknown `AccountId` looks like a replace, so `rejectChange` would refuse the deploy.
+
+`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`.
+
+The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
+
+Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
+
+A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
 
 ## Containers
 
@@ -320,13 +334,13 @@ During `deployStateless`, each driver receives a `StatelessDeployContext` (`unti
 
 `observeWorkerVersion` inspects live state before deciding whether to publish:
 
-| Observed Cloudflare state | Result |
-| :--- | :--- |
-| `listDeployments` returns `10007`, `listVersions` returns `404`/`10007`, or `getVersion` returns a non-throttled pending error | Returns `"pending"` and retries |
-| No serving deployment and no uploaded versions | Returns `"empty"` |
-| Gradual rollout or `< 100%` traffic allocation | `versionForUpdate` throws immediately |
-| Upload exists with no deployment, or `newest !== serving` (rollback or undeployed upload) | Fails with an explicit reason instead of overwriting |
-| Single serving version equals `newest` | Fetches `modules`, hashes `content_base64` with SHA-256, and compares `MainModule`, `CodeSha256`, `CompatibilityDate`, and sorted `CompatibilityFlags` |
+| Observed Cloudflare state                                                                                                      | Result                                                                                                                                                 |
+| :----------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listDeployments` returns `10007`, `listVersions` returns `404`/`10007`, or `getVersion` returns a non-throttled pending error | Returns `"pending"` and retries                                                                                                                        |
+| No serving deployment and no uploaded versions                                                                                 | Returns `"empty"`                                                                                                                                      |
+| Gradual rollout or `< 100%` traffic allocation                                                                                 | `versionForUpdate` throws immediately                                                                                                                  |
+| Upload exists with no deployment, or `newest !== serving` (rollback or undeployed upload)                                      | Fails with an explicit reason instead of overwriting                                                                                                   |
+| Single serving version equals `newest`                                                                                         | Fetches `modules`, hashes `content_base64` with SHA-256, and compares `MainModule`, `CodeSha256`, `CompatibilityDate`, and sorted `CompatibilityFlags` |
 
 Waiting up to 20 seconds (`resumeAfter`) before treating an existing owned Worker as `"empty"` protects interrupted installs. Cloudflare soak tests saw `listDeployments` lag up to 14.3 seconds after a version deploy, so an immediate `"empty"` read could otherwise publish a second copy of an already-published version.
 
