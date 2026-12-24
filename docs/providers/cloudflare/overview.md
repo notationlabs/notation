@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, KV, R2, Vectorize, DNS, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, Workflows, KV, R2, Vectorize, DNS, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -20,7 +20,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 
 | Account permission | Needed for |
 | :--- | :--- |
-| `Workers Scripts: Edit` | The managed state store, Workers, Durable Objects and `workers.dev` URLs |
+| `Workers Scripts: Edit` | The managed state store, Workers, Durable Objects, Workflows and `workers.dev` URLs |
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, or `VectorizeIndex` fails replacement checks rather than destroying live resources in another account.
+Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, or `Workflow` fails replacement checks rather than destroying live resources in another account.
 
 ## Quickstart
 
@@ -226,7 +226,7 @@ The `orders` Worker is public. Anyone who has its URL can call it until you dele
 | :--- | :--- |
 | `@notation/cloudflare/workers` | Worker and Durable Object declarations, binding helpers, and handler types |
 | `@notation/cloudflare/kv` | Schema-validated JSON documents for Workers KV |
-| `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across eight service namespaces |
+| `@notation/cloudflare/resources` | Low-level Cloudflare resource classes across nine service namespaces |
 | `@notation/cloudflare/services` | Managed `stateStore` for project config |
 | `@notation/cloudflare/stateless` | Stateless KV, Worker, and `stateCoordinator` resources for stateless deployments |
 
@@ -249,6 +249,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | Namespace | Resources |
 | :--- | :--- |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
+| `workflows` | `Workflow` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `r2` | `R2Bucket` |
 | `vectorize` | `VectorizeIndex` |
@@ -263,4 +264,4 @@ Cloudflare services enforce different character sets, separators, and length lim
 
 - **Generated names (`<app>--<stage>--<base>-<instance>`, create-first replacement)** – Workers (`$worker`, `worker()`, `WorkerScript`) accept an `id` of 1–63 characters (`[a-z0-9-]`, no leading or trailing hyphen) with `ScriptName` capped at 54 characters; `AccountToken` `Name` is capped at 120 characters; `SecretsStoreSecret` `Name` is capped at 255 characters.
 - **Validated identifiers** – `$durableObject` and `kvJson()` accept an `id` of 1–64 characters (`[A-Za-z0-9_-]`); `ContainerApplication` names use single hyphens (`<app>-<stage>-<id>-<hash>`, max 253 bytes, no leading digit or hyphen, no trailing hyphen, no `--`); default `ContainerImage` repositories use `<app>--<stage>--<id>`.
-- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place).
+- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `Workflow` requires an immutable `WorkflowName` (1–64 characters, `[A-Za-z0-9_-]`, no leading hyphen); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place).
