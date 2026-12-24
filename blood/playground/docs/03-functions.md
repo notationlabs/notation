@@ -66,10 +66,7 @@ shop.runtime.checkout needs shop.Orders, but the infra code doesn't declare it
 To set options, use `lambda_with`:
 
 ```blood
-runtime.ship.lambda_with(.{
-    timeout: .Some(30),
-    memory: .Some(256),
-})
+runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256))
 ```
 
 | Option | Unit | Lambda's default |

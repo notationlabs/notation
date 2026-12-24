@@ -24,7 +24,7 @@ It finds the routes and the receivers in the infrastructure that you declared. I
 
 `-H 'X-Tenant: acme'` adds a header.
 
-If a function fails, `sim` does what the API or the queue would do. Order a `cake` to get a 409, or a `piano` to see a message fail until it reaches `failed-orders`. Retries run immediately, but on AWS each one waits for the queue's visibility timeout.
+If a function fails, `sim` does what the API or the queue would do. Order a `cake` to get a 409, or a `piano` to see a message fail until it reaches `orders-failed`. Retries run immediately, but on AWS each one waits for the queue's visibility timeout.
 
 To run a function, `sim` writes a small program that provides its services:
 

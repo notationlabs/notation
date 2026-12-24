@@ -43,6 +43,7 @@ priv struct RouteParams {
 
 /// Declares an HTTP API, with a default stage that deploys each change.
 pub fn api(options: ApiOptions) -> Api needs { Infra } {
+    let id = notation.checked_id("aws.api", options.id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "API Gateway", id: options.id.clone() })
     notation.Infra.declare(notation.Resource {
         id: "api:${options.id}",
@@ -60,7 +61,7 @@ pub fn api(options: ApiOptions) -> Api needs { Infra } {
         depends_on: ["api:${options.id}"],
         fixed: ["StageName"],
     })
-    Api { id: notation.Id.new(options.id) }
+    Api { id }
 }
 
 pub fn Api.get<E>(api: Api, path: str, function: Function<E>) needs { Infra } {

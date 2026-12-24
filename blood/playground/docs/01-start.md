@@ -34,7 +34,7 @@ This function declares the infrastructure:
 ```blood
 pub fn infra() needs { aws.Infra } {
     Orders.queue()
-    let api = aws.api(.{ id: "shop" })
+    let api = aws.api(id: "shop")
     api.post("/orders", runtime.checkout.lambda())
 }
 ```

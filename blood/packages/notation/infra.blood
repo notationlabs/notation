@@ -69,11 +69,37 @@ priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) 
     }
 }
 
+/// The IDs that more than one resource has. Resources that belong to one of
+/// these, such as `lambda:ship:role` to `lambda:ship`, are left out.
+priv fn declared_twice(resources: Vec<Resource>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let twice: Set<str> = Set.new()
+    for resource in resources {
+        if !seen.insert(resource.id.clone()) {
+            let _ = twice.insert(resource.id.clone())
+        }
+    }
+    let ids: Vec<str> = []
+    for id in twice.items_view() {
+        let owned = false
+        for other in twice.items_view() {
+            owned = owned || id.starts_with("$other:")
+        }
+        if !owned {
+            ids.push(id.clone())
+        }
+    }
+    ids
+}
+
 /// Gives each function what the services it needs offer. This runs last, so
 /// infra code can declare functions and resources in any order. Returns what
 /// is wrong.
 priv fn connect(mut run: Run) -> Vec<str> {
     let problems = run.problems.clone()
+    for id in declared_twice(run.manifest.resources) {
+        problems.push("the infra code declares $id more than once")
+    }
     for function in run.manifest.functions.clone() {
         // A function can need a service and also a smaller one inside it. They
         // have the same resource, so the function gets it once.

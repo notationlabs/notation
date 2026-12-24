@@ -6,7 +6,7 @@ pub fn replied<R: std.Json>(result: R) -> Reply {
 
 /// The ID of the function or the service at `path`: its name, after the
 /// namespaces that are inside `runtime`. `shop.runtime.views.count` is
-/// `views-count`, and `shop.FailedOrders` is `failed-orders`. A service inside
+/// `views-count`, and `shop.ViewCounts` is `view-counts`. A service inside
 /// another one has the ID of the outer one.
 pub fn node_id(path: str) -> str {
     let parts = outer_service(path).split(".")

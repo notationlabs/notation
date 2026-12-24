@@ -41,6 +41,7 @@ const PROVIDED = {
   "aws.Infra": "aws",
   "aws.Lambda": "lambda",
   "aws.Queue": "sqs",
+  "aws.queue": "sqs",
   "aws.api": "api-gateway",
   "cloudflare.Infra": "cloudflare",
   "cloudflare.Worker": "workers",

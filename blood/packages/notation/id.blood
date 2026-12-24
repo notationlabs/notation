@@ -2,7 +2,7 @@ namespace notation
 
 /// The ID of a resource, 1 to 64 letters, digits, hyphens or underscores.
 ///
-/// `Id` is `Copy`, so a handle such as `aws.sqs.Queue` can be passed to
+/// `Id` is `Copy`, so a handle such as `aws.QueueNode` can be passed to
 /// several functions without `.clone()`.
 @derive(Copy)
 pub struct Id {
@@ -24,4 +24,28 @@ pub fn Id.text(id: Id) -> str {
         out.push_byte(id.bytes[i])
     }
     out.to_str() ?? ""
+}
+
+/// Lets infra code make an ID from another one, as `"${queue.id}-failed"`.
+impl std.Show for Id {
+    fn show(id: Id, mut s: str) {
+        s.push(id.text())
+    }
+}
+
+/// The ID that infra code gives to `declared_by`, such as `aws.api`. An ID that
+/// isn't valid stops the plan.
+pub fn checked_id(declared_by: str, text: str) -> Id needs { Infra } {
+    let valid = !text.is_empty() && text.len() <= 64
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        let digit = c >= 48 && c <= 57
+        valid = valid && (letter || digit || c == '-' || c == '_')
+    }
+    if valid {
+        return Id.new(text)
+    }
+    Infra.refuse("the ID \"$text\" of $declared_by must be 1 to 64 letters, digits, hyphens or underscores")
+    Id.new("invalid")
 }

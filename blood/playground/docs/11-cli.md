@@ -12,27 +12,22 @@ Run the CLI in the folder that has `package.blood`.
 
 ## Plan
 
-`plan` compares the code with what is deployed. Say that the shop is deployed, and you make both of its queues FIFO:
+`plan` compares the code with what is deployed. Say that the shop is deployed, and you make its queue FIFO:
 
 ```blood
-let failed = FailedOrders.queue_with(.{ fifo: .Some(true) })
-let orders = Orders.queue_with(.{
-    fifo: .Some(true),
-    visibility_timeout: .Some(60),
-    dead_letter: .Some(failed.after(3)),
-})
+let orders = Orders.queue_with(fifo: .Some(true), visibility_timeout: .Some(60))
 ```
 
 ```text
 $ notation plan
 Planning shop:dev
 
-+/- replace aws/sqs/Queue sqs-queue:failed-orders (create, then delete)
++/- replace aws/sqs/Queue sqs-queue:orders-failed (create, then delete)
     FifoQueue forces replacement
 +/- replace aws/sqs/Queue sqs-queue:orders (create, then delete)
     FifoQueue forces replacement
-~ update aws/lambda/LambdaRolePolicy lambda:checkout:role-policy
 ~ update aws/lambda/LambdaRolePolicy lambda:ship:role-policy
+~ update aws/lambda/LambdaRolePolicy lambda:checkout:role-policy
 ~ update aws/lambda/LambdaFunction lambda:checkout
 -/+ replace aws/lambda/LambdaEventSourceMapping sqs-mapping:orders:ship (delete, then create)
     EventSourceArn unknown, may force replacement
@@ -40,7 +35,7 @@ Planning shop:dev
 Plan: 0 to create, 3 to update, 3 to replace, 0 to recreate, 0 to delete, 27 unchanged.
 ```
 
-SQS can't turn an existing queue into a FIFO queue, so both queues are replaced. The other resources refer to the ARN or the URL of `orders`, and the new queue has new ones.
+SQS can't turn an existing queue into a FIFO queue, so it is replaced. Its dead-letter queue must be FIFO too, so [`consume`](/docs/blocks) passes the option on, and that queue is also replaced. The other resources refer to the ARN or the URL of `orders`, and the new queue has new ones.
 
 | Symbol | Meaning |
 |---|---|

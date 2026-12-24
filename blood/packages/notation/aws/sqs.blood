@@ -24,6 +24,8 @@ pub trait Queue {}
 @derive(Copy)
 pub struct QueueNode<T> {
     pub id: notation.Id
+    /// The option that it was declared with.
+    pub fifo: Option<bool>
     priv message: Option<fn(T) -> ()> = .None
 }
 
@@ -32,8 +34,16 @@ pub struct QueueOptions {
     pub fifo: Option<bool> = .None
     /// Seconds that a received message stays hidden from other consumers.
     pub visibility_timeout: Option<u64> = .None
-    /// Where messages that keep failing go, as `failed.after(3)`.
-    pub dead_letter: Option<DeadLetter> = .None
+}
+
+/// The options of a queue that doesn't belong to a service.
+pub struct NamedQueueOptions {
+    /// Changing the ID replaces the queue.
+    pub id: str
+    /// See `QueueOptions`.
+    pub fifo: Option<bool> = .None
+    /// See `QueueOptions`.
+    pub visibility_timeout: Option<u64> = .None
 }
 
 pub fn QueueOptions.default() -> QueueOptions {
@@ -130,12 +140,6 @@ pub fn sim_send<T: std.Json>(id: str, message: T) needs { notation.Sim } {
     })
 }
 
-@derive(Copy)
-pub struct DeadLetter {
-    pub queue: notation.Id
-    pub receives: u64
-}
-
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct QueueParams {
@@ -143,8 +147,6 @@ priv struct QueueParams {
     priv fifo_queue: Option<bool>
     @std.Json(omit_empty)
     priv visibility_timeout: Option<u64>
-    @std.Json(omit_empty)
-    priv redrive_policy: Option<RedrivePolicy>
 }
 
 @derive(std.Json)
@@ -158,29 +160,33 @@ priv fn queue_resource(id: notation.Id) -> str {
     "sqs-queue:${id.text()}"
 }
 
-/// Declares the SQS queue of the service at `path`. Generated
-/// `<service>.queue` and `<service>.queue_with` functions call this.
-pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNode<T> needs { Infra } {
-    let id = notation.Id.new(name)
-    let redrive: Option<RedrivePolicy> = match options.dead_letter {
-        .Some(dead) => .Some(RedrivePolicy {
-            dead_letter_target_arn: notation.output(queue_resource(dead.queue), "QueueArn"),
-            max_receive_count: dead.receives,
-        }),
-        .None => .None,
-    }
+/// Declares an SQS queue that functions don't send to, such as a dead-letter
+/// queue. A queue that functions send to is a service. See `Queue`.
+pub fn queue<T>(options: NamedQueueOptions) -> QueueNode<T> needs { Infra } {
+    let id = notation.checked_id("aws.queue", options.id)
     notation.Infra.declare(notation.Resource {
         id: queue_resource(id),
         kind: "aws/sqs/Queue",
-        group: .Some(notation.Group { kind: "aws/sqs/queue", id: name.clone() }),
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: id.text() }),
         params: notation.params(QueueParams {
             fifo_queue: options.fifo,
             visibility_timeout: options.visibility_timeout,
-            redrive_policy: redrive,
         }),
         fixed: ["FifoQueue"],
         generated_name: true,
     })
+    QueueNode { id, fifo: options.fifo }
+}
+
+/// Declares the SQS queue of the service at `path`. Generated
+/// `<service>.queue` and `<service>.queue_with` functions call this.
+pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNode<T> needs { Infra } {
+    let node = queue<T>(.{
+        id: name.clone(),
+        fifo: options.fifo,
+        visibility_timeout: options.visibility_timeout,
+    })
+    let id = node.id
     offer_to_lambda(
         path,
         name.replace("-", "_"),
@@ -188,13 +194,27 @@ pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNod
         ["sqs:SendMessage"],
         notation.output(queue_resource(id), "QueueArn"),
     )
-    QueueNode { id }
+    node
 }
 
-/// Makes this queue the dead-letter queue of another one. A message moves here
-/// after it has been received `receives` times.
-pub fn QueueNode.after<T>(q: QueueNode<T>, receives: u64) -> DeadLetter {
-    DeadLetter { queue: q.id, receives }
+pub struct DeadLetterOptions {
+    /// How many times a message is received before it moves.
+    pub after: u64
+}
+
+/// Moves the messages that keep failing to `failed`.
+pub fn QueueNode.dead_letters<T>(
+    q: QueueNode<T>,
+    failed: QueueNode<T>,
+    options: DeadLetterOptions,
+) needs { Infra } {
+    if (q.fifo ?? false) != (failed.fifo ?? false) {
+        notation.Infra.refuse("the queues ${q.id} and ${failed.id} must both be FIFO, or both not be, because ${failed.id} gets the dead letters of ${q.id}")
+    }
+    notation.Infra.contribute(queue_resource(q.id), "RedrivePolicy", notation.value(RedrivePolicy {
+        dead_letter_target_arn: notation.output(queue_resource(failed.id), "QueueArn"),
+        max_receive_count: options.after,
+    }))
 }
 
 @derive(std.Json)

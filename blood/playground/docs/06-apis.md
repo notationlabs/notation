@@ -3,7 +3,7 @@
 `aws.api` declares an HTTP API in API Gateway. Each route sends requests to a Lambda function:
 
 ```blood
-let api = aws.api(.{ id: "shop" })
+let api = aws.api(id: "shop")
 api.get("/prices/{item}", runtime.price.lambda())
 api.post("/orders", runtime.checkout.lambda())
 ```

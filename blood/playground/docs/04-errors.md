@@ -60,7 +60,7 @@ A message that fails goes back to the queue, and the function gets it again late
 ```text
 ship {"id":"3","item":"piano"}
   fail   TooHeavy {"item":"piano"}
-  move   sqs-queue:failed-orders {"id":"3","item":"piano"}
+  move   sqs-queue:orders-failed {"id":"3","item":"piano"}
 ```
 
 Queues don't use the status.

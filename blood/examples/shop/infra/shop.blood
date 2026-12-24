@@ -1,18 +1,12 @@
 namespace shop
 
 pub fn infra() needs { aws.Infra, cloudflare.Infra } {
-    let failed = FailedOrders.queue()
-    let orders = Orders.queue_with(.{
-        visibility_timeout: .Some(60),
-        dead_letter: .Some(failed.after(3)),
-    })
-    let api = aws.api(.{ id: "shop" })
+    let orders = Orders.queue_with(visibility_timeout: .Some(60))
+    consume(orders, runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256)))
+
+    let api = aws.api(id: "shop")
     api.get("/prices/{item}", runtime.price.lambda())
     api.post("/orders", runtime.checkout.lambda())
-    orders.subscribe(runtime.ship.lambda_with(.{
-        timeout: .Some(30),
-        memory: .Some(256),
-    }))
 
     let options = cloudflare.WorkerOptions {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },

@@ -12,7 +12,7 @@ pub service Orders {
 Infra code declares the queue with `queue`, or with `queue_with` to set options:
 
 ```blood
-let orders = Orders.queue_with(.{ visibility_timeout: .Some(60) })
+let orders = Orders.queue_with(visibility_timeout: .Some(60))
 ```
 
 ## Send
@@ -40,6 +40,10 @@ If `ship` fails, the message goes back to the queue. Lambda sends several messag
 A message that keeps failing can move to another queue. Here it moves to `failed` after it has been received 3 times:
 
 ```blood
-let failed = FailedOrders.queue()
-let orders = Orders.queue_with(.{ dead_letter: .Some(failed.after(3)) })
+let failed = aws.queue<Order>(id: "orders-failed")
+orders.dead_letters(failed, after: 3)
 ```
+
+`aws.queue` declares a queue without a service, so it needs an ID and the type of its messages. Functions can't send to it. If a function has to, make it a service like `Orders`.
+
+If you do this for every queue, write a [building block](/docs/blocks).

@@ -5,6 +5,7 @@ The shop has the same folders as a TypeScript app:
 ```text
 main.blood              the app's name, stage and providers
 infra/shop.blood        declares the infrastructure
+infra/consume.blood     a building block for queues
 runtime/checkout.blood  a Lambda function
 runtime/ship.blood      a Lambda function
 runtime/views.blood     two Workers
@@ -69,7 +70,7 @@ The ID of a resource comes from its name:
 |---|---|
 | `shop.runtime.checkout` | `checkout` |
 | `shop.runtime.views.count` | `views-count` |
-| `shop.FailedOrders` | `failed-orders` |
+| `shop.Orders` | `orders` |
 | `shop.ViewCounts.Read` | `view-counts`, the store of `ViewCounts` |
 
 So functions in different files can have the same name. If you rename a function or a service, or move it to another namespace, the next deploy replaces it. A replaced queue or store loses what is in it.

@@ -5,11 +5,6 @@ pub service Orders {
     fn send(order: Order)
 }
 
-@derive(aws.Queue)
-pub service FailedOrders {
-    fn send(order: Order)
-}
-
 /// How many visits each page has had.
 @derive(cloudflare.Kv)
 pub service ViewCounts {

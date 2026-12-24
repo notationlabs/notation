@@ -6,9 +6,10 @@ This page lists what each part of the Blood version replaces.
 
 | TypeScript | Blood |
 |---|---|
-| `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)`, declared with `Orders.queue()` |
-| `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `dead_letter: .Some(failed.after(3))` |
-| `api({ id })` | `aws.api(.{ id })` |
+| `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)`, declared with `Orders.queue()`. Without a service, `aws.queue<Order>(id: ..)` |
+| `infra/consumed.ts`, a function that declares resources | `infra/consume.blood`, the same |
+| `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `orders.dead_letters(failed, after: 3)` |
+| `api({ id })` | `aws.api(id: ..)` |
 | `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
@@ -49,9 +50,8 @@ node examples/shop/typescript/compare.mjs
 - **Requests:** cookies, a body that isn't JSON, and the raw event.
 - **Responses:** headers, and a status other than 200 without an error.
 - **Queue messages:** text or a number as the whole message.
-- **Queue options:** all except `fifo`, `visibility_timeout` and `dead_letter`.
+- **Queue options:** all except `fifo` and `visibility_timeout`.
 - **Other resources:** EventBridge, authorizers, R2, Durable Objects, containers and secrets.
 - **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
 - **Planning:** drift detection, `--replace` and credentials.
 - **Protected resources:** TypeScript refuses to replace a KV namespace, because that would delete its keys. Blood plans the replacement.
-- **Checks on options:** for example, TypeScript refuses a FIFO dead-letter queue on a standard queue.
