@@ -25,6 +25,8 @@ The resource is notation's code and is edited by hand. The generator only writes
    jq 'walk(if type == "object" then del(.proof) else . end)' <blueprint JSON file>
    ```
 
+   Check the test token before you write code. Make a write call of the resource with the credentials that the e2e test uses, and delete what it creates. If the provider refuses the call for a missing permission, tell the user at once, and go on with the rest of the work. Don't merge a resource whose e2e test hasn't passed.
+
 2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
@@ -35,20 +37,42 @@ The resource is notation's code and is edited by hand. The generator only writes
    - Set the `default` of an optional field to the blueprint's `readWhenNeverSet` value. Otherwise, a change from no value to that value counts as a change.
    - Write a field with a `requiredWhen` as a union of strict objects when the draft made each part of it optional. Then a config that the provider refuses, or partly ignores, fails before deploy calls the provider.
    - Remove the outputs that change by themselves, such as counts, and the outputs that need another call, unless a user needs them.
+   - Convert each value that the provider rewrites to the form that it stores, as described in "Values that the provider rewrites".
+   - Check one param against another in `deriveParams`, which runs at plan. The validator of a field sees only that field.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and work through "Files to change with a new resource".
 4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
-5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, update or refused replace, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. In an e2e test, `notation plan` prints JSON, because it has no terminal.
-6. When the e2e test passes, commit, push and open the PR as a draft. CI then runs the full suite while you review. On your machine, run only the tests that the change affects. The full suite takes much longer there than in CI, and slows down every other agent. Don't edit code or build while tests are running, because the tests load the files that you change.
+5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, update or refused replace, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. In an e2e test, pass `--json` to `notation plan` when the test reads the plan.
+6. When the e2e test passes, commit, push and open the PR as a draft. CI then runs the full suite while you review. On your machine, run only the tests that the change affects. The full suite takes much longer there than in CI, and slows down every other agent. Don't edit code or build while tests are running, because the tests load the files that you change. A push cancels the CI run before it, so put the last fixes of the code, comments and docs in the same push.
 7. Review and finish the PR as the execute-plan skill describes. Two reviews are usually enough for one resource. Do another only when the last one found a bug. After the last change, check that CI passes, and run the e2e test again if the resource changed.
 8. Report each fact you needed that the blueprint lacked.
 
 ### Resources that store data
 
-A replace of a resource such as a bucket, a namespace or an index deletes the data in it. `R2Bucket`, `KVNamespace` and `VectorizeIndex` show how to protect it:
+A replace of a resource such as a bucket, a namespace or an index deletes the data in it. `R2Bucket` and `VectorizeIndex` show how to protect it:
 
 - **Refuse a replace.** Use `rejectReplace` on a field whose change must never replace the resource, such as the account. `--override-loss-protection` can't allow that change. Use the resource's `rejectChange` for a replace that the user may allow with the flag.
-- **Don't take over an existing resource.** Read the resource before the create call, and fail when it exists. Otherwise, deploy may take it over when the outcome of the create is unknown. Throw a plain error for an `already exists` error, because deploy takes the resource over after a `ResourceAlreadyExistsError`.
+- **Don't take over an existing resource.** See the next section.
+
+### Existing resources
+
+A create must fail when the resource already exists and something else may use it, such as a bucket with data, a route with live traffic or a DNS record. If deploy took it over, a later destroy would delete it. Three parts of the resource decide this:
+
+- **The create** looks for the resource before the create call, and fails when it exists. Otherwise, deploy may take it over when the outcome of the create call is unknown.
+- **The `already exists` error** becomes a plain error. Deploy takes the resource over after a `ResourceAlreadyExistsError`.
+- **The class has no `find`.** Deploy calls `find` before it calls `create`, and takes over the resource that `find` returns, so the check in the create never runs. The draft has a TODO to write a `find` when the provider assigns the key. Write it only for a resource that deploy may take over. `DNSRecord` shows how a create without a `find` can look for the record itself when the outcome of its call is unknown.
+
+A unit test that calls `create` can't show a takeover by `find`. Test it with a whole deploy against a fake API that already has the resource.
+
+### Values that the provider rewrites
+
+Some providers store a value in another form than the one they receive, such as a host name in lower case or a shorter IPv6 address. The read then differs from the config, and each deploy updates the resource, or replaces it when the field is immutable. When the blueprint doesn't say how a field is stored, send a few unusual values to the provider before you write the schema, and read them back. Convert the config to the stored form in `deriveParams`, as `DNSRecord` does. In the e2e test, deploy such values twice, and check that the second plan has no changes.
+
+Space out the calls of a script that sends many values, and leave room for its cleanup. Cloudflare limits the calls of an account, and a script that reaches the limit can't delete what it made.
+
+### A wrong name in an update
+
+When a field that names the resource can be updated, check what the provider does with a mistyped value. For example, Cloudflare adds the zone's name to the name of a DNS record that lacks it, so a typo would move a live record. Refuse such a value before the update call.
 
 ### Drift in an immutable field
 
@@ -62,6 +86,7 @@ Also check that the provider returns a field in the form that the config has. Fo
 - `packages/codegen/test/installed.test.ts`, which pins the drafts and their type errors. A new client or resource also changes the drafts of other blueprints that refer to it. Remove the type errors that are gone from the list, update the snapshots with `pnpm exec vitest run packages/codegen/test/installed.test.ts -u`, and check that the diff only shows changes that your resource explains.
 - The service's page in `docs/providers/<provider>`, with its entry in `docs/site.ts` when the page is new.
 - The lists of services and resources in `docs/providers/<provider>/overview.md`, `docs/core/introduction.md` and `docs/internals/<provider>-internals.md`.
+- `docs/core/recovery.md` and `docs/internals/durable-execution.md`, when the provider assigns the key and the class has no `find`.
 - `CONTRIBUTING.md`, when the e2e test needs another permission.
 - A changeset in `.changeset`.
 
