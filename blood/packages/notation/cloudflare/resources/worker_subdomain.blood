@@ -3,7 +3,7 @@ namespace cloudflare.worker_subdomain
 // TypeScript: packages/cloudflare/src/resources/workers/worker-subdomain.ts
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "ScriptName", fixed: ["AccountId"] }
+    notation.Kind { primary: "ScriptName", secondary: ["AccountId"] }
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {

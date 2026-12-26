@@ -13,7 +13,7 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 64 }),
         primary: "Name",
-        fixed: ["EventBusName"],
+        secondary: ["EventBusName"],
         defaults,
         blocks: ["aws/eventBridge/EventBus"],
     }

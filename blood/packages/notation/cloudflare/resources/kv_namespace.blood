@@ -5,7 +5,8 @@ namespace cloudflare.kv_namespace
 pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "NamespaceId",
-        fixed: ["AccountId", "Jurisdiction"],
+        secondary: ["AccountId"],
+        fixed: ["Jurisdiction"],
         finds: true,
         protect: true,
         keep: .Some("Replacing this KV namespace would delete it and its keys. A namespace can't move to another account or jurisdiction. If CLOUDFLARE_ACCOUNT_ID changed, set it back, or deploy to another stage. To change the jurisdiction, remove the namespace from your code and deploy, then add it back and deploy again."),

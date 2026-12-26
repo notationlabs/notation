@@ -8,8 +8,20 @@ pub enum Decision {
     Create
     Update
     Replace
+    DriftUpdate
+    DriftReplace
+    DriftRecreate
     DeleteOrphan
+    DeleteRetired
     Noop
+}
+
+pub fn Decision.replaces(d: Decision) -> bool {
+    d == .Replace || d == .DriftReplace
+}
+
+pub fn Decision.updates(d: Decision) -> bool {
+    d == .Update || d == .DriftUpdate
 }
 
 @derive(std.Json, Copy, Eq)
@@ -54,6 +66,14 @@ pub struct PlanNode {
     pub replace_order: Option<ReplaceOrder>
     @std.Json(omit_empty)
     pub instance_hash: Option<str> = .None
+    @std.Json(omit_empty)
+    pub may_take_over: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub retired_at: Option<str> = .None
+    @std.Json(omit_empty)
+    pub retired_index: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub replaced_dependency: Option<str> = .None
     pub params: Map<str, std.json.Value>
     pub depends_on: Vec<str>
 }
@@ -286,7 +306,7 @@ pub fn compare(
             continue
         }
         change.names.push(name.clone())
-        if kind.fixed.contains(name) || kind.primary == name || !kind.updates {
+        if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || !kind.updates {
             change.replace_fields.push(ReplaceField { name: name.clone(), known: !has_unknown(new) })
         }
         if !before.contains(name) {
@@ -309,6 +329,101 @@ pub fn compare(
     change
 }
 
+/// The value without the members that are `null`, at every depth. AWS gives a
+/// setting that isn't set as `null`.
+priv fn without_nulls(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [without_nulls(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let kept: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() {
+                if !values[i].is_null() {
+                    kept.insert(keys[i].clone(), without_nulls(values[i]))
+                }
+            }
+            notation.value(kept)
+        },
+        _ => value.clone(),
+    }
+}
+
+/// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
+/// reads an unchanged resource. Plan also reads one whose only changes may
+/// disappear when deploy learns the real values.
+priv fn decide(
+    kind: notation.Kind,
+    record: Record,
+    params: Map<str, std.json.Value>,
+    requested: bool,
+    detect_drift: bool,
+) -> Change needs { Cloud } fails { EngineError } {
+    let change = compare(kind, record, params, requested)
+    if !detect_drift || change.decision.replaces() {
+        return change
+    }
+    let settled = params.clone()
+    if change.decision == .Update {
+        for name in change.names {
+            if !has_unknown(params.get_cloned(name) ?? .Null) {
+                return change
+            }
+            if record.params.get_cloned(name) is .Some(value) {
+                settled.insert(name.clone(), move value)
+            } else {
+                let _ = settled.remove(name)
+            }
+        }
+        if compare(kind, record, settled, false).decision != .Noop {
+            return change
+        }
+    }
+    let live = match look(record.instance())? {
+        .Some(live) => live,
+        .None => {
+            change.decision = .DriftRecreate
+            return change
+        },
+    }
+    // The provider need not return every param, and may return defaults
+    // that the schema doesn't declare. Compare only what both sides have.
+    let observed = record.clone()
+    observed.params = Map.new()
+    observed.pending_update = .None
+    let desired: Map<str, std.json.Value> = Map.new()
+    for (name, actual) in entries(live) {
+        if !settled.contains(name) && !kind.defaults.contains(name) {
+            continue
+        }
+        let expected = settled.get_cloned(name) ?? kind.defaults.get_cloned(name) ?? .Null
+        observed.params.insert(name.clone(), without_nulls(actual))
+        desired.insert(name.clone(), without_nulls(expected))
+    }
+    let drift = compare(kind, observed, desired, false)
+    if drift.decision == .Noop {
+        return change
+    }
+    drift.decision = if drift.decision == .Replace { .DriftReplace } else { .DriftUpdate }
+    if change.decision == .Update {
+        // The plan includes both changes. A real update skips the drift read.
+        for name in change.names {
+            if !drift.names.contains(name) {
+                drift.names.push(name.clone())
+            }
+            let _ = drift.diff.updated.remove(name)
+            if change.diff.added.get_cloned(name) is .Some(value) {
+                drift.diff.added.insert(name.clone(), value)
+            } else if change.diff.updated.get_cloned(name) is .Some(value) {
+                drift.diff.updated.insert(name.clone(), value)
+            }
+        }
+        drift.replace_fields = [ReplaceField { name: f.name.clone(), known: false } for f in drift.replace_fields]
+    }
+    drift
+}
+
 /// What the engine has to know about the resource's type.
 pub fn kind_for(
     id: str,
@@ -321,19 +436,20 @@ pub fn kind_for(
     }
 }
 
-/// Refuses a change of the resource's type, and a replacement that would lose
-/// data.
-pub fn check_change(
-    resource: notation.Resource,
-    record: Record,
-    kind: notation.Kind,
-    change: Change,
-) fails { PlanError } {
+priv fn check_type(resource: notation.Resource, record: Record) fails { PlanError } {
     if record.kind != resource.kind {
         fail PlanError {
             message: "${resource.id} is deployed as ${record.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
         }
     }
+}
+
+/// Refuses a replacement that would lose data.
+pub fn check_change(
+    resource: notation.Resource,
+    kind: notation.Kind,
+    change: Change,
+) fails { PlanError } {
     // TypeScript leaves every derived param unknown while a file is changing.
     // Check the real values again in apply before replacing anything.
     let fixed = [f.name.clone() for f in change.replace_fields if f.known && f.requested.is_none()]
@@ -345,6 +461,55 @@ pub fn check_change(
     }
 }
 
+/// Check the old instances too. By the time an update reaches the provider,
+/// the new code may have removed the settings that make a change unsafe.
+priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } {
+    for record in records {
+        let _ = kind_for(record.id, record.kind, record.params)?
+        if record.kind == "cloudflare/workers/WorkerScript" {
+            try {
+                cloudflare.worker_script.check_supported(record.instance())?
+                for old in record.retired {
+                    cloudflare.worker_script.check_supported(notation.Instance {
+                        id: record.id.clone(),
+                        kind: record.kind.clone(),
+                        params: old.params.clone(),
+                        outputs: old.output.clone(),
+                    })?
+                }
+            } catch {
+                fault => fail PlanError { message: fault.message() },
+            }
+        }
+    }
+}
+
+priv fn plan_retired(record: Record, mut nodes: Vec<PlanNode>) needs { Cloud } fails { PlanError } {
+    if record.retired.is_empty() {
+        return
+    }
+    let kind = kind_for(record.id, record.kind, record.params)?
+    let current = nodes.find { n => n.id == record.id }
+    for index in 0..record.retired.len() {
+        let old = record.retired[index]
+        if current is .Some(node) && old.has_key(kind, node.params) {
+            continue
+        }
+        nodes.push(PlanNode {
+            id: record.id.clone(),
+            kind: record.kind.clone(),
+            decision: .DeleteRetired,
+            diff: .None,
+            replace_fields: [],
+            replace_order: .None,
+            retired_at: .Some(old.retired_at.clone()),
+            retired_index: .Some(index),
+            params: old.params.clone(),
+            depends_on: old.depends_on.clone(),
+        })
+    }
+}
+
 /// Plans the changes that make what `records` has match `wanted`.
 pub fn make_plan(
     records: Vec<Record>,
@@ -353,11 +518,13 @@ pub fn make_plan(
     applying: bool,
 ) -> Plan needs { Cloud, FrontEnd, std.sys.Clock } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
+    check_records(records)?
     check_overrides(options, deployment, records, wanted, applying)?
     let nodes: Vec<PlanNode> = []
     // The resources whose outputs stay as they are.
     let known: Map<str, notation.Instance> = Map.new()
     let in_code: Set<str> = Set.new()
+    let delete_first: Set<str> = Set.new()
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
@@ -373,33 +540,75 @@ pub fn make_plan(
             params: FrontEnd.params(resource, known)?,
             depends_on: resource.depends_on.clone(),
         }
-        let kind = kind_for(resource.id, resource.kind, resource.params)?
-        if record_of(records, resource.id) is .Some(record) && record.last_operation != .Creating {
+        let kind = kind_for(resource.id, resource.kind, node.params)?
+        if record_of(records, resource.id) is .Some(record) {
+            check_type(resource, record)?
             if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
                 let _ = node.params.remove(rule.param)
             }
-            node.instance_hash = .Some(instance_hash(deployment, kind, record))
-            let change = compare(kind, record, node.params, options.replaces(node.id))
-            check_change(resource, record, kind, change)?
+            if kind.name is .Some(rule) && !node.params.contains(rule.param)
+                && record.params.get_cloned(rule.param) is .Some(name) {
+                node.params.insert(rule.param.clone(), move name)
+            }
+            let recovering = record.last_operation == .Creating
+            let change = decide(kind, record, node.params, options.replaces(node.id),
+                !recovering && !applying && options.detect_drift)?
+            if recovering {
+                node.may_take_over = .Some(true)
+                if change.decision == .Replace && (kind.finds || record.params.contains(kind.primary)) {
+                    change.replace_fields = [
+                        ReplaceField { name: f.name.clone(), known: false } for f in change.replace_fields
+                    ]
+                } else {
+                    change.decision = .Create
+                }
+            } else {
+                node.instance_hash = .Some(instance_hash(deployment, kind, record))
+                check_change(resource, kind, change)?
+            }
             node.decision = change.decision
-            if change.decision != .Noop {
+            if change.decision.updates() || change.decision.replaces() {
                 node.diff = .Some(change.diff)
                 node.replace_fields = change.replace_fields
                 node.replace_order = change.order
             }
-        }
-        if kind.name is .Some(rule) && !node.params.contains(rule.param) {
-            let name = unknown()
-            // A resource that deploy creates gets a new name.
-            let stays = node.decision == .Update || node.decision == .Noop
-            if stays && record_of(records, resource.id) is .Some(record) {
-                name = record.params.get_cloned(rule.param) ?? unknown()
+            for dependency in record.depends_on {
+                if delete_first.contains(dependency) && record_of(records, dependency) is .Some(parent)
+                    && kind.blocks.contains(parent.kind) {
+                    node.replaced_dependency = .Some(dependency.clone())
+                    node.replace_order = .Some(.DeleteFirst)
+                    if !node.decision.replaces() {
+                        node.decision = .Replace
+                        node.diff = .None
+                        node.may_take_over = .None
+                    }
+                    break
+                }
             }
-            node.params.insert(rule.param.clone(), move name)
+            if node.replace_order == .Some(.DeleteFirst) {
+                plan_retired(record, mut nodes)?
+                delete_first.insert(record.id.clone())
+            }
         }
-        if node.decision == .Create || node.decision == .Replace {
+        if kind.name is .Some(rule) && (node.decision.replaces() || !node.params.contains(rule.param)) {
+            node.params.insert(rule.param.clone(), unknown())
+        }
+        if node.decision == .Create || node.decision.replaces() {
             let _ = known.remove(node.id)
-        } else if node.decision == .Update && known.get_cloned(node.id) is .Some(instance) {
+        } else if node.decision == .DriftRecreate {
+            let fixed = kind.fixed.clone()
+            fixed.push(kind.primary.clone())
+            for name in kind.secondary {
+                fixed.push(name.clone())
+            }
+            let params = notation.pick(node.params, fixed)
+            known.insert(node.id.clone(), notation.Instance {
+                id: node.id.clone(),
+                kind: node.kind.clone(),
+                params: params.clone(),
+                outputs: move params,
+            })
+        } else if node.decision.updates() && known.get_cloned(node.id) is .Some(instance) {
             for name in kind.changing {
                 let _ = instance.outputs.remove(name)
                 instance.outputs.insert(name.clone(), unknown())
@@ -408,8 +617,13 @@ pub fn make_plan(
         }
         nodes.push(move node)
     }
-    let orphans = [r.clone() for r in records if !in_code.contains(r.id)]
-    for record in deletion_order(orphans)? {
+    for record in deletion_order(records)? {
+        if !delete_first.contains(record.id) {
+            plan_retired(record, mut nodes)?
+        }
+        if in_code.contains(record.id) {
+            continue
+        }
         nodes.push(PlanNode {
             id: record.id.clone(),
             kind: record.kind.clone(),
@@ -440,7 +654,11 @@ pub fn decision_name(decision: Decision) -> str {
         .Create => "create",
         .Update => "update",
         .Replace => "replace",
+        .DriftUpdate => "drift-update",
+        .DriftReplace => "drift-replace",
+        .DriftRecreate => "drift-recreate",
         .DeleteOrphan => "delete-orphan",
+        .DeleteRetired => "delete-retired",
         .Noop => "noop",
     }
 }
@@ -454,9 +672,10 @@ pub fn show_plan(plan: Plan) -> str {
         }
         let symbol = match node.decision {
             .Create => "+",
-            .Update => "~",
-            .Replace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
-            .DeleteOrphan => "-",
+            .Update | .DriftUpdate => "~",
+            .Replace | .DriftReplace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
+            .DriftRecreate => "±",
+            .DeleteOrphan | .DeleteRetired => "-",
             .Noop => " ",
         }
         let order = match node.replace_order {
@@ -464,20 +683,37 @@ pub fn show_plan(plan: Plan) -> str {
             .None => "",
         }
         out.push("$symbol ${decision_name(node.decision)} ${node.kind} ${node.id}$order\n")
+        if node.retired_at is .Some(at) {
+            out.push("    retired at $at\n")
+        }
         for field in node.replace_fields {
             if field.requested.is_some() {
                 out.push("    replaced by --replace\n")
                 continue
             }
-            let reason = if field.known { "forces replacement" } else { "unknown, may force replacement" }
+            let reason = if field.known {
+                "forces replacement"
+            } else if node.decision == .DriftReplace {
+                "changed outside Notation, may force replacement"
+            } else if node.may_take_over.is_some() {
+                "may force replacement"
+            } else {
+                "unknown, may force replacement"
+            }
             out.push("    ${field.name} $reason\n")
+        }
+        if node.may_take_over.is_some() {
+            out.push("    recovers a create that an earlier deploy did not finish\n")
+        }
+        if node.replaced_dependency is .Some(id) {
+            out.push("    deleted if $id is replaced\n")
         }
     }
     if !out.is_empty() {
         out.push("\n")
     }
-    out.push("Plan: ${count(plan, .Create)} to create, ${count(plan, .Update)} to update, ")
-    out.push("${count(plan, .Replace)} to replace, 0 to recreate, ")
-    out.push("${count(plan, .DeleteOrphan)} to delete, ${count(plan, .Noop)} unchanged.")
+    out.push("Plan: ${count(plan, .Create)} to create, ${count(plan, .Update) + count(plan, .DriftUpdate)} to update, ")
+    out.push("${count(plan, .Replace) + count(plan, .DriftReplace)} to replace, ${count(plan, .DriftRecreate)} to recreate, ")
+    out.push("${count(plan, .DeleteOrphan) + count(plan, .DeleteRetired)} to delete, ${count(plan, .Noop)} unchanged.")
     out
 }

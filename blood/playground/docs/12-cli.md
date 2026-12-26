@@ -44,6 +44,7 @@ SQS can't turn an existing queue into a FIFO queue, so it is replaced. Its dead-
 | `~` | Updates it |
 | `+/-` | Creates its replacement, then deletes it |
 | `-/+` | Deletes it, then creates its replacement |
+| `±` | Recreates a missing resource with its original name |
 | `-` | Deletes it, because it is no longer in the code |
 
 [The playground](/) draws the same plan.
@@ -97,4 +98,6 @@ The script uses [workerd](https://github.com/cloudflare/workerd) and a local KV 
 
 If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.
 
-`deploy --live` also reads the resources that didn't change in the code. If somebody changed or deleted one of them in the AWS console, `deploy` puts it back. Use `--no-drift-detection` to skip those reads for one deploy.
+`plan --live` and `deploy --live` read the resources that didn't change in the code. If someone changes a queue's visibility timeout in the AWS console, the plan shows `drift-update`. If they delete the queue, it shows `drift-recreate`. Deploy puts the queue back. It can't recover deleted messages.
+
+Use `deploy --live --no-drift-detection` to skip those reads for one deploy.

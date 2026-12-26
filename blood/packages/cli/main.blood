@@ -104,6 +104,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     if !options.detect_drift && name != "deploy" {
         fail .Usage("only deploy has --no-drift-detection")
     }
+    options.detect_drift = live && options.detect_drift
     if name != "plan" && name != "deploy"
         && (!options.replace.is_empty() || !options.override_loss_protection.is_empty()) {
         fail .Usage("only plan and deploy accept replacement options")

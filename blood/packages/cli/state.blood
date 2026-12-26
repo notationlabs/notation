@@ -61,6 +61,25 @@ pub struct Retired {
     pub retired_at: str
 }
 
+/// A later create can take back a retired instance's key. Deleting that
+/// instance would then delete the live resource (TypeScript: otherInstances).
+pub fn Retired.has_key(
+    old: Retired,
+    kind: notation.Kind,
+    output: Map<str, std.json.Value>,
+) -> bool {
+    let .Some(key) = output.get_cloned(kind.primary) else { return false }
+    if key.is_null() || has_unknown(key) || old.output.get_cloned(kind.primary) != .Some(key.clone()) {
+        return false
+    }
+    for field in kind.secondary {
+        if old.output.get_cloned(field) != output.get_cloned(field) {
+            return false
+        }
+    }
+    true
+}
+
 /// The records of a deployment.
 pub service State {
     fn records() -> Vec<Record> fails { EngineError }

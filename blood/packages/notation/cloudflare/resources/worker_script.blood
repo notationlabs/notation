@@ -16,7 +16,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
         primary: "ScriptName",
-        fixed: ["AccountId"],
+        secondary: ["AccountId"],
         hidden: ["CodeFilePath", "BoundDurableObjects", "DurableObjectTransferSources"],
         defaults,
         keep: .Some("A Worker can't move to another Cloudflare account, and replacing it would delete the one in the old account. Set CLOUDFLARE_ACCOUNT_ID back. To deploy to the other account, first destroy this deployment with the old account, or deploy to another stage."),
@@ -35,11 +35,11 @@ priv fn path(i: notation.Instance, api: str) -> str fails { notation.Fault } {
 
 /// Refuses a Worker with Durable Objects. Without the parts of a deploy that
 /// aren't ported, a change could delete their objects.
-priv fn check_supported(i: notation.Instance) fails { notation.Fault } {
+pub fn check_supported(i: notation.Instance) fails { notation.Fault } {
     let names: Vec<str> = ["DurableObjectNamespaces", "BoundDurableObjects", "DurableObjectTransferSources"]
     for name in names {
-        let value = i.get(name) ?? .Null
-        if value.len() > 0 || cloudflare.param(i, name).len() > 0 {
+        let output = i.outputs.get_cloned(name) ?? .Null
+        if output.len() > 0 || cloudflare.param(i, name).len() > 0 {
             fail .Refused("${i.id} has $name. The Blood port of Notation can't deploy or delete a Worker with Durable Objects yet.")
         }
     }

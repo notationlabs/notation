@@ -102,5 +102,5 @@ node examples/shop/typescript/compare.mjs
 - **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
 - **Commands:** `viz`, `watch`, `dashboard` and `state deploy`.
-- **Planning:** showing drift in `plan` and credentials.
+- **Credentials:** secret values, credential sources and rotation.
 - **State:** the shared state on Cloudflare. Blood uses only the local file.

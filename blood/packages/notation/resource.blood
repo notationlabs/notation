@@ -12,7 +12,9 @@ pub struct Kind {
     /// The primary key in the TypeScript schema. Only this part of the key
     /// goes into the instance hash for --replace.
     pub primary: str
-    /// The other params that force replacement, including secondary keys.
+    /// Together with the primary key, these identify a particular instance.
+    pub secondary: Vec<str> = []
+    /// The other params that force replacement.
     pub fixed: Vec<str> = []
     /// Whether to create the replacement first even without a generated name.
     pub create_first: bool = false

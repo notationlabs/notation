@@ -114,16 +114,27 @@ pub fn deploy(
 pub fn destroy() needs { Tools } fails { EngineError, PlanError } {
     State.lock()?
     defer State.unlock()
-    for record in deletion_order(State.records()?)? {
+    let records = State.records()?
+    check_records(records)?
+    for record in deletion_order(records)? {
         delete_retired(record)?
         delete_record(record)?
     }
 }
 
 priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
+    if record.retired.is_empty() {
+        return
+    }
+    let kind = Cloud.kind(record.kind, record.params) ?? fail EngineError { message: "Unknown type ${record.kind}" }
     let left = record.clone()
     while !left.retired.is_empty() {
         let old = left.retired[0].clone()
+        left.retired = left.retired.slice(1, left.retired.len())
+        if old.has_key(kind, record.output) || old.has_key(kind, record.params) {
+            State.write(left)?
+            continue
+        }
         let i = notation.Instance {
             id: record.id.clone(),
             kind: record.kind.clone(),
@@ -132,7 +143,6 @@ priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
         }
         Progress.line("… delete ${i.id} ${i.kind} (the instance that a replace retired)")
         delete_instance(i)?
-        left.retired = left.retired.slice(1, left.retired.len())
         State.write(left)?
         Progress.line("✓ delete ${i.id} ${i.kind} (the instance that a replace retired)")
     }
@@ -243,27 +253,27 @@ priv fn apply(
         record = finish_read(record)?
     }
     give_name(kind, wanted, resource.id, record.params, mut params)?
-    let change = compare(kind, record, params, options.replaces(resource.id))
-    check_change(resource, record, kind, change)?
+    let change = decide(kind, record, params, options.replaces(resource.id), options.detect_drift)?
+    check_change(resource, kind, change)?
     if change.decision == .Noop {
-        if options.detect_drift {
-            undo_drift(resource, record, params, kind)?
-        }
         let provider = provider_of(resource.kind)
         if !same_ids(record.depends_on, resource.depends_on)
             || record.provider != provider
             || record.group != resource.group {
-            // Read again, because putting drift back writes the record too.
-            let latest = record_of(State.records()?, resource.id) ?? record.clone()
-            latest.depends_on = resource.depends_on.clone()
-            latest.provider = move provider
-            latest.group = resource.group.clone()
-            State.write(latest)?
+            record.depends_on = resource.depends_on.clone()
+            record.provider = move provider
+            record.group = resource.group.clone()
+            State.write(record)?
         }
         return
     }
-    if change.decision == .Update {
-        Progress.line("→ update ${resource.id} ${resource.kind}")
+    if change.decision == .DriftRecreate {
+        Progress.line("→ drift-recreate ${resource.id} ${resource.kind}")
+        create(resource, params, record.retired, .Some(record.clone()))?
+        return
+    }
+    if change.decision.updates() {
+        Progress.line("→ ${decision_name(change.decision)} ${resource.id} ${resource.kind}")
         update(resource, record, params, change.names)?
         return
     }
@@ -272,7 +282,7 @@ priv fn apply(
         for f in change.replace_fields
     ], ", ")
     let order = change.order ?? .DeleteFirst
-    Progress.line("→ replace ${resource.id} ${resource.kind} ($fields; ${order_name(order)})")
+    Progress.line("→ ${decision_name(change.decision)} ${resource.id} ${resource.kind} ($fields; ${order_name(order)})")
     if kind.name is .Some(rule) {
         let _ = params.remove(rule.param)
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
@@ -503,64 +513,4 @@ priv fn update(
     State.write(next)?
     let _ = finish_read(next)?
     done("update", i)
-}
-
-/// The value without the members that are `null`, at every depth. AWS gives a
-/// setting that isn't set as `null`.
-priv fn without_nulls(value: std.json.Value) -> std.json.Value {
-    match value {
-        .List { items } => {
-            let out: Vec<std.json.Value> = [without_nulls(items[i]) for i in 0..items.len()]
-            .List { items: out.items }
-        },
-        .Object { keys, values } => {
-            let kept: Map<str, std.json.Value> = Map.new()
-            for i in 0..keys.len() {
-                if !values[i].is_null() {
-                    kept.insert(keys[i].clone(), without_nulls(values[i]))
-                }
-            }
-            notation.value(kept)
-        },
-        _ => value.clone(),
-    }
-}
-
-/// Reads an unchanged resource, and puts back what was changed outside the code.
-priv fn undo_drift(
-    resource: notation.Resource,
-    record: Record,
-    params: Map<str, std.json.Value>,
-    kind: notation.Kind,
-) needs { Tools } fails { EngineError } {
-    let i = record.instance()
-    let live = match look(i)? {
-        .Some(live) => live,
-        .None => {
-            Progress.line("→ drift-recreate ${i.id} ${i.kind}")
-            create(resource, params, record.retired, .Some(record.clone()))?
-            return
-        },
-    }
-    let changed: Vec<str> = []
-    for name in params.keys_view() {
-        // A read doesn't return every param.
-        if live.get_cloned(name) is .Some(value)
-            && !notation.same(without_nulls(value), without_nulls(params.get_cloned(name) ?? .Null)) {
-            changed.push(name.clone())
-        }
-    }
-    if changed.is_empty() {
-        return
-    }
-    let names = std.text.join(changed, ", ")
-    for name in changed {
-        if kind.fixed.contains(name) || kind.primary == name || !kind.updates {
-            fail EngineError {
-                message: "${i.id} failed: $name was changed outside Notation, and only a replacement can put it back",
-            }
-        }
-    }
-    Progress.line("→ drift-update ${i.id} ${i.kind} ($names)")
-    update(resource, record, params, changed)?
 }

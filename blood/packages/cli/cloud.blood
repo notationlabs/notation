@@ -29,7 +29,7 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
     }
     match kind {
         "std/fs/Zip" => .Some(notation.Kind {
-            primary: "sourceFilePath", fixed: ["filePath"], changing: ["fileSha256"],
+            primary: "sourceFilePath", secondary: ["filePath"], changing: ["fileSha256"],
         }),
         "std/fs/File" => .Some(notation.Kind { primary: "filePath", changing: ["fileSha256"] }),
         _ => .None,

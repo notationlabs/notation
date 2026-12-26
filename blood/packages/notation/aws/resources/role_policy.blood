@@ -3,7 +3,7 @@ namespace aws.role_policy
 // TypeScript: packages/aws/src/resources/lambda/lambda-role-policy.ts
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "RoleName", fixed: ["PolicyName"] }
+    notation.Kind { primary: "RoleName", secondary: ["PolicyName"] }
 }
 
 /// `PutRolePolicy` replaces the whole document.
