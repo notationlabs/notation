@@ -14,13 +14,7 @@ pub fn kind() -> notation.Kind {
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let made = aws.function.lambda("POST", API, i.params) catch {
-        fault => if fault.message().contains("already exists") {
-            fail .Exists(fault.message())
-        } else {
-            fail fault
-        },
-    }
+    let made = aws.function.lambda("POST", API, i.params)?
     notation.pick(notation.members(made), ["UUID"])
 }
 
@@ -53,7 +47,10 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
 
 /// Waits until the mapping works.
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    while true {
+    for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
+        if attempt > 1 {
+            aws.Client.wait(1000)
+        }
         let mapping = aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
         let state = notation.at(mapping, "State").as_str() ?? ""
         let pending: Vec<str> = ["Creating", "Enabling", "Disabling", "Updating", "Deleting"]
@@ -71,9 +68,8 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
             out.insert("Enabled", notation.value(state == "Enabled"))
             return out
         }
-        aws.Client.wait(1000)
     }
-    Map.new()
+    fail .Refused("Event source mapping ${i.text("UUID")} is still changing after ${notation.MAX_OPERATION_ATTEMPTS} attempts")
 }
 
 pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {

@@ -28,35 +28,33 @@ priv fn rule_of(i: notation.Instance) -> Map<str, std.json.Value> {
     out
 }
 
-/// EventBridge can answer 200 and still refuse a target.
-priv fn check_targets(answer: std.json.Value) fails { notation.Fault } {
-    for entry in notation.items(notation.at(answer, "FailedEntries")) {
-        let code = notation.at(entry, "ErrorCode").as_str() ?? ""
-        let text = notation.at(entry, "ErrorMessage").as_str() ?? ""
-        fail .Refused("$code: $text (target ${notation.at(entry, "TargetId").as_str() ?? ""})")
-    }
-}
-
-const TRIES: u64 = 20
-
-/// Calls an operation on the targets, and calls it again if another change to the
-/// rule was in progress.
+/// Even a 200 response can list failed targets. Retry only when every
+/// failed entry is a concurrent change.
 priv fn change_targets(
     operation: str,
     params: Map<str, std.json.Value>,
 ) needs { aws.Client } fails { notation.Fault } {
-    for i in 1..=TRIES {
-        try {
-            check_targets(aws.event_bus_resource.events(operation, params)?)?
+    for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
+        let answer = aws.event_bus_resource.events(operation, params)?
+        let entries = notation.items(notation.at(answer, "FailedEntries"))
+        let count = std.num.parse_u64(notation.at(answer, "FailedEntryCount").encode()) ?? 0
+        if entries.is_empty() && count == 0 {
             return
-        } catch {
-            fault => {
-                if i == TRIES || !fault.message().starts_with("ConcurrentModificationException") {
-                    fail fault
-                }
-                aws.Client.wait(1500)
-            },
         }
+        if !entries.is_empty() && attempt < notation.MAX_OPERATION_ATTEMPTS
+            && entries.all({ entry => notation.at(entry, "ErrorCode").as_str() == .Some("ConcurrentModificationException") }) {
+            aws.Client.wait(aws.RETRY_AFTER_MS)
+            continue
+        }
+        let failures = if count > 0 { count } else { entries.len() }
+        let message = "$operation failed for $failures target(s) on rule ${notation.at(notation.value(params), "Rule").as_str() ?? ""}"
+        for entry in entries {
+            let code = notation.at(entry, "ErrorCode").as_str() ?? "UnknownError"
+            let text = notation.at(entry, "ErrorMessage").as_str() ?? ""
+            let target = notation.at(entry, "TargetId").as_str() ?? "(unknown target)"
+            message.push("\n  - $target: $code $text")
+        }
+        fail .Refused(message)
     }
 }
 

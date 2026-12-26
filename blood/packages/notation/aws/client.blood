@@ -8,6 +8,9 @@ pub struct Call {
     /// The service's name in the address and in the signature, such as `lambda`.
     pub service: str
     pub method: str = "POST"
+    /// AWS also uses POST for reads. A server error on a create needs
+    /// recovery before another attempt can safely send it.
+    pub query: bool = false
     /// The path, with its query string.
     pub path: str = "/"
     pub headers: Vec<str> = []
@@ -125,52 +128,61 @@ pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, st
 /// The error names that mean the resource isn't there.
 priv fn is_not_found(name: str) -> bool {
     let names: Vec<str> = [
-    "ResourceNotFoundException",
-    "NoSuchEntity",
-    "NotFoundException",
-    "QueueDoesNotExist",
-    "AWS.SimpleQueueService.NonExistentQueue",
-]
+        "ResourceNotFoundException", "NoSuchEntity", "NoSuchEntityException", "NotFoundException",
+        "QueueDoesNotExist", "AWS.SimpleQueueService.NonExistentQueue",
+    ]
     names.contains(name)
 }
 
-priv fn is_there_already(name: str) -> bool {
-    let names: Vec<str> = ["ResourceAlreadyExistsException", "EntityAlreadyExists"]
+priv fn is_there_already(call: Call, name: str, text: str) -> bool {
+    if name == "ResourceConflictException" && call.service == "lambda" {
+        // A busy Lambda has the same error code as an existing function,
+        // mapping or permission.
+        return call.method == "POST" && text.contains("already exist")
+    }
+    let names: Vec<str> = [
+        "ResourceAlreadyExistsException", "EntityAlreadyExists", "EntityAlreadyExistsException",
+        "QueueNameExists", "AWS.SimpleQueueService.QueueNameExists",
+    ]
     names.contains(name)
 }
 
 /// The error names that mean the same call can succeed later.
-priv fn can_try_again(name: str) -> bool {
+priv fn retry_delay(call: Call, name: str, text: str) -> Option<u64> {
+    if name == "QueueDeletedRecently" || name == "AWS.SimpleQueueService.QueueDeletedRecently" {
+        return .Some(5000)
+    }
+    if call.service == "lambda" && name == "InvalidParameterValueException" && is_not_ready(text) {
+        return .Some(1000)
+    }
+    if call.query || call.method == "GET" {
+        let temporary: Vec<str> = ["ServiceException", "ServiceFailure", "ServiceFailureException", "InternalException", "ServiceUnavailableException"]
+        if temporary.contains(name) {
+            return .Some(RETRY_AFTER_MS)
+        }
+    }
     let names: Vec<str> = [
-    "Throttling",
-    "ThrottlingException",
-    "ThrottledException",
-    "TooManyRequestsException",
-    "RequestLimitExceeded",
-    "RequestThrottled",
-    "OperationAbortedException",
-    "ConcurrentModification",
-    "ConcurrentModificationException",
-    "QueueDeletedRecently",
-    "AWS.SimpleQueueService.QueueDeletedRecently",
-    "ResourceInUseException",
-]
-    names.contains(name)
+        "Throttling", "ThrottlingException", "ThrottledException", "TooManyRequestsException",
+        "RequestLimitExceeded", "RequestThrottled", "OperationAbortedException",
+        "ConcurrentModification", "ConcurrentModificationException",
+        "ResourceInUseException", "ResourceConflictException",
+    ]
+    if names.contains(name) { .Some(RETRY_AFTER_MS) } else { .None }
 }
 
 /// A new role or policy takes some seconds to work everywhere. Until then,
 /// Lambda refuses it with a message that starts like this.
 priv fn is_not_ready(message: str) -> bool {
     let starts: Vec<str> = [
-    "The role defined for the function cannot be assumed by Lambda",
-    "The provided execution role does not have permissions",
-    "The function execution role does not have permissions",
-    "The operation cannot be performed at this time",
-]
-    !starts.filter({ start => message.starts_with(start) }).is_empty()
+        "The role defined for the function cannot be assumed by Lambda",
+        "The provided execution role does not have permissions",
+        "The function execution role does not have permissions",
+    ]
+    starts.any({ start => message.starts_with(start) })
 }
 
-const TRIES: u64 = 40
+// packages/resource/src/standard-errors.ts
+pub const RETRY_AFTER_MS: u64 = 10_000
 
 /// Makes the call, and makes it again while AWS says that it can succeed later.
 /// Returns the body.
@@ -187,17 +199,23 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         if is_not_found(name) {
             fail .NotFound(message)
         }
-        if is_there_already(name) {
+        if is_there_already(call, name, text) {
             fail .Exists(message)
         }
-        let again = can_try_again(name) || is_not_ready(text)
-        if !again || tries == TRIES {
-            if answer.status >= 500 {
-                fail .Unknown(message)
-            }
-            fail .Refused(message)
+        if answer.status >= 500 && !call.query && call.method != "GET" {
+            fail .Unknown(message)
         }
-        Client.wait(if name.contains("hrottl") || name.contains("TooMany") { 5000 } else { 1500 })
+        if retry_delay(call, name, text) is .Some(delay) {
+            if tries < notation.MAX_OPERATION_ATTEMPTS {
+                Client.wait(delay)
+                continue
+            }
+            fail .Refused("$message after $tries attempts")
+        }
+        if answer.status >= 500 {
+            fail .Unknown(message)
+        }
+        fail .Refused(message)
     }
     fail .Unknown("")
 }
@@ -241,6 +259,7 @@ pub fn json_call(
 ) -> std.json.Value needs { Client } fails { notation.Fault } {
     parsed(send(Call {
         service: service.clone(),
+        query: operation.contains(".Get") || operation.contains(".Describe") || operation.contains(".List"),
         headers: ["content-type: application/x-amz-json-$version", "x-amz-target: $operation"],
         body: std.json.encode(params),
     })?)
@@ -279,6 +298,7 @@ pub fn form_call(
     }
     send(Call {
         service: service.clone(),
+        query: operation.starts_with("Get") || operation.starts_with("List"),
         headers: ["content-type: application/x-www-form-urlencoded"],
         body: form,
     })?

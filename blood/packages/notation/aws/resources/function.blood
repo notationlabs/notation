@@ -94,7 +94,10 @@ pub fn create(
 /// Waits until the function runs the last code and settings that it was given.
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let name = i.text("FunctionName")
-    while true {
+    for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
+        if attempt > 1 {
+            aws.Client.wait(1000)
+        }
         let result = lambda("GET", "$API/$name", Map.new())?
         let config = notation.at(result, "Configuration")
         let state = notation.at(config, "State").as_str() ?? ""
@@ -102,11 +105,11 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
         if state == "Failed" {
             fail .Refused("Lambda could not create $name: ${notation.at(config, "StateReason").as_str() ?? ""}")
         }
-        if update == "Failed" {
-            fail .Refused("the last update of $name failed: ${notation.at(config, "LastUpdateStatusReason").as_str() ?? ""}")
-        }
         // Lambda makes a function `Inactive` when it hasn't run for a while.
         if (state == "Active" || state == "Inactive") && update != "InProgress" {
+            if update == "Failed" {
+                fail .Refused("the last update of $name failed: ${notation.at(config, "LastUpdateStatusReason").as_str() ?? ""}")
+            }
             let names = settings()
             names.push("FunctionName")
             names.push("FunctionArn")
@@ -157,9 +160,8 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
             }
             return out
         }
-        aws.Client.wait(1000)
     }
-    Map.new()
+    fail .Refused("Lambda function $name is still pending after ${notation.MAX_OPERATION_ATTEMPTS} attempts")
 }
 
 priv fn check_environment(i: notation.Instance) fails { notation.Fault } {

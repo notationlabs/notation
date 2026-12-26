@@ -4,6 +4,9 @@ namespace notation
 // There, a resource class has both. Here, a provider has a function that
 // returns the `Kind` of a type, and functions that operate on an `Instance`.
 
+// packages/reconciler/src/operations/operation.pending.ts
+pub const MAX_OPERATION_ATTEMPTS: u64 = 30
+
 /// What the engine has to know about a type of resource.
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")

@@ -15,14 +15,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Clie
         "POST",
         path(i),
         notation.pick(i.params, ["StatementId", "Action", "Principal", "SourceArn"]),
-    ) catch {
-        // Lambda has the same name for this and for a function that is busy.
-        fault => if fault.message().contains("already exists") {
-            fail .Exists(fault.message())
-        } else {
-            fail fault
-        },
-    }
+    )?
     Map.new()
 }
 
