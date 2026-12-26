@@ -66,7 +66,7 @@ Declare a namespace and individual keys when the values belong to the app's conf
 ```blood
 let settings = cloudflare.kv_namespace(id: "settings", title: "shop-settings")
 settings.value("currency", "display/currency", "GBP")
-settings.json_value("prices", "display/prices", [5, 10, 20])
+settings.json_value<Vec<u64>>("prices", "display/prices", [5, 10, 20])
 ```
 
 The first argument to each method is the resource ID. The second is the key inside KV. Deploy can restore a changed value, so give the Worker its own keys for data that changes at runtime.
@@ -89,3 +89,23 @@ photos.lifecycle_rule(
 The rule deletes objects under `previews/` after seven days. Ages are in seconds. A rule can also move objects to Infrequent Access or abort incomplete multipart uploads.
 
 A bucket stays private unless you enable access. `photos.public_access("preview-url")` enables the r2.dev address and returns a reference to its URL. For a custom domain use `photos.custom_domain(id: "cdn", domain: "cdn.example.com", zone_id: zone, enabled: true)`.
+
+## Durable Objects
+
+Give a namespace a stable ID and the name of its exported class. The Worker that exports that class hosts the objects. Other Workers can bind the same namespace.
+
+```blood
+let carts = cloudflare.durable_object(id: "carts", class_name: "Cart")
+let host = cloudflare.worker("orders", .File("orders.mjs"),
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [("CARTS", .DurableObject(carts))],
+    url: false,
+)
+home.add_bindings([("CARTS", .DurableObject(carts))])
+```
+
+Here `orders.mjs` exports `Cart` by name. The CLI uses the TypeScript [build tools](/docs/config) to read the module's exports. The home Worker can call `cloudflare.object_fetch("CARTS", "alice", url, request)?` to send a request to Alice's cart.
+
+Keep the ID `carts` when renaming the class. To move the namespace, deploy the destination Worker first. Then move the class export to it and keep the binding on both Workers. Rename and move in separate deploys. Deploy checks the old host's name in state before transferring its objects.
+
+Deploy refuses to delete a protected namespace or its host. To allow removal, first deploy the namespace with `protect: false` while its Worker still hosts it. A later deploy can then remove it. `destroy` deletes the entire deployment, including protected namespaces.

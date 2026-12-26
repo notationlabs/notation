@@ -52,6 +52,34 @@ pub struct NameRule {
     pub ending: str = ""
 }
 
+/// A generated name without its random suffix. When a Worker has no state
+/// record, a matching name can warn us that it still hosts objects.
+pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    let parts = id.split(":")
+    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
+    for c in std.text.lower(base).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            word.push_char(c)
+        } else if !word.is_empty() {
+            words.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() {
+        words.push(word)
+    }
+    let body = "${rule.prefix}$app--$stage--${std.text.join(words, "-")}"
+    let room = rule.max - 9 - rule.ending.len()
+    if body.len() > room {
+        body = body[0..room].clone()
+    }
+    while body.ends_with("-") {
+        body = body[0..body.len() - 1].clone()
+    }
+    body
+}
+
 /// A resource in the cloud, or one that is about to be there.
 @derive(std.Json)
 pub struct Instance {

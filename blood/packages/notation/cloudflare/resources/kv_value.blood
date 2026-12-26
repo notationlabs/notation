@@ -77,7 +77,7 @@ priv fn put(
         method: "PUT",
         path: path.clone(),
         body: text.clone(),
-        field: .Some("value"),
+        field: .Some(.File("value")),
     })?
 }
 

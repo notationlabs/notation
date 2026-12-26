@@ -15,6 +15,7 @@ pub service Infra {
     fn contribute(id: str, param: str, value: std.json.Value)
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
     fn add_function(move function: Function)
+    fn add_namespace(move options: cloudflare.DurableObjectOptions)
     fn offer(move offer: Offer)
     /// The function whose main resource is `resource`.
     fn function(resource: str) -> Option<Function>
@@ -334,6 +335,16 @@ priv fn add_dependencies(mut resource: Resource) {
     resource.depends_on = move all
 }
 
+/// Some links depend on the named exports of a module. Retain the
+/// distinction between fixed edges and contributions after reading it.
+pub fn relink(mut resource: Resource) {
+    if resource.fixed_dependencies is .Some(edges) {
+        resource.depends_on = edges.clone()
+    }
+    arrange(mut resource)
+    add_dependencies(mut resource)
+}
+
 priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {
     let (manifest, problems) = std.sync.Shared.with_mutex(shared) { mut run =>
         let problems = connect(mut run)
@@ -400,6 +411,16 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
 
     fn add_function(move function: Function) {
         std.sync.Shared.with_mutex(run) { mut r => r.manifest.functions.push(move function) }
+    }
+
+    fn add_namespace(move options: cloudflare.DurableObjectOptions) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let id = options.id.clone()
+            if r.manifest.namespaces.contains(id) {
+                r.problems.push("Two Durable Object namespaces have the ID $id")
+            }
+            r.manifest.namespaces.insert(move id, move options)
+        }
     }
 
     fn offer(move offer: Offer) {

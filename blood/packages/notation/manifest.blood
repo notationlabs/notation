@@ -34,6 +34,8 @@ pub struct Manifest {
     pub state: Option<SharedState> = .None
     pub resources: Vec<Resource>
     pub functions: Vec<Function> = []
+    @std.Json(omit_empty)
+    pub namespaces: Map<str, cloudflare.DurableObjectOptions> = Map.new()
 }
 
 /// A function of the app. The program that runs it is written from this.

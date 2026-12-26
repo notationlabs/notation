@@ -1,9 +1,6 @@
 namespace cloudflare.worker_script
 
 // TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts
-//
-// Durable Objects and containers aren't ported yet, so a Worker that has them is
-// refused.
 
 pub fn kind() -> notation.Kind {
     let defaults: Map<str, std.json.Value> = Map.new()
@@ -32,18 +29,6 @@ priv fn logs_off() -> std.json.Value {
 /// newer one at `/workers/workers` leaves out.
 priv fn path(i: notation.Instance, api: str) -> str fails { notation.Fault } {
     "${cloudflare.account_path(i)?}/workers/$api/${cloudflare.segment(i.text("ScriptName"))?}"
-}
-
-/// Refuses a Worker with Durable Objects. Without the parts of a deploy that
-/// aren't ported, a change could delete their objects.
-pub fn check_supported(i: notation.Instance) fails { notation.Fault } {
-    let names: Vec<str> = ["DurableObjectNamespaces", "BoundDurableObjects", "DurableObjectTransferSources"]
-    for name in names {
-        let output = i.outputs.get_cloned(name) ?? .Null
-        if output.len() > 0 || cloudflare.param(i, name).len() > 0 {
-            fail .Refused("${i.id} has $name. The Blood port of Notation can't deploy or delete a Worker with Durable Objects yet.")
-        }
-    }
 }
 
 /// Cloudflare keeps a setting that a change leaves out, so this has each one.
@@ -172,11 +157,15 @@ priv fn version_call(
     i: notation.Instance,
     code: Vec<u8>,
     move secrets: Vec<std.json.Value>,
+    previous: Vec<ObjectClass> = [],
 ) -> cloudflare.Call fails { notation.Fault } {
     let main = cloudflare.param(i, "MainModule")
     let modules = upload_modules(i, code)?
     let bindings = notation.items(cloudflare.param(i, "Bindings"))
     bindings.append_move(move secrets)
+    let hosted = classes(i.params)?
+    let exports = export_classes(hosted, previous, classes(i.params, "BoundDurableObjects")?)
+    let containers = [cloudflare.object([("class_name", notation.value(ns.name))]) for ns in hosted if ns.container]
     cloudflare.Call {
         method: "POST",
         path: "${path(i, "workers")?}/versions?deploy=true",
@@ -186,6 +175,8 @@ priv fn version_call(
             ("compatibility_date", cloudflare.param(i, "CompatibilityDate")),
             ("compatibility_flags", cloudflare.param(i, "CompatibilityFlags")),
             ("bindings", notation.value(bindings)),
+            ("exports", if exports.is_empty() { .Null } else { notation.value(exports) }),
+            ("containers", if containers.is_empty() { .Null } else { notation.value(containers) }),
         ]).encode(),
     }
 }
@@ -327,8 +318,12 @@ priv fn secret_names(version: std.json.Value) -> Vec<str> {
 pub fn create(
     i: notation.Instance,
 ) -> Map<str, std.json.Value> needs { cloudflare.Client, std.sys.Fs } fails { notation.Fault } {
-    check_supported(i)?
     let name = i.text("ScriptName")
+    let found = find_transfers(i, [])?
+    if !found.moves.is_empty() {
+        let ids = std.text.join([ns.id.clone() for ns in found.moves], ", ")
+        fail .Refused("Cannot move $ids to a new Worker. Deploy $name first without the namespaces, then move them in a later deploy.")
+    }
     let upload = version_call(i, read_code(i)?, secret_bindings(i, "")?)?
     let body = settings(i)
     body.insert("name", notation.value(name))
@@ -406,20 +401,24 @@ pub fn update(
     i: notation.Instance,
     changed: Vec<str>,
 ) needs { cloudflare.Client, std.sys.Fs } fails { notation.Fault } {
-    check_supported(i)?
     // The same code at another path isn't a change.
     if !changed.any({ name => name != "CodeFilePath" }) {
         return
     }
     let deployed = deployments(i)?
     check_rollout(i, deployed)?
+    let previous = classes(i.outputs)?
+    let found = find_transfers(i, previous)?
     let secrets = secret_bindings(i, serving(deployed))?
-    let upload = version_call(i, read_code(i)?, move secrets)?
+    let upload = version_call(i, read_code(i)?, move secrets, previous)?
     let _ = cloudflare.api(cloudflare.Call {
         method: "PATCH",
         path: path(i, "workers")?,
         body: std.json.encode(settings(i)),
     })?
+    if !found.moves.is_empty() {
+        transfer(i, upload, found)?
+    }
     let made = cloudflare.api(upload)?
     wait_for(i, notation.at(made, "id").as_str() ?? "", false)?
 }
@@ -427,7 +426,6 @@ pub fn update(
 /// Only force a delete when every reference comes from a Worker that
 /// this deployment is also changing or deleting.
 pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { cloudflare.Client } fails { notation.Fault } {
-    check_supported(i)?
     let request = cloudflare.Call { method: "DELETE", path: path(i, "workers")? }
     let _ = cloudflare.ask(request) catch {
         cloudflare.Failure { fault, code } => {

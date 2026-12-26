@@ -42,6 +42,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
             if mode != .Reuse {
                 notation.host.check_functions(wanted)?
             }
+            resolve_namespaces(mut wanted)?
             if wanted.state is .Some(state) && state.token_env.is_empty() {
                 fail EngineError { message: "Set token_env to the name of the variable holding the state token" }
             }

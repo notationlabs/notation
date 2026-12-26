@@ -1,0 +1,161 @@
+namespace notation.cli
+
+// TypeScript: packages/cloudflare/src/workers/worker.ts, resolveBindings
+
+priv struct Namespace {
+    priv binders: Vec<str> = []
+    priv host: str = ""
+}
+
+priv fn declared_bindings(script: notation.Resource) -> Vec<std.json.Value> {
+    if script.collected.get_view("Bindings") is .Some(parts) {
+        return notation.items(parts.base.clone() ?? .Null)
+    }
+    notation.items(script.params.get_cloned("Bindings") ?? .Null)
+}
+
+priv fn bound_namespaces(script: notation.Resource) -> Vec<str> {
+    let ids: Vec<str> = []
+    for item in declared_bindings(script) {
+        if notation.at(item, "$$namespace").as_str() is .Some(id) && !ids.contains(id) {
+            ids.push(move id)
+        }
+    }
+    ids
+}
+
+/// Read exports once per entry, before either engine sees the graph.
+/// A generated Blood fetch handler can call a namespace on another Worker.
+priv fn hosts(
+    wanted: notation.Manifest,
+) -> Map<str, Namespace> needs { std.sys.Process } fails { EngineError } {
+    let found: Map<str, Namespace> = Map.new()
+    let exports: Map<str, Vec<std.json.Value>> = Map.new()
+    let program = start_program(wanted.typescript_cli, ["graph", "--files"])?
+    defer close_program(move program)
+    for script in wanted.resources {
+        if script.kind != "cloudflare/workers/WorkerScript" {
+            continue
+        }
+        let ids = bound_namespaces(script)
+        if ids.is_empty() {
+            continue
+        }
+        let refs = notation.outputs_in(script.params.get_cloned("CodeFilePath") ?? .Null)
+        let code = refs.get_cloned(0) ?? fail EngineError { message: "No code for ${script.id}" }
+        if !exports.contains(code) {
+            let input = wanted.resources.find { r => r.id == code } ?? fail EngineError { message: "No resource $code" }
+            let names: Vec<std.json.Value> = []
+            if input.params.contains("filePath") || is_bundle(input.kind) {
+                let request = notation.params(input)
+                request.insert("inspect", notation.value(true))
+                let answer = ask_program(program, notation.value(request))?
+                names = notation.items(notation.at(answer, "exports.names"))
+            }
+            exports.insert(code.clone(), move names)
+        }
+        let names = exports.get_cloned(code) ?? []
+        for id in ids {
+            let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
+            let use = found.get_cloned(id) ?? Namespace {}
+            if names.contains(notation.value(ns.class_name)) {
+                if !use.host.is_empty() {
+                    fail EngineError { message: "Both ${use.host} and ${script.id} export ${ns.class_name} and bind $id. Export the class from one of them." }
+                }
+                use.host = script.id.clone()
+            }
+            use.binders.push(script.id.clone())
+            found.insert(id.clone(), move use)
+        }
+    }
+    for id in found.keys_view() {
+        if found.get_view(id) is .Some(use) && use.host.is_empty() {
+            let name = (wanted.namespaces.get_cloned(id) ?? continue).class_name
+            fail EngineError { message: "No Worker that binds $id exports $name. Export the class by name from the Worker's entry module." }
+        }
+    }
+    found
+}
+
+priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.Value {
+    let rule = notation.NameRule { param: "ScriptName", max: 54 }
+    let source = cloudflare.object([
+        ("namespaceId", notation.value(id)),
+        ("workerId", notation.value(binder.replace("worker:", ""))),
+        ("scriptName", notation.value(notation.state_output(binder, "ScriptName"))),
+        ("nameBody", notation.value(notation.name_body(rule, app, stage, binder))),
+    ])
+    let part: Vec<std.json.Value> = [move source]
+    notation.value(part)
+}
+
+priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Process } fails { EngineError } {
+    if wanted.namespaces.is_empty() {
+        return
+    }
+    let found = hosts(wanted)?
+    for script in mut wanted.resources {
+        if script.kind != "cloudflare/workers/WorkerScript" || bound_namespaces(script).is_empty() {
+            continue
+        }
+        let bindings: Vec<std.json.Value> = []
+        let hosted: Vec<std.json.Value> = []
+        let bound: Vec<std.json.Value> = []
+        let unprotected: Vec<str> = []
+        let sources = notation.Collected {}
+        let seen: Set<str> = Set.new()
+        let classes: Set<str> = Set.new()
+        for item in declared_bindings(script) {
+            let .Some(id) = notation.at(item, "$$namespace").as_str() else {
+                bindings.push(item.clone())
+                continue
+            }
+            let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
+            let use = found.get_cloned(id) ?? fail EngineError { message: "No Worker hosts $id" }
+            let fields = notation.members(item)
+            let _ = fields.remove("$$namespace")
+            fields.insert("class_name", notation.value(ns.class_name))
+            let description = cloudflare.object([("id", notation.value(id)), ("className", notation.value(ns.class_name))])
+            let first = seen.insert(id.clone())
+            if use.host == script.id {
+                if first {
+                    if !classes.insert(ns.class_name.clone()) {
+                        fail EngineError { message: "${script.id} hosts two namespaces with the class ${ns.class_name}" }
+                    }
+                    hosted.push(move description)
+                    if !ns.protect {
+                        unprotected.push(id.clone())
+                    }
+                    for binder in use.binders {
+                        if binder != script.id {
+                            sources.parts.push(transfer_source(id, binder, wanted.app, wanted.stage))
+                        }
+                    }
+                }
+            } else {
+                let name = notation.value(notation.output(use.host, "ScriptName"))
+                fields.insert("script_name", name.clone())
+                if first {
+                    bound.push(notation.merge(description, cloudflare.object([("scriptName", name)])))
+                }
+            }
+            bindings.push(notation.value(fields))
+        }
+        if script.collected.get_cloned("Bindings") is .Some(parts) {
+            parts.base = .Some(notation.value(bindings))
+            script.collected.insert("Bindings", move parts)
+        } else {
+            script.params.insert("Bindings", notation.value(bindings))
+        }
+        script.params.insert("DurableObjectNamespaces", notation.value(hosted))
+        script.params.insert("BoundDurableObjects", notation.value(bound))
+        if !unprotected.is_empty() {
+            unprotected.sort()
+            script.params.insert("UnprotectedDurableObjects", notation.value(unprotected))
+        }
+        if !sources.parts.is_empty() {
+            script.collected.insert("DurableObjectTransferSources", move sources)
+        }
+        notation.relink(mut script)
+    }
+}

@@ -1,0 +1,27 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/workers/durable-object.ts
+
+@derive(std.Json)
+pub struct DurableObjectOptions {
+    /// Keep this ID when the class changes its name or moves to another Worker.
+    pub id: str
+    pub class_name: str
+    /// Deploy with protect set to false before removing the namespace.
+    pub protect: bool = true
+}
+
+@derive(Copy)
+pub struct DurableObject {
+    pub id: notation.Id
+}
+
+/// The Worker that binds this namespace and exports its class hosts it.
+pub fn durable_object(options: DurableObjectOptions) -> DurableObject needs { notation.Infra } {
+    let id = notation.checked_id("cloudflare.durable_object", options.id)
+    if options.class_name.trim().is_empty() {
+        notation.Infra.refuse("Set class_name for the Durable Object namespace $id")
+    }
+    notation.Infra.add_namespace(options.clone())
+    DurableObject { id }
+}

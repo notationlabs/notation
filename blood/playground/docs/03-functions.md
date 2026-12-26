@@ -142,7 +142,7 @@ let home = cloudflare.worker("home", .File("home.mjs"),
     bindings: [
         ("TITLE", .Text("Shop")),
         ("SERVICE", .Service("service")),
-        ("FLAGS", .Json(notation.value(["preview"]))),
+        ("FLAGS", .Json(notation.value<Vec<str>>(["preview"]))),
     ],
 )
 home.add_bindings([("ORIGIN", .Output(home.url()))])

@@ -436,6 +436,10 @@ pub fn check_change(
     resource: notation.Resource,
     kind: notation.Kind,
     change: Change,
+    record: Record,
+    params: Map<str, std.json.Value>,
+    options: DeployOptions,
+    partial: bool,
 ) fails { PlanError } {
     // TypeScript leaves every derived param unknown while a file is changing.
     // Check the real values again in apply before replacing anything.
@@ -446,30 +450,34 @@ pub fn check_change(
             message: "${resource.id} would be replaced because $fields changed. $reason",
         }
     }
+    let replace = change.decision.replaces()
+    if options.override_loss_protection.contains(resource.id) || (partial && !replace)
+        || (replace && !change.replace_fields.any({ f => f.known })) {
+        return
+    }
+    check_namespace_loss(record, if replace { Map.new() } else { params.clone() }, options.replaces(resource.id))?
 }
 
-/// Check the old instances too. By the time an update reaches the provider,
-/// the new code may have removed the settings that make a change unsafe.
+priv fn check_namespace_loss(
+    record: Record, desired: Map<str, std.json.Value>, requested: bool,
+) fails { PlanError } {
+    if record.kind != "cloudflare/workers/WorkerScript" {
+        return
+    }
+    try {
+        cloudflare.worker_script.check_namespaces(record.params, desired)?
+    } catch {
+        fault => {
+            let hint = if requested { " To replace it, pass --override-loss-protection ${record.id} with --replace." } else { "" }
+            fail PlanError { message: "${record.id}: ${fault.message()}$hint" }
+        },
+    }
+}
+
 priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } {
     for record in records {
-        if record.category == "credential-source" {
-            continue
-        }
-        let _ = kind_for(record.id, record.kind, record.params)?
-        if record.kind == "cloudflare/workers/WorkerScript" {
-            try {
-                cloudflare.worker_script.check_supported(record.instance())?
-                for old in record.retired {
-                    cloudflare.worker_script.check_supported(notation.Instance {
-                        id: record.id.clone(),
-                        kind: record.kind.clone(),
-                        params: old.params.clone(),
-                        outputs: old.output.clone(),
-                    })?
-                }
-            } catch {
-                fault => fail PlanError { message: fault.message() },
-            }
+        if record.category != "credential-source" {
+            let _ = kind_for(record.id, record.kind, record.params)?
         }
     }
 }
@@ -586,7 +594,7 @@ pub fn make_plan(
                 }
             } else {
                 node.instance_hash = .Some(instance_hash(deployment, kind, record))
-                check_change(resource, kind, change)?
+                check_change(resource, kind, change, record, node.params, options, is_placeholder(step))?
             }
             node.decision = change.decision
             if change.decision.updates() || change.decision.replaces() {
@@ -657,6 +665,7 @@ pub fn make_plan(
         if in_code.contains(record.id) {
             continue
         }
+        check_namespace_loss(record, Map.new(), false)?
         nodes.push(PlanNode {
             id: record.id.clone(),
             kind: record.kind.clone(),

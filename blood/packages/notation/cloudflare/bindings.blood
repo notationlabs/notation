@@ -9,6 +9,7 @@ pub enum Binding {
     Json(std.json.Value)
     Secret(notation.Credential)
     Service(str)
+    DurableObject(DurableObject)
     Kv(Namespace)
     R2(Bucket)
     StoreSecret(str)
@@ -49,6 +50,9 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             .Secret(ref) => result.secrets.insert(name.clone(), ref.clone()),
             .Service(id) => result.services.push(binding("service", name, [
                 ("service", notation.value(notation.output("worker:$id", "ScriptName"))),
+            ])),
+            .DurableObject(ns) => result.bindings.push(binding("durable_object_namespace", name, [
+                ("$$namespace", notation.value(ns.id.text())),
             ])),
             .Kv(ns) => result.bindings.push(binding("kv_namespace", name, [
                 ("namespace_id", notation.value(notation.output(ns.id.text(), "NamespaceId"))),

@@ -37,28 +37,7 @@ pub fn generated_name(
         std.os.Errno { .. } => fail EngineError { message: "could not get random bytes" },
     }
     let suffix = "-${std.enc.hex_str(bytes)}${rule.ending}"
-    let words: Vec<str> = []
-    let word = ""
-    let parts = id.split(":")
-    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
-    for c in std.text.lower(base).chars() {
-        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-            word.push_char(c)
-        } else if !word.is_empty() {
-            words.push(std.mem.take(mut word))
-        }
-    }
-    if !word.is_empty() {
-        words.push(word)
-    }
-    let body = "${rule.prefix}${wanted.app}--${wanted.stage}--${std.text.join(words, "-")}"
-    let room = rule.max - suffix.len()
-    if body.len() > room {
-        body = body[0..room].clone()
-    }
-    while body.ends_with("-") {
-        body = body[0..body.len() - 1].clone()
-    }
+    let body = notation.name_body(rule, wanted.app, wanted.stage, id)
     "$body$suffix"
 }
 
@@ -93,6 +72,7 @@ pub fn deploy(
     for record in deletion_order(State.records()?)? {
         delete_retired(record, in_code)?
         if !in_code.contains(record.id) {
+            check_namespace_loss(record, Map.new(), false)?
             delete_record(record)?
         }
     }
@@ -308,7 +288,7 @@ priv fn apply(
         change.replace_fields.clear()
         change.order = .None
     }
-    check_change(resource, kind, change)?
+    check_change(resource, kind, change, record, params, options, placeholder)?
     if placeholder && (change.decision == .Noop || change.decision.updates()) {
         // Keep the live bindings until all of their targets are ready.
         return false

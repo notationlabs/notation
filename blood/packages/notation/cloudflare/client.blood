@@ -3,6 +3,11 @@ namespace cloudflare
 // TypeScript: packages/cloudflare/src/api/{client,errors}.ts, and the clients in
 // @notation/blueprints-cloudflare, which list the errors of each call.
 
+pub enum Part {
+    File(str)
+    Text(str)
+}
+
 /// A call to Cloudflare's API.
 pub struct Call {
     pub method: str = "GET"
@@ -11,7 +16,7 @@ pub struct Call {
     pub headers: Vec<str> = []
     pub body: str = ""
     /// The field of a form that has the body. Without it, the body is JSON.
-    pub field: Option<str> = .None
+    pub field: Option<Part> = .None
     /// Whether a good answer is a stored value, and not JSON with a `result`.
     pub raw: bool = false
 }
@@ -89,7 +94,10 @@ priv fn curl_args(call: Call) -> Vec<str> {
     }
     if call.field is .Some(field) {
         args.push("--form")
-        args.push("$field=@-;filename=blob;type=application/octet-stream")
+        args.push(match field {
+            .File(name) => "$name=@-;filename=blob;type=application/octet-stream",
+            .Text(name) => "$name=<-",
+        })
     } else if !call.body.is_empty() {
         args.push("--header")
         args.push("content-type: application/json")
@@ -231,8 +239,7 @@ pub fn account_path(i: notation.Instance) -> str fails { notation.Fault } {
     "/accounts/${percent(account)}"
 }
 
-/// The value of a param in the code. `Instance.get` prefers an output, which can
-/// have the value from before a change.
+/// The value in the code. A removed param can still be in the old outputs.
 pub fn param(i: notation.Instance, name: str) -> std.json.Value {
     i.params.get_cloned(name) ?? .Null
 }

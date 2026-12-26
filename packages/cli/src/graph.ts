@@ -1,5 +1,8 @@
+import { readFile } from "node:fs/promises";
+import { readEntryExports } from "@notation/build";
 import {
   buildFile,
+  fromProjectRoot,
   serveGraph,
   serveSources,
   serveRequests,
@@ -34,10 +37,28 @@ export async function sources() {
   }
 }
 
-type BuildInput = { id: string; write?: string } & (
+type BuildInput = { id: string; write?: string; inspect?: boolean } & (
+  | { type: "std/fs/File"; params: { filePath: string } }
   | { type: "std/fs/Zip"; params: { sourceFilePath: string } }
   | { type: "build/bundle/Bundle"; params: BundleOptions }
 );
+
+async function workerExports(path: string) {
+  const source = await readFile(fromProjectRoot(path), "utf8");
+  if (!path.endsWith(".modules.json")) {
+    return readEntryExports(path, source, "workerd");
+  }
+  const modules: { name: string; content_base64: string }[] = JSON.parse(source);
+  const main = modules.find((part) => part.name === "index.mjs");
+  if (!main) {
+    throw new Error(`No index.mjs in ${path}`);
+  }
+  return readEntryExports(
+    main.name,
+    Buffer.from(main.content_base64, "base64").toString(),
+    "workerd",
+  );
+}
 
 /** Build the same bytes as a TypeScript app at the root of a Blood package. */
 export async function buildFiles() {
@@ -47,6 +68,9 @@ export async function buildFiles() {
     await serveRequests<BuildInput>(
       { input: process.stdin, write },
       async (file) => {
+        if (file.type === "std/fs/File") {
+          return { exports: await workerExports(file.params.filePath) };
+        }
         if (file.type === "std/fs/Zip") {
           const archive = new fs.Zip(file.id, {
             config: { sourceFilePath: file.params.sourceFilePath },
@@ -62,6 +86,9 @@ export async function buildFiles() {
         const source = bundle(file.params);
         if (source.id !== file.id) {
           throw new Error(`Expected bundle ${source.id}, got ${file.id}`);
+        }
+        if (file.inspect) {
+          return { exports: source.exports };
         }
         const params = await source.getParams();
         return {

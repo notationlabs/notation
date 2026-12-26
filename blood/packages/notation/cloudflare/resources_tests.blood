@@ -152,6 +152,18 @@ test "a read of a Worker never returns the value of a secret" {
     }
 }
 
+test "a protected namespace can move or change class, but cannot disappear" {
+    let before = instance("workers/WorkerScript", r#"{"DurableObjectNamespaces":[{"id":"carts","className":"Cart"}]}"#)
+    let after = instance("workers/WorkerScript", r#"{"BoundDurableObjects":[{"id":"carts","className":"Cart","scriptName":"other"}]}"#)
+    worker_script.check_namespaces(before.params, after.params)?
+    let renamed = instance("workers/WorkerScript", r#"{"DurableObjectNamespaces":[{"id":"carts","className":"Bag"}]}"#)
+    worker_script.check_namespaces(before.params, renamed.params)?
+    assert (try worker_script.check_namespaces(renamed.params, after.params)).err().is_some()
+    assert (try worker_script.check_namespaces(before.params, Map.new())).err().is_some()
+    before.params.insert("UnprotectedDurableObjects", notation.value<Vec<str>>(["carts"]))
+    worker_script.check_namespaces(before.params, Map.new())?
+}
+
 test "an update refuses to end a gradual rollout" {
     provide { Client.Echo, std.sys.MemFs } {
         let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w"}"#)
