@@ -18,14 +18,27 @@ pub service FrontEnd {
     ) -> Map<str, std.json.Value> fails { EngineError }
 }
 
+@derive(Copy, Eq)
+pub enum BuildMode {
+    Inspect
+    Compile
+    Reuse
+}
+
 /// An app in Blood. Its manifest has the params, with references to outputs.
-pub layer FrontEnd.Blood(move stage: Option<str>): FrontEnd needs {
+pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd needs {
     Cloud, Progress, std.sys.Process, std.sys.Fs
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {
         try {
-            let wanted = notation.host.manifest(stage)?
-            notation.host.check_functions(wanted)?
+            let wanted = if mode == .Inspect {
+                notation.host.manifest(stage)?
+            } else {
+                built_manifest(stage, mode)?
+            }
+            if mode != .Reuse {
+                notation.host.check_functions(wanted)?
+            }
             if wanted.state is .Some(state) && state.token_env.is_empty() {
                 fail EngineError { message: "Set token_env to the name of the variable holding the state token" }
             }
@@ -38,7 +51,10 @@ pub layer FrontEnd.Blood(move stage: Option<str>): FrontEnd needs {
 
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
         let built = wanted.clone()
-        build_functions(mut built)?
+        if mode != .Reuse {
+            build_functions(built)?
+        }
+        attach_code(mut built)?
         built
     }
 
@@ -54,8 +70,8 @@ const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>): FrontEnd needs { std.sys.Process } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage)?
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode): FrontEnd needs { std.sys.Process } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode)?
     defer close_program(move program)
 
     fn manifest() -> notation.Manifest fails { EngineError } {
@@ -112,8 +128,12 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 
 priv fn open_program(
     stage: Option<str>,
+    mode: BuildMode,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
     let args: Vec<str> = ["graph"]
+    if mode == .Reuse {
+        args.push("--no-compile")
+    }
     if stage is .Some(name) {
         args.push("--stage")
         args.push(name.clone())

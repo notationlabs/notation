@@ -98,6 +98,8 @@ node workers.mjs
 
 The script uses [workerd](https://github.com/cloudflare/workerd) and a local KV namespace. It needs no cloud credentials.
 
+Use `notation deploy --live --no-compile` to deploy the last build. The CLI runs the compiled infra program with the requested stage and reads the function code from the build folder. It stops if a required file is missing. You can compile once and deploy the same code to two stages.
+
 ## Recovery
 
 If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.

@@ -204,6 +204,7 @@ program
 
 program
   .command("graph")
+  .option("--no-compile", "read an existing build")
   .option(...configOption)
   .option(...stageOption)
   .description(
@@ -213,7 +214,7 @@ program
     const deployment = resolveDeployment(await load(options), {
       stage: options.stage,
     });
-    await graph(deployment);
+    await graph(deployment, options.compile);
   });
 
 program

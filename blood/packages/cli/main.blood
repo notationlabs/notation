@@ -13,6 +13,7 @@ notation state deploy --live   provision the store in notation.config.ts
 --stage <name>   use another stage
 --json           print the plan as JSON
 --live           use the real cloud
+--no-compile     deploy from the last build
 --replace <id>   plan a replacement, then deploy with <id>@<hash>
 --override-loss-protection <id>   allow the requested replacement to lose data
 --no-drift-detection              skip reads of unchanged resources on deploy
@@ -66,6 +67,7 @@ priv struct Request {
     /// Whether to use the real cloud. This is an option while the engine is new,
     /// so that nobody deploys by mistake.
     priv live: bool
+    priv reuse: bool = false
 }
 
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
@@ -73,6 +75,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let stage: Option<str> = .None
     let json = false
     let live = false
+    let reuse = false
     let options = DeployOptions {}
     let i: u64 = 0
     while i < args.len() {
@@ -81,6 +84,8 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             json = true
         } else if word == "--live" {
             live = true
+        } else if word == "--no-compile" {
+            reuse = true
         } else if word == "--no-drift-detection" {
             options.detect_drift = false
         } else if word == "--replace" || word == "--override-loss-protection" {
@@ -105,6 +110,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         i += 1
     }
     let name = std.text.join(words, " ")
+    if reuse && (name != "deploy" || !live) {
+        fail .Usage("--no-compile needs deploy --live")
+    }
     if !options.detect_drift && name != "deploy" {
         fail .Usage("only deploy has --no-drift-detection")
     }
@@ -132,7 +140,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         return Request { command: .DeployState, stage, live, options }
     }
     if name == "deploy" {
-        return Request { command: .Deploy, stage, live, options }
+        return Request { command: .Deploy, stage, live, options, reuse }
     }
     if name == "destroy" {
         return Request { command: .Destroy, stage, live, options }
@@ -232,6 +240,13 @@ priv fn start(args: Vec<str>) needs {
         Progress.line(command(NOTATION_JS, args)?.trim())
         return
     }
+    let mode: BuildMode = if request.reuse {
+        .Reuse
+    } else if request.command is .Compile || (request.live && request.command is .Plan { .. } | .Deploy) {
+        .Compile
+    } else {
+        .Inspect
+    }
     if std.sys.Fs.exists("notation.config.ts") ?? false {
         if request.command is .Compile {
             command(NOTATION_JS, ["compile"])?
@@ -241,18 +256,18 @@ priv fn start(args: Vec<str>) needs {
             // The app works out params from outputs, and the fake cloud has none.
             fail .Failed("A TypeScript app needs --live")
         }
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage) } {
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage, mode) } {
             live(request)?
         }
         return
     }
     if request.live {
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.Blood(move stage) } {
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.Blood(move stage, mode) } {
             live(request)?
         }
         return
     }
-    provide { Cloud.Fake, FrontEnd.Blood(move stage) } {
+    provide { Cloud.Fake, FrontEnd.Blood(move stage, mode) } {
         let wanted = declared()?
         let file = ".notation/fake/${wanted.app}--${wanted.stage}.json"
         provide { State.File(move file) } {

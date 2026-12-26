@@ -34,20 +34,40 @@ priv struct ZipParams {
     priv file_path: str
 }
 
+/// Run the compiled declaration each time, so even a build reused in a
+/// different stage gets the right app, stage and provider settings.
+priv fn built_manifest(
+    stage: Option<str>,
+    mode: BuildMode,
+) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let program = "$BUILD_DIR/infra"
+    if mode == .Compile {
+        notation.host.clear_programs()
+        command("blood", ["build", "--dev", "-o", program.clone()])?
+    }
+    if !(std.sys.Fs.exists(program) ?? false) {
+        fail EngineError { message: "No compiled infrastructure in $program. Run notation compile first." }
+    }
+    let args: Vec<str> = []
+    if stage is .Some(name) {
+        args.push("NOTATION_STAGE=$name")
+    }
+    args.push(move program)
+    let line = command("env", args)?
+    std.json.decode<notation.Manifest>(line.trim()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "The compiled app did not print a manifest" },
+    }
+}
+
 /// Builds every program before deploy can change any resources.
 pub fn build_functions(
-    mut wanted: notation.Manifest,
+    wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     defer notation.host.clear_programs()
     for function in wanted.functions {
         if function.kind == "Worker" {
             Progress.building(function.id)
-            let params = build_worker(function)?
-            for resource in mut wanted.resources {
-                if resource.id == "${function.resource}:code" {
-                    resource.params = params.clone()
-                }
-            }
+            build_worker(function)?
         }
     }
     let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
@@ -79,7 +99,6 @@ Package {
         Progress.building(function.id)
         let folder = "$BUILD_DIR/${function.id}"
         let program = "$folder/bootstrap"
-        let zip = "$folder.zip"
         command("mkdir", ["-p", folder.clone()])?
         command("env", [
             "BLOOD_CC=${here.trim()}/$BUILD_DIR/linux-cc",
@@ -87,13 +106,38 @@ Package {
             "--target", "aarch64-unknown-linux-gnu",
             "-o", program.clone(),
         ])?
+    }
+}
+
+/// Both a fresh build and --no-compile use the hashes of the files on disk.
+priv fn attach_code(
+    mut wanted: notation.Manifest,
+) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    for function in wanted.functions {
+        if function.kind == "Worker" {
+            let file = "$BUILD_DIR/${function.id}.modules.json"
+            let bytes = std.sys.Fs.read(file) catch {
+                std.sys.IoError { .. } => fail EngineError { message: "No $file. Run notation compile first." },
+            }
+            for resource in mut wanted.resources {
+                if resource.id == "${function.resource}:code" {
+                    resource.params = notation.params(FileParams {
+                        file_path: file.clone(),
+                        source_sha256: std.enc.hex_str(std.crypto.sha256(bytes)),
+                    })
+                }
+            }
+            continue
+        }
+        let program = "$BUILD_DIR/${function.id}/bootstrap"
+        let zip = "$BUILD_DIR/${function.id}.zip"
+        let bytes = std.sys.Fs.read(program) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "No $program. Run notation compile first." },
+        }
         // The same program must make the same zip file, so its time is fixed.
         command("touch", ["-t", "198001010000", program.clone()])?
         command("rm", ["-f", zip.clone()])?
         command("zip", ["-X", "-q", "-j", zip.clone(), program.clone()])?
-        let bytes = std.sys.Fs.read(program) catch {
-            std.sys.IoError { .. } => fail EngineError { message: "could not read $program" },
-        }
         for resource in mut wanted.resources {
             if resource.id == "${function.resource}:zip" {
                 resource.params = notation.params(ZipParams {

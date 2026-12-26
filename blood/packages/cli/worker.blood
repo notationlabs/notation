@@ -11,9 +11,7 @@ priv struct FileParams {
     priv source_sha256: str
 }
 
-priv fn build_worker(
-    function: notation.Function,
-) -> Map<str, std.json.Value> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+priv fn build_worker(function: notation.Function) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
     let name = "${package.replace("-", "_")}_worker"
     let dir = notation.host.WORKER_DIR
@@ -38,10 +36,6 @@ Package {
         ])?
         let modules = cloudflare.worker_script.modules(WORKER_JS, std.sys.Fs.read(wasm)?)
         std.sys.write_text(file, modules)?
-        notation.params(FileParams {
-            file_path: file.clone(),
-            source_sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(modules))),
-        })
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not build $file" },
         _ => ?,
