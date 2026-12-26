@@ -27,6 +27,8 @@ pub struct Event {
     @std.Json(omit_empty)
     pub decision: Option<Decision> = .None
     @std.Json(omit_empty)
+    pub placeholder: Option<bool> = .None
+    @std.Json(omit_empty)
     pub replace_fields: Vec<ReplaceField> = []
     @std.Json(omit_empty)
     pub replace_order: Option<ReplaceOrder> = .None
@@ -130,12 +132,14 @@ priv fn decision(
     action: Decision,
     fields: Vec<ReplaceField> = [],
     order: Option<ReplaceOrder> = .None,
+    placeholder: bool = false,
 ) needs { Progress } {
     Progress.event(Event {
         event: "reconciler.deploy.decision",
         resource_id: resource.id.clone(),
         resource_type: resource.kind.clone(),
         decision: .Some(action),
+        placeholder: if placeholder { .Some(true) } else { .None },
         replace_fields: fields.clone(),
         replace_order: order,
     })

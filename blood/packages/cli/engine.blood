@@ -73,14 +73,25 @@ pub fn deploy(
     let _ = make_plan(records, wanted, options, true)?
     let evaluation = snapshot(wanted, records, true)?
     finish_state_reads(records, mut evaluation)?
-    for resource in wanted_in_order(wanted)? {
-        apply(resource, wanted, options, evaluation)?
+    let created: Set<str> = Set.new()
+    for step in steps(wanted)? {
+        let resource = declaration(wanted, step.id)?
+        evaluation.placeholders = step.unit.placeholders.clone()
+        evaluation.exclude = []
+        if is_placeholder(step) {
+            evaluation.exclude = step.unit.members.clone()
+            resource.depends_on = first_edges(resource, step.unit.members)
+        }
+        let made = apply(resource, wanted, options, evaluation, step.full, created.contains(step.id))?
+        if made && is_placeholder(step) {
+            created.insert(step.id.clone())
+        }
     }
     // Resources stop using an old instance when they are updated, so the old
     // ones are deleted last.
     let in_code = [r.id.clone() for r in wanted.resources]
     for record in deletion_order(State.records()?)? {
-        delete_retired(record)?
+        delete_retired(record, in_code)?
         if !in_code.contains(record.id) {
             delete_record(record)?
         }
@@ -99,7 +110,7 @@ pub fn destroy() needs { Tools } fails { EngineError, PlanError } {
     }
 }
 
-priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
+priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } fails { EngineError } {
     if record.retired.is_empty() {
         return
     }
@@ -119,15 +130,44 @@ priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
             outputs: old.output.clone(),
         }
         operation(i, "delete", "start", reason: "retired")
-        delete_instance(i)?
+        delete_instance(i, in_code)?
         State.write(left)?
         operation(i, "delete", "success", reason: "retired")
     }
 }
 
-priv fn delete_instance(i: notation.Instance) needs { Cloud, State, Progress } fails { EngineError } {
+/// For a retired instance, the resources still in code have already
+/// moved to the replacement. Retired peers can still refer to it.
+priv fn dependents_of(i: notation.Instance, moved: Vec<str>) -> Vec<notation.Instance> needs { Cloud, State } fails { EngineError } {
+    let out: Vec<notation.Instance> = []
+    let kind = Cloud.kind(i.kind, i.params) ?? return out
+    if !kind.delete_takes_dependents {
+        return out
+    }
+    for record in State.records()? {
+        if record.id == i.id {
+            continue
+        }
+        let pending = record.pending_update is .Some(change) && change.depends_on.contains(i.id)
+        if !moved.contains(record.id) && (record.depends_on.contains(i.id) || pending) {
+            out.push(record.instance())
+        }
+        for old in record.retired {
+            if old.depends_on.contains(i.id) {
+                out.push(notation.Instance {
+                    id: record.id.clone(), kind: record.kind.clone(),
+                    params: old.params.clone(), outputs: old.output.clone(),
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn delete_instance(i: notation.Instance, moved: Vec<str> = []) needs { Cloud, State, Progress } fails { EngineError } {
+    let dependents = dependents_of(i, moved)?
     State.renew()?
-    try { Cloud.delete(i)? } catch {
+    try { Cloud.delete(i, dependents)? } catch {
         // It is gone already.
         notation.Fault.NotFound(_) => (),
         fault => fail failed(i, "delete", fault),
@@ -199,13 +239,16 @@ priv fn entries(map: Map<str, std.json.Value>) -> Vec<(str, std.json.Value)> {
     out
 }
 
-/// Creates, updates or replaces the resource, if it has to change.
+/// Returns true if the step made a new instance.
 priv fn apply(
     resource: notation.Resource,
     wanted: notation.Manifest,
     options: DeployOptions,
     evaluation: Evaluation,
-) needs { Tools } fails { EngineError, PlanError } {
+    full: bool,
+    just_created: bool,
+) -> bool needs { Tools } fails { EngineError, PlanError } {
+    let placeholder = !evaluation.exclude.is_empty()
     let known: Map<str, notation.Instance> = Map.new()
     let records = State.records()?
     for record in records {
@@ -223,7 +266,7 @@ priv fn apply(
     let found = record_of(records, resource.id)
     if is_source(resource.kind) {
         apply_source(wanted, resource, params, found)?
-        return
+        return false
     }
     validate_secrets(notation.Instance {
         id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
@@ -246,9 +289,9 @@ priv fn apply(
             }
             give_name(kind, wanted, resource.id, named, mut params)?
             fill_names(raw, mut params)
-            decision(resource, .Create)
+            decision(resource, .Create, [], .None, placeholder)
             create(resource, params, retired, .None)?
-            return
+            return true
         },
         .Some(r) => r,
     }
@@ -257,7 +300,8 @@ priv fn apply(
     }
     give_name(kind, wanted, resource.id, record.params, mut params)?
     fill_names(raw, mut params)
-    let change = decide(kind, record, params, options.replaces(resource.id), !record.needs_read && options.detect_drift)?
+    let change = decide(kind, record, params, !full && options.replaces(resource.id),
+        !just_created && !record.needs_read && options.detect_drift, placeholder)?
     if record.needs_read {
         // A resumed read left this flag set because the resource was absent.
         change.decision = .DriftRecreate
@@ -265,6 +309,13 @@ priv fn apply(
         change.order = .None
     }
     check_change(resource, kind, change)?
+    if placeholder && (change.decision == .Noop || change.decision.updates()) {
+        // Keep the live bindings until all of their targets are ready.
+        return false
+    }
+    if full && (change.decision.replaces() || change.decision == .DriftRecreate) {
+        fail PlanError { message: "The second pass would replace the placeholder ${resource.id} after its peers used it" }
+    }
     if change.decision == .DriftUpdate || change.decision == .DriftReplace {
         Progress.event(Event {
             event: "reconciler.drift.detected",
@@ -273,7 +324,9 @@ priv fn apply(
             diff: .Some(change.diff.clone()),
         })
     }
-    decision(resource, change.decision, change.replace_fields, change.order)
+    if change.decision != .Noop || !just_created {
+        decision(resource, change.decision, change.replace_fields, change.order, placeholder)
+    }
     if change.decision == .Noop {
         let provider = provider_of(resource.kind)
         if !same_ids(record.depends_on, resource.depends_on)
@@ -284,15 +337,15 @@ priv fn apply(
             record.group = resource.group.clone()
             State.write(record)?
         }
-        return
+        return false
     }
     if change.decision == .DriftRecreate {
         create(resource, params, record.retired, .Some(record.clone()))?
-        return
+        return true
     }
     if change.decision.updates() {
         update(resource, record, params, change)?
-        return
+        return false
     }
     let order = change.order ?? .DeleteFirst
     if kind.name is .Some(rule) {
@@ -310,12 +363,14 @@ priv fn apply(
             retired_at: now(),
         })
         create(resource, params, retired, .Some(record))?
-        return
+        return true
     }
-    delete_blockers(record)?
-    delete_retired(record)?
+    let in_code = [r.id.clone() for r in wanted.resources]
+    delete_blockers(record, in_code)?
+    delete_retired(record, in_code)?
     delete_record(record)?
     create(resource, params, [], .None)?
+    true
 }
 
 /// The package that has the type in TypeScript, which the record names.
@@ -369,15 +424,15 @@ priv fn give_name(
 
 /// Deletes the resources that the cloud doesn't let `record` be deleted before.
 /// Deploy comes to them later, and makes them again.
-priv fn delete_blockers(record: Record) needs { Tools } fails { EngineError } {
+priv fn delete_blockers(record: Record, in_code: Vec<str>) needs { Tools } fails { EngineError } {
     for other in State.records()? {
         if other.category == "credential-source" {
             continue
         }
         let kind = Cloud.kind(other.kind, other.params) ?? fail EngineError { message: "Unknown type ${other.kind} of ${other.id}" }
         if other.depends_on.contains(record.id) && kind.blocks.contains(record.kind) {
-            delete_blockers(other)?
-            delete_retired(other)?
+            delete_blockers(other, in_code)?
+            delete_retired(other, in_code)?
             delete_record(other, record.id)?
         }
     }

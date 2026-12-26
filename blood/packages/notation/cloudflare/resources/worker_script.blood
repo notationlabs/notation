@@ -16,6 +16,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
         primary: "ScriptName",
+        delete_takes_dependents: true,
         secondary: ["AccountId"],
         hidden: ["CodeFilePath", "BoundDurableObjects", "DurableObjectTransferSources"],
         defaults,
@@ -408,9 +409,9 @@ pub fn update(
     wait_for(i, notation.at(made, "id").as_str() ?? "", false)?
 }
 
-/// Cloudflare refuses to delete a Worker that something refers to. This never
-/// forces the delete, which would break the other Workers for good.
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+/// Only force a delete when every reference comes from a Worker that
+/// this deployment is also changing or deleting.
+pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { cloudflare.Client } fails { notation.Fault } {
     check_supported(i)?
     let request = cloudflare.Call { method: "DELETE", path: path(i, "workers")? }
     let _ = cloudflare.ask(request) catch {
@@ -419,25 +420,30 @@ pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation
             if !codes.contains(code) {
                 fail fault
             }
-            fail in_use(i, fault)?
+            check_references(i, dependents, fault)?
+            request.path.push("?force=true")
+            cloudflare.api(request)?
         },
     }
 }
 
-/// Why the Worker can't be deleted, with the names of what refers to it. If the
-/// names can't be read, this is `refusal`.
-priv fn in_use(
+priv fn check_references(
     i: notation.Instance,
+    dependents: Vec<notation.Instance>,
     refusal: notation.Fault,
-) -> notation.Fault needs { cloudflare.Client } fails { notation.Fault } {
+) needs { cloudflare.Client } fails { notation.Fault } {
     let name = i.text("ScriptName")
     let references = "${path(i, "scripts")?}/references"
     let consumer = "${cloudflare.account_path(i)?}/workers/tails/by-consumer/${cloudflare.segment(name)?}"
-    let found = (try cloudflare.api(cloudflare.Call { path: references })).ok() ?? .Null
-    let tails = (try cloudflare.api(cloudflare.Call { path: consumer })).ok() ?? .Null
+    let found = cloudflare.api(cloudflare.Call { path: references })?
+    let tails = cloudflare.api(cloudflare.Call { path: consumer })?
+    let incoming = notation.at(found, "services.incoming")
+    if !(incoming is .List { .. }) || !(tails is .List { .. }) {
+        fail refusal.clone()
+    }
     let names = [
         notation.at(item, "service").as_str() ?? ""
-        for item in notation.items(notation.at(found, "services.incoming"))
+        for item in notation.items(incoming)
     ]
     for item in notation.items(notation.at(found, "durable_objects")) {
         names.push(notation.at(item, "service").as_str() ?? "")
@@ -447,12 +453,18 @@ priv fn in_use(
     }
     names.sort()
     names.dedup()
-    let users = ["the Worker $other" for other in names if other != name]
+    let managed = [
+        peer.text("ScriptName") for peer in dependents
+        if peer.kind == i.kind && peer.text("AccountId") == i.text("AccountId")
+    ]
+    let users = ["the Worker $other" for other in names if other != name && !managed.contains(other)]
     if notation.at(found, "services.pages_function").as_bool() == .Some(true) {
         users.push("a Pages project")
     }
-    if users.is_empty() {
-        return refusal.clone()
+    if !users.is_empty() {
+        fail .Refused("Cannot delete the Worker $name. Remove the references from ${std.text.join(users, ", ")} first.")
     }
-    .Refused("Cannot delete the Worker $name, because these refer to it: ${std.text.join(users, ", ")}. Deleting it would break them. Remove the references to $name first.")
+    if names.contains("") || !names.any({ other => other != name }) {
+        fail refusal.clone()
+    }
 }

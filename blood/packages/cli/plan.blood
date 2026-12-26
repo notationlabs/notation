@@ -65,6 +65,10 @@ pub struct PlanNode {
     pub retired_index: Option<u64> = .None
     @std.Json(omit_empty)
     pub replaced_dependency: Option<str> = .None
+    @std.Json(omit_empty)
+    pub cycle: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub placeholder: Option<bool> = .None
     pub params: Map<str, std.json.Value>
     pub depends_on: Vec<str>
 }
@@ -79,77 +83,6 @@ pub struct Plan {
 
 pub struct PlanError {
     pub message: str
-}
-
-/// A resource and those it depends on.
-pub struct Link {
-    pub id: str
-    pub depends_on: Vec<str>
-}
-
-/// The IDs, with each one after those it depends on. IDs that don't depend on
-/// each other keep their order.
-pub fn in_order(links: Vec<Link>) -> Vec<str> fails { PlanError } {
-    let known: Set<str> = Set.new()
-    for link in links {
-        if !known.insert(link.id.clone()) {
-            fail PlanError { message: "Duplicate resource id: ${link.id}" }
-        }
-    }
-    let out: Vec<str> = []
-    let placed: Set<str> = Set.new()
-    while placed.len() < known.len() {
-        let level: Vec<str> = []
-        let waiting: Vec<str> = []
-        for link in links {
-            if placed.contains(link.id) {
-                continue
-            }
-            let waits = [id.len() for id in link.depends_on if known.contains(id) && !placed.contains(id)]
-            if waits.is_empty() {
-                level.push(link.id.clone())
-            } else {
-                waiting.push(link.id.clone())
-            }
-        }
-        if level.is_empty() {
-            fail PlanError { message: "These resources depend on each other in a loop: ${std.text.join(waiting, ", ")}" }
-        }
-        for id in level {
-            placed.insert(id.clone())
-            out.push(id.clone())
-        }
-    }
-    out
-}
-
-/// The resources that the code declares, with each one after those it needs.
-pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
-    let ids = in_order([Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in wanted.resources])?
-    let out: Vec<notation.Resource> = []
-    for id in ids {
-        for resource in wanted.resources {
-            if resource.id == id {
-                out.push(resource.clone())
-            }
-        }
-    }
-    out
-}
-
-/// The deployed resources, with each one before those it needs. This is the
-/// order to delete them in.
-pub fn deletion_order(records: Vec<Record>) -> Vec<Record> fails { PlanError } {
-    let ids = in_order([Link { id: r.id.clone(), depends_on: r.needs() } for r in records])?
-    let out: Vec<Record> = []
-    let i = ids.len()
-    while i > 0 {
-        i -= 1
-        if record_of(records, ids[i]) is .Some(record) {
-            out.push(move record)
-        }
-    }
-    out
 }
 
 priv fn unknown() -> std.json.Value {
@@ -373,6 +306,7 @@ priv fn decide(
     params: Map<str, std.json.Value>,
     requested: bool,
     detect_drift: bool,
+    placeholder: bool = false,
 ) -> Change needs { Cloud, Progress } fails { PlanError, EngineError } {
     let change = compare(kind, record, params, requested)
     if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
@@ -380,11 +314,11 @@ priv fn decide(
             fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
         }
     }
-    if !detect_drift || change.decision.replaces() {
+    if !detect_drift || (change.decision.replaces() && !placeholder) {
         return change
     }
     let settled = params.clone()
-    if change.decision == .Update {
+    if change.decision == .Update && !placeholder {
         for name in change.names {
             if !has_unknown(params.get_cloned(name) ?? .Null) {
                 return change
@@ -405,6 +339,9 @@ priv fn decide(
             change.decision = .DriftRecreate
             return change
         },
+    }
+    if change.decision.replaces() {
+        return change
     }
     // The provider need not return every param, and may return defaults
     // that the schema doesn't declare. Compare only what both sides have.
@@ -549,7 +486,13 @@ pub fn make_plan(
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
-    for resource in wanted_in_order(wanted)? {
+    for step in steps(wanted)? {
+        let replacing: Option<u64> = if step.full { replan_index(step, nodes) } else { .None }
+        if step.full && replacing.is_none() {
+            continue
+        }
+        let resource = declaration(wanted, step.id)?
+        evaluation.placeholders = step.unit.placeholders.clone()
         in_code.insert(resource.id.clone())
         let node = PlanNode {
             id: resource.id.clone(),
@@ -598,7 +541,7 @@ pub fn make_plan(
             fill_names(raw, mut node.params)
             let recovering = record.last_operation == .Creating
             let change = decide(kind, record, node.params, options.replaces(node.id),
-                !recovering && !applying && options.detect_drift)?
+                !step.full && !recovering && !applying && options.detect_drift)?
             if recovering {
                 node.may_take_over = .Some(true)
                 if change.decision == .Replace && (kind.finds || record.params.contains(kind.primary)) {
@@ -662,7 +605,17 @@ pub fn make_plan(
             }
             known.insert(node.id.clone(), move instance)
         }
-        nodes.push(move node)
+        if !step.unit.placeholders.is_empty() {
+            node.cycle = .Some([id.clone() for id in step.unit.members if id != step.id])
+            if is_placeholder(step) && (node.decision == .Create || node.decision == .DriftRecreate || node.may_take_over.is_some()) {
+                node.placeholder = .Some(true)
+            }
+        }
+        if replacing is .Some(at) {
+            nodes[at] = move node
+        } else {
+            nodes.push(move node)
+        }
     }
     for record in deletion_order(records)? {
         if !delete_first.contains(record.id) {
@@ -751,6 +704,9 @@ pub fn show_plan(plan: Plan) -> str {
         }
         if node.may_take_over.is_some() {
             out.push("    recovers a create that an earlier deploy did not finish\n")
+        }
+        if node.placeholder.is_some() {
+            out.push("    created first without the contributions that refer to ${std.text.join(node.cycle.clone() ?? [], ", ")}\n")
         }
         if node.replaced_dependency is .Some(id) {
             out.push("    deleted if $id is replaced\n")

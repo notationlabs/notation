@@ -15,7 +15,7 @@ pub service Cloud {
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
     /// Changes the params in `changed` to what `i` has.
     fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault }
-    fn delete(i: notation.Instance) fails { notation.Fault }
+    fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault }
     /// An output that other resources refer to.
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
 }
@@ -85,9 +85,9 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
         }
     }
 
-    fn delete(i: notation.Instance) fails { notation.Fault } {
+    fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault } {
         if is_cloudflare(i) {
-            cloudflare.delete(i)?
+            cloudflare.delete(i, dependents)?
         } else if is_file(i) {
             delete_file(i)?
         } else {
@@ -121,7 +121,7 @@ pub layer Cloud.Fake: Cloud {
 
     fn update(_i: notation.Instance, _changed: Vec<str>) fails { notation.Fault } {}
 
-    fn delete(_i: notation.Instance) fails { notation.Fault } {}
+    fn delete(_i: notation.Instance, _dependents: Vec<notation.Instance>) fails { notation.Fault } {}
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
         .Some(i.output(name) ?? notation.value("fake:${i.id}:$name"))

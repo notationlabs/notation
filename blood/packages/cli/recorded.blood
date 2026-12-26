@@ -10,6 +10,8 @@ pub struct Evaluation {
     pub recorded_outputs: Map<str, std.json.Value> = Map.new()
     @std.Json(omit_empty)
     pub exclude: Vec<str> = []
+    @std.Json(omit_empty)
+    pub placeholders: Vec<str> = []
 }
 
 /// The non-hidden outputs for which onlyReplaceChanges returns true in

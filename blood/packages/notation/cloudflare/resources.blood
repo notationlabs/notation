@@ -96,7 +96,7 @@ pub fn update(
     }
 }
 
-pub fn delete(i: notation.Instance) needs { Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { Client } fails { notation.Fault } {
     match i.kind {
         "cloudflare/kv/KVNamespace" => kv_namespace.delete(i)?,
         "cloudflare/kv/KVValue" => kv_value.delete(i)?,
@@ -105,7 +105,7 @@ pub fn delete(i: notation.Instance) needs { Client } fails { notation.Fault } {
         "cloudflare/r2/R2PublicAccess" => r2_public_access.delete(i)?,
         "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.delete(i)?,
         "cloudflare/r2/R2CustomDomain" => r2_custom_domain.delete(i)?,
-        "cloudflare/workers/WorkerScript" => worker_script.delete(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.delete(i, dependents)?,
         "cloudflare/workers/WorkerSubdomain" => worker_subdomain.delete(i)?,
         "cloudflare/secrets-store/SecretsStore" => secrets_store.delete(i),
         "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.delete(i)?,

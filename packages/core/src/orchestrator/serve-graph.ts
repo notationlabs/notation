@@ -1,6 +1,8 @@
 import {
   isCredentialRef,
+  onlyReplaceChanges,
   type BaseResource,
+  type OutputReadListener,
   type RecordedOutputs,
   type ResourceGroupRef,
 } from "@notation/resource";
@@ -38,6 +40,7 @@ export type ParamsRequest = {
     recordedOutputs?: RecordedOutputs;
     apply: boolean;
     exclude?: string[];
+    placeholders?: string[];
   };
 };
 
@@ -138,13 +141,27 @@ async function resolveParams(
   const resource = resources.find((candidate) => candidate.id === id);
   if (!resource) throw new Error(`The app has no resource ${id}`);
   for (const other of resources) {
-    other.setOutput((Object.hasOwn(outputs, other.id) ? outputs[other.id] : null) as never);
+    const output = Object.hasOwn(outputs, other.id) ? outputs[other.id] : null;
+    other.setOutput(output as never);
   }
   const recordedOutputs = evaluation?.recordedOutputs;
-  if (!evaluation?.apply) return resource.planParams({ recordedOutputs });
+  const placeholders = new Set(evaluation?.placeholders);
+  const onOutputRead: OutputReadListener = (target, field) => {
+    if (!placeholders.has(target.id)) return;
+    const item = target.schema[field];
+    if (!item || !onlyReplaceChanges(item)) {
+      throw new Error(
+        `${id} reads ${target.id}.${field}, which can change when its placeholder is updated`,
+      );
+    }
+  };
+  if (!evaluation?.apply) {
+    return resource.planParams({ recordedOutputs, onOutputRead });
+  }
   const exclude = new Set(evaluation.exclude);
   return resource.getParams({
     recordedOutputs,
+    onOutputRead,
     excludeContributionsFrom: new Set(resources.filter((r) => exclude.has(r.id))),
   });
 }

@@ -64,6 +64,10 @@ The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaS
 
 The **plan** has a decision for each resource, such as `create` or `replace`. `deploy` makes the same decisions, and carries them out in the order of the dependencies.
 
+Two Workers can bind each other. Deploy creates the first Worker without the binding, creates the second with the name of the first, then adds the binding to the first. Plan marks that first Worker as a `placeholder` and lists its peers in `cycle`. An existing Worker keeps its bindings until its peers are ready.
+
+The field left out of a placeholder must be optional and updatable. Its peers can use the Worker's name, which survives the update. If a peer needs an output that the update could change, plan refuses the cycle.
+
 `deploy` uses these services:
 
 | Service | What it does | Layers |

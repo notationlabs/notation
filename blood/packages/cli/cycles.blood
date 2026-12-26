@@ -1,0 +1,366 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{cycles,dependency-graph,orphan-sweep}.ts
+
+pub struct Link {
+    pub id: str
+    pub depends_on: Vec<str>
+}
+
+priv struct Levels {
+    priv ordered: Vec<Vec<str>> = []
+    priv remaining: Vec<str> = []
+}
+
+priv fn levels(links: Vec<Link>) -> Levels fails { PlanError } {
+    let known: Set<str> = Set.new()
+    for link in links {
+        if !known.insert(link.id.clone()) {
+            fail PlanError { message: "Duplicate resource id: ${link.id}" }
+        }
+    }
+    let out = Levels {}
+    let placed: Set<str> = Set.new()
+    while placed.len() < known.len() {
+        let level: Vec<str> = []
+        for link in links {
+            if !placed.contains(link.id)
+                && !link.depends_on.any({ id => known.contains(id) && !placed.contains(id) }) {
+                level.push(link.id.clone())
+            }
+        }
+        if level.is_empty() {
+            out.remaining = [link.id.clone() for link in links if !placed.contains(link.id)]
+            break
+        }
+        for id in level {
+            placed.insert(id.clone())
+        }
+        out.ordered.push(move level)
+    }
+    out
+}
+
+pub fn in_order(links: Vec<Link>) -> Vec<str> fails { PlanError } {
+    let order = levels(links)?
+    if !order.remaining.is_empty() {
+        fail PlanError { message: "These resources depend on each other in a loop: ${std.text.join(order.remaining, ", ")}" }
+    }
+    let ids: Vec<str> = []
+    for level in order.ordered {
+        for id in level {
+            ids.push(id.clone())
+        }
+    }
+    ids
+}
+
+/// Tarjan's algorithm, with a stack for unfinished visits. A component
+/// comes after its dependencies and its members keep their input order.
+priv fn components(links: Vec<Link>) -> Vec<Vec<str>> {
+    let positions: Map<str, u64> = Map.new()
+    for i in 0..links.len() {
+        positions.insert(links[i].id.clone(), i)
+    }
+    let index: Vec<u64> = Vec.filled(links.len(), 0)
+    let low: Vec<u64> = Vec.filled(links.len(), 0)
+    let edge: Vec<u64> = Vec.filled(links.len(), 0)
+    let active: Vec<bool> = Vec.filled(links.len(), false)
+    let stack: Vec<u64> = []
+    let result: Vec<Vec<str>> = []
+    let next: u64 = 0
+    for root in 0..links.len() {
+        if index[root] != 0 {
+            continue
+        }
+        let visits: Vec<u64> = [root]
+        while !visits.is_empty() {
+            let i = visits[visits.len() - 1]
+            if index[i] == 0 {
+                next += 1
+                index[i] = next
+                low[i] = next
+                active[i] = true
+                stack.push(i)
+            }
+            let at = edge[i]
+            if at < links[i].depends_on.len() {
+                edge[i] = at + 1
+                let target = positions.get_cloned(links[i].depends_on[at]) ?? continue
+                if index[target] == 0 {
+                    visits.push(target)
+                } else if active[target] && index[target] < low[i] {
+                    low[i] = index[target]
+                }
+                continue
+            }
+            visits.truncate(visits.len() - 1)
+            if !visits.is_empty() {
+                let parent = visits[visits.len() - 1]
+                if low[i] < low[parent] {
+                    low[parent] = low[i]
+                }
+            }
+            if low[i] == index[i] {
+                let members: Vec<u64> = []
+                while !stack.is_empty() {
+                    let member = stack[stack.len() - 1]
+                    stack.truncate(stack.len() - 1)
+                    active[member] = false
+                    members.push(member)
+                    if member == i {
+                        break
+                    }
+                }
+                members.sort()
+                result.push([links[j].id.clone() for j in members])
+            }
+        }
+    }
+    result
+}
+
+/// A single resource or a cycle. A placeholder has two passes. First
+/// it can be created without contributions from its peers. Then all
+/// members have outputs, so it can take the contributions in an update.
+priv struct Unit {
+    priv members: Vec<str>
+    priv placeholders: Vec<str> = []
+}
+
+priv fn fixed_edges(resource: notation.Resource) -> Vec<str> {
+    resource.fixed_dependencies.clone() ?? resource.depends_on.clone()
+}
+
+priv fn first_edges(resource: notation.Resource, peers: Vec<str>) -> Vec<str> {
+    let fixed = fixed_edges(resource)
+    [id.clone() for id in resource.depends_on if !peers.contains(id) || fixed.contains(id)]
+}
+
+priv fn can_start(resource: notation.Resource, peers: Vec<str>) -> bool {
+    // These are the two provider schemas whose collected fields are
+    // optional and can change on update.
+    if resource.kind != "cloudflare/workers/WorkerScript" && resource.kind != "aws/lambda/LambdaFunction" {
+        return false
+    }
+    let fixed = fixed_edges(resource)
+    resource.depends_on.any({ id => peers.contains(id) && !fixed.contains(id) })
+}
+
+priv fn check_cycle(unit: Unit, resources: Map<str, notation.Resource>) fails { PlanError } {
+    let links: Vec<Link> = []
+    for id in unit.members {
+        let resource = resources.get_view(id) ?? continue
+        let blocks: Vec<str> = []
+        let fixed = fixed_edges(resource)
+        let kind = kind_of(resource.kind, resource.params)
+        for other in resource.depends_on {
+            if other == id || !unit.members.contains(other) {
+                continue
+            }
+            let peer = resources.get_view(other) ?? continue
+            if kind is .Some(k) && k.blocks.contains(peer.kind) {
+                if unit.placeholders.contains(id) && !fixed.contains(other) {
+                    fail PlanError { message: "The placeholder $id blocks deletion of $other in the same cycle" }
+                }
+                blocks.push(other.clone())
+            }
+        }
+        links.push(Link { id: id.clone(), depends_on: move blocks })
+        for (_, value) in entries(resource.params) {
+            for ref in notation.references(value, false) {
+                if !unit.placeholders.contains(ref.resource) {
+                    continue
+                }
+                let peer = resources.get_view(ref.resource) ?? continue
+                if !stable_output(peer.kind, ref.name) {
+                    fail PlanError { message: "$id reads ${ref.resource}.${ref.name}, which can change when its placeholder is updated" }
+                }
+            }
+        }
+    }
+    let blocked = levels(links)?.remaining
+    if !blocked.is_empty() {
+        fail PlanError { message: "These resources block one another's deletion: ${std.text.join(blocked, ", ")}" }
+    }
+}
+
+priv fn resolve_cycle(members: Vec<str>, resources: Map<str, notation.Resource>) -> Unit fails { PlanError } {
+    let chosen: Set<str> = Set.new()
+    while true {
+        let links: Vec<Link> = []
+        for id in members {
+            let resource = resources.get_view(id) ?? continue
+            let edges = first_edges_if_chosen(resource, chosen)
+            links.push(Link { id: id.clone(), depends_on: move edges })
+        }
+        let order: Vec<str> = []
+        let changed = false
+        for group in components(links) {
+            let resource = resources.get_view(group[0]) ?? continue
+            if group.len() == 1 && !first_edges_if_chosen(resource, chosen).contains(group[0]) {
+                order.push(group[0].clone())
+                continue
+            }
+            let candidate = false
+            for id in group {
+                if !chosen.contains(id) && resources.get_view(id) is .Some(r) && can_start(r, group) {
+                    chosen.insert(id.clone())
+                    candidate = true
+                    changed = true
+                    break
+                }
+            }
+            if !candidate {
+                fail PlanError {
+                    message: "No resource can be created first in the cycle ${std.text.join(group, ", ")}. Put a dependency in a contribution to an optional field that can be updated.",
+                }
+            }
+        }
+        if !changed {
+            let placeholders = [id.clone() for id in order if chosen.contains(id)]
+            let unit = Unit { members: move order, placeholders: move placeholders }
+            check_cycle(unit, resources)?
+            return unit
+        }
+    }
+    fail PlanError { message: "Could not order the cycle" }
+}
+
+priv fn first_edges_if_chosen(resource: notation.Resource, chosen: Set<str>) -> Vec<str> {
+    if chosen.contains(resource.id) { fixed_edges(resource) } else { resource.depends_on.clone() }
+}
+
+priv fn deploy_units(wanted: notation.Manifest) -> Vec<Unit> fails { PlanError } {
+    let links = [Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in wanted.resources]
+    if (try in_order(links)) is .Ok(ids) {
+        return [Unit { members: [id.clone()] } for id in ids]
+    }
+    let resources: Map<str, notation.Resource> = Map.new()
+    for resource in wanted.resources {
+        if resources.contains(resource.id) {
+            fail PlanError { message: "Duplicate resource id: ${resource.id}" }
+        }
+        resources.insert(resource.id.clone(), resource.clone())
+    }
+    let first: Map<str, str> = Map.new()
+    let by_root: Map<str, Vec<str>> = Map.new()
+    for group in components(links) {
+        for id in group {
+            first.insert(id.clone(), group[0].clone())
+        }
+        by_root.insert(group[0].clone(), group.clone())
+    }
+    let collapsed: Vec<Link> = []
+    for link in links {
+        let members = by_root.get_cloned(link.id) ?? continue
+        let waiting: Vec<str> = []
+        for id in members {
+            let resource = resources.get_view(id) ?? continue
+            for other in resource.depends_on {
+                if first.get_cloned(other) is .Some(parent) && parent != link.id && !waiting.contains(parent) {
+                    waiting.push(parent.clone())
+                }
+            }
+        }
+        collapsed.push(Link { id: link.id.clone(), depends_on: move waiting })
+    }
+    let units: Vec<Unit> = []
+    for id in in_order(collapsed)? {
+        let members = by_root.get_cloned(id) ?? continue
+        let resource = resources.get_view(id) ?? continue
+        if members.len() == 1 && !resource.depends_on.contains(id) {
+            units.push(Unit { members: [id.clone()] })
+        } else {
+            units.push(resolve_cycle(members, resources)?)
+        }
+    }
+    units
+}
+
+priv fn declaration(wanted: notation.Manifest, id: str) -> notation.Resource fails { PlanError } {
+    wanted.resources.find({ r => r.id == id }) ?? fail PlanError { message: "No declaration for $id" }
+}
+
+priv struct Step {
+    priv id: str
+    priv unit: Unit
+    priv full: bool = false
+}
+
+priv fn steps(wanted: notation.Manifest) -> Vec<Step> fails { PlanError } {
+    let out: Vec<Step> = []
+    for unit in deploy_units(wanted)? {
+        for id in unit.members {
+            out.push(Step { id: id.clone(), unit: unit.clone() })
+        }
+        for id in unit.placeholders {
+            out.push(Step { id: id.clone(), unit: unit.clone(), full: true })
+        }
+    }
+    out
+}
+
+priv fn is_placeholder(step: Step) -> bool {
+    !step.full && step.unit.placeholders.contains(step.id)
+}
+
+/// A peer's replacement can change the inputs of a placeholder that
+/// initially looked unchanged. Replan it against the new outputs.
+priv fn replan_index(step: Step, nodes: Vec<PlanNode>) -> Option<u64> {
+    let at = nodes.find_index({ n => n.id == step.id && (n.decision == .Noop || n.decision == .Update) }) ?? return .None
+    if nodes.any({ n => n.id != step.id && step.unit.members.contains(n.id) && n.decision != .Noop }) {
+        return .Some(at)
+    }
+    .None
+}
+
+pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
+    let out: Vec<notation.Resource> = []
+    for unit in deploy_units(wanted)? {
+        for id in unit.members {
+            out.push(declaration(wanted, id)?)
+        }
+    }
+    out
+}
+
+priv fn may_delete(id: str, ids: Vec<str>, records: Vec<Record>, only_blocking: bool) -> bool {
+    let target = record_of(records, id) ?? return true
+    for peer in records {
+        if peer.id == id || !ids.contains(peer.id) || !peer.needs().contains(id) {
+            continue
+        }
+        if !only_blocking {
+            return false
+        }
+        if kind_of(peer.kind, peer.params) is .Some(kind) && kind.blocks.contains(target.kind) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn deletion_order(records: Vec<Record>) -> Vec<Record> fails { PlanError } {
+    let order = levels([Link { id: r.id.clone(), depends_on: r.needs() } for r in records])?
+    let out: Vec<Record> = []
+    let ids = order.remaining
+    while !ids.is_empty() {
+        let next = ids.find({ id => may_delete(id, ids, records, false) })
+            ?? ids.find({ id => may_delete(id, ids, records, true) }) ?? ids[0].clone()
+        if record_of(records, next) is .Some(record) {
+            out.push(move record)
+        }
+        ids = [id.clone() for id in ids if id != next]
+    }
+    let steps = order.ordered
+    steps.reverse()
+    for step in steps {
+        for id in step {
+            if record_of(records, id) is .Some(record) {
+                out.push(move record)
+            }
+        }
+    }
+    out
+}
