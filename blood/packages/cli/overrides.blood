@@ -146,30 +146,57 @@ priv fn quoted(value: str) -> str {
     value.clone()
 }
 
-priv fn deploy_command(request: Request, plan: Plan, stage: str) -> str needs { std.sys.Process } fails { EngineError } {
-    let out = "notation deploy --stage $stage"
+/// Retired instances share the live record's ID and can appear before it.
+priv fn hash_flag(plan: Option<Plan>, id: str, current: Option<str>) -> str fails { EngineError } {
+    if plan is .Some(result) {
+        for node in result.nodes {
+            if node.id == id && node.decision != .DeleteRetired && node.instance_hash is .Some(hash) {
+                return "@$hash"
+            }
+        }
+        fail EngineError { message: "No instance hash in the plan for $id" }
+    }
+    if current is .Some(hash) { "@$hash" } else { "" }
+}
+
+priv fn override_command(
+    request: Request, stage: str, plan: Option<Plan>,
+) -> str needs { std.sys.Process } fails { EngineError } {
+    let action = if plan.is_some() { "deploy" } else { "plan" }
+    let out = "notation $action --stage $stage"
     if request.config is .Some(path) {
         out.push(" --config ${quoted(std.path.join(command("pwd", [])?.trim(), path))}")
     }
     if request.live {
         out.push(" --live")
     }
+    if request.typescript.is_some() {
+        out.push(" --engine typescript")
+    }
     for target in request.options.replace {
-        for node in plan.nodes {
-            if node.id == target.id && node.instance_hash is .Some(hash) {
-                out.push(" --replace ${quoted("${target.id}@$hash")}")
-            }
-        }
+        let suffix = hash_flag(plan, target.id, target.hash)?
+        out.push(" --replace ${quoted("${target.id}$suffix")}")
     }
     for id in request.options.override_loss_protection {
         out.push(" --override-loss-protection ${quoted(id)}")
     }
     for target in request.options.credentials {
-        for node in plan.nodes {
-            if node.id == target.id && node.instance_hash is .Some(hash) {
-                out.push(" --credential ${quoted("${target.id}.${target.name}@$hash=${target.variable}")}")
-            }
-        }
+        let suffix = hash_flag(plan, target.id, target.instance_hash)?
+        out.push(" --credential ${quoted("${target.id}.${target.name}$suffix=${target.variable}")}")
     }
     out
+}
+
+/// Check the command before a build or first-time store provisioning. The
+/// check against the current instances still runs under the deployment lock.
+priv fn require_hashes(request: Request, stage: str) needs { std.sys.Process } fails { CliError, EngineError } {
+    let flag = if request.options.replace.find({ t => t.hash.is_none() }) is .Some(target) {
+        "--replace ${target.id}"
+    } else if request.options.credentials.find({ t => t.instance_hash.is_none() }) is .Some(target) {
+        "--credential ${target.id}.${target.name}"
+    } else {
+        return
+    }
+    let plan = override_command(request, stage, .None)?
+    fail .Failed("$flag needs an instance hash. Run this to get the deploy command:\n  $plan")
 }

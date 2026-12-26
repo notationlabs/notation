@@ -338,7 +338,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
                     Progress.line("Planning $deployment\n")
                     Progress.line(show_plan(plan))
                     if !request.options.replace.is_empty() || !request.options.credentials.is_empty() {
-                        Progress.line("\nTo deploy this plan:\n  ${deploy_command(request, plan, wanted.stage)?}")
+                        Progress.line("\nTo deploy this plan:\n  ${override_command(request, wanted.stage, .Some(plan.clone()))?}")
                     }
                 }
             },
@@ -372,6 +372,9 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
             || (request.command is .Deploy && !request.options.detect_drift) {
             fail .Usage("Stateless apps don't support --credential, --replace, --override-loss-protection, --no-drift-detection or --concurrency")
         }
+    }
+    if request.command is .Deploy {
+        require_hashes(request, declared_app.stage)?
     }
     if !request.live {
         let file = ".notation/fake/${declared_app.app}--${declared_app.stage}.json"
@@ -471,7 +474,11 @@ priv fn start(request: Request) needs {
             fail .Failed("A TypeScript app needs --live")
         }
         if request.typescript is .Some(original) {
-            run_tool(NOTATION_JS, original)?
+            let args = original.clone()
+            if request.command is .Plan | .Deploy {
+                args.push("--via-blood")
+            }
+            run_tool(NOTATION_JS, args)?
             return
         }
         if request.command is .Watch {

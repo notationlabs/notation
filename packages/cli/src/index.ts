@@ -125,6 +125,7 @@ program
 program
   .command("deploy")
   .addOption(new Option("--blood-manifest").hideHelp())
+  .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Deploy Notation App")
@@ -145,6 +146,7 @@ program
       concurrency: options.concurrency,
       overrides: parseOverrides(options),
       config: options.config,
+      viaBlood: options.viaBlood,
     });
   });
 
@@ -265,6 +267,7 @@ program
 program
   .command("plan")
   .addOption(new Option("--blood-manifest").hideHelp())
+  .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Plan Notation App")
@@ -285,6 +288,7 @@ program
       output: outputMode(options),
       overrides: parseOverrides(options),
       config: options.config,
+      viaBlood: options.viaBlood,
     });
   });
 

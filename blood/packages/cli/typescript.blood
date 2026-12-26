@@ -10,6 +10,7 @@ priv fn run_typescript(
     let args = options.clone()
     if watching {
         args[0] = "deploy"
+        args.push("--pretty")
         if !wanted.stateless {
             args.push("--no-drift-detection")
         }
