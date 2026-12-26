@@ -235,8 +235,11 @@ priv fn connect(mut run: Run) -> Vec<str> {
         problems.push("A stateless app cannot use a shared store")
     }
     for resource in run.manifest.resources {
-        if !run.manifest.stateless && (resource.writer || resource.identity.is_some()) {
+        if !run.manifest.stateless && (resource.writer || resource.identity.is_some() || !resource.driver.is_empty()) {
             problems.push("${resource.id} needs a stateless app")
+        }
+        if run.manifest.stateless && !resource.provider.is_empty() && resource.driver.is_empty() {
+            problems.push("Declare ${resource.id} with notation.StatelessType in a stateless app")
         }
         if resource.kind == "cloudflare/workers/WorkerScript" {
             if run.manifest.stateless && resource.identity.is_none() {

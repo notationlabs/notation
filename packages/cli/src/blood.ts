@@ -7,6 +7,7 @@ import { bundle, type BundleOptions } from "@notation/build/resources";
 import {
   fromProjectRoot,
   loadProviderRegistry,
+  projectProvider,
   resolveDeploymentId,
   setConfigFile,
   type Deployment,
@@ -24,13 +25,14 @@ import {
   type StatelessResource,
 } from "@notation/resource";
 import { fs } from "@notation/std/resources";
-import { bloodState, projectProvider, type BloodState } from "./blood-state";
+import { bloodState, type BloodState } from "./blood-state";
 
 type Fields = Record<string, unknown>;
 type Declaration = {
   id: string;
   type: ResourceType;
   provider?: string;
+  driver?: string;
   group?: ResourceGroupRef | null;
   params: Fields;
   checks?: string[];
@@ -190,11 +192,13 @@ function options<T extends Owner>(
   node: Declaration,
   lookup: (id: string) => T,
 ) {
-  const dependencies: Record<string, T> = {};
+  const dependencies = Object.fromEntries(
+    Object.entries(node.dependencies ?? {}).map(([name, target]) => [
+      name,
+      lookup(target),
+    ]),
+  );
   const config = { ...node.params };
-  for (const [name, target] of Object.entries(node.dependencies ?? {})) {
-    dependencies[name] = lookup(target);
-  }
   return { config, dependencies };
 }
 
@@ -232,7 +236,8 @@ function bloodChecks(node: Declaration, stage: string): ParamChecks {
 
 async function declareBloodGraph(manifest: Manifest) {
   const providers = new Set<string>();
-  for (const { type, provider } of manifest.resources) {
+  for (const { id, type, provider, driver } of manifest.resources) {
+    if (driver) throw new Error(`${id} requires a stateless app`);
     if (type !== "build/bundle/Bundle") {
       providers.add(provider ?? `@notation/${type.split("/")[0]}/resources`);
     }
@@ -307,20 +312,45 @@ function generateKey(id: string, spec: unknown) {
   return () => randomBytes(size).toString("base64url");
 }
 
-async function declareStateless(manifest: Manifest) {
-  const classes = new Map<string, Constructor>();
-  for (const node of manifest.resources) {
+async function statelessClass(node: Declaration): Promise<Constructor> {
+  let packageName: string;
+  let path: string[];
+  if (node.provider || node.driver) {
+    if (!node.provider || !node.driver) {
+      throw new Error(
+        `${node.id} requires both a provider package and a stateless driver`,
+      );
+    }
+    packageName = node.provider;
+    path = node.driver.split(".");
+  } else {
     const entry = drivers[node.type];
     if (!entry || (node.writer && !entry[2])) {
       throw new Error(`No stateless provider for ${node.id} (${node.type})`);
     }
     const [namespace, name, writer] = entry;
-    const packageName = `@notation/${node.type.split("/")[0]}/stateless`;
-    const provider = await projectProvider(packageName);
-    classes.set(
-      node.id,
-      node.writer ? provider.secrets[writer!] : provider[namespace][name],
+    packageName = `@notation/${node.type.split("/")[0]}/stateless`;
+    path = node.writer ? ["secrets", writer!] : [namespace, name];
+  }
+  let driver: unknown = await projectProvider(packageName);
+  for (const part of path) {
+    driver =
+      part && isObject(driver) && Object.hasOwn(driver, part)
+        ? driver[part]
+        : undefined;
+  }
+  if (typeof driver !== "function") {
+    throw new Error(
+      `${packageName} has no stateless driver ${path.join(".")} for ${node.id}`,
     );
+  }
+  return driver as Constructor;
+}
+
+async function declareStateless(manifest: Manifest) {
+  const classes = new Map<string, Constructor>();
+  for (const node of manifest.resources) {
+    classes.set(node.id, await statelessClass(node));
   }
   collect<Driver>(manifest, (node, lookup) => {
     if (node.checks?.length) {
@@ -362,7 +392,7 @@ async function declareStateless(manifest: Manifest) {
     }
     const { expect, ...identity } = node.identity ?? {};
     const version = expect && expect !== "Absent" && expect.Serving;
-    return new Driver(node.id, {
+    const resource = new Driver(node.id, {
       ...identity,
       ...(expect && {
         expect: version
@@ -377,6 +407,12 @@ async function declareStateless(manifest: Manifest) {
       config: fields,
       dependencies,
     });
+    if (resource.type !== node.type) {
+      throw new Error(
+        `${node.id} expected ${node.type}, but its stateless driver supplies ${resource.type}`,
+      );
+    }
+    return resource;
   });
 }
 

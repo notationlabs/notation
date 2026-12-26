@@ -152,3 +152,23 @@ Pass the reference returned by `stock()` to another resource. The CLI waits for 
 For a class with named dependencies, pass `dependencies` to `declare` as a map from dependency names to resource IDs. For a field that collects contributions, use `depot.contribute("field", part)`. The package combines those parts. Run the app with `--live` and install the providers it declares alongside [the TypeScript CLI](/docs/config).
 
 Both engines can rotate a [Cloudflare account token](/docs/config) and pass it to Workers and Secrets Store. A class can issue several credentials. A credential without a rotate operation needs a [manual value](/docs/cli) when a new consumer takes it.
+
+## Stateless providers
+
+In a [stateless app](/docs/config), name the export that implements the deploy operation. For example, if `@shop/stock/stateless` exports `sites.Warehouse`, declare the warehouse like this.
+
+```blood
+pub fn publish() -> notation.Output needs { notation.Infra } {
+    let warehouses = notation.StatelessType {
+        provider: "@shop/stock/stateless",
+        kind: "shop/stock/Warehouse",
+        driver: "sites.Warehouse",
+    }
+    let depot = warehouses.declare("depot", Warehouse { name: "Bristol" },
+        identity: .Some(notation.Identity { name: "bristol", owner: "shop" }),
+    )
+    depot.output("url")
+}
+```
+
+Pass `identity` for a driver defined with `named: true`. You can use the same `dependencies` map as above. A stateless driver can supply outputs and credentials during deploy. There are no outputs from a previous deploy.

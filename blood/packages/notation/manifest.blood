@@ -102,6 +102,9 @@ pub struct Resource {
     /// An installed provider package for a type supplied by the app.
     @std.Json(omit_empty)
     pub provider: str = ""
+    /// The export to construct for an installed stateless provider.
+    @std.Json(omit_empty)
+    pub driver: str = ""
     pub group: Option<Group> = .None
     pub params: Map<str, std.json.Value>
     /// The app checks these params after deploy resolves their dependencies.
@@ -170,7 +173,8 @@ pub fn Resource.refs(resource: Resource, state: bool) -> Vec<OutputOf> {
     refs
 }
 
-/// The name and ownership tag of an existing or new stateless Worker.
+/// Name and ownership of a stateless resource. Workers can also specify
+/// the service and the version expected at deploy time.
 @derive(std.Json)
 pub struct Identity {
     pub name: str

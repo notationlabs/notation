@@ -1,7 +1,5 @@
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import {
-  fromProjectRoot,
+  projectProvider,
   setConfigFile,
   stateOrigin,
   type ManagedStateStore,
@@ -35,12 +33,6 @@ export type BloodState = {
   url: string;
   token: StateToken;
 };
-
-/** The app supplies its own optional providers, as it does for deploy. */
-export function projectProvider(name: string) {
-  const require = createRequire(fromProjectRoot("package.json"));
-  return import(pathToFileURL(require.resolve(name)).href);
-}
 
 async function stateCredential(
   ref: StateToken,

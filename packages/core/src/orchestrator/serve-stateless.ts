@@ -1,7 +1,7 @@
 import { statelessRun, type ReconcilerEvent } from "@notation/reconciler";
 import type { BaseResource, NameScope } from "@notation/resource";
 import { scrubSecretValues } from "@notation/utils";
-import { serveRequests, type Channel } from "./line-protocol";
+import { serveRequests, writeNotice, type Channel } from "./line-protocol";
 
 type Request<Manifest> =
   { op: "prepare"; manifest: Manifest } | { op: "apply"; id: string };
@@ -25,7 +25,11 @@ export async function serveStateless<Manifest>(
       if (request.op === "prepare" && !work) {
         const { scope, resources } = await load(request.manifest);
         work = await statelessRun(scope).steps(resources, (event) => {
-          events.push(event);
+          if (event.event === "reconciler.source.notice") {
+            writeNotice(channel.write, event);
+          } else {
+            events.push(event);
+          }
         });
         return { order: work.map(({ id }) => id), events: events.splice(0) };
       }

@@ -22,7 +22,7 @@ priv struct DriverReply {
 priv fn driver(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: DriverRequest,
 ) -> DriverReply needs { Progress } fails { EngineError } {
-    let response = ask_program(program, literal(notation.value(request)))?
+    let response = ask_reporting(program, literal(notation.value(request)))?
     let reply = std.json.decode<DriverReply>(from_durable(response).encode()) catch {
         std.json.Bad { .. } => fail EngineError { message: "Invalid reply from the stateless provider" },
     }
