@@ -4,6 +4,8 @@ import {
   buildFile,
   fromProjectRoot,
   getResourceGraph,
+  graphSession,
+  type GraphQuery,
   serveGraph,
   serveSources,
   serveStateless,
@@ -34,6 +36,35 @@ export async function graph(
       { input: process.stdin, write },
       applyStateless,
       providers,
+    );
+  } finally {
+    restore();
+  }
+}
+
+/** The first request supplies the declarations. Later requests use the
+ * provider classes that evaluated them, including their named dependencies. */
+export async function bloodGraph(providers?: "plan" | "apply") {
+  const { write, restore } = redirectStdoutToStderr();
+  try {
+    let session: Awaited<ReturnType<typeof graphSession>> | undefined;
+    await serveRequests<{ manifest: Manifest } | GraphQuery>(
+      { input: process.stdin, write },
+      async (request) => {
+        if ("manifest" in request) {
+          if (session) throw new Error("The graph was already declared");
+          if (request.manifest.stateless) {
+            throw new Error("Expected a stateful app");
+          }
+          session = await graphSession(
+            await fromBlood(request.manifest),
+            providers,
+          );
+          return session.manifest;
+        }
+        if (!session) throw new Error("Send the Blood manifest first");
+        return session.answer(request);
+      },
     );
   } finally {
     restore();

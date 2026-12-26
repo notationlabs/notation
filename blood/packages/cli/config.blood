@@ -25,6 +25,9 @@ priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
 /// separately from the params they sent to the provider.
 priv fn provider_config(resource: notation.Resource, mut config: Map<str, std.json.Value>) -> Map<str, str> {
     let deps = resource.dependencies.clone()
+    if !resource.provider.is_empty() {
+        return deps
+    }
     for (key, field) in dependency_fields(resource.kind) {
         if resource.params.get_view(field) is .Some(value) {
             let targets = notation.outputs_in(value)

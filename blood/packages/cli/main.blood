@@ -224,6 +224,11 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
 /// The deployment that the code declares.
 priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, EngineError } {
     let wanted = FrontEnd.manifest()?
+    for resource in wanted.resources {
+        if !resource.provider.is_empty() && kind_of(resource.kind, resource.params).is_some() {
+            fail .Failed("${resource.id} names a custom provider for the built-in type ${resource.kind}")
+        }
+    }
     check_name(wanted.app, "app")?
     if wanted.stage.is_empty() {
         fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
@@ -233,6 +238,34 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} fails { CliError, EngineError } {
+    if !Cloud.from_graph() && !wanted.stateless && request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph {
+        let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
+        if declared && !request.live && !(request.command is .Graph) {
+            fail .Failed("Installed provider classes need --live")
+        }
+        // Look up a package from state even when the last declaration of its
+        // type has gone. Deploy checks the current records again under lock.
+        let orphans = !declared && request.live && (std.sys.Fs.exists(wanted.typescript_cli) ?? false)
+            && State.records()?.any({ r => r.category != "credential-source" && kind_of(r.kind, r.params).is_none() })
+        if declared || orphans {
+            let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
+            let writes = request.command is .Deploy | .Watch | .Destroy
+            provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
+                let extended = FrontEnd.manifest()?
+                if request.command is .Graph {
+                    Cloud.prepare([])?
+                }
+                run_with_credentials(request, extended)?
+            }
+            return
+        }
+    }
+    run_with_credentials(request, wanted)?
+}
+
+priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
@@ -421,7 +454,7 @@ priv fn start(request: Request) needs {
         }
         provide {
             aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
-            Cloud.Live(cloudflare.container_image.docker_paths()), Cloud.Providers,
+            Cloud.Live(cloudflare.container_image.docker_paths()), Cloud.Providers(true),
             FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy | .Destroy),
         } {
             once(request, declared()?)?

@@ -90,11 +90,12 @@ priv fn contribute_to(
                     }
                 }
             }
-            if !collects(resource.kind, param) && conflict(before, value) is .Some(inside) {
+            let collected = !resource.provider.is_empty() || collects(resource.kind, param)
+            if !collected && conflict(before, value) is .Some(inside) {
                 let name = if inside.is_empty() { param.clone() } else { "$param.$inside" }
                 return .Some("two parts of the infra code give $id different values for $name")
             }
-            if collects(resource.kind, param) {
+            if collected {
                 let field = resource.collected.get_cloned(param) ?? Collected {
                     base: resource.params.get_cloned(param),
                 }

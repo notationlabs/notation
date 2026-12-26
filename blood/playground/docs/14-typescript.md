@@ -129,4 +129,26 @@ node examples/shop/typescript/compare.mjs
 
 A TypeScript app can declare its own resource classes. The Blood engine uses the class from the app to check changes and call its provider. Keep the package that exports the class installed until the last resource of its type is gone. If you remove the declaration first, both engines look up the class in the package named in state.
 
+A Blood app can use the same classes. For example, suppose your package `@shop/stock` exports a warehouse resource from its `resources` entry point.
+
+```blood
+@derive(std.Json)
+pub struct Warehouse {
+    pub name: str
+}
+
+pub fn stock() -> notation.Output needs { notation.Infra } {
+    let warehouses = notation.ResourceType {
+        provider: "@shop/stock/resources",
+        kind: "shop/stock/Warehouse",
+    }
+    let depot = warehouses.declare("depot", Warehouse { name: "Bristol" })
+    depot.output("url")
+}
+```
+
+Pass the reference returned by `stock()` to another resource. The CLI waits for the warehouse's URL. Use `depot.credential("key")` for a credential. Use `depot.state_output("url")` in a contribution if the URL is immutable and you need its value at the start of deploy.
+
+For a class with named dependencies, pass `dependencies` to `declare` as a map from dependency names to resource IDs. For a field that collects contributions, use `depot.contribute("field", part)`. The package combines those parts. Run the app with `--live` and install the providers it declares alongside [the TypeScript CLI](/docs/config).
+
 Both engines can rotate a [Cloudflare account token](/docs/config) and pass it to Workers and Secrets Store. A class can issue several credentials. A credential without a rotate operation needs a [manual value](/docs/cli) when a new consumer takes it.

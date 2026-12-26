@@ -30,6 +30,7 @@ type Fields = Record<string, unknown>;
 type Declaration = {
   id: string;
   type: ResourceType;
+  provider?: string;
   group?: ResourceGroupRef | null;
   params: Fields;
   checks?: string[];
@@ -231,10 +232,9 @@ function bloodChecks(node: Declaration, stage: string): ParamChecks {
 
 async function declareBloodGraph(manifest: Manifest) {
   const providers = new Set<string>();
-  for (const { type } of manifest.resources) {
-    const [provider] = type.split("/");
-    if (provider !== "build") {
-      providers.add(`@notation/${provider}/resources`);
+  for (const { type, provider } of manifest.resources) {
+    if (type !== "build/bundle/Bundle") {
+      providers.add(provider ?? `@notation/${type.split("/")[0]}/resources`);
     }
   }
   const { registry, failures } = await loadProviderRegistry([...providers]);
@@ -256,6 +256,9 @@ async function declareBloodGraph(manifest: Manifest) {
     }
     const Resource = registry.get(type);
     if (!Resource) throw new Error(`No installed provider exports ${type}`);
+    if (node.provider && Resource.provider !== node.provider) {
+      throw new Error(`${node.provider} does not supply ${type}`);
+    }
     const { config, dependencies } = options(node, lookup);
     return new Resource(id, {
       config: input(config, lookup) as Fields,

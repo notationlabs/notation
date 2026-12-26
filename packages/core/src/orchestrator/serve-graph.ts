@@ -66,13 +66,38 @@ export type ParamsResponse =
  * Only a write request from deploy can create an archive or bundle.
  */
 export async function serveGraph(
-  { entryPoint, app, stage, state }: Deployment,
+  deployment: Deployment,
   channel: Channel,
   applyStateless = false,
   providers?: "plan" | "apply",
 ): Promise<void> {
+  const { manifest, scope, resources, answer } = await graphSession(
+    deployment,
+    providers,
+  );
+  channel.write(`${JSON.stringify(manifest)}\n`);
+  if (manifest.stateless) {
+    if (applyStateless) {
+      await serveStateless(channel, async () => ({ scope, resources }));
+    }
+    return;
+  }
+  await serveRequests(channel, answer);
+}
+
+export type GraphQuery =
+  | ParamsRequest
+  | WriteFileRequest
+  | CheckRequest
+  | { provider: ProviderRequest };
+
+/** A TypeScript entry point or an in-memory declaration from a Blood app. */
+export async function graphSession(
+  { declare, entryPoint, app, stage, state }: Deployment,
+  providers?: "plan" | "apply",
+) {
   const scope = { app, stage };
-  const { resources } = await getResourceGraph(entryPoint, scope, {
+  const { resources } = await getResourceGraph(declare ?? entryPoint, scope, {
     mode: state === false ? "stateless" : "stateful",
   });
   const manifest: GraphManifest = {
@@ -101,20 +126,8 @@ export async function serveGraph(
         .sort(),
     })),
   };
-  channel.write(`${JSON.stringify(manifest)}\n`);
-  if (state === false) {
-    if (applyStateless) {
-      await serveStateless(channel, async () => ({ scope, resources }));
-    }
-    return;
-  }
   const provider = providers && providerSession(resources, scope, providers);
-  await serveRequests<
-    | ParamsRequest
-    | WriteFileRequest
-    | CheckRequest
-    | { provider: ProviderRequest }
-  >(channel, async (request) => {
+  const answer = async (request: GraphQuery) => {
     if ("provider" in request) {
       if (!provider) {
         throw new Error("Provider operations need a deployment session");
@@ -146,7 +159,8 @@ export async function serveGraph(
       );
     }
     return resolveParams(resources, request);
-  });
+  };
+  return { manifest, scope, resources, answer };
 }
 
 type CheckRequest = {

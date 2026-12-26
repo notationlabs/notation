@@ -113,9 +113,7 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
     defer close_program(move program)
 
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
-        let envelope: Map<str, std.json.Value> = Map.new()
-        envelope.insert("provider", request.clone())
-        ask_program(program, notation.value(envelope))?
+        exchange_provider(program, request)?
     }
 
     fn manifest() -> notation.Manifest fails { EngineError } {
@@ -136,8 +134,7 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
     }
 
     fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError } {
-        let request = Check { id: resource.id.clone(), check: params.clone(), partial }
-        let _ = ask_program(program, notation.value(request))?
+        check_graph(program, resource, params, partial)?
     }
 
     fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {
@@ -154,17 +151,117 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
     ) -> Inputs fails { EngineError } {
-        let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
-        let params = answer.get_view("params") ?? fail EngineError {
-            message: "$NOTATION_JS did not print the params of ${resource.id}",
+        graph_inputs(program, resource, known, evaluation)?
+    }
+}
+
+priv fn exchange_provider(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
+) -> std.json.Value fails { EngineError } {
+    let envelope: Map<str, std.json.Value> = Map.new()
+    envelope.insert("provider", request.clone())
+    ask_program(program, notation.value(envelope))?
+}
+
+priv fn check_graph(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool,
+) fails { EngineError } {
+    let request = Check { id: resource.id.clone(), check: params.clone(), partial }
+    let _ = ask_program(program, notation.value(request))?
+}
+
+priv fn graph_inputs(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
+) -> Inputs fails { EngineError } {
+    let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
+    let params = answer.get_view("params") ?? fail EngineError {
+        message: "$NOTATION_JS did not print the params of ${resource.id}",
+    }
+    if evaluation.apply && answer.get_view("config").is_none() {
+        fail EngineError { message: "$NOTATION_JS did not return the config of ${resource.id}. Update @notation/cli." }
+    }
+    Inputs {
+        config: notation.members(from_durable(notation.at(answer, "config"))),
+        params: notation.members(from_durable(params)),
+    }
+}
+
+priv fn open_extensions(
+    app: notation.Manifest, deploy: bool,
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+    start_program(app.typescript_cli, [
+        "graph", "--blood-manifest", "--providers", if deploy { "apply" } else { "plan" },
+    ])?
+}
+
+/// A Blood app can import resource types from installed packages. The
+/// provider owns their schema, derivations and contribution functions.
+pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy: bool): FrontEnd, Provider needs {
+    FrontEnd, std.sys.Process, Progress
+} fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_extensions(app, deploy)?
+    defer close_program(move program)
+
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        exchange_provider(program, request)?
+    }
+
+    fn manifest() -> notation.Manifest fails { EngineError } {
+        let graph = if declared {
+            provider_graph(app)
+        } else {
+            // Only the packages of orphans will be loaded, from the records.
+            notation.Manifest { app: app.app.clone(), stage: app.stage.clone(), resources: [] }
         }
-        if evaluation.apply && answer.get_view("config").is_none() {
-            fail EngineError { message: "$NOTATION_JS did not return the config of ${resource.id}. Update @notation/cli." }
+        graph.state = .None
+        let request: Map<str, std.json.Value> = Map.new()
+        request.insert("manifest", notation.value(graph))
+        let answer = ask_program(program, notation.value(request))?
+        let loaded = std.json.decode<Graph>(answer.encode()) ?? fail EngineError { message: "Expected a provider graph from ${app.typescript_cli}" }
+        let wanted = app.clone()
+        if declared {
+            for resource in mut wanted.resources {
+                let id = resource.id.clone()
+                let node = loaded.resources.find({ n => n.id == id }) ?? fail EngineError { message: "No provider declaration for $id" }
+                resource.state_target = .Some(node.state_target)
+                resource.depends_on = node.depends_on.clone()
+                resource.fixed_dependencies = .Some(node.fixed_dependencies.clone())
+            }
         }
-        Inputs {
-            config: notation.members(from_durable(notation.at(answer, "config"))),
-            params: notation.members(from_durable(params)),
+        wanted
+    }
+
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
+        wanted.clone()
+    }
+
+    fn params(
+        resource: notation.Resource,
+        known: Map<str, notation.Instance>,
+        evaluation: Evaluation,
+    ) -> Inputs fails { EngineError } {
+        if resource.provider.is_empty() {
+            return FrontEnd.params(resource, known, evaluation)?
         }
+        graph_inputs(program, resource, known, evaluation)?
+    }
+
+    fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError } {
+        if resource.provider.is_empty() {
+            FrontEnd.check(resource, params, partial)?
+        } else {
+            check_graph(program, resource, params, partial)?
+        }
+    }
+
+    fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
+        FrontEnd.write_file(resource, params)?
+    }
+
+    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
+        FrontEnd.deploy_stateless(wanted)?
     }
 }
 

@@ -71,7 +71,7 @@ priv fn provider_reply(id: str, answer: std.json.Value) -> Created fails { notat
 
 /// Native resource types keep their own providers. A type supplied by the app
 /// uses its class in code, or the package recorded in state for an orphan.
-pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
+pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress } {
     let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = registry()
     defer close_registry(move catalog)
 
@@ -87,7 +87,7 @@ pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
         std.sync.Shared.with_mutex(catalog) { mut stored => stored = move loaded }
     }
 
-    fn from_graph() -> bool { true }
+    fn from_graph() -> bool { declared }
 
     fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
         from_durable(Provider.exchange(request)?)

@@ -99,6 +99,9 @@ pub struct Resource {
     pub id: str
     @std.Json(rename: "type")
     pub kind: str
+    /// An installed provider package for a type supplied by the app.
+    @std.Json(omit_empty)
+    pub provider: str = ""
     pub group: Option<Group> = .None
     pub params: Map<str, std.json.Value>
     /// The app checks these params after deploy resolves their dependencies.
