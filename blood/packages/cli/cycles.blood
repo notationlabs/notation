@@ -137,23 +137,27 @@ priv fn first_edges(resource: notation.Resource, peers: Vec<str>) -> Vec<str> {
     [id.clone() for id in resource.depends_on if !peers.contains(id) || fixed.contains(id)]
 }
 
-priv fn can_start(resource: notation.Resource, peers: Vec<str>) -> bool {
-    // These are the two provider schemas whose collected fields are
-    // optional and can change on update.
-    if resource.kind != "cloudflare/workers/WorkerScript" && resource.kind != "aws/lambda/LambdaFunction" {
+priv fn can_start(
+    resource: notation.Resource, peers: Vec<str>, cycle: Vec<str>,
+) -> bool needs { Cloud } fails { PlanError } {
+    let fixed = fixed_edges(resource)
+    if !resource.depends_on.any({ id => peers.contains(id) && !fixed.contains(id) }) {
         return false
     }
-    let fixed = fixed_edges(resource)
-    resource.depends_on.any({ id => peers.contains(id) && !fixed.contains(id) })
+    if Cloud.from_graph() {
+        let answer = provider_check(ProviderPlaceholder { id: resource.id.clone(), peers: cycle.clone() })?
+        return notation.at(answer, "blocked").as_str() == .Some("")
+    }
+    resource.kind == "cloudflare/workers/WorkerScript" || resource.kind == "aws/lambda/LambdaFunction"
 }
 
-priv fn check_cycle(unit: Unit, resources: Map<str, notation.Resource>) fails { PlanError } {
+priv fn check_cycle(unit: Unit, resources: Map<str, notation.Resource>) needs { Cloud } fails { PlanError } {
     let links: Vec<Link> = []
     for id in unit.members {
         let resource = resources.get_view(id) ?? continue
         let blocks: Vec<str> = []
         let fixed = fixed_edges(resource)
-        let kind = kind_of(resource.kind, resource.params)
+        let kind = Cloud.kind(resource.kind, resource.params)
         for other in resource.depends_on {
             if other == id || !unit.members.contains(other) {
                 continue
@@ -183,7 +187,7 @@ priv fn check_cycle(unit: Unit, resources: Map<str, notation.Resource>) fails { 
     }
 }
 
-priv fn resolve_cycle(members: Vec<str>, resources: Map<str, notation.Resource>) -> Unit fails { PlanError } {
+priv fn resolve_cycle(members: Vec<str>, resources: Map<str, notation.Resource>) -> Unit needs { Cloud } fails { PlanError } {
     let chosen: Set<str> = Set.new()
     while true {
         let links: Vec<Link> = []
@@ -202,7 +206,7 @@ priv fn resolve_cycle(members: Vec<str>, resources: Map<str, notation.Resource>)
             }
             let candidate = false
             for id in group {
-                if !chosen.contains(id) && resources.get_view(id) is .Some(r) && can_start(r, group) {
+                if !chosen.contains(id) && resources.get_view(id) is .Some(r) && can_start(r, group, members)? {
                     chosen.insert(id.clone())
                     candidate = true
                     changed = true
@@ -229,7 +233,7 @@ priv fn first_edges_if_chosen(resource: notation.Resource, chosen: Set<str>) -> 
     if chosen.contains(resource.id) { fixed_edges(resource) } else { resource.depends_on.clone() }
 }
 
-priv fn deploy_units(wanted: notation.Manifest, destroying: bool = false) -> Vec<Unit> fails { PlanError } {
+priv fn deploy_units(wanted: notation.Manifest, destroying: bool = false) -> Vec<Unit> needs { Cloud } fails { PlanError } {
     let links = [Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in wanted.resources]
     if (try in_order(links)) is .Ok(ids) {
         return [Unit { members: [id.clone()] } for id in ids]
@@ -289,7 +293,7 @@ priv struct Step {
     priv full: bool = false
 }
 
-priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> fails { PlanError } {
+priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> needs { Cloud } fails { PlanError } {
     let out: Vec<Step> = []
     for unit in ordered_units(wanted, cascades(records))? {
         for id in unit.members {
@@ -316,7 +320,7 @@ priv fn replan_index(step: Step, nodes: Vec<PlanNode>) -> Option<u64> {
     .None
 }
 
-pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fails { PlanError } {
+pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> needs { Cloud } fails { PlanError } {
     let out: Vec<notation.Resource> = []
     for unit in deploy_units(wanted)? {
         for id in unit.members {
@@ -336,7 +340,7 @@ priv enum DeleteEdges {
 priv fn may_delete(
     id: str, ids: Vec<str>, records: Vec<Record>, edges: Map<str, Vec<str>>,
     consider: DeleteEdges,
-) -> bool {
+) -> bool needs { Cloud } {
     let target = record_of(records, id) ?? return true
     for peer in records {
         if peer.id == id || !ids.contains(peer.id) || !(edges.get_cloned(peer.id) ?? []).contains(id) {
@@ -345,7 +349,7 @@ priv fn may_delete(
         if consider == .All {
             return false
         }
-        if kind_of(peer.kind, peer.params) is .Some(kind) && kind.blocks.contains(target.kind)
+        if Cloud.kind(peer.kind, peer.params) is .Some(kind) && kind.blocks.contains(target.kind)
             && (consider != .Recorded || peer.needs().contains(id)) {
             return false
         }
@@ -353,7 +357,7 @@ priv fn may_delete(
     true
 }
 
-priv fn deletion_order(records: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Record> fails { PlanError } {
+priv fn deletion_order(records: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Record> needs { Cloud } fails { PlanError } {
     let order = levels([Link { id: r.id.clone(), depends_on: edges.get_cloned(r.id) ?? [] } for r in records])?
     let out: Vec<Record> = []
     let ids = order.remaining

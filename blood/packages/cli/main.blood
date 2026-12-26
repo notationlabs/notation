@@ -16,7 +16,7 @@ notation state deploy --live   provision or upgrade the app's managed store
 --config <path>  use this TypeScript config or package.blood
 --stage <name>   use another stage
 --engine blood|typescript   choose the reconciler for a live app
---credential <id.name@hash=variable>   supply a credential to the TypeScript engine
+--credential <id.name@hash=variable>   supply a credential that has no rotate operation
 --concurrency <count>   change up to this many resources at once (default 10)
 --pretty         print human-readable output
 --json           print the plan or stream deployment events as JSON
@@ -96,7 +96,6 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let reuse = false
     let options = DeployOptions {}
     let engine: Option<str> = .None
-    let extra: Option<str> = .None
     let concurrent = false
     let forwarded: Vec<str> = []
     let i: u64 = 0
@@ -118,12 +117,12 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
                 fail .Usage("--concurrency needs a whole number of at least 1")
             }
         } else if word == "--credential" {
-            extra = .Some(word.clone())
             i += 1
             let value = args.get_cloned(i) ?? fail .Usage("$word needs a value")
             if value.is_empty() || value.starts_with("--") {
                 fail .Usage("$word needs a value")
             }
+            options.credentials.push(credential_target(value)?)
         } else if word == "--config" {
             i += 1
             let file = args.get_cloned(i) ?? fail .Usage("--config needs a path")
@@ -177,8 +176,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         let command: Vec<str> = [name.clone()]
         command.append_move(move forwarded)
         typescript = .Some(move command)
-    } else if extra is .Some(flag) {
-        fail .Usage("$flag needs --engine typescript")
+    }
+    if !options.credentials.is_empty() && (!live || (name != "plan" && name != "deploy")) {
+        fail .Usage("--credential needs plan or deploy with --live")
     }
     if concurrent && name != "deploy" && name != "destroy" {
         fail .Usage("--concurrency needs deploy or destroy")
@@ -241,7 +241,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
         fail .Failed("Reading credential sources needs --live")
     }
     let client = wanted.typescript_cli.clone()
-    provide { Credentials.Session(move client, active) } {
+    provide { Credentials.Session(move client, active && !Cloud.from_graph(), request.options.credentials.clone()) } {
         execute(request, wanted)?
     }
 }
@@ -272,7 +272,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
                 } else {
                     Progress.line("Planning $deployment\n")
                     Progress.line(show_plan(plan))
-                    if !request.options.replace.is_empty() {
+                    if !request.options.replace.is_empty() || !request.options.credentials.is_empty() {
                         Progress.line("\nTo deploy this plan:\n  ${deploy_command(request, plan, wanted.stage)?}")
                     }
                 }
@@ -303,9 +303,9 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         if !request.live {
             fail .Failed("Stateless apps read their destinations. Use --live to deploy.")
         }
-        if request.concurrent || !request.options.replace.is_empty() || !request.options.override_loss_protection.is_empty()
+        if request.concurrent || !request.options.replace.is_empty() || !request.options.override_loss_protection.is_empty() || !request.options.credentials.is_empty()
             || (request.command is .Deploy && !request.options.detect_drift) {
-            fail .Usage("Stateless apps don't support --replace, --override-loss-protection, --no-drift-detection or --concurrency")
+            fail .Usage("Stateless apps don't support --credential, --replace, --override-loss-protection, --no-drift-detection or --concurrency")
         }
     }
     if !request.live {
@@ -421,7 +421,8 @@ priv fn start(request: Request) needs {
         }
         provide {
             aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
-            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy),
+            Cloud.Live(cloudflare.container_image.docker_paths()), Cloud.Providers,
+            FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy | .Destroy),
         } {
             once(request, declared()?)?
         }

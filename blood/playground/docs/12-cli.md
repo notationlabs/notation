@@ -107,6 +107,18 @@ The plan shows the resources that depend on the queue and prints a deploy comman
 
 You can give `--replace` more than once. Replacing a KV namespace or an R2 bucket also requires `--override-loss-protection <id>` for that resource. The override only applies to a replacement you request explicitly. It doesn't allow a change to an immutable setting.
 
+## Supplying a credential
+
+Some providers return a credential once and have no operation to renew it. To give that credential to a new consumer, issue a value at the provider and put it in an environment variable. For example, if resource `author` issues `apiKey`, run
+
+```sh
+notation plan --live --credential author.apiKey=AUTHOR_KEY
+```
+
+Use the deploy command from the plan. It includes the current instance hash, just like `--replace`. Deploy reads `AUTHOR_KEY` and updates every consumer of the key. State holds its version. The value stays out of the command line and database.
+
+Both engines accept `--credential` for a TypeScript provider without a rotate operation. Use it once per credential. If you replace the producer instead, its create operation issues a fresh value.
+
 ## Building functions
 
 `notation compile`, `plan --live` and `deploy --live` build the functions in `.notation/build`. Install [Zig](https://ziglang.org) to link the Linux programs for Lambda and `wasm-ld` to link the WebAssembly modules for Workers. Add the folder for the generated programs to `workspace.blood`:

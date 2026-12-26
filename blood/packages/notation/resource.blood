@@ -5,13 +5,25 @@ namespace notation
 // returns the `Kind` of a type, and functions that operate on an `Instance`.
 
 /// What the engine has to know about a type of resource.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Kind {
+    /// TypeScript providers describe their classes when the CLI opens the graph.
+    pub provider: str = ""
+    pub source: bool = false
+    pub reads: bool = true
+    pub read_lags_create: bool = false
+    pub stable: Vec<str> = []
+    pub required: Vec<str> = []
+    pub credentials: Vec<str> = []
+    pub rotates: Vec<str> = []
+    pub manual: Map<str, str> = Map.new()
     /// How deploy makes the resource's name. A resource with a generated name
     /// can be replaced by creating the new one first.
     pub name: Option<NameRule> = .None
-    /// The primary key in the TypeScript schema. Only this part of the key
-    /// goes into the instance hash for --replace.
+    /// The first primary key, and the full list for a compound primary key.
     pub primary: str
+    pub primary_keys: Vec<str> = []
     /// Together with the primary key, these identify a particular instance.
     pub secondary: Vec<str> = []
     /// The other params that force replacement.
@@ -42,6 +54,7 @@ pub struct Kind {
 }
 
 /// The rule for a generated name, `<prefix><app>--<stage>--<id>-<8 hex digits>`.
+@derive(std.Json)
 pub struct NameRule {
     /// The param that is the name.
     pub param: str
@@ -88,6 +101,7 @@ pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
 @derive(std.Json)
 pub struct Instance {
     pub id: str
+    pub config: Map<str, std.json.Value> = Map.new()
     @std.Json(rename: "type")
     pub kind: str
     pub params: Map<str, std.json.Value>

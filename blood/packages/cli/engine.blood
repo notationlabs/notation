@@ -13,6 +13,7 @@ pub struct DeployOptions {
     pub detect_drift: bool = true
     pub concurrency: u64 = 10
     pub replace: Vec<ReplaceTarget> = []
+    pub credentials: Vec<CredentialTarget> = []
     pub override_loss_protection: Vec<str> = []
 }
 
@@ -75,7 +76,12 @@ pub fn deploy(
 priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
     let plan = make_plan(records, wanted, options, true)?
-    let rotate = [node.id.clone() for node in plan.nodes if !node.rotates.is_empty()]
+    let rotate: Map<str, Vec<str>> = Map.new()
+    for node in plan.nodes {
+        if !node.rotates.is_empty() {
+            rotate.insert(node.id.clone(), node.rotates.clone())
+        }
+    }
     let evaluation = snapshot(wanted, records, true)?
     finish_state_reads(records, mut evaluation)?
     let blocked = cascades(records)
@@ -95,6 +101,7 @@ pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails
 
 priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
+    Cloud.prepare(records)?
     check_records(records)?
     cleanup(records, wanted, true, limit)?
 }
@@ -115,6 +122,7 @@ priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } f
         let i = notation.Instance {
             id: record.id.clone(),
             kind: record.kind.clone(),
+            config: old.config.clone(),
             params: old.params.clone(),
             outputs: old.output.clone(),
         }
@@ -197,7 +205,7 @@ priv fn look(
 ) -> Option<Map<str, std.json.Value>> needs { Cloud, Progress } fails { EngineError } {
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
     let target = i.clone()
-    let find = i.get(kind.primary).is_none()
+    let find = i.get(kind.primary).is_none() || kind.primary_keys.any({ key => i.get(key).is_none() })
     if find && !kind.finds {
         return .None
     }
@@ -293,8 +301,11 @@ priv fn apply(
     give_name(kind, wanted, resource.id, record.params, mut params)?
     fill_names(raw, mut params)
     FrontEnd.check(resource, params, placeholder)?
-    let change = decide(kind, record, params, !full && options.replaces(resource.id),
-        !just_created && !record.needs_read && options.detect_drift, placeholder)?
+    let change = decide(kind, record, params, Comparison {
+        requested: !full && options.replaces(resource.id),
+        detect_drift: !just_created && !record.needs_read && options.detect_drift,
+        placeholder, override: options.override_loss_protection.contains(resource.id),
+    })?
     if record.needs_read {
         // A resumed read left this flag set because the resource was absent.
         change.decision = .DriftRecreate
@@ -343,7 +354,8 @@ priv fn apply(
     let order = change.order ?? .DeleteFirst
     if kind.name is .Some(rule) {
         let _ = params.remove(rule.param)
-        params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
+        let name = make_name(kind, rule, wanted, resource.id, params)?
+        params.insert(rule.param.clone(), notation.value(name))
     }
     fill_names(raw, mut params)
     if kind.name.is_some() {
@@ -370,7 +382,10 @@ priv fn apply(
 }
 
 /// The package that has the type in TypeScript, which the record names.
-priv fn provider_of(kind: str) -> str {
+priv fn provider_of(kind: str) -> str needs { Cloud } {
+    if Cloud.kind(kind, Map.new()) is .Some(info) && !info.provider.is_empty() {
+        return info.provider.clone()
+    }
     "@notation/${kind.split("/")[0]}/resources"
 }
 
@@ -389,6 +404,21 @@ priv fn same_ids(a: Vec<str>, b: Vec<str>) -> bool {
     std.text.join(a, "\n") == std.text.join(b, "\n")
 }
 
+priv fn make_name(
+    kind: notation.Kind, rule: notation.NameRule, wanted: notation.Manifest, id: str, params: Map<str, std.json.Value>,
+) -> str needs { std.sys.Random, Cloud } fails { EngineError } {
+    if kind.provider.is_empty() {
+        return generated_name(rule, wanted, id)?
+    }
+    let bytes = std.sys.Random.bytes(4) catch {
+        std.os.Errno { .. } => fail EngineError { message: "Could not generate a name for $id" },
+    }
+    let reply = Cloud.provider(notation.value(ProviderName {
+        id: id.clone(), field: rule.param.clone(), suffix: std.enc.hex_str(bytes), params: params.clone(),
+    }))?
+    notation.at(reply, "name").as_str() ?? fail EngineError { message: "Missing physical name for $id" }
+}
+
 /// Gives the resource the name in `before`, or a new one.
 priv fn give_name(
     kind: notation.Kind,
@@ -396,11 +426,11 @@ priv fn give_name(
     id: str,
     before: Map<str, std.json.Value>,
     mut params: Map<str, std.json.Value>,
-) needs { std.sys.Random } fails { EngineError } {
+) needs { std.sys.Random, Cloud } fails { EngineError } {
     if kind.name is .Some(rule) && !params.contains(rule.param) {
         let name = match before.get_cloned(rule.param) {
             .Some(name) => name,
-            .None => notation.value(generated_name(rule, wanted, id)?),
+            .None => notation.value(make_name(kind, rule, wanted, id, params)?),
         }
         params.insert(rule.param.clone(), name)
     }
@@ -620,7 +650,7 @@ priv fn update(
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(sent, changed)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent)) }
+    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent)) }
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")

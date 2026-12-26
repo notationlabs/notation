@@ -108,9 +108,15 @@ const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd needs { std.sys.Process, Progress } fails { EngineError } {
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd, Provider needs { std.sys.Process, Progress } fails { EngineError } {
     let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, deploy)?
     defer close_program(move program)
+
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        let envelope: Map<str, std.json.Value> = Map.new()
+        envelope.insert("provider", request.clone())
+        ask_program(program, notation.value(envelope))?
+    }
 
     fn manifest() -> notation.Manifest fails { EngineError } {
         let line = std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
@@ -195,7 +201,10 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 priv fn open_program(
     stage: Option<str>, mode: BuildMode, config: str, deploy: bool,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
-    start_program(NOTATION_JS, graph_args(stage, mode, config, deploy))?
+    let args = graph_args(stage, mode, config, deploy)
+    args.push("--providers")
+    args.push(if deploy { "apply" } else { "plan" })
+    start_program(NOTATION_JS, move args)?
 }
 
 priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {

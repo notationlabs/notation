@@ -64,7 +64,7 @@ priv struct GraphRequest {
     priv write: Option<str> = .None
 }
 
-priv fn graph_answer(wanted: notation.Manifest, line: str) -> std.json.Value needs { FrontEnd } fails { EngineError, PlanError } {
+priv fn graph_answer(wanted: notation.Manifest, line: str) -> std.json.Value needs { FrontEnd, Cloud } fails { EngineError, PlanError } {
     let request = std.json.decode<GraphRequest>(line) ?? fail EngineError { message: "Invalid graph request" }
     let id = request.id
     let resource = wanted.resources.find({ r => r.id == id }) ?? fail EngineError { message: "The app has no resource $id" }
@@ -123,7 +123,7 @@ priv fn graph_error(message: str) -> std.json.Value {
 }
 
 /// A bad question gets one error reply. The next one starts with fresh outputs.
-priv fn serve_graph(wanted: notation.Manifest) needs { FrontEnd, std.sys.Stdio } fails { EngineError } {
+priv fn serve_graph(wanted: notation.Manifest) needs { FrontEnd, Cloud, std.sys.Stdio } fails { EngineError } {
     let graph = public_graph(wanted)?
     try {
         if !std.sys.Stdio.write_out_or_broken_pipe("${std.json.encode(graph)}\n")? || wanted.stateless {

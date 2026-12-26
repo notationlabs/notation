@@ -94,5 +94,14 @@ priv fn sweep(
             }
         }
     }
+    if !destroying {
+        for record in result.order {
+            if !result.kept.contains(record.id) && record.category != "credential-source"
+                && !in_code.contains(record.id) && Cloud.kind(record.kind, record.params) is .Some(kind)
+                && !kind.provider.is_empty() {
+                let _ = provider_check(ProviderOrphan { record: record.clone() })?
+            }
+        }
+    }
     result
 }

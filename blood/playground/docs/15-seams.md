@@ -75,9 +75,12 @@ The field left out of a placeholder must be optional and updatable. Its peers ca
 | Service | What it does | Layers |
 |---|---|---|
 | `FrontEnd` | Says what the app declares, and builds its functions | `Blood` and `TypeScript` |
-| `Cloud` | Creates, reads, updates and deletes a resource | `Live`, and `Fake`, which makes no calls |
+| `Cloud` | Creates, reads, updates and deletes a resource | `Live`, `Providers` for the app’s TypeScript classes and `Fake` for local previews |
+| `Credentials` | Holds one-time values for the current deployment | `Session` |
 | `State` | Records what is deployed, and stops two deploys from running at once | `Sqlite`, `Shared`, and `File` for the fake cloud |
 | `aws.Client`, `cloudflare.Client` | Send signed calls | `Curl` |
+
+`Cloud.Providers` sends operations for additional resource types to the TypeScript process that evaluated the app. The Blood engine schedules the work and writes the records. The provider can ask it to wait for an operation to finish before reading the result.
 
 `Cloud.Fake` replaces only the calls. The planner, the order, the state and the recovery are the same code in both.
 

@@ -2,6 +2,47 @@ namespace notation.cli
 
 // TypeScript: packages/reconciler/src/overrides.ts
 
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CredentialTarget {
+    pub id: str
+    pub name: str
+    pub variable: str
+    @std.Json(omit_empty)
+    pub instance_hash: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ValidateOverrides {
+    priv op: str = "validate"
+    priv records: Vec<Record>
+    priv targets: Vec<CredentialTarget>
+}
+
+priv fn credential_target(text: str) -> CredentialTarget fails { CliError } {
+    let usage = "--credential needs <id>.<name>[@<hash>]=<variable>"
+    let equals = text.rfind("=") ?? fail .Usage(usage)
+    let variable = text[equals + 1..text.len()].clone()
+    let target = text[0..equals].clone()
+    let dot = target.rfind(".") ?? fail .Usage(usage)
+    let at = target.rfind("@") ?? 0
+    let end = if at > dot { at } else { equals }
+    if variable.is_empty() || dot == 0 || end <= dot + 1 {
+        fail .Usage(usage)
+    }
+    let result = CredentialTarget {
+        id: target[0..dot].clone(), name: target[dot + 1..end].clone(), variable,
+    }
+    if at > dot {
+        let hash = std.text.lower(target[at + 1..equals])
+        if hash.len() != 8 || !std.enc.is_lower_hex(hash) {
+            fail .Usage("The instance hash of ${result.id} must be 8 hex characters")
+        }
+        result.instance_hash = .Some(move hash)
+    }
+    result
+}
+
 pub struct ReplaceTarget {
     pub id: str
     pub hash: Option<str> = .None
@@ -18,11 +59,15 @@ priv fn replace_target(text: str) -> ReplaceTarget {
     ReplaceTarget { id: text.clone() }
 }
 
-/// TypeScript hashes JSON.stringify([deploymentId, [[primaryKey, output]]]).
-/// Each supported resource has a single primary key.
+/// TypeScript hashes the deployment ID and the primary keys in name order.
 priv fn instance_hash(deployment: str, kind: notation.Kind, record: Record) -> str {
-    let key = record.output.get_cloned(kind.primary) ?? .Null
-    let input = "[${std.json.encode(deployment)},[[${std.json.encode(kind.primary)},${key.encode()}]]]"
+    let keys: Vec<str> = if kind.provider.is_empty() { [kind.primary.clone()] } else { kind.primary_keys.clone() }
+    let pairs: Vec<str> = []
+    for name in keys {
+        let key = record.output.get_cloned(name) ?? .Null
+        pairs.push("[${std.json.encode(name)},${plain(key).encode()}]")
+    }
+    let input = "[${std.json.encode(deployment)},[${std.text.join(pairs, ",")}]]"
     let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
     hash[0..8].clone()
 }
@@ -40,6 +85,17 @@ priv fn check_overrides(
     wanted: notation.Manifest,
     applying: bool,
 ) needs { Cloud } fails { PlanError } {
+    if !options.credentials.is_empty() {
+        for target in options.credentials {
+            if options.replaces(target.id) {
+                fail PlanError { message: "Can't pass a credential and replace ${target.id} in the same deploy" }
+            }
+        }
+        if !Cloud.from_graph() {
+            fail PlanError { message: "No provider in this app accepts --credential. Use a credential source or a token with rotation." }
+        }
+        let _ = provider_check(ValidateOverrides { records: records.clone(), targets: options.credentials.clone() })?
+    }
     for id in options.override_loss_protection {
         if !options.replaces(id) {
             fail PlanError { message: "--override-loss-protection $id needs --replace $id" }
@@ -107,6 +163,13 @@ priv fn deploy_command(request: Request, plan: Plan, stage: str) -> str needs { 
     }
     for id in request.options.override_loss_protection {
         out.push(" --override-loss-protection ${quoted(id)}")
+    }
+    for target in request.options.credentials {
+        for node in plan.nodes {
+            if node.id == target.id && node.instance_hash is .Some(hash) {
+                out.push(" --credential ${quoted("${target.id}.${target.name}@$hash=${target.variable}")}")
+            }
+        }
     }
     out
 }

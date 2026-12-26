@@ -4,14 +4,14 @@ namespace notation.cli
 
 /// All records a delete-first replacement might need to delete, including
 /// retired instances and the edges of an interrupted update.
-priv fn cascades(records: Vec<Record>) -> Map<str, Vec<str>> {
+priv fn cascades(records: Vec<Record>) -> Map<str, Vec<str>> needs { Cloud } {
     let direct: Map<str, Vec<str>> = Map.new()
     let types: Map<str, str> = Map.new()
     for record in records {
         types.insert(record.id.clone(), record.kind.clone())
     }
     for record in records {
-        let .Some(kind) = kind_of(record.kind, record.params) else { continue }
+        let .Some(kind) = Cloud.kind(record.kind, record.params) else { continue }
         if kind.blocks.is_empty() {
             continue
         }
@@ -67,7 +67,7 @@ priv fn reaches(links: Map<str, Vec<str>>, start: str, target: str) -> bool {
 /// delete the old route before the integration and recreate it later.
 priv fn ordered_units(
     wanted: notation.Manifest, blocked: Map<str, Vec<str>>,
-) -> Vec<Unit> fails { PlanError } {
+) -> Vec<Unit> needs { Cloud } fails { PlanError } {
     let units = deploy_units(wanted)?
     if blocked.is_empty() {
         return units

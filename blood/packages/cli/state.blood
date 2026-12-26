@@ -196,14 +196,19 @@ priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { 
     }
 }
 
-pub fn Record.instance(r: Record) -> notation.Instance {
+pub fn Record.instance(r: Record) -> notation.Instance needs { Cloud } {
     let outputs = r.output.clone()
-    if r.kind == TOKEN && !outputs.contains("Value") {
-        outputs.insert("Value", token_marker(r.id, .None))
+    if Cloud.kind(r.kind, r.params) is .Some(schema) && !schema.source {
+        for name in schema.credentials {
+            if !outputs.contains(name) {
+                outputs.insert(name.clone(), token_marker(r.id, name, .None))
+            }
+        }
     }
     notation.Instance {
         id: r.id.clone(),
         kind: r.kind.clone(),
+        config: r.config.clone(),
         params: r.params.clone(),
         outputs,
     }

@@ -3,6 +3,12 @@ namespace notation.cli
 /// What the engine does to resources in the cloud. Each operation gets the
 /// resource with every param resolved.
 pub shareable service Cloud {
+    /// Load the provider classes of resources that have left the app.
+    fn prepare(_records: Vec<Record>) fails { EngineError } {}
+    fn from_graph() -> bool { false }
+    fn provider(_request: std.json.Value) -> std.json.Value fails { EngineError } {
+        fail EngineError { message: "No TypeScript provider session" }
+    }
     /// What the engine has to know about a type, or `.None` if Notation doesn't
     /// have the type.
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind>
@@ -18,7 +24,7 @@ pub shareable service Cloud {
     /// The params and the outputs that the resource has in the cloud.
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
     /// Changes the params in `changed` to what `i` has.
-    fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault }
+    fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault }
     fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault }
     /// An output that other resources refer to.
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
@@ -101,7 +107,7 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         }
     }
 
-    fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault } {
+    fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
         if is_cloudflare(i) {
             cloudflare.update(provider_input(i), changed)?
         } else if !is_file(i) {
@@ -156,7 +162,7 @@ pub layer Cloud.Fake: Cloud {
         i.params.clone()
     }
 
-    fn update(_i: notation.Instance, _changed: Vec<str>) fails { notation.Fault } {}
+    fn update(_i: notation.Instance, _changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {}
 
     fn delete(_i: notation.Instance, _dependents: Vec<notation.Instance>) fails { notation.Fault } {}
 

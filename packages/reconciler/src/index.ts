@@ -18,7 +18,13 @@ export { readSource, decideSource, sourceState } from "./sources";
 export {
   assertNoHiddenCredential,
   clearHeldCredentials,
+  addCredentialMarkers,
+  getChangedCredentials,
   getOperationState,
+  holdCreated,
+  holdCredential,
+  holdsCredential,
+  revealCredentials,
   omitCredentials,
   recordSecretStrings,
 } from "./credentials";

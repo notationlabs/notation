@@ -1,0 +1,172 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/orchestrator/serve-providers.ts
+
+/// Provider classes live in the same process as the declarations that use them.
+pub shareable service Provider {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError }
+}
+
+@derive(std.Json)
+priv struct Registration {
+    priv op: str = "register"
+    priv records: Vec<Record>
+}
+
+@derive(std.Json)
+priv struct Registry {
+    priv kinds: Map<str, notation.Kind> = Map.new()
+    priv warnings: Vec<str> = []
+}
+
+priv fn registry() -> std.sync.Shared<std.sync.Mutex<Registry>> {
+    std.sync.Shared.new_mutex(Registry {})
+}
+
+priv fn close_registry(move catalog: std.sync.Shared<std.sync.Mutex<Registry>>) {
+    std.sync.Shared.release_mutex(move catalog)
+}
+
+@derive(std.Json)
+priv struct ProviderCall {
+    priv op: str
+    priv instance: notation.Instance
+    @std.Json(omit_empty)
+    priv name: str = ""
+    priv changed: Vec<str> = []
+    priv previous: Map<str, std.json.Value> = Map.new()
+    priv dependents: Vec<notation.Instance> = []
+}
+
+priv fn invoke(request: ProviderCall) -> Map<str, std.json.Value> needs { Provider } fails { notation.Fault } {
+    let answer = Provider.exchange(notation.value(request)) catch {
+        EngineError { message, .. } => {
+            // Losing the process after a create leaves its outcome uncertain.
+            if request.op == "create" {
+                fail .Unknown(message)
+            }
+            fail .Refused(message)
+        },
+    }
+    if notation.at(answer, "fault").as_str() is .Some(fault) {
+        let message = notation.at(answer, "message").as_str() ?? "Provider operation failed"
+        match fault {
+            "not-found" => fail .NotFound(message),
+            "exists" => fail .Exists(message),
+            "unknown" => fail .Unknown(message),
+            _ => fail .Refused(message),
+        }
+    }
+    let output = answer.get_view("output") ?? fail .Unknown("Missing reply for ${request.instance.id}")
+    notation.members(from_durable(output))
+}
+
+/// Native resource types keep their own providers. A type supplied by the app
+/// uses its class in code, or the package recorded in state for an orphan.
+pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
+    let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = registry()
+    defer close_registry(move catalog)
+
+    fn prepare(records: Vec<Record>) fails { EngineError } {
+        let external = [r.clone() for r in records if kind_of(r.kind, r.params).is_none() && r.category != "credential-source"]
+        let response = Provider.exchange(notation.value(Registration { records: move external }))?
+        let loaded = std.json.decode<Registry>(from_durable(response).encode()) ?? fail EngineError {
+            message: "Invalid TypeScript provider registry",
+        }
+        for message in loaded.warnings {
+            Progress.line("! $message")
+        }
+        std.sync.Shared.with_mutex(catalog) { mut stored => stored = move loaded }
+    }
+
+    fn from_graph() -> bool { true }
+
+    fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        from_durable(Provider.exchange(request)?)
+    }
+
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        if Cloud.kind(kind, params) is .Some(native) {
+            return .Some(native)
+        }
+        std.sync.Shared.with_mutex(catalog) { mut stored => stored.kinds.get_cloned(kind) }
+    }
+
+    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if Cloud.kind(i.kind, i.params).is_some() {
+            return Cloud.create(i)?
+        }
+        invoke(ProviderCall { op: "create", instance: i.clone() })?
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if Cloud.kind(i.kind, i.params).is_some() {
+            return Cloud.find(i)?
+        }
+        invoke(ProviderCall { op: "find", instance: i.clone() })?
+    }
+
+    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if Cloud.kind(i.kind, i.params).is_some() {
+            return Cloud.read(i)?
+        }
+        invoke(ProviderCall { op: "read", instance: i.clone() })?
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>, previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        if Cloud.kind(i.kind, i.params).is_some() {
+            return Cloud.update(i, changed, previous)?
+        }
+        let _ = invoke(ProviderCall { op: "update", instance: i.clone(), changed: changed.clone(), previous: previous.clone() })?
+    }
+
+    fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault } {
+        if Cloud.kind(i.kind, i.params).is_some() {
+            return Cloud.delete(i, dependents)?
+        }
+        let _ = invoke(ProviderCall { op: "delete", instance: i.clone(), dependents: dependents.clone() })?
+    }
+
+    ..
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct ProviderChange {
+    priv op: str = "change"
+    priv previous: Record
+    priv params: Map<str, std.json.Value>
+    priv requested: bool
+    priv override: bool
+    priv partial: bool
+    priv drift: bool
+    priv may_keep: bool
+}
+
+@derive(std.Json)
+priv struct ProviderOrphan {
+    priv op: str = "orphan"
+    priv record: Record
+}
+
+@derive(std.Json)
+priv struct ProviderName {
+    priv op: str = "name"
+    priv id: str
+    priv field: str
+    priv suffix: str
+    priv params: Map<str, std.json.Value>
+}
+
+@derive(std.Json)
+priv struct ProviderPlaceholder {
+    priv op: str = "placeholder"
+    priv id: str
+    priv peers: Vec<str>
+}
+
+priv fn provider_check<T: std.Json>(request: T) -> std.json.Value needs { Cloud } fails { PlanError } {
+    Cloud.provider(notation.value(request)) catch {
+        EngineError { message, .. } => fail PlanError { message },
+    }
+}

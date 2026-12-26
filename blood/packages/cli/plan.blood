@@ -262,6 +262,8 @@ priv fn cautious_worker_params(kind: str, mut fields: Map<str, std.json.Value>) 
 }
 
 /// What deploy has to do to a resource that is there.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Change {
     pub decision: Decision
     pub diff: Diff
@@ -269,6 +271,7 @@ pub struct Change {
     pub names: Vec<str>
     pub replace_fields: Vec<ReplaceField>
     pub order: Option<ReplaceOrder>
+    pub observed: Map<str, std.json.Value> = Map.new()
     pub observed_secrets: Option<std.json.Value> = .None
 }
 
@@ -355,6 +358,14 @@ priv fn without_nulls(value: std.json.Value) -> std.json.Value {
     }
 }
 
+priv struct Comparison {
+    priv requested: bool
+    priv detect_drift: bool
+    priv placeholder: bool
+    priv override: bool
+    priv may_keep: bool = false
+}
+
 /// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
 /// reads an unchanged resource. Plan also reads one whose only changes may
 /// disappear when deploy learns the real values.
@@ -362,10 +373,20 @@ priv fn decide(
     kind: notation.Kind,
     record: Record,
     params: Map<str, std.json.Value>,
-    requested: bool,
-    detect_drift: bool,
-    placeholder: bool = false,
+    options: Comparison,
 ) -> Change needs { Cloud, Progress } fails { PlanError, EngineError } {
+    let requested = options.requested
+    let detect_drift = options.detect_drift
+    let placeholder = options.placeholder
+    if !kind.provider.is_empty() {
+        let result = provider_check(ProviderChange {
+            previous: record.clone(), params: params.clone(), requested, override: options.override,
+            partial: placeholder, drift: detect_drift, may_keep: options.may_keep,
+        })?
+        return std.json.decode<Change>(result.encode()) ?? fail PlanError {
+            message: "Invalid change for ${record.id} from ${kind.provider}",
+        }
+    }
     let change = compare(kind, record, params, requested)
     if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
         try { aws.gateway.check_stage(record.params, params)? } catch {
@@ -446,7 +467,7 @@ pub fn kind_for(
     }
 }
 
-priv fn validate_params(i: notation.Instance) fails { PlanError } {
+priv fn validate_params(i: notation.Instance) needs { Cloud } fails { PlanError } {
     validate_secrets(i)?
     let form: Option<cloudflare.kv_value.Form> = match i.kind {
         "cloudflare/kv/KVJsonValue" => .Some(.Json),
@@ -466,7 +487,7 @@ priv fn validate_params(i: notation.Instance) fails { PlanError } {
     }
 }
 
-priv fn check_type(resource: notation.Resource, record: Record) fails { PlanError } {
+priv fn check_type(resource: notation.Resource, record: Record) needs { Cloud } fails { PlanError } {
     if (record.category == "credential-source") != is_source(resource.kind) {
         fail PlanError { message: "${resource.id} changed between a credential source and a resource" }
     }
@@ -529,11 +550,13 @@ priv fn check_namespace_loss(
     }
 }
 
-priv fn check_records(records: Vec<Record>) fails { PlanError } {
+priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } {
     for record in records {
-        if record.kind == TOKEN && record.output.get_cloned("Value") is .Some(marker)
-            && token_id(marker) != .Some(record.id.clone()) {
-            fail PlanError { message: "Invalid credential marker for ${record.id}.Value in state" }
+        let .Some(kind) = Cloud.kind(record.kind, record.params) else { continue }
+        for name in kind.credentials {
+            if record.output.get_view(name) is .Some(marker) && !valid_marker(record.id, name, marker) {
+                fail PlanError { message: "Invalid credential marker for ${record.id}.$name in state" }
+            }
         }
     }
 }
@@ -572,6 +595,7 @@ pub fn make_plan(
     applying: bool,
 ) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
+    Cloud.prepare(records)?
     check_records(records)?
     let evaluation = snapshot(wanted, records, false)?
     check_overrides(options, deployment, records, wanted, applying)?
@@ -580,7 +604,10 @@ pub fn make_plan(
     let known: Map<str, notation.Instance> = Map.new()
     let in_code: Set<str> = Set.new()
     let delete_first: Set<str> = Set.new()
-    let rotate: Set<str> = Set.new()
+    let rotate: Map<str, Vec<str>> = Map.new()
+    for target in options.credentials {
+        require_value(mut rotate, Credential { id: target.id.clone(), name: target.name.clone() })
+    }
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
@@ -639,8 +666,11 @@ pub fn make_plan(
             }
             fill_names(raw, mut node.params)
             let recovering = record.last_operation == .Creating
-            let change = decide(kind, record, node.params, options.replaces(node.id),
-                !step.full && !recovering && !applying && options.detect_drift)?
+            let change = decide(kind, record, node.params, Comparison {
+                requested: options.replaces(node.id),
+                detect_drift: !step.full && !recovering && !applying && options.detect_drift,
+                placeholder: is_placeholder(step), override: options.override_loss_protection.contains(node.id), may_keep: true,
+            })?
             if recovering {
                 node.may_take_over = .Some(true)
                 if change.decision == .Replace && (kind.finds || record.params.contains(kind.primary)) {
@@ -713,8 +743,11 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
-        for id in tokens_needed(node.kind, node.params, before) {
-            let _ = rotate.insert(id.clone())
+        if (node.decision.replaces() || node.decision == .DriftRecreate) && options.credentials.any({ t => t.id == node.id }) {
+            fail PlanError { message: "Cannot supply credentials when replacing ${node.id}. A new instance issues new values." }
+        }
+        for ref in tokens_needed(node.params, before) {
+            require_value(mut rotate, ref)
         }
         if replacing is .Some(at) {
             nodes[at] = move node
@@ -722,7 +755,7 @@ pub fn make_plan(
             nodes.push(move node)
         }
     }
-    plan_rotations(mut nodes, records, rotate)
+    plan_rotations(mut nodes, records, rotate)?
     let pending = sweep(records, in_code, false, wanted)?
     for record in pending.order {
         let keep = pending.kept.contains(record.id)

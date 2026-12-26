@@ -40,12 +40,17 @@ priv fn Rules.previous(mut rules: Rules, mut job: Job, index: u64, record: Recor
 
 priv fn apply_jobs(
     units: Vec<Unit>, wanted: notation.Manifest, records: Vec<Record>, blocked: Map<str, Vec<str>>,
-) -> Vec<Job> fails { PlanError } {
+) -> Vec<Job> needs { Cloud } fails { PlanError } {
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
     let rules = Rules {}
     let changes: Map<str, u64> = Map.new()
-    let tokens = [resource.id.clone() for resource in wanted.resources if resource.kind == TOKEN]
+    let tokens: Set<str> = Set.new()
+    for resource in wanted.resources {
+        if Cloud.kind(resource.kind, resource.params) is .Some(kind) && !kind.source && !kind.credentials.is_empty() {
+            tokens.insert(resource.id.clone())
+        }
+    }
     let consumers: Map<str, u64> = Map.new()
     for i in 0..units.len() {
         let job = Job { id: std.text.join(units[i].members, ", ") }
@@ -91,7 +96,7 @@ priv fn apply_jobs(
 /// Each member runs twice only if it needs a placeholder. Keep both passes
 /// together so a resource outside the cycle sees the finished outputs.
 priv fn apply_unit(
-    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Vec<str>,
+    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>>,
 ) needs { Tools } fails { EngineError, PlanError } {
     let created: Set<str> = Set.new()
     let first = evaluation.clone()
@@ -106,8 +111,10 @@ priv fn apply_unit(
         if apply(resource, wanted, options, first, false, false)? && placeholder {
             created.insert(id.clone())
         }
-        if rotate.contains(id) {
-            let _ = obtain_token(id)?
+        if rotate.get_cloned(id) is .Some(names) {
+            for name in names {
+                let _ = obtain_token(Credential { id: id.clone(), name: name.clone() })?
+            }
         }
     }
     first.exclude = []
@@ -159,7 +166,7 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
 }
 
 priv enum Work {
-    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Vec<str> }
+    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>> }
     Delete { order: Vec<Record>, in_code: Vec<str>, destroying: bool }
 }
 

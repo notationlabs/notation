@@ -125,6 +125,8 @@ The default engine is Blood. A command never changes engines to recover from an 
 node examples/shop/typescript/compare.mjs
 ```
 
-## Credentials
+## Provider classes
 
-Both engines can rotate a [Cloudflare account token](/docs/config) and pass it to Workers and Secrets Store. A TypeScript provider can also declare a credential it cannot rotate. Use `--engine typescript --credential id.name@hash=ENV_VAR` to supply that value.
+A TypeScript app can declare its own resource classes. The Blood engine uses the class from the app to check changes and call its provider. Keep the package that exports the class installed until the last resource of its type is gone. If you remove the declaration first, both engines look up the class in the package named in state.
+
+Both engines can rotate a [Cloudflare account token](/docs/config) and pass it to Workers and Secrets Store. A class can issue several credentials. A credential without a rotate operation needs a [manual value](/docs/cli) when a new consumer takes it.

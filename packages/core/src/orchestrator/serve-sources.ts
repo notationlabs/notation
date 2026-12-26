@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { decideSource, readSource, sourceState } from "@notation/reconciler";
+import {
+  decideSource,
+  readSource,
+  sourceState,
+  recordSecretStrings,
+} from "@notation/reconciler";
 import {
   isCredentialMarker,
   isCredentialSource,
@@ -10,7 +15,6 @@ import {
   type ResourceType,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
-import { recordSecretValue } from "@notation/utils";
 import { loadProviderRegistry } from "../provisioner/resource-registry";
 import { serveRequests, type Channel } from "./line-protocol";
 
@@ -35,7 +39,7 @@ export async function serveSources(channel: Channel) {
 
 export function sourceSession(resources?: BaseResource[]) {
   const executionId = randomUUID();
-  const loaders = new Map<string, () => Promise<string>>();
+  const loaders = new Map<string, () => Promise<unknown>>();
   return async (request: SourceRequest) => {
     if (request.op === "load") {
       const { resource, name, version } = request.marker.$credential;
@@ -68,17 +72,14 @@ export function sourceSession(resources?: BaseResource[]) {
         throw new Error(`Missing marker for ${id}`);
       }
       const key = JSON.stringify([id, "value", value.$credential.version]);
-      let loaded: string | undefined;
+      let loaded: unknown;
       loaders.set(key, async () => {
         if (loaded !== undefined) return loaded;
         const credential = await source.loadCredential(
           sourceState(source, change.output),
           context,
         );
-        if (typeof credential !== "string") {
-          throw new Error(`${id} must supply a string credential`);
-        }
-        recordSecretValue(credential);
+        recordSecretStrings(credential);
         await validateValues(source, { value: credential }, "load");
         loaded = credential;
         return credential;

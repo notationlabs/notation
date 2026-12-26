@@ -1,5 +1,7 @@
 import {
+  credentialMarker,
   credentialNames,
+  type CredentialMarker,
   declareDetached,
   generatedPhysicalName,
   isCredentialSource,
@@ -15,7 +17,15 @@ import {
   type ResourceType,
 } from "@notation/resource";
 import {
+  addCredentialMarkers,
   assertOrphanDeleteAllowed,
+  assertOverrides,
+  getChangedCredentials,
+  holdCreated,
+  holdCredential,
+  holdsCredential,
+  revealCredentials,
+  type CredentialTarget,
   createStepRunner,
   decideAction,
   decideDriftAction,
@@ -65,8 +75,8 @@ type Change = {
 
 type Operation = { instance: Instance } & (
   | { op: "find" | "read" }
-  | { op: "create"; secrets?: unknown[] }
-  | { op: "update"; changed: string[]; secrets?: unknown[] }
+  | { op: "create" }
+  | { op: "update"; changed: string[]; previous: DurableObject }
   | { op: "delete"; dependents: ResourceDeletion["dependents"] }
   | { op: "rotate"; name: string }
 );
@@ -74,6 +84,10 @@ type Operation = { instance: Instance } & (
 export type ProviderRequest =
   | { op: "register"; records: StateNode[] }
   | { op: "source"; request: SourceRequest }
+  | { op: "validate"; records: StateNode[]; targets: CredentialTarget[] }
+  | { op: "pass"; target: CredentialTarget }
+  | { op: "bind"; marker: CredentialMarker; value: string }
+  | { op: "reveal"; marker: CredentialMarker }
   | { op: "orphan"; record: StateNode }
   | { op: "placeholder"; id: string; peers: string[] }
   | {
@@ -162,6 +176,18 @@ export function providerSession(
       }
       return source(read);
     }
+    if (request.op === "validate") {
+      assertOverrides(
+        { replace: [], credential: request.targets },
+        {
+          resources,
+          records: request.records,
+          deploymentId: `${scope.app}:${scope.stage}`,
+          point: mode === "plan" ? "plan" : "deploy",
+        },
+      );
+      return {};
+    }
     if (request.op === "placeholder") {
       return {
         blocked:
@@ -196,6 +222,27 @@ export function providerSession(
     if (mode === "plan" && request.op !== "read" && request.op !== "find") {
       throw new Error("A plan cannot change a resource");
     }
+    if (request.op === "pass") {
+      const { id, name, variable } = request.target;
+      const value = process.env[variable];
+      if (!value) {
+        throw new Error(`Missing variable ${variable} for ${id}.${name}`);
+      }
+      const producer = inCode(id);
+      recordSecretStrings(value);
+      await validateValues(producer, { [name]: value }, "deploy");
+      return { marker: credentialMarker(id, name, holdCredential(value)) };
+    }
+    if (request.op === "bind") {
+      const { version } = request.marker.$credential;
+      if (!version) throw new Error("Expected a credential version");
+      holdCredential(request.value, version);
+      return {};
+    }
+    if (request.op === "reveal") {
+      const producer = inCode(request.marker.$credential.resource);
+      return { value: revealCredentials(request.marker, producer) };
+    }
     const { instance } = request;
     const live = declared.get(instance.id);
     const resource =
@@ -210,6 +257,20 @@ export function providerSession(
         ? { ...instance.params, ...instance.outputs }
         : instance.outputs,
     );
+    if (request.op === "create" || request.op === "update") {
+      const previous = request.op === "update" ? request.previous : undefined;
+      for (const marker of getChangedCredentials(instance.params, previous)) {
+        const { resource: id, version } = marker.$credential;
+        if (
+          version &&
+          !holdsCredential(version) &&
+          isCredentialSource(inCode(id))
+        ) {
+          const loaded = await source({ op: "load", marker });
+          if ("value" in loaded) holdCredential(loaded.value, version);
+        }
+      }
+    }
     return operation(resource, request);
   };
 }
@@ -349,9 +410,6 @@ async function decide(resource: BaseResource, request: Change) {
 async function operation(resource: BaseResource, request: Operation) {
   const { params, outputs } = request.instance;
   const step = createStepRunner();
-  if ("secrets" in request) {
-    recordSecretStrings(request.secrets);
-  }
   try {
     if (request.op === "read") {
       const { output } = await runOperation(
@@ -372,7 +430,15 @@ async function operation(resource: BaseResource, request: Operation) {
       const value = await rotate(resource.key, getOperationState(resource));
       recordSecretStrings(value);
       await validateValues(resource, { [request.name]: value }, "rotate");
-      return { output: { [request.name]: value } };
+      return {
+        output: {
+          [request.name]: credentialMarker(
+            resource.id,
+            request.name,
+            holdCredential(value),
+          ),
+        },
+      };
     }
     const output = await runOperation(
       runPendingOperation(step, request.op, async (context) => {
@@ -387,29 +453,29 @@ async function operation(resource: BaseResource, request: Operation) {
             );
           }
           case "create": {
-            const created = resource.toResult(
-              (await resource.create(params, context)) ?? {},
+            // A create result can include one-time values. Only their
+            // versions may leave this process in the operation result.
+            const { key, credentials, invalid } = await holdCreated(
+              resource,
+              await resource.create(
+                revealCredentials(params, resource),
+                context,
+              ),
             );
-            for (const name of credentialNames(resource.schema)) {
-              if (created[name] !== undefined) {
-                recordSecretStrings(created[name]);
-                try {
-                  await validateValues(
-                    resource,
-                    { [name]: created[name] },
-                    "create",
-                  );
-                } catch {
-                  // The resource exists. Keep its key so deploy can recover
-                  // without writing the invalid value or creating it twice.
-                  delete created[name];
-                  console.error(
-                    `Invalid credential ${resource.id}.${name} on create`,
-                  );
-                }
-              }
+            for (const name of invalid ?? []) {
+              console.error(
+                `Invalid credential ${resource.id}.${name} on create`,
+              );
             }
-            return created;
+            return addCredentialMarkers(resource, {
+              ...resource.toResult(key ?? {}),
+              ...Object.fromEntries(
+                Object.entries(credentials ?? {}).map(([name, version]) => [
+                  name,
+                  credentialMarker(resource.id, name, version),
+                ]),
+              ),
+            }) as DurableObject;
           }
           case "update": {
             if (!resource.update) {
@@ -430,8 +496,8 @@ async function operation(resource: BaseResource, request: Operation) {
             );
             await resource.update(
               resource.key,
-              patch,
-              params,
+              revealCredentials(patch, resource, request.previous),
+              revealCredentials(params, resource, request.previous),
               getOperationState(resource),
               context,
             );
