@@ -1,0 +1,201 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/r2
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum Jurisdiction {
+    Default
+    Eu
+    Us
+    Fedramp
+    FedrampHigh
+}
+
+@derive(std.Json, Copy)
+pub enum StorageClass {
+    Standard
+    InfrequentAccess
+}
+
+pub struct BucketOptions {
+    pub id: str
+    pub name: str
+    pub jurisdiction: Jurisdiction = .Default
+    pub storage_class: StorageClass = .Standard
+    pub location_hint: Option<str> = .None
+}
+
+@derive(Copy)
+pub struct Bucket {
+    pub id: notation.Id
+    pub jurisdiction: Jurisdiction
+}
+
+priv fn valid_label(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") || name.ends_with("-") {
+        return false
+    }
+    for c in name.chars() {
+        if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') {
+            return false
+        }
+    }
+    true
+}
+
+pub fn r2_bucket(options: BucketOptions) -> Bucket needs { Infra } {
+    let id = notation.checked_id("cloudflare.r2_bucket", options.id)
+    if options.name.len() < 3 || options.name.len() > 63 || !valid_label(options.name) {
+        notation.Infra.refuse("Use 3 to 63 lower-case letters, digits and internal hyphens for the name of bucket $id")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("BucketName", notation.value(options.name))
+    params.insert("Jurisdiction", notation.value(options.jurisdiction))
+    params.insert("StorageClass", notation.value(options.storage_class))
+    if options.location_hint is .Some(hint) {
+        let regions: Vec<str> = ["apac", "eeur", "enam", "weur", "wnam", "oc"]
+        if hint != "auto" && !regions.any({ area => area == hint || std.text.upper(area) == hint }) {
+            notation.Infra.refuse("Invalid R2 location hint $hint for $id")
+        }
+        params.insert("LocationHint", notation.value(hint))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/r2/R2Bucket", params,
+        fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+    Bucket { id, jurisdiction: options.jurisdiction }
+}
+
+priv fn bucket_fields(bucket: Bucket) -> Map<str, std.json.Value> {
+    let params: Map<str, std.json.Value> = Map.new()
+    for field in ["AccountId", "BucketName", "Jurisdiction"] {
+        params.insert(field.clone(), notation.value(notation.output(bucket.id.text(), field)))
+    }
+    params
+}
+
+/// Enables access through r2.dev. The output is the public URL.
+pub fn Bucket.public_access(bucket: Bucket, id: str) -> notation.Output needs { notation.Infra } {
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2PublicAccess", params: bucket_fields(bucket),
+        fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+    notation.output(id, "Url")
+}
+
+pub struct CustomDomain {
+    pub id: str
+    pub domain: str
+    pub zone_id: str
+    pub enabled: bool
+    pub min_tls: Option<str> = .None
+    pub ciphers: Vec<str> = []
+}
+
+pub fn Bucket.custom_domain(bucket: Bucket, options: CustomDomain) needs { notation.Infra } {
+    let labels = options.domain.split(".")
+    if labels.len() < 2 || labels.any({ part => !valid_label(part) }) {
+        notation.Infra.refuse("Use a lower-case host name such as cdn.example.com for ${options.id}")
+    }
+    let params = bucket_fields(bucket)
+    params.insert("Domain", notation.value(options.domain))
+    params.insert("ZoneId", notation.value(options.zone_id))
+    params.insert("Enabled", notation.value(options.enabled))
+    if options.min_tls is .Some(version) {
+        let versions: Vec<str> = ["1.0", "1.1", "1.2", "1.3"]
+        if !versions.contains(version) {
+            notation.Infra.refuse("Invalid minimum TLS version $version for ${options.id}")
+        }
+        if version == "1.3" && !options.ciphers.is_empty() {
+            notation.Infra.refuse("Leave ciphers out when min_tls is 1.3")
+        }
+        params.insert("MinTLS", notation.value(version))
+    }
+    if !options.ciphers.is_empty() {
+        let listed: Set<str> = Set.new()
+        for name in options.ciphers {
+            if name.is_empty() || !listed.insert(name.clone()) {
+                notation.Infra.refuse("Use a distinct name for each cipher of ${options.domain}")
+            }
+            for c in name.chars() {
+                if c != '-' && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') {
+                    notation.Infra.refuse("Invalid cipher name $name for ${options.domain}")
+                    break
+                }
+            }
+        }
+        params.insert("Ciphers", notation.value(options.ciphers))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: options.id.clone(), kind: "cloudflare/r2/R2CustomDomain", params,
+        fixed: ["AccountId", "BucketName", "Jurisdiction", "Domain", "ZoneId"],
+    })
+}
+
+pub enum Condition {
+    /// The age of an object in seconds.
+    Age(i64)
+    /// A day, or a UTC time with milliseconds.
+    Date(str)
+}
+
+pub struct LifecycleRule {
+    pub id: str
+    pub rule_id: str
+    pub enabled: bool
+    pub prefix: Option<str> = .None
+    pub delete_objects: Option<Condition> = .None
+    pub abort_multipart_uploads_after: Option<i64> = .None
+    pub infrequent_access: Option<Condition> = .None
+}
+
+priv fn condition_value(condition: Condition) -> std.json.Value needs { notation.Infra } {
+    match condition {
+        .Age(seconds) => object([("Type", notation.value("Age")), ("MaxAge", notation.value(seconds))]),
+        .Date(date) => {
+            let day = date.len() == 10 && (try std.time.parse_date(date)).ok().is_some()
+            let instant = date.len() == 24 && date.ends_with("Z") && date.byte(19) == '.'
+                && !date.ends_with("T00:00:00.000Z") && (try std.time.parse_rfc3339(date)).ok().is_some()
+            if !day && !instant {
+                notation.Infra.refuse("Write $date as a day such as 2031-06-15, or a UTC time such as 2031-06-15T08:30:00.000Z. Write midnight as the day.")
+            }
+            object([("Type", notation.value("Date")), ("Date", notation.value(date))])
+        },
+    }
+}
+
+pub fn Bucket.lifecycle_rule(bucket: Bucket, rule: LifecycleRule) needs { notation.Infra } {
+    let length: u64 = 0
+    for c in rule.rule_id.chars() {
+        length += if c > 65535 { 2 } else { 1 }
+    }
+    if length < 1 || length > 255 {
+        notation.Infra.refuse("The rule ID of ${rule.id} must be 1 to 255 characters")
+    }
+    if rule.delete_objects.is_none() && rule.abort_multipart_uploads_after.is_none() && rule.infrequent_access.is_none() {
+        notation.Infra.refuse("Set a transition for lifecycle rule ${rule.id}")
+    }
+    let params = bucket_fields(bucket)
+    params.insert("RuleId", notation.value(rule.rule_id))
+    params.insert("Enabled", notation.value(rule.enabled))
+    if rule.prefix is .Some(value) {
+        params.insert("Prefix", notation.value(value))
+    }
+    if rule.delete_objects is .Some(condition) {
+        params.insert("DeleteObjectsTransition", object([("Condition", condition_value(condition))]))
+    }
+    if rule.abort_multipart_uploads_after is .Some(age) {
+        params.insert("AbortMultipartUploadsTransition", object([("Condition", condition_value(.Age(age)))]))
+    }
+    if rule.infrequent_access is .Some(condition) {
+        let transition = object([("Condition", condition_value(condition)), ("StorageClass", notation.value("InfrequentAccess"))])
+        let changes: Vec<std.json.Value> = [transition]
+        params.insert("StorageClassTransitions", notation.value(changes))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: rule.id.clone(), kind: "cloudflare/r2/R2LifecycleRule", params,
+        fixed: ["AccountId", "BucketName", "Jurisdiction", "RuleId"],
+    })
+}

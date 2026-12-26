@@ -119,5 +119,5 @@ node examples/shop/typescript/compare.mjs
 ## Not in Blood yet
 
 - **Worker bindings** other than KV.
-- **Other resources:** Durable Objects, containers and account tokens. R2 has operations, but no function that declares a bucket.
+- **Other resources:** Durable Objects, containers and account tokens.
 - **Generated credentials.** Use `--engine typescript` for rotation and `--credential`.

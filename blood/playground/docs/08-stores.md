@@ -58,3 +58,34 @@ rejected dot_call: no method `put` on `shop.ViewCounts.Read` (available: `get`)
 `ViewCounts.kv()` declares the store for both services, so the infra code doesn't change. The name `Read` isn't special. The operations in the service decide what a function can do.
 
 Give both services the same type of value, because Blood doesn't compare them. If a value has another type, `get` stops the function.
+
+## Keys managed by deploy
+
+Declare a namespace and individual keys when the values belong to the app's configuration.
+
+```blood
+let settings = cloudflare.kv_namespace(id: "settings", title: "shop-settings")
+settings.value("currency", "display/currency", "GBP")
+settings.json_value("prices", "display/prices", [5, 10, 20])
+```
+
+The first argument to each method is the resource ID. The second is the key inside KV. Deploy can restore a changed value, so give the Worker its own keys for data that changes at runtime.
+
+## R2
+
+```blood
+let photos = cloudflare.r2_bucket(
+    id: "photos",
+    name: "shop-photos",
+    jurisdiction: .Eu,
+    location_hint: .Some("weur"),
+)
+photos.lifecycle_rule(
+    id: "expire-previews", rule_id: "previews", enabled: true,
+    prefix: .Some("previews/"), delete_objects: .Some(.Age(604800)),
+)
+```
+
+The rule deletes objects under `previews/` after seven days. Ages are in seconds. A rule can also move objects to Infrequent Access or abort incomplete multipart uploads.
+
+A bucket stays private unless you enable access. `photos.public_access("preview-url")` enables the r2.dev address and returns a reference to its URL. For a custom domain use `photos.custom_domain(id: "cdn", domain: "cdn.example.com", zone_id: zone, enabled: true)`.
