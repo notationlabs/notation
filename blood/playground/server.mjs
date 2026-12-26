@@ -110,6 +110,11 @@ function execute(command) {
   if (!["notation", "sim", "blood"].includes(program)) {
     return { code: 127, output: `${program}: command not found. Try notation, sim, blood, clear or reset.` };
   }
+  // The playground terminal receives stdout over a pipe.
+  if (program === "notation" && ["plan", "deploy", "destroy"].includes(args[0]) &&
+      !args.includes("--json") && !args.includes("--pretty")) {
+    args.push("--pretty");
+  }
   return new Promise((resolve) => {
     // Its own process group, so that the time limit also stops the children.
     const child = spawn(program, args, { cwd: SHOP, env, detached: true });

@@ -14,7 +14,9 @@ Run the CLI from the app folder or a subfolder. It stops at the nearest package.
 | `notation destroy` | Deletes every resource in the stage |
 | `notation state deploy --live` | Provisions or upgrades the [shared store](/docs/config) declared by the app |
 
-`--stage prod` uses another stage. `plan --json` prints the plan as a single object. `deploy --json` and `destroy --json` print one event per line. Build messages go to stderr. Use `--pretty` for terminal output.
+`--stage prod` and `--stage=prod` both select the production stage. Options with values accept either form.
+
+The CLI prints readable text on a terminal and in CI. When you pipe or redirect stdout, you get JSON unless `CI` is set to a value other than `false`, `0` or the empty string. Use `--pretty` or `--json` to choose the format explicitly. `plan --json` prints the plan as a single object. `deploy --json` and `destroy --json` print one event per line. Build messages go to stderr.
 
 `viz` puts the diagram in the link. The link contains resource types, IDs and group names, so check those before sharing it. The command doesn't open a browser.
 

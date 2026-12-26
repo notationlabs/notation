@@ -18,8 +18,8 @@ notation state deploy --live   provision or upgrade the app's managed store
 --engine blood|typescript   choose the reconciler for a live app
 --credential <id.name@hash=variable>   supply a credential that has no rotate operation
 --concurrency <count>   change up to this many resources at once (default 10)
---pretty         print human-readable output
---json           print the plan or stream deployment events as JSON
+--pretty         print human-readable output (default on a terminal or in CI)
+--json           print the plan or stream deployment events as JSON (default in a pipe)
 --live           use the real cloud
 --no-compile     deploy or read the graph from the last build
 --replace <id>   plan a replacement, then deploy with <id>@<hash>
@@ -84,6 +84,25 @@ priv struct Request {
     priv concurrent: bool
     priv reuse: bool = false
     priv typescript: Option<Vec<str>> = .None
+}
+
+/// Split once so the assignment in --credential=id.key@hash=VARIABLE survives.
+/// The project subprocess and the TypeScript CLI use the same argument list.
+priv fn arguments(args: Vec<str>) -> Vec<str> {
+    let words: Vec<str> = []
+    for arg in args {
+        if arg.starts_with("--") && arg.contains("=") {
+            let pair = std.text.splitn(arg, "=", 2)
+            if pair[0] == "--engine" || pair[0] == "--config" || pair[0] == "--stage"
+                || pair[0] == "--concurrency" || pair[0] == "--credential"
+                || pair[0] == "--replace" || pair[0] == "--override-loss-protection" {
+                words.append_move(move pair)
+                continue
+            }
+        }
+        words.push(arg.clone())
+    }
+    words
 }
 
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
@@ -221,6 +240,19 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     Request { command, stage, config, json, pretty, live, options, reuse, typescript, concurrent }
 }
 
+/// TypeScript: resolveOutputMode in packages/cli/src/output.ts.
+priv fn choose_output(mut request: Request) needs { std.sys.Stdio, std.sys.Env } {
+    if request.pretty || request.json || !(request.command is .Plan | .Deploy | .Destroy | .DeployState) {
+        return
+    }
+    let ci = std.sys.Env.var("CI") ?? ""
+    request.pretty = std.sys.Stdio.is_tty(1) || (!ci.is_empty() && ci != "false" && ci != "0")
+    request.json = !request.pretty
+    if request.json && request.typescript.is_none() {
+        std.sys.Stdio.eprintln("stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.")
+    }
+}
+
 /// The deployment that the code declares.
 priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, EngineError } {
     let wanted = FrontEnd.manifest()?
@@ -356,6 +388,9 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
     } else {
         declared_app.clone()
     }
+    if request.command is .Deploy && request.pretty && wanted.state is .Some(store) && store.url.is_empty() {
+        confirm_store(store.name)?
+    }
     if request.typescript is .Some(args) {
         run_typescript(wanted, args, request.command is .Watch)?
         return
@@ -428,7 +463,7 @@ priv fn start(request: Request) needs {
             return
         }
         if request.command is .Compile {
-            command(NOTATION_JS, ["compile", "--config", config.clone()])?
+            run_tool(NOTATION_JS, ["compile", "--config", config.clone()])?
             return
         }
         if !request.live && !(request.command is .Viz) {
@@ -482,8 +517,8 @@ pub fn main() -> u8 needs {
     // and the corresponding state write.
     std.sys.Process.ignore_sigpipe()
     try {
-        let args = std.os.args()
-        if args.contains("--help") || args.contains("-h") {
+        let args = arguments(std.os.args())
+        if args.contains("--help") || args.contains("-h") || args.get_cloned(0) is .Some("help") {
             print_line(USAGE.trim())
             return 0
         }
@@ -491,6 +526,7 @@ pub fn main() -> u8 needs {
         if project_dir(request.config)? is .Some(root) {
             return in_project(root, args)?
         }
+        choose_output(mut request)
         let stream = request.command is .Graph || (request.json && request.command is .Deploy | .Destroy)
         provide { std.tasks.PoolTasks, Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
             start(request)?

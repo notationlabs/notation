@@ -2,6 +2,26 @@ namespace notation.cli
 
 // TypeScript: packages/core/src/orchestrator/serve-state.ts
 
+/// The state client reads requests on stdin. Ask on the caller's terminal
+/// before handing it that pipe, as deployStateStore does for a direct deploy.
+priv fn confirm_store(name: str) needs { std.sys.Env, std.sys.Stdio } fails { CliError } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) || !(std.sys.Env.var("CI") ?? "").is_empty() {
+        return
+    }
+    let prompt = "Connect to state store $name or create it if missing? [y/N] "
+    let reply = std.bytes.Bytes.new()
+    try {
+        std.sys.Stdio.write_err_bytes(prompt)?
+        let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
+    } catch {
+        std.sys.IoError { .. } => fail .Failed("Could not confirm the state store"),
+    }
+    let answer = std.text.lower((reply.to_str() ?? "").trim())
+    if answer != "yes" && answer != "y" {
+        fail .Failed("Deployment cancelled")
+    }
+}
+
 priv fn state_args(wanted: notation.Manifest, state: notation.SharedState, request: Request) -> Vec<str> {
     let args: Vec<str> = [
         "state", "connect", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
