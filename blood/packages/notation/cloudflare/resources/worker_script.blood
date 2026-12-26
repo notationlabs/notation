@@ -16,7 +16,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
         key: ["AccountId", "ScriptName"],
-        hidden: ["CodeFilePath"],
+        hidden: ["CodeFilePath", "BoundDurableObjects", "DurableObjectTransferSources"],
         defaults,
         keep: .Some("A Worker can't move to another Cloudflare account, and replacing it would delete the one in the old account. Set CLOUDFLARE_ACCOUNT_ID back. To deploy to the other account, first destroy this deployment with the old account, or deploy to another stage."),
     }
@@ -111,6 +111,45 @@ priv fn read_code(i: notation.Instance) -> Vec<u8> needs { std.sys.Fs } fails { 
     bytes
 }
 
+@derive(std.Json)
+priv struct Module {
+    priv name: str
+    priv content_type: str
+    priv content_base64: str
+}
+
+priv fn javascript(name: str, code: [u8]) -> Module {
+    Module {
+        name: name.clone(),
+        content_type: "application/javascript+module",
+        content_base64: std.enc.base64_str(code, .Standard),
+    }
+}
+
+/// The modules of a Blood Worker, in the form that the versions API takes.
+pub fn modules(host: str, wasm: Vec<u8>) -> str {
+    std.json.encode<Vec<Module>>([
+        javascript("index.mjs", host),
+        Module {
+            name: "handler.wasm",
+            content_type: "application/wasm",
+            content_base64: std.enc.base64_str(wasm, .Standard),
+        },
+    ])
+}
+
+/// TypeScript builds a JavaScript module. A Blood build packs both modules
+/// into a .modules.json file, so read_code checks the hash of the whole version.
+priv fn upload_modules(i: notation.Instance, code: Vec<u8>) -> Vec<Module> fails { notation.Fault } {
+    let file = i.text("CodeFilePath")
+    if file.ends_with(".modules.json") {
+        return std.json.decode_bytes<Vec<Module>>(code) catch {
+            std.json.Bad { .. } => fail .Refused("could not read Worker modules from $file"),
+        }
+    }
+    [javascript(i.text("MainModule"), code)]
+}
+
 /// The request that uploads the code and sends all traffic to it.
 priv fn version_call(
     i: notation.Instance,
@@ -118,11 +157,7 @@ priv fn version_call(
     move secrets: Vec<std.json.Value>,
 ) -> cloudflare.Call fails { notation.Fault } {
     let main = cloudflare.param(i, "MainModule")
-    let modules: Vec<std.json.Value> = [cloudflare.object([
-        ("name", main.clone()),
-        ("content_type", notation.value("application/javascript+module")),
-        ("content_base64", notation.value(std.enc.base64_str(code, .Standard))),
-    ])]
+    let modules = upload_modules(i, code)?
     let bindings = notation.items(cloudflare.param(i, "Bindings"))
     bindings.append_move(move secrets)
     cloudflare.Call {

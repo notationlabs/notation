@@ -77,7 +77,7 @@ runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256))
 
 ## :workers: Worker options
 
-A Worker has its own URL, so it has no routes. It takes its parameters from the query string, the headers and the body.
+A Worker takes its parameters from the query string, the headers and the body. The Blood handler reads up to 1 MiB of JSON per request and returns 413 for a larger body.
 
 A Worker always has options, because `compatibility_date` is required. Cloudflare runs the Worker as its runtime behaved on that date. Workers can share the same options:
 
@@ -89,4 +89,12 @@ runtime.views.record.worker(options)
 runtime.views.count.worker(options)
 ```
 
-If you leave the date out, the infra code doesn't compile.
+Set `url: false` to leave out the workers.dev URL. Use `compatibility_flags` to add flags. The CLI includes `nodejs_compat` as in TypeScript.
+
+To log a sample of requests, set `observability` in the options:
+
+```blood
+observability: .{ enabled: true, head_sampling_rate: .Some(0.1) },
+```
+
+With logging enabled, the default rate is 1, for all requests. Set `logpush: true` to send events to Logpush.

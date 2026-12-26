@@ -30,6 +30,7 @@ This page lists what each part of the Blood version replaces.
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `bindings` in `$worker` | The `needs` row of the function |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
+| `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |
@@ -54,7 +55,9 @@ Plan: 0 to create, 3 to update, 3 to replace, 0 to recreate, 0 to delete, 20 unc
 
 The functions get new code, because they are now Blood programs. The zip files are local files. The queues, the API, the roles and the log groups stay as they are, and so does the API's URL.
 
-Going back is the same. The TypeScript CLI's `plan` then also shows the integrations and routes as `may force replacement`, because it doesn't know the function's params until the zip file is made. Its `deploy` only updates the functions.
+For Workers, each local file changes from a JavaScript module to a pair of modules, JavaScript and WebAssembly. Deploy updates the Worker in place. The workers.dev URL stays the same, and both versions use the same KV namespace.
+
+Going back, the TypeScript CLI's `plan` can show `may force replacement` for integrations, routes, Workers and subdomains. It doesn't know all the params until it builds the files. Once it has them, it only updates the functions and their files.
 
 Use the same app name, stage and IDs in both versions, and run both in the same folder or with the same `NOTATION_DATABASE_PATH`.
 
@@ -90,14 +93,13 @@ node examples/shop/typescript/compare.mjs
 ## Not in Blood yet
 
 - **Lambda functions from other code:** `lambda({ code, handler, runtime })`.
-- **Worker options:** `compatibilityFlags`, `url: false`, `observability`, and bindings other than KV.
+- **Worker bindings** other than KV.
 - **Requests:** cookies, a body that isn't JSON, and the raw event.
 - **Responses:** headers, and a status other than 200 without an error.
 - **Queue messages:** text or a number as the whole message.
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
 - **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
-- **Commands:** `viz`, `watch`, `dashboard`, `compile` and `state deploy`.
-- **Workers:** a Blood function can be declared as a Worker, but not built for Cloudflare.
+- **Commands:** `viz`, `watch`, `dashboard` and `state deploy`.
 - **Planning:** showing drift in `plan`, `--replace` and credentials.
 - **State:** the shared state on Cloudflare. Blood uses only the local file.

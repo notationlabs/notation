@@ -4,6 +4,7 @@ Run the CLI in the folder that has `package.blood`.
 
 | Command | What it does |
 |---|---|
+| `notation compile` | Builds the app without deploying it |
 | `notation plan` | Shows what deploy will change |
 | `notation deploy` | Creates, updates and deletes resources to match the code |
 | `notation destroy` | Deletes every resource in the stage |
@@ -61,15 +62,26 @@ notation deploy --live
 
 What was deployed is saved in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. The TypeScript CLI uses the same file, so you can [switch between the two](/docs/typescript).
 
-Workers can't be built yet, so `--live` refuses an app that has one, such as the shop.
+## Building functions
 
-`deploy` first builds each Lambda function into a Linux program. This needs [Zig](https://ziglang.org), which links the program, and a line in `workspace.blood` for the programs that `notation` writes:
+`notation compile`, `plan --live` and `deploy --live` build the functions in `.notation/build`. Install [Zig](https://ziglang.org) to link the Linux programs for Lambda and `wasm-ld` to link the WebAssembly modules for Workers. Add the folder for the generated programs to `workspace.blood`:
 
 ```blood
 Workspace {
     members: ["packages/*", "examples/*", "examples/shop/.notation/*"]
 }
 ```
+
+To try the shop's compiled Workers locally, install the repo's packages with `pnpm install`, then run this in `blood/examples/shop`:
+
+```sh
+CLOUDFLARE_ACCOUNT_ID=local notation compile
+node workers.mjs
+```
+
+The script uses [workerd](https://github.com/cloudflare/workerd) and a local KV namespace. It needs no cloud credentials.
+
+## Recovery
 
 If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.
 

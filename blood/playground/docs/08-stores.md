@@ -26,6 +26,8 @@ let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
 shop.ViewCounts.put(visit.page, total)
 ```
 
+The shop stores the count as JSON, so the TypeScript Worker can read it too. This counter is approximate. Concurrent visits can overwrite each other, and [KV reads can return an older value](https://developers.cloudflare.com/kv/api/read-key-value-pairs/).
+
 ## Read-only access
 
 A service inside another one uses the same store, so it has the same ID. `ViewCounts.Read` has only `get`:

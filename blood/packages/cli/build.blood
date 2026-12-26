@@ -34,17 +34,20 @@ priv struct ZipParams {
     priv file_path: str
 }
 
-/// Builds the program of each Lambda function, and tells the function's zip file
-/// where it is.
+/// Builds every program before deploy can change any resources.
 pub fn build_functions(
     mut wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
-    // A Worker needs Blood as WebAssembly. Without this, deploy would stop at the
-    // Worker, after it has made other resources.
-    let workers = [f.id.clone() for f in wanted.functions if f.kind == "Worker"]
-    if !workers.is_empty() {
-        fail EngineError {
-            message: "notation can't build Workers yet, so it can't deploy ${std.text.join(workers, ", ")}",
+    defer notation.host.clear_programs()
+    for function in wanted.functions {
+        if function.kind == "Worker" {
+            Progress.building(function.id)
+            let params = build_worker(function)?
+            for resource in mut wanted.resources {
+                if resource.id == "${function.resource}:code" {
+                    resource.params = params.clone()
+                }
+            }
         }
     }
     let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
@@ -70,11 +73,10 @@ Package {
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
     }
-    defer notation.host.clear_programs()
     command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
     let here = command("pwd", [])?
     for function in functions {
-        Progress.line("Building ${function.id}")
+        Progress.building(function.id)
         let folder = "$BUILD_DIR/${function.id}"
         let program = "$folder/bootstrap"
         let zip = "$folder.zip"

@@ -9,9 +9,15 @@ namespace notation.cli
 /// (packages/reconciler/src/logger-subscriber.ts).
 pub service Progress {
     fn line(text: str)
+    fn building(id: str)
 }
 
 pub layer Progress.Stdio: Progress needs { std.sys.Stdio } {
+    fn building(id: str) {
+        // Keep stdout readable as JSON for `plan --json --live`.
+        std.sys.Stdio.eprintln("Building $id")
+    }
+
     fn line(text: str) {
         // The reader of the output has gone, such as `head`.
         try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => () }

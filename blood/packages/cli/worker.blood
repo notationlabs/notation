@@ -1,0 +1,175 @@
+namespace notation.cli
+
+// TypeScript bundles a Worker's JavaScript into index.mjs. Blood needs a second
+// module, the WebAssembly that index.mjs imports. Both go into the File so a
+// change to either of them changes the Worker's CodeSha256.
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct FileParams {
+    priv file_path: str
+    priv source_sha256: str
+}
+
+priv fn build_worker(
+    function: notation.Function,
+) -> Map<str, std.json.Value> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
+    let name = "${package.replace("-", "_")}_worker"
+    let dir = notation.host.WORKER_DIR
+    let wasm = "$BUILD_DIR/${function.id}.wasm"
+    let file = "$BUILD_DIR/${function.id}.modules.json"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all(BUILD_DIR)?
+        std.sys.write_text("$dir/package.blood", """
+Package {
+    name: "$name"
+    deps: [Dep { name: "$package" }, Dep { name: "notation" }]
+    ffi: Ffi {
+        symbols: ["fetch", "read_input", "reply", "kv_get", "kv_put", "kv_invalid"]
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+    }
+}
+""")?
+        std.sys.write_text("$dir/worker.blood", worker_program(name, function))?
+        command("blood", [
+            "build", name.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", wasm.clone(),
+        ])?
+        let modules = cloudflare.worker_script.modules(WORKER_JS, std.sys.Fs.read(wasm)?)
+        std.sys.write_text(file, modules)?
+        notation.params(FileParams {
+            file_path: file.clone(),
+            source_sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(modules))),
+        })
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not build $file" },
+        _ => ?,
+    }
+}
+
+/// Only this generated package imports functions from the host. The app sees
+/// the services in the handler's needs row.
+priv fn worker_program(name: str, function: notation.Function) -> str {
+    let layers: Vec<str> = ["Bindings"]
+    for need in function.needs {
+        layers.push("$need.Live")
+    }
+    """
+// Written by notation.
+namespace $name
+
+extern service Host {
+    fn read_input(mut bytes: [u8]) = "read_input"
+    fn reply(status: u32, body: [u8]) = "reply"
+    fn get(binding: [u8], key: [u8]) -> i32 = "kv_get"
+    fn put(binding: [u8], key: [u8], value: [u8]) = "kv_put"
+    fn invalid(binding: [u8]) = "kv_invalid"
+}
+
+priv fn read_input(size: u64) -> str needs { Host } {
+    let bytes = std.bytes.Bytes.zeroed(size)
+    Host.read_input(mut bytes.slice_mut(0, size))
+    (move bytes).into_str() ?? ""
+}
+
+priv layer Bindings: cloudflare.KvHost needs { Host } {
+    fn get(binding: str, key: str) -> Option<str> {
+        let size = Host.get(binding, key)
+        if size < 0 { .None } else { .Some(read_input(size.to_u64())) }
+    }
+
+    fn put(binding: str, key: str, value: str) {
+        Host.put(binding, key, value)
+    }
+
+    fn invalid(binding: str) {
+        Host.invalid(binding)
+    }
+}
+
+@export("fetch")
+pub fn fetch(size: u32) needs { Host } {
+    let request = std.json.decode<notation.Request>(read_input(size.to_u64())) catch {
+        std.json.Bad { .. } => {
+            Host.reply(400, "null")
+            return
+        },
+    }
+    let reply = provide { ${std.text.join(layers, ", ")} } {
+        ${function.path}.handle(request)
+    }
+    match reply {
+        .Ok(body) => Host.reply(200, body),
+        .Failed(failure) => Host.reply(failure.http_status().to_u32(), failure.http_body()),
+    }
+}
+"""
+}
+
+// Each call gets its own memory and pending input. JSPI pauses the Blood call
+// while KV is working, so even a handler that reads after a write runs once.
+const WORKER_JS: str = """
+import program from "./handler.wasm";
+
+const encode = new TextEncoder();
+
+export default {
+  async fetch(request, env) {
+    const decode = new TextDecoder();
+    let body = "";
+    if (request.body) {
+      let size = 0;
+      for await (const chunk of request.body) {
+        size += chunk.byteLength;
+        if (size > 1024 * 1024) {
+          return Response.json({ error: "RequestTooLarge" }, { status: 413 });
+        }
+        body += decode.decode(chunk, { stream: true });
+      }
+      body += decode.decode();
+    }
+    let input = encode.encode(JSON.stringify({
+      query: Object.fromEntries(new URL(request.url).searchParams),
+      headers: Object.fromEntries(request.headers),
+      body,
+    }));
+    let response;
+    const bytes = (ptr, length) => new Uint8Array(wasm.memory.buffer, ptr, length);
+    const text = (ptr, length) => decode.decode(bytes(ptr, length));
+    const host = {
+      read_input(ptr, length) {
+        bytes(ptr, length).set(input);
+        input = undefined;
+      },
+      reply(status, ptr, length) {
+        response = new Response(text(ptr, length), {
+          status,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      kv_get: new WebAssembly.Suspending(async (name, n, key, k) => {
+        const value = await env[text(name, n)].get(text(key, k));
+        if (value === null) return -1;
+        input = encode.encode(value);
+        return input.byteLength;
+      }),
+      kv_put: new WebAssembly.Suspending(async (name, n, key, k, value, v) => {
+        await env[text(name, n)].put(text(key, k), text(value, v));
+      }),
+      kv_invalid(name, n) {
+        throw new Error("Unexpected value in KV binding " + text(name, n));
+      },
+    };
+    const wasm = new WebAssembly.Instance(program, { env: host }).exports;
+    wasm.__wasm_call_ctors();
+    try {
+      await WebAssembly.promising(wasm.fetch)(input.byteLength);
+      return response;
+    } catch (error) {
+      console.error(error);
+      return Response.json({ message: "Internal Server Error" }, { status: 500 });
+    }
+  },
+};
+"""

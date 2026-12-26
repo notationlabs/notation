@@ -50,6 +50,12 @@ pub fn main() needs {
 
 `aws.Events.next` waits for an event from Lambda, and turns it into requests. A batch of ten messages becomes ten requests.
 
+## Workers
+
+For each Worker, the CLI builds a [WebAssembly module](https://developers.cloudflare.com/workers/runtime-apis/webassembly/) and a JavaScript module that imports it. The JavaScript handler makes a fresh instance for each request. It passes the query, headers and body to Blood and returns the status and JSON that the function gives it.
+
+The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaScript handler waits for each KV operation before resuming the Blood function. A failed read ends the request. Only a missing key gives `.None`.
+
 ## Deploying
 
 The **plan** has a decision for each resource, such as `create` or `replace`. `deploy` makes the same decisions, and carries them out in the order of the dependencies.
@@ -67,5 +73,4 @@ The **plan** has a decision for each resource, such as `create` or `replace`. `d
 
 ## Not built yet
 
-- Builds for Workers, and the layers that call KV.
 - State that a team can share. Both layers of `State` write a file on your computer.

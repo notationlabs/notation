@@ -2,8 +2,7 @@ namespace cloudflare
 
 // TypeScript: packages/cloudflare/src/workers/worker.ts
 
-/// Lets infra code declare a function as a Cloudflare Worker, on a workers.dev
-/// URL.
+/// Lets infra code declare a function as a Cloudflare Worker.
 @deriver(
     derive_worker,
     attrs: notation.ParamAttrs,
@@ -42,12 +41,45 @@ pub struct WorkerOptions {
     pub id: Option<str> = .None
     /// Cloudflare runs the Worker as its runtime behaved on this date.
     pub compatibility_date: std.time.Date
+    /// As in TypeScript, every Worker also gets `nodejs_compat`.
+    pub compatibility_flags: Vec<str> = []
+    /// Whether to serve the Worker on workers.dev.
+    pub url: bool = true
+    pub observability: Observability = Observability {}
+    pub logpush: bool = false
+}
+
+@derive(std.Json)
+pub struct Observability {
+    pub enabled: bool = false
+    /// The fraction of requests to log, from 0 to 1. Defaults to 1 when enabled.
+    @std.Json(omit_empty)
+    pub head_sampling_rate: Option<f64> = .None
 }
 
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct ScriptParams {
+    priv account_id: str
+    priv main_module: str
+    priv code_file_path: notation.Output
+    @std.Json(rename: "CodeSha256")
+    priv code_sha256: notation.Output
     priv compatibility_date: str
+    priv compatibility_flags: Vec<str>
+    priv bindings: Vec<std.json.Value> = []
+    priv durable_object_namespaces: Vec<std.json.Value> = []
+    priv bound_durable_objects: Vec<std.json.Value> = []
+    priv observability: Observability
+    priv logpush: bool
+    priv tail_consumers: Vec<std.json.Value> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct SubdomainParams {
+    priv account_id: notation.Output
+    priv script_name: notation.Output
 }
 
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -64,11 +96,8 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
     }
 }
 
-/// Declares a Worker, with its code and its workers.dev URL. Generated
-/// `<fn>.worker` functions call this.
-///
-/// The code has no params yet, as those depend on how a Blood function is built
-/// for Workers.
+/// Declares a Worker with its code and optional workers.dev URL. Generated
+/// `<fn>.worker` functions call this. The CLI builds the modules for the file.
 pub fn declare_worker<E>(
     default_id: str,
     signature: notation.Signature,
@@ -77,6 +106,20 @@ pub fn declare_worker<E>(
     let name = options.id.clone() ?? default_id.clone()
     if name.contains("_") {
         notation.Infra.refuse("the ID \"$name\" of a Worker can't have an underscore. Set another with the option id")
+    }
+    let flags = options.compatibility_flags.clone()
+    flags.push("nodejs_compat")
+    flags.sort()
+    flags.dedup()
+    let logs = options.observability.clone()
+    if logs.head_sampling_rate is .Some(rate) {
+        if !logs.enabled {
+            notation.Infra.refuse("$name sets head_sampling_rate without enabling observability")
+        } else if !(rate >= 0.0 && rate <= 1.0) {
+            notation.Infra.refuse("head_sampling_rate of $name must be from 0 to 1")
+        }
+    } else if logs.enabled {
+        logs.head_sampling_rate = .Some(1.0)
     }
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
@@ -90,18 +133,30 @@ pub fn declare_worker<E>(
         kind: "cloudflare/workers/WorkerScript",
         group: group.clone(),
         params: notation.params(ScriptParams {
+            account_id: Provider.account_id(),
+            main_module: "index.mjs",
+            code_file_path: notation.output("worker:$name:code", "filePath"),
+            code_sha256: notation.output("worker:$name:code", "fileSha256"),
             compatibility_date: std.time.format_date(options.compatibility_date),
+            compatibility_flags: move flags,
+            observability: move logs,
+            logpush: options.logpush,
         }),
-        depends_on: ["worker:$name:code"],
+        fixed: ["AccountId"],
         generated_name: true,
     })
-    notation.Infra.declare(notation.Resource {
-        id: "worker:$name:subdomain",
-        kind: "cloudflare/workers/WorkerSubdomain",
-        group: group.clone(),
-        params: Map.new(),
-        depends_on: ["worker:$name"],
-    })
+    if options.url {
+        notation.Infra.declare(notation.Resource {
+            id: "worker:$name:subdomain",
+            kind: "cloudflare/workers/WorkerSubdomain",
+            group: group.clone(),
+            params: notation.params(SubdomainParams {
+                account_id: notation.output("worker:$name", "AccountId"),
+                script_name: notation.output("worker:$name", "ScriptName"),
+            }),
+            fixed: ["AccountId", "ScriptName"],
+        })
+    }
     notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
     Endpoint { id: notation.checked_id("a function", name) }
 }

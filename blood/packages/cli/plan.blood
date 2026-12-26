@@ -323,10 +323,13 @@ pub fn check_change(
             message: "${resource.id} is deployed as ${record.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
         }
     }
-    if change.decision == .Replace && kind.keep is .Some(reason) {
-        let fields = std.text.join([f.name.clone() for f in change.replace_fields], ", ")
+    // TypeScript leaves every derived param unknown while a file is changing.
+    // Check the real values again in apply before replacing anything.
+    let fixed = [f.name.clone() for f in change.replace_fields if f.known]
+    if !fixed.is_empty() && kind.keep is .Some(reason) {
+        let fields = std.text.join(fixed, ", ")
         fail PlanError {
-            message: "${resource.id} would be replaced because $fields changed, and $reason. Change it back, or give the new resource another id.",
+            message: "${resource.id} would be replaced because $fields changed. $reason",
         }
     }
 }
@@ -357,6 +360,9 @@ pub fn make_plan(
         }
         let kind = kind_for(resource.id, resource.kind, resource.params)?
         if record_of(records, resource.id) is .Some(record) && record.last_operation != .Creating {
+            if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
+                let _ = node.params.remove(rule.param)
+            }
             let change = compare(kind, record, node.params)
             check_change(resource, record, kind, change)?
             node.decision = change.decision

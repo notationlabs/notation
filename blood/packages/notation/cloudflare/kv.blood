@@ -14,8 +14,8 @@ namespace cloudflare
 @deriver(
     derive_kv,
     attrs: notation.ServiceAttrs,
-    outputs: ["layer {T}.Sim", "fn {T}.kv"],
-    uses: [notation.Infra, notation.Sim, Provider, declare_kv, sim_get, sim_put],
+    outputs: ["layer {T}.Sim", "layer {T}.Live", "fn {T}.kv"],
+    uses: [notation.Infra, notation.Sim, Provider, declare_kv, sim_get, sim_put, KvHost, live_get, live_put],
 )
 pub trait Kv {}
 
@@ -59,34 +59,21 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
+    let host_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.KvHost")?)
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Provider")?)
     let unit_ty = std.meta.push_ty(mut b, .Unit)
     let id_e = std.meta.str_lit(mut b, notation.service_id(s, "cloudflare.Kv")?)
     let path_e = std.meta.str_lit(mut b, notation.outer_service(info.path))
 
-    let ops: Vec<std.meta.ImplFn> = []
-    for op in notation.service_ops(s)? {
-        let stored_ty = value_ty(s, op.sig)?
-        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(id_e)]
-        for i in 0..op.sig.params.len() {
-            let arg = std.meta.param(mut b, i.to_u32())
-            args.push(std.meta.read_arg(arg))
-        }
-        let body = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "cloudflare.sim_${op.sig.name}")?,
-            type_args: [stored_ty],
-            has_member: false,
-            member: "",
-            args,
-        })
-        ops.push(std.meta.ImplFn { name: op.sig.name.clone(), overflow: .Default, body })
-    }
+    let sim = operations(s, mut b, id_e, "sim")?
+    let live = operations(s, mut b, id_e, "live")?
     let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "cloudflare.declare_kv")?, [
         std.meta.read_arg(id_e),
         std.meta.read_arg(path_e),
     ])
     std.meta.items(b, [
-        .Layer { name: "${info.name}.Sim", params: [], needs: [sim_ty], ops },
+        .Layer { name: "${info.name}.Sim", params: [], needs: [sim_ty], ops: sim },
+        .Layer { name: "${info.name}.Live", params: [], needs: [host_ty], ops: live },
         .Fn {
             name: "${info.name}.kv",
             params: [],
@@ -96,6 +83,32 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
             body: declared,
         },
     ])
+}
+
+priv fn operations(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    id_e: std.meta.Expr,
+    layer_name: str,
+) -> Vec<std.meta.ImplFn> fails { std.meta.Refused } {
+    let ops: Vec<std.meta.ImplFn> = []
+    for op in notation.service_ops(s)? {
+        let stored_ty = value_ty(s, op.sig)?
+        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(id_e)]
+        for i in 0..op.sig.params.len() {
+            let arg = std.meta.param(mut b, i.to_u32())
+            args.push(std.meta.read_arg(arg))
+        }
+        let body = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "cloudflare.${layer_name}_${op.sig.name}")?,
+            type_args: [stored_ty],
+            has_member: false,
+            member: "",
+            args,
+        })
+        ops.push(std.meta.ImplFn { name: op.sig.name.clone(), overflow: .Default, body })
+    }
+    ops
 }
 
 /// Declares the KV namespace of the service at `path`, titled
@@ -152,4 +165,26 @@ pub fn sim_put<T: std.Json>(id: str, key: str, value: T) needs { notation.Sim } 
         key: key.clone(),
         value: std.json.encode(value),
     })
+}
+
+/// The KV bindings of the Worker handling this request. A failed read stops the
+/// request, so a handler can't mistake a failure for a missing key.
+pub service KvHost {
+    fn get(binding: str, key: str) -> Option<str>
+    fn put(binding: str, key: str, value: str)
+    fn invalid(binding: str)
+}
+
+pub fn live_get<T: std.Json>(id: str, key: str) -> Option<T> needs { KvHost } {
+    let binding = id.replace("-", "_")
+    let .Some(raw) = KvHost.get(binding, key) else { return .None }
+    let value = (try std.json.decode<T>(raw)).ok()
+    if value.is_none() {
+        KvHost.invalid(binding)
+    }
+    value
+}
+
+pub fn live_put<T: std.Json>(id: str, key: str, value: T) needs { KvHost } {
+    KvHost.put(id.replace("-", "_"), key, std.json.encode(value))
 }

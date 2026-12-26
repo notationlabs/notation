@@ -3,6 +3,7 @@ namespace notation.cli
 // TypeScript: packages/cli/src/index.ts
 
 const USAGE: str = """
+notation compile   build the app without deploying it
 notation plan      show what deploy will change
 notation deploy    create, update and delete resources to match the code
 notation destroy   delete every resource in the stage
@@ -21,6 +22,7 @@ pub enum CliError {
 
 @derive(Copy)
 priv enum Command {
+    Compile
     Plan { json: bool }
     Deploy
     Destroy
@@ -87,6 +89,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     if json {
         fail .Usage("only plan has --json")
     }
+    if name == "compile" {
+        return Request { command: .Compile, stage, live }
+    }
     if name == "deploy" {
         return Request { command: .Deploy, stage, live }
     }
@@ -111,6 +116,7 @@ priv fn run(command: Command, wanted: notation.Manifest) needs { Tools } fails {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match command {
+            .Compile => { let _ = FrontEnd.build(wanted)? },
             .Plan { json: true } => Progress.line(std.json.encode(make_plan(State.records()?, wanted)?)),
             .Plan { .. } => {
                 Progress.line("Planning $deployment\n")
@@ -135,7 +141,7 @@ priv fn live(request: Request) needs {
     Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let wanted = declared()?
-    if !(request.command is .Destroy) {
+    if request.command is .Plan { .. } | .Deploy {
         wanted = FrontEnd.build(wanted)?
     }
     // The TypeScript CLI reads the same variable.
@@ -156,6 +162,10 @@ priv fn start(args: Vec<str>) needs {
         check_name(name, "stage")?
     }
     if std.sys.Fs.exists("notation.config.ts") ?? false {
+        if request.command is .Compile {
+            command(NOTATION_JS, ["compile"])?
+            return
+        }
         if !request.live {
             // The app works out params from outputs, and the fake cloud has none.
             fail .Failed("A TypeScript app needs --live")

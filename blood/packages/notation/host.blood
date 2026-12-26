@@ -48,10 +48,13 @@ pub const PROGRAM_DIR: str = ".notation/sim"
 /// Where `notation` writes the programs that it builds for Lambda.
 pub const LAMBDA_DIR: str = ".notation/lambda"
 
+/// The package that exports a Worker to WebAssembly.
+pub const WORKER_DIR: str = ".notation/worker"
+
 /// Deletes the programs that `sim` and `notation` wrote. If the app changes, a
 /// program that is left there can stop the app from compiling.
 pub fn clear_programs() needs { std.sys.Fs } {
-    let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR]
+    let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR, WORKER_DIR]
     for dir in dirs {
         if std.sys.Fs.exists(dir) ?? false {
             try { std.sys.Fs.remove_tree(dir)? } catch {
