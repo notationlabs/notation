@@ -79,7 +79,7 @@ priv fn observe(
     }
     let found = record.clone()
     if kind.provider.is_empty() {
-        let remote = Cloud.read(i)?
+        let remote = Cloud.read(i)?.output
         found.params = observed_params(kind, record.params, remote, sent)
         found.output = i.outputs.clone()
         for (name, value) in entries(record.params) {

@@ -1,12 +1,31 @@
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { durableValueCodec } from "@notation/durable/runtime";
+import type { OperationEvent, SourceNoticeEvent } from "@notation/reconciler";
 import { scrubSecretValues } from "@notation/utils";
 
 export type Channel = {
   input: Readable;
   write: (line: string) => void;
 };
+
+/** A notice can arrive before the reply, for example while a vault waits
+ * for approval. It never contains the operation's result. */
+export function writeNotice(
+  write: Channel["write"] | undefined,
+  event: OperationEvent | SourceNoticeEvent,
+) {
+  if (!write) return;
+  const notice = { ...event };
+  if ("message" in notice) notice.message = scrubSecretValues(notice.message);
+  if ("errorMessage" in notice && notice.errorMessage !== undefined) {
+    notice.errorMessage = scrubSecretValues(notice.errorMessage);
+  }
+  if ("issues" in notice) {
+    notice.issues = notice.issues.map((issue) => scrubSecretValues(issue));
+  }
+  write(`${JSON.stringify({ notice })}\n`);
+}
 
 /** One durable value per line. A failed request still gets exactly one reply. */
 export async function serveRequests<Request>(

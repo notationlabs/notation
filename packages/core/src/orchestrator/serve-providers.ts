@@ -45,6 +45,7 @@ import {
   toEmitStep,
   withPossibleDrift,
   workflowRegistry,
+  type EmitStep,
   type OperationEvent,
   type ResourceAction,
 } from "@notation/reconciler";
@@ -55,7 +56,7 @@ import {
   stateProviderPackages,
 } from "../provisioner/resource-registry";
 import { sourceSession, type SourceRequest } from "./serve-sources";
-import type { Channel } from "./line-protocol";
+import { writeNotice, type Channel } from "./line-protocol";
 
 type Instance = {
   id: string;
@@ -73,6 +74,7 @@ type Change = {
   override: boolean;
   partial: boolean;
   drift: boolean;
+  observed?: { output: DurableObject; invalidFields: string[] };
   mayKeep: boolean;
 };
 
@@ -116,6 +118,13 @@ export function providerSession(
     resources.map((resource) => [resource.id, resource]),
   );
   const source = sourceSession(resources, write);
+  const driftEvents = toEmitStep<OperationEvent>((event) =>
+    writeNotice(write, event),
+  );
+  const warnings = toEmitStep<OperationEvent>((event) => {
+    // The caller reports the lifecycle of explicit operations.
+    if (event.level === "warn") writeNotice(write, event);
+  });
   let registry = workflowRegistry({ resources });
 
   function inCode(id: string) {
@@ -223,7 +232,7 @@ export function providerSession(
       };
     }
     if (request.op === "change") {
-      return decide(inCode(request.previous.id), request);
+      return decide(inCode(request.previous.id), request, driftEvents);
     }
     if (mode === "plan" && request.op !== "read" && request.op !== "find") {
       throw new Error("A plan cannot change a resource");
@@ -277,7 +286,7 @@ export function providerSession(
         }
       }
     }
-    return operation(resource, request);
+    return operation(resource, request, warnings);
   };
 }
 
@@ -350,13 +359,11 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
   };
 }
 
-const events = toEmitStep<OperationEvent>((event) => {
-  if (event.level === "warn") {
-    console.error(scrubSecretValues(JSON.stringify(event)));
-  }
-});
-
-async function decide(resource: BaseResource, request: Change) {
+async function decide(
+  resource: BaseResource,
+  request: Change,
+  events: EmitStep<OperationEvent>,
+) {
   const { previous, params, requested, partial, mayKeep } = request;
   resource.setOutput(previous.output);
   let action: ResourceAction =
@@ -382,14 +389,16 @@ async function decide(resource: BaseResource, request: Change) {
         ? paramsWithoutChange(resource, previous, params)
         : params;
     if (settled) {
-      const driftRead = await runOperation(
-        readDriftOperation(createStepRunner(), {
-          resource,
-          resourceParams: previous.params,
-          persistedOutput: previous.output,
-          emit: events,
-        }),
-      );
+      const driftRead = request.observed
+        ? { kind: "present" as const, ...request.observed }
+        : await runOperation(
+            readDriftOperation(createStepRunner(), {
+              resource,
+              resourceParams: previous.params,
+              persistedOutput: previous.output,
+              emit: events,
+            }),
+          );
       const drift = decideDriftAction({ resource, params: settled, driftRead });
       if (action.decision === "update") {
         action = withPossibleDrift(action, drift);
@@ -417,7 +426,11 @@ async function decide(resource: BaseResource, request: Change) {
   };
 }
 
-async function operation(resource: BaseResource, request: Operation) {
+async function operation(
+  resource: BaseResource,
+  request: Operation,
+  events: EmitStep<OperationEvent>,
+) {
   const { params, outputs } = request.instance;
   const step = createStepRunner();
   try {
@@ -447,7 +460,7 @@ async function operation(resource: BaseResource, request: Operation) {
           },
         };
       }
-      return { output };
+      return { output, invalidFields };
     }
     if (request.op === "rotate") {
       const rotate = resource.rotate?.[request.name];

@@ -19,9 +19,8 @@ import {
   type ResourceType,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
-import { scrubSecretValues } from "@notation/utils";
 import { loadProviderRegistry } from "../provisioner/resource-registry";
-import { serveRequests, type Channel } from "./line-protocol";
+import { serveRequests, writeNotice, type Channel } from "./line-protocol";
 
 export type SourceRequest =
   | {
@@ -81,12 +80,7 @@ export function sourceSession(
         stage: request.stage,
         emit(event) {
           if (event.event === "reconciler.source.notice") {
-            // A user may need to unlock a vault before this request can finish.
-            const notice = {
-              ...event,
-              message: scrubSecretValues(event.message),
-            };
-            write?.(`${JSON.stringify({ notice })}\n`);
+            writeNotice(write, event);
           }
         },
       });

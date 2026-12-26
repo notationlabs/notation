@@ -68,7 +68,7 @@ priv fn finish_state_reads(records: Vec<Record>, mut evaluation: Evaluation) nee
             continue
         }
         let entry: std.json.Value = match (try finish_read(record, true)) {
-            .Ok(read) => if read.needs_read { .Null } else { recorded(read) },
+            .Ok((read, _)) => if read.needs_read { .Null } else { recorded(read) },
             .Err(error) => if error.stop { fail error } else { unread(error.message) },
         }
         evaluation.recorded_outputs.insert(record.id.clone(), move entry)

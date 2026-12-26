@@ -7,6 +7,15 @@ pub struct Created {
     pub problem: str = ""
 }
 
+/// A provider can report a value that its schema no longer accepts.
+/// Drift may repair it, but must not replace a resource on that evidence.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Observation {
+    pub output: Map<str, std.json.Value>
+    pub invalid_fields: Vec<str> = []
+}
+
 /// What the engine does to resources in the cloud. Each operation gets the
 /// resource with every param resolved.
 pub shareable service Cloud {
@@ -29,7 +38,7 @@ pub shareable service Cloud {
     /// and returns that part. Only for a type that `finds`.
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
     /// The params and the outputs that the resource has in the cloud.
-    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault }
     /// Changes the params in `changed` to what `i` has.
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault }
     fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault }
@@ -104,8 +113,8 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         if is_cloudflare(i) { cloudflare.find(i)? } else { aws.find(i)? }
     }
 
-    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if is_file(i) {
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        let output = if is_file(i) {
             read_file(i)?
         } else if i.kind == "cloudflare/containers/ContainerImage" {
             cloudflare.container_image.read(i)?
@@ -114,6 +123,7 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         } else {
             provider_output(i.kind, aws.read(provider_input(i))?)
         }
+        Observation { output }
     }
 
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
@@ -170,14 +180,14 @@ pub layer Cloud.Fake: Cloud {
         fail .NotFound("there is no ${i.id}")
     }
 
-    fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
         let outputs = i.params.clone()
         if kind_of(i.kind, i.params) is .Some(kind) {
             for name in kind.required {
                 outputs.insert(name.clone(), i.outputs.get_cloned(name) ?? notation.value("fake:${i.id}:$name"))
             }
         }
-        outputs
+        Observation { output: move outputs }
     }
 
     fn update(_i: notation.Instance, _changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {}

@@ -227,7 +227,7 @@ priv fn look(
                 target.outputs.insert(name.clone(), value.clone())
             }
         }
-        let output = Cloud.read(target)?
+        let output = Cloud.read(target)?.output
         operation(i, "read", "success")
         .Some(output)
     } catch {
@@ -260,9 +260,11 @@ priv fn apply(
     let known: Map<str, notation.Instance> = Map.new()
     let records = State.records()?
     let previous = record_of(records, resource.id)
+    let observed: Option<Observation> = .None
     for record in records {
         if record.id == resource.id && record.needs_read {
-            let read = finish_read(record, true)?
+            let (read, observation) = finish_read(record, true)?
+            observed = move observation
             known.insert(record.id.clone(), read.instance())
             previous = .Some(move read)
         } else {
@@ -310,6 +312,7 @@ priv fn apply(
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
             detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
+            observed: observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
         if record.needs_read {
@@ -345,7 +348,8 @@ priv fn apply(
                 if !kind.reads {
                     assert_outputs(record, kind)?
                 }
-                record = finish_read(record)?
+                let (finished, _) = finish_read(record)?
+                record = move finished
             }
             let provider = provider_of(resource.kind)
             if !same_ids(record.depends_on, resource.depends_on)
@@ -501,7 +505,7 @@ priv fn assert_outputs(record: Record, kind: notation.Kind) fails { EngineError 
 
 priv fn read_outputs(
     i: notation.Instance, retry: bool,
-) -> Map<str, std.json.Value> needs { Cloud, Progress, std.sys.Clock } fails { notation.Fault } {
+) -> Observation needs { Cloud, Progress, std.sys.Clock } fails { notation.Fault } {
     operation(i, "read", "start")
     let tries: u64 = 0
     while true {
@@ -516,15 +520,18 @@ priv fn read_outputs(
         operation(i, "read", "success")
         return outputs
     }
-    Map.new()
+    fail .Refused("The read of ${i.id} did not finish")
 }
 
 /// A failed read keeps the key and the immutable values from before an
 /// update. A successful read replaces those values before checking them.
-priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { Tools } fails { EngineError } {
+priv fn finish_read(
+    record: Record, resuming: bool = false,
+) -> (Record, Option<Observation>) needs { Tools } fails { EngineError } {
     let i = record.instance()
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
     let next = record.clone()
+    let observed: Option<Observation> = .None
     next.output = i.outputs.clone()
     if !kind.reads {
         if resuming {
@@ -539,7 +546,7 @@ priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { To
         let result = read_outputs(i, retry) catch {
             notation.Fault.NotFound(_) if resuming => {
                 operation(i, "read", "success")
-                return record.clone()
+                return (record.clone(), .None)
             },
             fault => fail failed(i, "read", fault),
         }
@@ -549,8 +556,11 @@ priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { To
         for (name, value) in entries(record.params) {
             next.output.insert(name.clone(), value.clone())
         }
-        for (name, value) in entries(result) {
+        for (name, value) in entries(result.output) {
             next.output.insert(name.clone(), value.clone())
+        }
+        if resuming {
+            observed = .Some(move result)
         }
     }
     next.output = saved(record.kind, next.output)
@@ -566,7 +576,7 @@ priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { To
             }
         }
     }
-    next
+    (next, observed)
 }
 
 priv fn update(

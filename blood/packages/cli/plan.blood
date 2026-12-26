@@ -359,6 +359,7 @@ priv struct Comparison {
     priv placeholder: bool
     priv override: bool
     priv may_keep: bool = false
+    priv observed: Option<Observation> = .None
 }
 
 /// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
@@ -376,7 +377,7 @@ priv fn decide(
     if !kind.provider.is_empty() {
         let result = provider_check(ProviderChange {
             previous: record.clone(), params: params.clone(), requested, override: options.override,
-            partial: placeholder, drift: detect_drift, may_keep: options.may_keep,
+            partial: placeholder, drift: detect_drift, may_keep: options.may_keep, observed: options.observed.clone(),
         })?
         return std.json.decode<Change>(result.encode()) ?? fail PlanError {
             message: "Invalid change for ${record.id} from ${kind.provider}",
@@ -407,11 +408,14 @@ priv fn decide(
             return change
         }
     }
-    let live = match look(record.instance())? {
-        .Some(live) => live,
-        .None => {
-            change.decision = .DriftRecreate
-            return change
+    let live = match options.observed {
+        .Some(read) => read.output.clone(),
+        .None => match look(record.instance())? {
+            .Some(live) => live,
+            .None => {
+                change.decision = .DriftRecreate
+                return change
+            },
         },
     }
     if change.decision.replaces() {

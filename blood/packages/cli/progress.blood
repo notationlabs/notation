@@ -31,6 +31,14 @@ pub struct Event {
     @std.Json(omit_empty)
     pub message: str = ""
     @std.Json(omit_empty)
+    pub field: str = ""
+    @std.Json(omit_empty)
+    pub issues: Vec<str> = []
+    @std.Json(omit_empty)
+    pub error_name: str = ""
+    @std.Json(omit_empty)
+    pub error_call: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
     pub credential: str = ""
     @std.Json(omit_empty)
     pub decision: Option<Decision> = .None
@@ -90,6 +98,8 @@ pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sy
             } else if change.kept_dependencies is .Some(kept) {
                 let suffix = if kept.is_empty() { "" } else { ". Kept ${std.text.join(kept, ", ")}" }
                 std.sys.Stdio.eprintln("! No provider to delete ${change.resource_id} (${change.resource_type})$suffix")
+            } else if change.event == "reconciler.read.invalid-value" {
+                std.sys.Stdio.eprintln("! Read of ${change.resource_id} returned an invalid ${change.field} (${std.text.join(change.issues, ", ")})")
             } else if change.level == "warn" {
                 std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
             } else if change.event == "reconciler.source.notice" {
