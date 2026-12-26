@@ -1,0 +1,199 @@
+namespace cloudflare.container_image
+
+// TypeScript: packages/cloudflare/src/resources/containers/container-image.ts
+// and packages/cloudflare/src/api/image-registry.ts
+
+const REGISTRY: str = "registry.cloudflare.com"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "Tag", secondary: ["AccountId", "Repository"],
+        hidden: ["Context", "Dockerfile", "BuildArgs"], updates: false,
+    }
+}
+
+priv fn repository(i: notation.Instance) -> str needs { cloudflare.Client } fails { notation.Fault } {
+    let account = cloudflare.api(cloudflare.Call { path: "${cloudflare.account_path(i)?}/containers/me" })?
+    let ns = notation.at(account, "external_account_id").as_str() ?? fail .Refused("Cloudflare returned no registry namespace")
+    "$REGISTRY/${cloudflare.segment(ns)?}/${i.text("Repository")}"
+}
+
+priv struct Login {
+    priv username: str
+    priv password: str
+}
+
+priv fn credentials(i: notation.Instance, push: bool) -> Login needs { cloudflare.Client } fails { notation.Fault } {
+    let permissions: Vec<str> = if push { ["push", "pull"] } else { ["pull"] }
+    let body = cloudflare.object([
+        ("expiration_minutes", notation.value(15u64)),
+        ("permissions", notation.value(permissions)),
+    ])
+    let result = cloudflare.api(cloudflare.Call {
+        method: "POST",
+        path: "${cloudflare.account_path(i)?}/containers/registries/$REGISTRY/credentials",
+        body: body.encode(),
+    })?
+    Login {
+        username: notation.at(result, "username").as_str() ?? fail .Refused("Cloudflare returned no registry username"),
+        password: notation.at(result, "password").as_str() ?? fail .Refused("Cloudflare returned no registry password"),
+    }
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs {
+    cloudflare.Client, std.sys.Process,
+} fails { notation.Fault } {
+    let repo = repository(i)?
+    let tag = cloudflare.segment(i.text("Tag"))?
+    let login = credentials(i, false)?
+    // The registry accepts the username v1 for HTTP, and returns a separate
+    // username for Docker.
+    let auth = std.enc.base64_str(std.bytes.of_str("v1:${login.password}"), .Standard)
+    let types: Vec<str> = [
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+    ]
+    let image = repo[REGISTRY.len()..repo.len()].clone()
+    let answer = notation.run_curl([
+        "--disable", "--silent", "--show-error", "--globoff", "--head",
+        "--output", "/dev/null", "--max-time", "30",
+        "--write-out", "%{http_code} %header{docker-content-digest}",
+        "--header", "@-", "--header", "Accept: ${std.text.join(types, ", ")}",
+        "https://$REGISTRY/v2$image/manifests/$tag",
+    ], "Authorization: Basic $auth\n")?
+    if !(answer.status is .Code(0)) {
+        fail .Unknown("Could not read the manifest of $repo:$tag")
+    }
+    let parts = answer.stdout.trim().split(" ")
+    let status = std.num.parse_u64(parts[0]) ?? 0
+    if status == 404 {
+        fail .NotFound("The registry has no image $repo:$tag")
+    }
+    if status < 200 || status >= 300 {
+        fail .Refused("Reading the manifest of $repo:$tag returned HTTP $status")
+    }
+    if parts.len() != 2 || parts[1].is_empty() {
+        fail .Refused("The manifest of $repo:$tag has no Docker-Content-Digest")
+    }
+    let out = cloudflare.key_of(i, ["AccountId", "Repository", "Tag"])
+    out.insert("Image", notation.value("$repo@${parts[1]}"))
+    out
+}
+
+priv fn lost_contact(output: str) -> bool {
+    for error in [
+        "timeout awaiting response headers", "i/o timeout", "tls handshake timeout",
+        "context deadline exceeded", "connection timed out", "connection reset by peer",
+        "connection refused", "network is unreachable", "no such host", "broken pipe",
+        "use of closed network connection", "server sent goaway", "client connection lost",
+    ] {
+        if output.contains(error) {
+            return true
+        }
+    }
+    if output.contains("received unexpected http status:") || output.contains("unexpected status from ") {
+        for code in ["500", "502", "503", "504", "520", "521", "522", "523", "524"] {
+            if output.contains(": $code") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn docker(
+    args: Vec<str>, input: str = "", config: str = "",
+) -> str needs { std.sys.Process, cloudflare.Client } fails { notation.Fault } {
+    let action = args[0]
+    let command: Vec<str> = if config.is_empty() { [] } else { ["--config", config.clone()] }
+    for arg in args {
+        command.push(arg.clone())
+    }
+    for n in 1..31 {
+        let result = notation.piped("docker", command.clone(), input)?
+        if result.status is .Code(0) {
+            return result.stdout.trim().clone()
+        }
+        if action == "info" {
+            fail .Refused("Building a container image needs a running Docker daemon. Start Docker and deploy again.")
+        }
+        if !config.is_empty() {
+            let output = std.text.lower("${result.stdout}\n${result.stderr}")
+            if output.contains("429 too many requests") || output.contains("toomanyrequests") {
+                if n == 30 {
+                    fail .Refused("The registry is rate limited")
+                }
+                cloudflare.Client.wait(5000)
+                continue
+            }
+            if lost_contact(output) {
+                fail .Unknown("Docker lost contact with the registry during $action")
+            }
+            fail .Refused("The registry refused docker $action")
+        }
+        fail .Refused("docker $action failed: ${result.stderr.trim()}")
+    }
+    fail .Refused("docker $action failed")
+}
+
+/// Keep short-lived credentials out of the user's Docker configuration and
+/// keychain. The push must reach the same daemon as the build.
+priv fn push(
+    i: notation.Instance, reference: str,
+) needs { cloudflare.Client, std.sys.Process, std.sys.Fs, std.sys.Env } fails { notation.Fault, std.sys.IoError } {
+    let context = docker(["context", "show"])?
+    let (pid, seed) = std.sys.Fs.temp_seed("notation")
+    let dir = std.os.temp_name(std.sys.temp_dir(), "notation", pid, seed)
+    std.sys.Fs.create_dir_mode(dir, 448u32)?
+    defer discard_login(dir)
+    if context != "default" {
+        let home = std.sys.Env.var_non_empty("HOME") ?? ""
+        let config = std.sys.Env.var_non_empty("DOCKER_CONFIG") ?? "$home/.docker"
+        std.sys.Fs.symlink(std.path.resolve("$config/contexts")?, "$dir/contexts")?
+    }
+    // Docker would pick the system credential helper for an empty config.
+    let settings = cloudflare.object([
+        ("currentContext", notation.value(context)),
+        ("auths", cloudflare.object([(REGISTRY, cloudflare.object([]))])),
+    ])
+    std.sys.Fs.write("$dir/config.json", std.bytes.of_str(settings.encode()))?
+    let login = credentials(i, true)?
+    let _ = docker(["login", "--password-stdin", "--username", login.username.clone(), REGISTRY], login.password, dir)?
+    let _ = docker(["push", reference.clone()], "", dir)?
+}
+
+priv fn discard_login(dir: str) needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.remove_tree(dir)).is_ok()
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs {
+    cloudflare.Client, std.sys.Process, std.sys.Fs, std.sys.Env,
+} fails { notation.Fault } {
+    let _ = docker(["info", "--format", "{{.ServerVersion}}"])?
+    let context = i.text("Context")
+    if tag(i.params)? != i.text("Tag") {
+        fail .Refused("The build context of ${i.id} changed after the plan. Deploy again.")
+    }
+    let reference = "${repository(i)?}:${i.text("Tag")}"
+    try {
+        let args: Vec<str> = [
+            "build", "--load", "--platform", PLATFORM, "--provenance=false",
+            "-t", reference.clone(), "-f", std.path.resolve(dockerfile(context, i.params))?,
+        ]
+        let build_args = notation.members(cloudflare.param(i, "BuildArgs"))
+        for name in build_args.keys_view() {
+            let value = (build_args.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("Build argument $name must be text")
+            args.push("--build-arg")
+            args.push("$name=$value")
+        }
+        args.push(std.path.resolve(context)?)
+        let _ = docker(args)?
+        push(i, reference)?
+    } catch {
+        std.sys.IoError { .. } => fail .Refused("Could not prepare Docker paths or credentials for ${i.id}"),
+        _ => ?,
+    }
+    Map.new()
+}

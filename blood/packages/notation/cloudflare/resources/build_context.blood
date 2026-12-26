@@ -1,0 +1,114 @@
+namespace cloudflare.container_image
+
+// TypeScript: packages/cloudflare/src/resources/containers/build-context.ts
+
+const PLATFORM: str = "linux/amd64"
+
+priv fn dockerfile(context: str, params: Map<str, std.json.Value>) -> str {
+    let file = (params.get_cloned("Dockerfile") ?? .Null).as_str() ?? ""
+    if file.is_empty() { std.path.join(context, "Dockerfile") } else { file }
+}
+
+/// Each field starts with its length in bytes, even for an empty file.
+priv fn field(mut hash: std.crypto.Sha256, bytes: [u8]) {
+    hash.update(std.bytes.of_str("${bytes.len}:"))
+    hash.update(bytes)
+}
+
+priv fn permissions(mode: u16) -> str {
+    let bits = mode.to_u64() % 4096
+    let result = "${bits % 8}"
+    while bits >= 8 {
+        bits /= 8
+        result = "${bits % 8}$result"
+    }
+    result
+}
+
+// JavaScript sorts by UTF-16 code unit. Its default sort of each pair
+// of build arguments compares the key and value joined by a comma.
+priv fn js_order(a: str, b: str) -> std.Ordering {
+    std.slice.cmp(std.utf16.utf8_to_utf16(a), std.utf16.utf8_to_utf16(b))
+}
+
+priv fn arguments(value: std.json.Value) -> str {
+    let args = notation.members(value)
+    let pairs: Vec<Vec<str>> = []
+    for key in args.keys_view() {
+        pairs.push([key.clone(), (args.get_cloned(key) ?? .Null).as_str() ?? ""])
+    }
+    pairs.sort_by { a, b => js_order(std.text.join(a, ","), std.text.join(b, ",")) }
+    std.json.encode(pairs)
+}
+
+priv fn walk(
+    mut hash: std.crypto.Sha256, directory: str, relative: str,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = std.sys.Fs.list(directory)?
+    files.sort_by { a, b => js_order(a.name, b.name) }
+    for entry in files {
+        if entry.name == ".git" {
+            continue
+        }
+        let path = std.path.join(directory, entry.name)
+        let name = "$relative${entry.name}"
+        let stat = std.sys.Fs.lstat(path)?
+        let mode = permissions(stat.mode)
+        let kind = match stat.kind {
+            .Symlink => "link",
+            .Dir => "dir $mode",
+            .File => "file $mode",
+            .Other => continue,
+        }
+        field(mut hash, std.bytes.of_str(kind))
+        field(mut hash, std.bytes.of_str(name))
+        match stat.kind {
+            .Symlink => field(mut hash, std.bytes.of_str(std.sys.Fs.read_link(path)?)),
+            .Dir => walk(mut hash, path, "$name/")?,
+            .File => field(mut hash, std.sys.Fs.read(path)?),
+            .Other => {},
+        }
+    }
+}
+
+/// The tag depends on file modes and link targets, including files that
+/// .dockerignore excludes. A move to another checkout leaves it unchanged.
+pub fn tag(params: Map<str, std.json.Value>) -> str needs { std.sys.Fs } fails { notation.Fault } {
+    let context = (params.get_cloned("Context") ?? .Null).as_str() ?? fail .Refused("Set the build context of the image")
+    let path = dockerfile(context, params)
+    let hash = std.crypto.Sha256.new()
+    field(mut hash, std.bytes.of_str(PLATFORM))
+    field(mut hash, std.bytes.of_str(arguments(params.get_cloned("BuildArgs") ?? .Null)))
+    try {
+        field(mut hash, std.sys.Fs.read(path)?)
+        walk(mut hash, context, "")?
+    } catch {
+        std.sys.IoError { .. } => fail .Refused("Could not read build context $context and Dockerfile $path"),
+    }
+    std.enc.hex_str(hash.finish())[0..32].clone()
+}
+
+pub fn valid_repository(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 {
+        return false
+    }
+    let separator = ""
+    let start = true
+    for c in name.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            start = false
+            separator = ""
+        } else if start {
+            return false
+        } else if c == '-' && (separator.is_empty() || separator == "-") {
+            separator = "-"
+        } else if c == '_' && (separator.is_empty() || separator == "_") {
+            separator.push("_")
+        } else if (c == '/' || c == '.') && separator.is_empty() {
+            separator = "."
+        } else {
+            return false
+        }
+    }
+    separator.is_empty()
+}

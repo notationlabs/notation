@@ -108,6 +108,7 @@ const dependencyFields: Record<string, Record<string, string>> = {
     lambdaIntegration: "Target",
     auth: "AuthorizerId",
   },
+  "cloudflare/containers/ContainerApplication": { script: "ScriptName" },
   "cloudflare/kv/KVValue": { namespace: "NamespaceId" },
   "cloudflare/kv/KVJsonValue": { namespace: "NamespaceId" },
   "cloudflare/r2/R2CustomDomain": { bucket: "BucketName" },
@@ -229,6 +230,15 @@ function options<T extends Owner>(
     dependencies[name] = lookup(target);
   }
   if (node.type.startsWith("cloudflare/")) delete config.AccountId;
+  if (node.type === "cloudflare/containers/ContainerImage") {
+    delete config.Tag;
+  }
+  if (
+    node.type === "cloudflare/containers/ContainerApplication" &&
+    dependencies.script
+  ) {
+    delete config.ClassName;
+  }
   if (node.type === "cloudflare/workers/WorkerScript" && dependencies.code) {
     delete config.MainModule;
     delete config.CodeSha256;

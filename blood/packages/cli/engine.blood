@@ -248,7 +248,7 @@ priv fn apply(
         apply_source(wanted, resource, params, found)?
         return false
     }
-    validate_secrets(notation.Instance {
+    validate_params(notation.Instance {
         id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
     })?
     let kind = kind_for(resource.id, resource.kind, params)?

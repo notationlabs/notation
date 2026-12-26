@@ -1,0 +1,100 @@
+namespace notation.cli
+
+// TypeScript: packages/cloudflare/src/id.ts and workers/worker.ts, containerOf
+
+priv fn application_name(app: str, stage: str, id: str) -> str {
+    let scope: Vec<str> = [app.clone(), stage.clone(), id.clone()]
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(scope))))
+    let parts: Vec<str> = [app.clone(), stage.clone(), notation.name_part(id), hash[0..8].clone()]
+    let name = std.text.join([part.clone() for part in parts if !part.is_empty()], "-")
+    if name.byte(0) >= 48 && name.byte(0) <= 57 { "c-$name" } else { name }
+}
+
+/// A move to another Worker changes the group and script dependency. The
+/// namespace still owns the repository, application name and resource IDs.
+priv fn add_container(
+    mut resources: Vec<notation.Resource>, script: notation.Resource,
+    app: str, stage: str, ns: cloudflare.DurableObjectOptions, container: cloudflare.Container,
+) {
+    let account = script.params.get_cloned("AccountId") ?? .Null
+    let id = "container:${ns.id}"
+    let base = notation.name_part(ns.id)
+    let repo = if base.is_empty() { "namespace" } else { base.clone() }
+    let image = container.image
+    let image_params = cloudflare.object([
+        ("AccountId", account.clone()),
+        ("Repository", notation.value(image.repository.clone() ?? "$app--$stage--$repo")),
+        ("Context", notation.value(image.context)),
+        ("Dockerfile", notation.value(image.dockerfile)),
+        ("BuildArgs", notation.value(image.build_args)),
+    ])
+    resources.push(notation.Resource {
+        id: "$id:image",
+        kind: "cloudflare/containers/ContainerImage",
+        group: script.group.clone(),
+        params: notation.members(image_params),
+        fixed: ["AccountId", "Repository", "Tag"],
+    })
+    let configuration = cloudflare.object([
+        ("image", notation.value(notation.output("$id:image", "Image"))),
+        ("instance_type", notation.value(container.instance_type)),
+        ("vcpu", notation.value(container.vcpu)),
+        ("memory_mib", notation.value(container.memory_mib)),
+        ("disk", if container.disk_mb is .Some(size) {
+            cloudflare.object([("size_mb", notation.value(size))])
+        } else { .Null }),
+        ("environment_variables", notation.value(container.environment_variables)),
+        ("network", notation.value(container.network)),
+    ])
+    let params = cloudflare.object([
+        ("AccountId", account),
+        ("Name", notation.value(application_name(app, stage, ns.id))),
+        ("HostedNamespaceId", notation.value(ns.id)),
+        ("ScriptName", notation.value(notation.output(script.id, "ScriptName"))),
+        ("ClassName", notation.value(ns.class_name)),
+        ("MaxInstances", notation.value(container.max_instances)),
+        ("Configuration", configuration),
+        ("Constraints", notation.value(container.constraints)),
+    ])
+    let application = notation.Resource {
+        id: id.clone(),
+        kind: "cloudflare/containers/ContainerApplication",
+        group: script.group.clone(),
+        params: notation.members(params),
+        fixed: ["AccountId", "Name", "HostedNamespaceId", "ScriptName"],
+    }
+    notation.relink(mut application)
+    resources.push(move application)
+}
+
+priv fn validate_container(i: notation.Instance) fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/containers/ContainerImage" => {
+            if !cloudflare.container_image.valid_repository(i.text("Repository")) {
+                fail .Refused("Set Repository to a lowercase name of at most 255 characters, such as team/sandbox")
+            }
+        },
+        "cloudflare/containers/ContainerRegistry" => {
+            cloudflare.container_registry.validate(i, !has_unknown(cloudflare.param(i, "Auth")))?
+        },
+        "cloudflare/containers/ContainerApplication" => {
+            let name = i.text("Name")
+            if name.is_empty() || name.len() > 253 || name.starts_with("-") || name.ends_with("-")
+                || name.contains("--") || (name.byte(0) >= 48 && name.byte(0) <= 57) {
+                fail .Refused("Invalid application name $name. Use 1 to 253 bytes, no leading digit, no leading or trailing dash and no double dash.")
+            }
+            let limit = cloudflare.param(i, "MaxInstances")
+            if !has_unknown(limit) && limit.as_u64().is_none() {
+                fail .Refused("Set MaxInstances to a non-negative integer")
+            }
+            let config = cloudflare.param(i, "Configuration")
+            if config.get_view("$$unknown").is_none() {
+                cloudflare.container_application.validate_config(config, !has_unknown(config))?
+            }
+            if i.params.get_view("Constraints") is .Some(limits) && !has_unknown(limits) {
+                cloudflare.container_application.validate_constraints(limits)?
+            }
+        },
+        _ => {},
+    }
+}

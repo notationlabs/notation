@@ -159,8 +159,8 @@ pub fn worker(id: str, code: WorkerCode, options: WorkerOptions) -> Endpoint<()>
 priv fn script(
     name: str, options: WorkerOptions, code: str, entry: str, group: Option<notation.Group>,
 ) needs { Infra } {
-    if name.contains("_") {
-        notation.Infra.refuse("the ID \"$name\" of a Worker can't have an underscore. Set another with the option id")
+    if name.len() > 63 || !valid_dns_label(name) {
+        notation.Infra.refuse("The Worker ID \"$name\" must have 1 to 63 lowercase letters, digits or hyphens, with no leading or trailing hyphen")
     }
     let flags = options.compatibility_flags.clone()
     flags.push("nodejs_compat")

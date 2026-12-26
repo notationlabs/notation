@@ -5,24 +5,29 @@ pub fn run_curl(
     move args: Vec<str>,
     input: str,
 ) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
+    piped("curl", move args, input)?
+}
+
+/// Pass a request or a registry password outside the argument list.
+pub fn piped(
+    program: str, move args: Vec<str>, input: str,
+) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
     let child = std.sys.spawn_io(std.sys.Command {
-        program: "curl",
+        program: program.clone(),
         args: move args,
         cwd: "",
         stdout: .Capture,
         stderr: .Capture,
         timeout_ns: 0,
     }, std.sys.SpawnOptions.piped()) catch {
-        std.sys.IoError { .. } => fail .Refused("could not run curl"),
+        std.sys.IoError { .. } => fail .Refused("could not run $program"),
     }
     let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
     if !written {
-        // `curl` reads all of its input before it connects. It must not take a
-        // part of the body for the whole.
         std.sys.IoChild.abort(move child)
-        fail .Refused("could not give the request to curl")
+        fail .Refused("could not give the request to $program")
     }
     std.sys.IoChild.close(move child) catch {
-        std.sys.IoError { .. } => fail .Unknown("curl stopped before the server answered"),
+        std.sys.IoError { .. } => fail .Unknown("$program stopped before the server answered"),
     }
 }

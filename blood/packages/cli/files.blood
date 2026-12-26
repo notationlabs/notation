@@ -26,6 +26,12 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
             }
             resource.params.insert("sourceSha256", notation.value(std.enc.hex_str(std.crypto.sha256(bytes))))
         }
+        if resource.kind == "cloudflare/containers/ContainerImage" {
+            let tag = cloudflare.container_image.tag(resource.params) catch {
+                fault => fail EngineError { message: "${resource.id}: ${fault.message()}" },
+            }
+            resource.params.insert("Tag", notation.value(tag))
+        }
         build = build || needs_builder(resource)
     }
     if !build {

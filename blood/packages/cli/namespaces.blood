@@ -128,6 +128,7 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
         return
     }
     let found = hosts(wanted)?
+    let containers: Vec<notation.Resource> = []
     for script in mut wanted.resources {
         if script.kind != "cloudflare/workers/WorkerScript" || bound_namespaces(script).is_empty() {
             continue
@@ -155,6 +156,10 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
                 if first {
                     if !classes.insert(ns.class_name.clone()) {
                         fail EngineError { message: "${script.id} hosts two namespaces with the class ${ns.class_name}" }
+                    }
+                    if ns.container is .Some(container) {
+                        description = notation.merge(description, cloudflare.object([("container", notation.value(true))]))
+                        add_container(mut containers, script, wanted.app, wanted.stage, ns, container)
                     }
                     hosted.push(move description)
                     if !ns.protect {
@@ -191,5 +196,11 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
             script.collected.insert("DurableObjectTransferSources", move sources)
         }
         notation.relink(mut script)
+    }
+    for resource in containers {
+        if wanted.resources.any({ r => r.id == resource.id }) {
+            fail EngineError { message: "Two resources have the ID ${resource.id}" }
+        }
+        wanted.resources.push(resource.clone())
     }
 }

@@ -32,21 +32,9 @@ pub struct Bucket {
     pub jurisdiction: Jurisdiction
 }
 
-priv fn valid_label(name: str) -> bool {
-    if name.is_empty() || name.starts_with("-") || name.ends_with("-") {
-        return false
-    }
-    for c in name.chars() {
-        if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') {
-            return false
-        }
-    }
-    true
-}
-
 pub fn r2_bucket(options: BucketOptions) -> Bucket needs { Infra } {
     let id = notation.checked_id("cloudflare.r2_bucket", options.id)
-    if options.name.len() < 3 || options.name.len() > 63 || !valid_label(options.name) {
+    if options.name.len() < 3 || options.name.len() > 63 || !valid_dns_label(options.name) {
         notation.Infra.refuse("Use 3 to 63 lower-case letters, digits and internal hyphens for the name of bucket $id")
     }
     let params: Map<str, std.json.Value> = Map.new()
@@ -96,7 +84,7 @@ pub struct CustomDomain {
 
 pub fn Bucket.custom_domain(bucket: Bucket, options: CustomDomain) needs { notation.Infra } {
     let labels = options.domain.split(".")
-    if labels.len() < 2 || labels.any({ part => !valid_label(part) }) {
+    if labels.len() < 2 || labels.any({ part => !valid_dns_label(part) }) {
         notation.Infra.refuse("Use a lower-case host name such as cdn.example.com for ${options.id}")
     }
     let params = bucket_fields(bucket)

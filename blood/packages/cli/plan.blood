@@ -234,6 +234,12 @@ priv fn cautious_worker_params(kind: str, mut fields: Map<str, std.json.Value>) 
     } else if kind == "cloudflare/workers/WorkerSubdomain" && !fields.contains("PreviewsEnabled")
         && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
         fields.insert("PreviewsEnabled", unknown())
+    } else if kind == "cloudflare/containers/ContainerApplication" && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
+        fields.insert("AccountId", unknown())
+        fields.insert("ClassName", unknown())
+        if !fields.contains("Constraints") {
+            fields.insert("Constraints", unknown())
+        }
     }
 }
 
@@ -420,6 +426,13 @@ pub fn kind_for(
     }
 }
 
+priv fn validate_params(i: notation.Instance) fails { PlanError } {
+    validate_secrets(i)?
+    validate_container(i) catch {
+        fault => fail PlanError { message: "${i.id}: ${fault.message()}" },
+    }
+}
+
 priv fn check_type(resource: notation.Resource, record: Record) fails { PlanError } {
     if (record.category == "credential-source") != is_source(resource.kind) {
         fail PlanError { message: "${resource.id} changed between a credential source and a resource" }
@@ -451,6 +464,15 @@ pub fn check_change(
         }
     }
     let replace = change.decision.replaces()
+    if !replace && record.kind == "cloudflare/containers/ContainerApplication"
+        && record.params.get_view("Configuration") is .Some(previous)
+        && params.get_view("Configuration") is .Some(desired) && !has_unknown(desired) {
+        let before = cloudflare.container_application.network_mode(previous)
+        let after = cloudflare.container_application.network_mode(desired)
+        if before != after {
+            fail PlanError { message: "Cloudflare can't change the network mode of ${resource.id} from $before to $after. Keep $before or replace the application. Its containers stop until the replacement starts." }
+        }
+    }
     if options.override_loss_protection.contains(resource.id) || (partial && !replace)
         || (replace && !change.replace_fields.any({ f => f.known })) {
         return
@@ -552,7 +574,7 @@ pub fn make_plan(
         let instance = notation.Instance {
             id: resource.id.clone(), kind: resource.kind.clone(), params: node.params.clone(), outputs: Map.new(),
         }
-        validate_secrets(instance)?
+        validate_params(instance)?
         if is_source(resource.kind) {
             if applying || has_unknown(notation.value(node.params)) {
                 let _ = known.remove(resource.id)

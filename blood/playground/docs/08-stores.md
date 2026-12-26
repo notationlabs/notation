@@ -141,3 +141,29 @@ let _ = page.worker(
 The Worker and its classes share the same bindings. Each object has its own storage. `cloudflare.object_name()` gives the name of this object, here the value of `user`. `storage_list<T>(prefix)` lists matching keys and their values, and `storage_delete(key)` returns whether the key was there.
 
 Use `cloudflare.sql<Row>(query, args)?` for the object's [SQLite database](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). It decodes each row as a `Row` with `@derive(std.Json)`. Pass values for the query's `?` placeholders in a `Vec<std.json.Value>`.
+
+### Containers
+
+Set `container` on a namespace whose class runs an image.
+
+```blood
+let jobs = cloudflare.durable_object(
+    id: "jobs", class_name: "Job",
+    container: .Some(.{
+        image: .{ context: "../job" },
+        max_instances: 8,
+        instance_type: .Some(.Standard2),
+        constraints: .Some(.{ regions: [.WEUR, .EEUR], jurisdiction: .Some(.Eu) }),
+    }),
+)
+```
+
+Bind `jobs` on the Worker that exports `Job`. The class decides when to start the container and what to send it. The simulator doesn't run Docker.
+
+The context and an optional `dockerfile` path are relative to the project root. By default, deploy uses the Dockerfile in the context. Keep a context with symlinks outside the Blood package. The compiler rejects symlinks inside a package.
+
+Plan hashes paths, permissions, contents, link targets, the Dockerfile and `build_args`. It skips `.git` and includes files listed in `.dockerignore`. Keep secrets out of build arguments and `environment_variables`.
+
+Deploy uses Docker to build for `linux/amd64`, pushes to the account's Cloudflare registry and pins the application to the registry digest. A read, including a drift check, needs Containers Edit permission to obtain pull credentials. Deleting an image resource leaves the image in the registry.
+
+A new configuration rolls out to a quarter of the instances at a time. A change to `max_instances` or `constraints` alone updates the application in place. Changing the network mode requires replacement. The new application has to start its instances before they can serve requests.

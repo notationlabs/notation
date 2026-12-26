@@ -52,13 +52,9 @@ pub struct NameRule {
     pub ending: str = ""
 }
 
-/// A generated name without its random suffix. When a Worker has no state
-/// record, a matching name can warn us that it still hosts objects.
-pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
+pub fn name_part(base: str) -> str {
     let words: Vec<str> = []
     let word = ""
-    let parts = id.split(":")
-    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
     for c in std.text.lower(base).chars() {
         if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
             word.push_char(c)
@@ -69,7 +65,15 @@ pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
     if !word.is_empty() {
         words.push(word)
     }
-    let body = "${rule.prefix}$app--$stage--${std.text.join(words, "-")}"
+    std.text.join(words, "-")
+}
+
+/// A generated name without its random suffix. When a Worker has no state
+/// record, a matching name can warn us that it still hosts objects.
+pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
+    let parts = id.split(":")
+    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
+    let body = "${rule.prefix}$app--$stage--${name_part(base)}"
     let room = rule.max - 9 - rule.ending.len()
     if body.len() > room {
         body = body[0..room].clone()
@@ -170,10 +174,18 @@ pub fn at(value: std.json.Value, path: str) -> std.json.Value {
     found
 }
 
-/// Whether two values are the same. Unlike `==`, it ignores the order of the
-/// members of an object.
+/// TypeScript compares numbers by value. A Blood float such as 2.0
+/// comes back through the graph or a shared store as 2.
 pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
     match (a, b) {
+        (.Number { .. }, .Number { .. }) => {
+            if a == b {
+                return true
+            }
+            let .Some(n) = a.as_f64() else { return false }
+            // Preserve distinct large integers outside JavaScript's safe range.
+            n > -9007199254740992.0 && n < 9007199254740992.0 && b.as_f64() == .Some(n)
+        },
         (.Object { keys, values }, .Object { keys: others, .. }) => {
             if keys.len() != others.len() {
                 return false

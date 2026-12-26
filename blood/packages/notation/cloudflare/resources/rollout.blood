@@ -1,0 +1,106 @@
+namespace cloudflare.container_application
+
+// TypeScript: packages/cloudflare/src/api/containers.ts
+
+/// Cloudflare merges rollout targets. Clear removed fields with the values
+/// a new application gets by default.
+pub fn rollout_target(previous: std.json.Value, desired: std.json.Value) -> std.json.Value {
+    let before = notation.members(previous)
+    let target = notation.members(desired)
+    if before.contains("environment_variables") && !target.contains("environment_variables") {
+        let none: Vec<str> = []
+        target.insert("environment_variables", notation.value(none))
+    }
+    if before.contains("network") && !target.contains("network") {
+        target.insert("network", cloudflare.object([]))
+    }
+    if target.contains("instance_type") {
+        return notation.value(target)
+    }
+    if !target.contains("vcpu") && !target.contains("memory_mib") {
+        if before.contains("instance_type") || before.contains("vcpu") || before.contains("memory_mib") {
+            target.insert("instance_type", notation.value("lite"))
+        }
+        return notation.value(target)
+    }
+    if before.contains("vcpu") && !target.contains("vcpu") {
+        target.insert("vcpu", notation.value(0.0625f64))
+    }
+    if before.contains("memory_mib") && !target.contains("memory_mib") {
+        target.insert("memory_mib", notation.value(256u64))
+    }
+    if !target.contains("disk") && (before.contains("instance_type") || before.contains("disk")) {
+        target.insert("disk", cloudflare.object([("size_mb", notation.value(2000u64))]))
+    }
+    notation.value(target)
+}
+
+pub fn network_mode(config: std.json.Value) -> str {
+    if notation.at(config, "network.mode").as_str() is .Some(mode) {
+        return mode
+    }
+    if notation.at(config, "network.assign_ipv4").as_str() == .Some("predefined")
+        || notation.at(config, "network.assign_ipv6").as_str() == .Some("predefined") {
+        return "public"
+    }
+    "private"
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Configuration {
+    priv image: std.json.Value
+    priv instance_type: Option<cloudflare.InstanceType> = .None
+    priv vcpu: Option<f64> = .None
+    priv memory_mib: Option<f64> = .None
+    priv disk: Option<Disk> = .None
+    priv environment_variables: Vec<cloudflare.ContainerVariable> = []
+    priv network: Option<cloudflare.ContainerNetwork> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Disk {
+    priv size_mb: u64
+}
+
+pub fn validate_config(value: std.json.Value, resolved: bool) fails { notation.Fault } {
+    let config = (try std.json.decode<Configuration>(value.encode())).ok()
+        ?? fail .Refused("Invalid container configuration. Check the field names, network and instance type.")
+    if resolved && (config.image.as_str().is_none() || config.environment_variables.any({ v => v.value.as_str().is_none() })) {
+        fail .Refused("The image and environment variables of a container must be strings")
+    }
+    if config.vcpu is .Some(cpu) && cpu < 1.0 {
+        fail .Refused("Choose an instance type for a container with fewer than 1 vCPU")
+    }
+    if config.instance_type.is_some() && (config.vcpu.is_some() || config.memory_mib.is_some()) {
+        fail .Refused("Choose an instance type or set vcpu and memory_mib separately")
+    }
+    if config.disk is .Some(disk) {
+        if config.vcpu.is_none() || config.memory_mib.is_none() {
+            fail .Refused("Set disk only with vcpu and memory_mib")
+        }
+        if disk.size_mb < 512 {
+            fail .Refused("The disk must be at least 512 MB")
+        }
+    }
+}
+
+pub fn validate_constraints(value: std.json.Value) fails { notation.Fault } {
+    let limits = (try std.json.decode<cloudflare.ContainerConstraints>(value.encode())).ok()
+        ?? fail .Refused("Invalid container regions or jurisdiction")
+    if limits.regions.is_empty() && value.get_view("regions").is_some() {
+        fail .Refused("Set at least one region or leave regions out")
+    }
+    if limits.jurisdiction is .Some(place) {
+        for area in limits.regions {
+            let allowed = match place {
+                .Eu => area is .EEUR || area is .WEUR,
+                .Us | .Fedramp => area is .ENAM || area is .WNAM,
+            }
+            if !allowed {
+                fail .Refused("Each region must be in the jurisdiction. EU has EEUR and WEUR. US and FedRAMP have ENAM and WNAM.")
+            }
+        }
+    }
+}

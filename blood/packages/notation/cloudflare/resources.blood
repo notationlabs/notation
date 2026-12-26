@@ -6,6 +6,9 @@ namespace cloudflare
 /// `.None` for a type that isn't here.
 pub fn kind_of(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
     match kind {
+        "cloudflare/containers/ContainerApplication" => .Some(container_application.kind()),
+        "cloudflare/containers/ContainerRegistry" => .Some(container_registry.kind()),
+        "cloudflare/containers/ContainerImage" => .Some(container_image.kind()),
         "cloudflare/kv/KVNamespace" => .Some(kv_namespace.kind()),
         "cloudflare/kv/KVValue" => .Some(kv_value.kind()),
         "cloudflare/kv/KVJsonValue" => .Some(kv_value.kind()),
@@ -31,6 +34,8 @@ pub fn create(
     i: notation.Instance,
 ) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {
     match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.create(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.create(i)?,
         "cloudflare/kv/KVNamespace" => kv_namespace.create(i)?,
         "cloudflare/kv/KVValue" => kv_value.create(.Text, i)?,
         "cloudflare/kv/KVJsonValue" => kv_value.create(.Json, i)?,
@@ -51,6 +56,7 @@ pub fn create(
 /// returns that part.
 pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
     match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.find(i)?,
         "cloudflare/kv/KVNamespace" => kv_namespace.find(i)?,
         "cloudflare/secrets-store/SecretsStore" => secrets_store.find(i)?,
         _ => fail not_here(i),
@@ -60,6 +66,8 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } f
 /// The resource's params and outputs in Cloudflare.
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
     match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.read(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.read(i)?,
         "cloudflare/kv/KVNamespace" => kv_namespace.read(i)?,
         "cloudflare/kv/KVValue" => kv_value.read(.Text, i)?,
         "cloudflare/kv/KVJsonValue" => kv_value.read(.Json, i)?,
@@ -82,6 +90,7 @@ pub fn update(
     changed: Vec<str>,
 ) needs { Client, std.sys.Fs } fails { notation.Fault } {
     match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.update(i, changed)?,
         "cloudflare/kv/KVNamespace" => kv_namespace.update(i, changed)?,
         "cloudflare/kv/KVValue" => kv_value.update(.Text, i, changed)?,
         "cloudflare/kv/KVJsonValue" => kv_value.update(.Json, i, changed)?,
@@ -98,6 +107,9 @@ pub fn update(
 
 pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { Client } fails { notation.Fault } {
     match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.delete(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.delete(i)?,
+        "cloudflare/containers/ContainerImage" => {},
         "cloudflare/kv/KVNamespace" => kv_namespace.delete(i)?,
         "cloudflare/kv/KVValue" => kv_value.delete(i)?,
         "cloudflare/kv/KVJsonValue" => kv_value.delete(i)?,

@@ -48,7 +48,7 @@ priv fn is_file(i: notation.Instance) -> bool {
 }
 
 /// The real cloud.
-pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } {
+pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs, std.sys.Process, std.sys.Env } {
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         kind_of(kind, params)
     }
@@ -56,6 +56,8 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         if is_file(i) {
             Map.new()
+        } else if i.kind == "cloudflare/containers/ContainerImage" {
+            cloudflare.container_image.create(i)?
         } else if is_cloudflare(i) {
             cloudflare.create(i)?
         } else {
@@ -70,6 +72,8 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         if is_file(i) {
             read_file(i)?
+        } else if i.kind == "cloudflare/containers/ContainerImage" {
+            cloudflare.container_image.read(i)?
         } else if is_cloudflare(i) {
             cloudflare.read(i)?
         } else {

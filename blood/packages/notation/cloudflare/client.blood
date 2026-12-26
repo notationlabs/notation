@@ -131,6 +131,8 @@ priv fn is_missing(code: str) -> bool {
         "1001",
         // An API token.
         "1003",
+        // A container application or private registry.
+        "1609", "1701",
     ]
     codes.contains(code)
 }
@@ -299,4 +301,16 @@ pub fn sorted(value: std.json.Value, lists: bool) -> std.json.Value {
 pub fn in_order_of(i: notation.Instance, name: str, found: std.json.Value) -> std.json.Value {
     let declared = param(i, name)
     if sorted(declared, true) == sorted(found, true) { declared } else { found.clone() }
+}
+
+pub fn valid_dns_label(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") || name.ends_with("-") {
+        return false
+    }
+    for c in name.chars() {
+        if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') {
+            return false
+        }
+    }
+    true
 }
