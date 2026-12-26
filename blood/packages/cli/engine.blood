@@ -280,6 +280,7 @@ priv fn apply(
             }
             give_name(kind, wanted, resource.id, named, mut params)?
             fill_names(raw, mut params)
+            FrontEnd.check(resource, params, placeholder)?
             decision(resource, .Create, [], .None, placeholder)
             create(resource, config, params, retired, .None)?
             return true
@@ -291,6 +292,7 @@ priv fn apply(
     }
     give_name(kind, wanted, resource.id, record.params, mut params)?
     fill_names(raw, mut params)
+    FrontEnd.check(resource, params, placeholder)?
     let change = decide(kind, record, params, !full && options.replaces(resource.id),
         !just_created && !record.needs_read && options.detect_drift, placeholder)?
     if record.needs_read {
@@ -344,6 +346,9 @@ priv fn apply(
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
     }
     fill_names(raw, mut params)
+    if kind.name.is_some() {
+        FrontEnd.check(resource, params, placeholder)?
+    }
     if order == .CreateFirst {
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {

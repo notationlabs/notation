@@ -2,11 +2,17 @@ import {
   deployLookup,
   onlyReplaceChanges,
   resolveOutputRefs,
+  validateParams,
   type BaseResource,
   type OutputReadListener,
   type RecordedOutputs,
   type ResourceGroupRef,
 } from "@notation/resource";
+import {
+  assertNoHiddenCredential,
+  checkPlannedParams,
+} from "@notation/reconciler";
+import type { StateNode } from "@notation/state";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
@@ -38,7 +44,7 @@ export type GraphManifest = {
  */
 export type ParamsRequest = {
   id: string;
-  outputs: Record<string, unknown>;
+  outputs: Record<string, StateNode["output"]>;
   evaluation?: {
     recordedOutputs?: RecordedOutputs;
     apply: boolean;
@@ -100,9 +106,19 @@ export async function serveGraph(
     }
     return;
   }
-  await serveRequests<ParamsRequest | WriteFileRequest>(
+  await serveRequests<ParamsRequest | WriteFileRequest | CheckRequest>(
     channel,
     async (request) => {
+      if ("check" in request) {
+        const resource = resources.find(({ id }) => id === request.id);
+        if (!resource) {
+          throw new Error(`The app has no resource ${request.id}`);
+        }
+        await validateParams(resource, request.check, "deploy", {
+          partial: request.partial,
+        });
+        return {};
+      }
       if ("write" in request) {
         const resource = resources.find(({ id }) => id === request.id);
         if (
@@ -121,6 +137,12 @@ export async function serveGraph(
     },
   );
 }
+
+type CheckRequest = {
+  id: string;
+  check: Record<string, unknown>;
+  partial: boolean;
+};
 
 type WriteFileRequest = { id: string; write: string };
 
@@ -162,9 +184,16 @@ async function resolveParams(
     }
   };
   if (!evaluation?.apply) {
-    return {
-      params: await resource.planParams({ recordedOutputs, onOutputRead }),
-    };
+    assertNoHiddenCredential(resource);
+    const params = await resource.planParams({ recordedOutputs, onOutputRead });
+    const known = Object.hasOwn(outputs, id) ? outputs[id] : undefined;
+    await checkPlannedParams(
+      resource,
+      params,
+      known && { params: known },
+      "plan",
+    );
+    return { params };
   }
   const exclude = new Set(evaluation.exclude);
   const params = await resource.getParams({

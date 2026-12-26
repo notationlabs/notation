@@ -72,7 +72,7 @@ export function unknownNames(resource: BaseResource): Record<string, unknown> {
  */
 export function recordedNames(
   fields: NameField[],
-  stateNode: StateNode | undefined,
+  stateNode: Pick<StateNode, "params"> | undefined,
 ): Record<string, unknown> {
   return Object.fromEntries(
     fields

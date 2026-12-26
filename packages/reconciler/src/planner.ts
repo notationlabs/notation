@@ -1034,8 +1034,20 @@ export async function planKnownParams(
 }> {
   assertNoHiddenCredential(resource);
   const stateNode = await loadOutput(resource, state);
-  const names = nameFields(resource);
   const unnamed = await resource.planParams({ recordedOutputs });
+  const params = await checkPlannedParams(resource, unnamed, stateNode, point);
+  return { stateNode, params, unnamed };
+}
+
+/** Run the provider's schema and the app's checks even when another engine
+ * chooses the physical name. A missing name stays unknown until deploy. */
+export async function checkPlannedParams(
+  resource: BaseResource,
+  unnamed: Record<string, unknown>,
+  stateNode: Pick<StateNode, "params"> | undefined,
+  point: "plan" | "deploy",
+) {
+  const names = nameFields(resource);
   assertNamesNotSupplied(resource, names, unnamed);
   const params = fillPhysicalNames(unnamed, {
     ...unknownNames(resource),
@@ -1043,5 +1055,5 @@ export async function planKnownParams(
   });
   await validateParams(resource, params, point);
   assertNoReplaceOnlyCredential(resource, params);
-  return { stateNode, params, unnamed };
+  return params;
 }
