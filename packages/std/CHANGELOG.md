@@ -1,5 +1,13 @@
 # @notation/std
 
+## 0.39.0
+
+### Patch Changes
+
+- @notation/core@0.39.0
+- @notation/resource@0.39.0
+- @notation/utils@0.39.0
+
 ## 0.38.0
 
 ### Patch Changes
