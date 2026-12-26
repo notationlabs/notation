@@ -279,9 +279,15 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> First needs { s
     fail .Failed("there is no function called ${asked.first}")
 }
 
+priv fn cleanup() needs { std.sys.Fs, std.sys.Stdio } {
+    try { notation.host.clear_programs()? } catch {
+        notation.host.ProgramError { message } => std.sys.Stdio.eprintln(message),
+    }
+}
+
 /// Runs the function that is asked for, then each function that receives a
 /// message it sent.
-priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { SimError } {
+priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { SimError } {
     // The sim makes no cloud calls, so it doesn't ask for a real account.
     let manifest = try {
         notation.host.manifest(asked.stage, ["CLOUDFLARE_ACCOUNT_ID=sim"])?
@@ -300,7 +306,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     if waiting.is_empty() {
         return []
     }
-    defer notation.host.clear_programs()
+    defer cleanup()
     write_program(manifest)?
     let store = load_store(manifest)?
     let steps: Vec<Step> = []
@@ -350,7 +356,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     steps
 }
 
-priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { SimError } {
+priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { SimError } {
     let words: Vec<str> = []
     let headers: Map<str, str> = Map.new()
     let claims: Option<str> = .None

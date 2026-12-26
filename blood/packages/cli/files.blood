@@ -16,7 +16,7 @@ priv fn needs_builder(resource: notation.Resource) -> bool {
 
 /// The TypeScript packager fixes the archive's time and compression. Reusing
 /// it keeps the same source file from producing a different Lambda hash.
-priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let build = false
     for resource in mut wanted.resources {
         if resource.kind == "std/fs/File" && !resource.params.contains("sourceSha256")
@@ -90,7 +90,7 @@ priv fn file_request(
 priv fn write_blood_file(
     resource: notation.Resource,
     params: Map<str, std.json.Value>,
-) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let request = file_request(resource, params)?
     if resource.build is .Some(file) {
         let program = start_program(file.client, ["graph", "--files"])?

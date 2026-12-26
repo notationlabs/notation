@@ -30,7 +30,7 @@ priv struct Holder {
 /// them. `deployment` is the app and the stage, such as `shop:dev`, and `run` is
 /// a new ID for this run of the CLI.
 pub layer State.Sqlite(move path: str, move deployment: str, move run: str): State needs {
-    std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.sys.Fs, std.sys.Clock, std.sys.Random, Progress
 } {
     let file: str = same_text(path)
     let id: str = same_text(deployment)
@@ -98,8 +98,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
                 text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
             ])?
         } catch {
-            // The lease ends by itself.
-            EngineError { .. } => (),
+            EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
         }
     }
 }

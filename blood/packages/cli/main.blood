@@ -436,6 +436,9 @@ priv fn start(request: Request) needs {
 pub fn main() -> u8 needs {
     std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
 } {
+    // A closed log reader must not kill a task between a cloud write
+    // and the corresponding state write.
+    std.sys.Process.ignore_sigpipe()
     try {
         let args = std.os.args()
         if args.contains("--help") || args.contains("-h") {

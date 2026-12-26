@@ -28,7 +28,7 @@ priv fn ask_check(
     args.push(infra_program(mode))
     let child = std.sys.spawn_io(std.sys.Command {
         program: "env", args: move args, cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
-    }, std.sys.SpawnOptions.piped()) catch {
+    }, protocol_pipes()) catch {
         std.sys.IoError { .. } => fail EngineError { message: "Could not start the check for ${input.id}" },
     }
     if (try child.write_all(std.bytes.of_str(std.json.encode(input)))).is_err() {

@@ -52,7 +52,7 @@ priv struct StateRequest {
 
 /// The TypeScript client stays connected to the coordinator until the
 /// command ends. It renews the lease while this process calls the cloud.
-pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process } fails { EngineError } {
+pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process, Progress } fails { EngineError } {
     let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment)?
     defer close_program(move program)
 
@@ -89,14 +89,17 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
     }
 
     fn unlock() {
-        // Closing the connection also releases the lease.
-        let _ = try state_request(program, notation.value(StateRequest { op: "unlock" }))
+        try {
+            let _ = state_request(program, notation.value(StateRequest { op: "unlock" }))?
+        } catch {
+            EngineError { message, .. } => Progress.line("Closing the connection to release the deployment lease. $message"),
+        }
     }
 }
 
 priv fn state_request(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
+) -> std.json.Value fails { EngineError } {
     ask_program(program, request) catch {
         EngineError { message, .. } => fail EngineError { message, stop: true },
     }
@@ -106,7 +109,7 @@ priv fn open_state(
     client: str,
     move args: Vec<str>,
     deployment: str,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, Progress } fails { EngineError } {
     let program = start_program(client, move args)?
     let line = try {
         std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }

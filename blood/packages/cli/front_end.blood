@@ -212,6 +212,14 @@ priv fn open_program(
     start_program(NOTATION_JS, move args)?
 }
 
+/// Only stdout carries the protocol. Forward diagnostics as they happen,
+/// including while a provider is waiting for a network response.
+priv fn protocol_pipes() -> std.sys.SpawnOptions {
+    let pipes = std.sys.SpawnOptions.piped()
+    pipes.stderr = .Inherit
+    pipes
+}
+
 priv fn start_program(
     executable: str,
     move args: Vec<str>,
@@ -221,9 +229,9 @@ priv fn start_program(
         args: move args,
         cwd: "",
         stdout: .Capture,
-        stderr: .Capture,
+        stderr: .Inherit,
         timeout_ns: 0,
-    }, std.sys.SpawnOptions.piped()) catch {
+    }, protocol_pipes()) catch {
         std.sys.IoError { .. } => fail EngineError {
             message: "could not run $executable. Install the app's packages first",
         },
@@ -253,29 +261,25 @@ priv fn ask_program(
 
 priv fn close_program(
     move program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
-) needs { std.sys.Process } {
+) needs { std.sys.Process, Progress } {
     std.sync.Shared.release_mutex_with(move program) { move child =>
         // The end of its input ends the program.
-        try { let _ = (move child).close_exit()? } catch { std.sys.IoError { .. } => () }
+        if (try (move child).close_exit()).is_err() {
+            Progress.line("Could not wait for the TypeScript process to exit")
+        }
     }
 }
 
-/// Reads a line that the program prints. If it ends instead, this fails with what
-/// it said.
 priv fn read_line(mut child: std.sys.IoChild) -> str fails { EngineError } {
     let line = std.bytes.Bytes.new()
-    let said = std.bytes.Bytes.new()
     let text = try {
         while !is_line(line) && child.read_stdout_some(mut line)? > 0 {}
-        if !is_line(line) {
-            while child.read_stderr_some(mut said)? > 0 {}
-        }
         line.to_str()?
     } catch {
         std.sys.IoError { .. } | std.Malformed { .. } => fail EngineError { message: "could not read from $NOTATION_JS" },
     }
     if !is_line(line) {
-        fail EngineError { message: (said.to_str() ?? "").trim() }
+        fail EngineError { message: "$NOTATION_JS ended without a reply" }
     }
     text
 }

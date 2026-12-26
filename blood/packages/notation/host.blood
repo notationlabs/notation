@@ -53,13 +53,16 @@ pub const WORKER_DIR: str = ".notation/worker"
 
 /// Deletes the programs that `sim` and `notation` wrote. If the app changes, a
 /// program that is left there can stop the app from compiling.
-pub fn clear_programs() needs { std.sys.Fs } {
+pub fn clear_programs() needs { std.sys.Fs } fails { ProgramError } {
     let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR, WORKER_DIR]
     for dir in dirs {
-        if std.sys.Fs.exists(dir) ?? false {
-            try { std.sys.Fs.remove_tree(dir)? } catch {
-                std.sys.IoError { .. } => (),
+        try {
+            if std.sys.Fs.exists(dir)? {
+                std.sys.Fs.remove_tree(dir)?
             }
+        } catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { .. } => fail ProgramError { message: "Could not clear the generated files in $dir" },
         }
     }
 }
@@ -83,7 +86,7 @@ pub fn manifest(
     stage: Option<str>,
     env: Vec<str> = [],
 ) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { ProgramError } {
-    clear_programs()
+    clear_programs()?
     let settings = env.clone()
     if stage is .Some(name) {
         settings.push("NOTATION_STAGE=$name")

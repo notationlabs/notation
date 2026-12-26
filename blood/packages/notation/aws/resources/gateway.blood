@@ -99,7 +99,11 @@ priv fn find(
     let next = ""
     let match_id: Option<std.json.Value> = .None
     while true {
-        let page = call("GET", if next.is_empty() { path.clone() } else { "$path?nextToken=${aws.percent(next)}" }, Map.new())?
+        let page = if next.is_empty() {
+            call("GET", path, Map.new())?
+        } else {
+            call("GET", "$path?nextToken=${aws.percent(next)}", Map.new())?
+        }
         for item in notation.items(page.get_cloned("Items") ?? .Null) {
             let found = renamed(notation.members(item), true)
             if (found.get_cloned(name) ?? .Null).as_str() == .Some(value.clone()) {

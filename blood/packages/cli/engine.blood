@@ -158,7 +158,7 @@ priv fn delete_instance(i: notation.Instance, moved: Vec<str> = []) needs { Clou
     State.renew()?
     try { Cloud.delete(i, dependents)? } catch {
         // It is gone already.
-        notation.Fault.NotFound(_) => (),
+        notation.Fault.NotFound(_) => return,
         fault => fail failed(i, "delete", fault),
     }
 }

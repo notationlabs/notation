@@ -49,7 +49,11 @@ pub shareable service Progress {
 
 priv fn print_line(text: str) needs { std.sys.Stdio } {
     // A reader such as `head` can close the pipe before the deploy finishes.
-    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => () }
+    try {
+        let _ = std.sys.Stdio.write_out_or_broken_pipe("$text\n")?
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not write the deployment log"),
+    }
 }
 
 pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sys.Stdio } {

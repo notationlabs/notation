@@ -108,7 +108,7 @@ priv struct StateFile {
 }
 
 /// Keeps the records in the JSON file at `path`, for the fake cloud.
-pub layer State.File(move path: str): State needs { std.sys.Fs } {
+pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     let file: str = same_text(path)
 
     let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
@@ -148,9 +148,10 @@ pub layer State.File(move path: str): State needs { std.sys.Fs } {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
             std.sys.Fs.close(std.sys.Fs.open("$file.lock", .CreateNew)?)?
         } catch {
-            std.sys.IoError { .. } => fail EngineError {
+            std.sys.IoError { kind: .Exists, .. } => fail EngineError {
                 message: "Another deploy is running. If it isn't, because it was stopped, delete $file.lock",
             },
+            std.sys.IoError { .. } => fail EngineError { message: "Could not create $file.lock. Check directory permissions." },
         }
         .None
     }
@@ -158,7 +159,9 @@ pub layer State.File(move path: str): State needs { std.sys.Fs } {
     fn renew() fails { EngineError } {}
 
     fn unlock() {
-        try { std.sys.Fs.remove("$file.lock")? } catch { std.sys.IoError { .. } => () }
+        if (try std.sys.Fs.remove("$file.lock")).is_err() {
+            Progress.line("Could not remove $file.lock. Check the permissions before the next deploy.")
+        }
     }
 }
 
