@@ -42,7 +42,7 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
         if (std.sys.Env.var("CLOUDFLARE_API_TOKEN") ?? "").is_empty() {
             fail .Refused("Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a Worker.")
         }
-        let output = run_curl(curl_args(call), call.body)?
+        let output = notation.run_curl(curl_args(call), call.body)?
         let reason = output.stderr.trim()
         match output.status {
             .Code(0) => (),
@@ -98,32 +98,6 @@ priv fn curl_args(call: Call) -> Vec<str> {
     }
     args.push("https://api.cloudflare.com/client/v4${call.path}")
     args
-}
-
-priv fn run_curl(
-    move args: Vec<str>,
-    input: str,
-) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
-    let child = std.sys.spawn_io(std.sys.Command {
-        program: "curl",
-        args: move args,
-        cwd: "",
-        stdout: .Capture,
-        stderr: .Capture,
-        timeout_ns: 0,
-    }, std.sys.SpawnOptions.piped()) catch {
-        std.sys.IoError { .. } => fail .Refused("could not run curl"),
-    }
-    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
-    if !written {
-        // `curl` reads all of its input before it connects. It must not take a
-        // part of the body for the whole.
-        std.sys.IoChild.abort(move child)
-        fail .Refused("could not give the request to curl")
-    }
-    std.sys.IoChild.close(move child) catch {
-        std.sys.IoError { .. } => fail .Unknown("curl stopped before Cloudflare answered"),
-    }
 }
 
 /// A call that failed.

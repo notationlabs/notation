@@ -5,6 +5,7 @@ namespace aws.role
 pub fn kind() -> notation.Kind {
     let defaults: Map<str, std.json.Value> = Map.new()
     defaults.insert("Description", notation.value(""))
+    defaults.insert("PermissionsBoundary", .Null)
     defaults.insert("MaxSessionDuration", notation.value(3600u64))
     notation.Kind {
         name: .Some(notation.NameRule { param: "RoleName", max: 64 }),
@@ -22,21 +23,46 @@ pub fn iam(
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let _ = iam("CreateRole", i.params)?
+    let _ = iam("CreateRole", notation.pick(i.params, [
+        "RoleName", "AssumeRolePolicyDocument", "Description", "MaxSessionDuration", "Path", "PermissionsBoundary",
+    ]))?
     Map.new()
 }
 
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let xml = iam("GetRole", notation.pick(i.params, ["RoleName"]))?
     let out: Map<str, std.json.Value> = Map.new()
-    let names: Vec<str> = ["RoleName", "Arn", "RoleId", "Description"]
+    let names: Vec<str> = ["RoleName", "Arn", "RoleId", "Description", "Path"]
     for name in names {
-        out.insert(name.clone(), notation.value(aws.between(xml, "<$name>", "</$name>")))
+        out.insert(name.clone(), notation.value(xml_text(xml, name)))
+    }
+    let created = xml_text(xml, "CreateDate")
+    if !created.is_empty() {
+        out.insert("CreateDate", aws.date_value(created))
+    }
+    let boundary = xml_text(xml, "PermissionsBoundaryArn")
+    out.insert("PermissionsBoundary", if boundary.is_empty() { .Null } else { notation.value(boundary) })
+    let last = xml_text(xml, "RoleLastUsed")
+    if !last.is_empty() {
+        let used: Map<str, std.json.Value> = Map.new()
+        if !xml_text(last, "LastUsedDate").is_empty() {
+            used.insert("LastUsedDate", aws.date_value(xml_text(last, "LastUsedDate")))
+        }
+        if !xml_text(last, "Region").is_empty() {
+            used.insert("Region", notation.value(xml_text(last, "Region")))
+        }
+        out.insert("RoleLastUsed", notation.value(used))
     }
     let seconds = std.num.parse_u64(aws.between(xml, "<MaxSessionDuration>", "</MaxSessionDuration>")) ?? 3600
     out.insert("MaxSessionDuration", notation.value(seconds))
     out.insert("AssumeRolePolicyDocument", notation.value(document(xml, "AssumeRolePolicyDocument").encode()))
     out
+}
+
+priv fn xml_text(xml: str, name: str) -> str {
+    aws.between(xml, "<$name>", "</$name>")
+        .replace("&quot;", "\"").replace("&apos;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
 /// A policy document in the XML, which IAM encodes as in a URL.
@@ -49,10 +75,10 @@ pub fn document(xml: str, name: str) -> std.json.Value {
 
 pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
     if changed.contains("Description") || changed.contains("MaxSessionDuration") {
-        let params = notation.pick(i.params, ["RoleName", "Description", "MaxSessionDuration"])
-        for name in kind().defaults.keys_view() {
-            if !params.contains(name) {
-                params.insert(name.clone(), kind().defaults.get_cloned(name) ?? .Null)
+        let params = notation.pick(i.params, ["RoleName"])
+        for name in ["Description", "MaxSessionDuration"] {
+            if changed.contains(name) {
+                params.insert(name.clone(), i.params.get_cloned(name) ?? kind().defaults.get_cloned(name) ?? .Null)
             }
         }
         let _ = iam("UpdateRole", params)?
@@ -61,6 +87,16 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fail
         let params = notation.pick(i.params, ["RoleName"])
         params.insert("PolicyDocument", i.get("AssumeRolePolicyDocument") ?? .Null)
         let _ = iam("UpdateAssumeRolePolicy", params)?
+    }
+    if changed.contains("PermissionsBoundary") {
+        let params = notation.pick(i.params, ["RoleName", "PermissionsBoundary"])
+        if params.contains("PermissionsBoundary") {
+            let _ = iam("PutRolePermissionsBoundary", params)?
+        } else {
+            let _ = iam("DeleteRolePermissionsBoundary", params) catch {
+                fault => if fault is .NotFound(_) { "" } else { fail fault },
+            }
+        }
     }
 }
 

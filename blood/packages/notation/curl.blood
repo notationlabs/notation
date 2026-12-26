@@ -1,0 +1,28 @@
+namespace notation
+
+/// Sends request bodies on stdin. They can hold secrets or a whole program.
+pub fn run_curl(
+    move args: Vec<str>,
+    input: str,
+) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "curl",
+        args: move args,
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail .Refused("could not run curl"),
+    }
+    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
+    if !written {
+        // `curl` reads all of its input before it connects. It must not take a
+        // part of the body for the whole.
+        std.sys.IoChild.abort(move child)
+        fail .Refused("could not give the request to curl")
+    }
+    std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail .Unknown("curl stopped before the server answered"),
+    }
+}

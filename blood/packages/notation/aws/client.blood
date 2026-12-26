@@ -12,8 +12,6 @@ pub struct Call {
     pub path: str = "/"
     pub headers: Vec<str> = []
     pub body: str = ""
-    /// A file that has the body, for a body that is too big for a command line.
-    pub body_file: Option<str> = .None
 }
 
 pub struct Answer {
@@ -54,7 +52,7 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
         let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
         let signed_for = if global { "us-east-1" } else { home }
         let args: Vec<str> = [
-            "--silent", "--show-error",
+            "--disable", "--silent", "--show-error",
             "--connect-timeout", "20",
             "--max-time", "120",
             "--request", call.method.clone(),
@@ -74,12 +72,9 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
             args.push("--header")
             args.push(header.clone())
         }
-        if call.body_file is .Some(path) {
+        if !call.body.is_empty() {
             args.push("--data-binary")
-            args.push("@$path")
-        } else if !call.body.is_empty() {
-            args.push("--data-raw")
-            args.push(call.body.clone())
+            args.push("@-")
         }
         // The AWS SDK escapes the path again when it signs. curl signs its
         // URL as given. Send the original path and leave the query alone.
@@ -91,16 +86,7 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
         } else {
             args.push("https://$host${call.path}")
         }
-        let output = std.sys.Process.run_status(std.sys.Command {
-            program: "curl",
-            args: move args,
-            cwd: "",
-            stdout: .Capture,
-            stderr: .Capture,
-            timeout_ns: 0,
-        }) catch {
-            std.sys.IoError { .. } => fail .Refused("could not run curl"),
-        }
+        let output = notation.run_curl(move args, call.body)?
         let end = output.stdout.rfind("\n") ?? 0
         let last = output.stdout[end..output.stdout.len()].trim()
         let words = last.split(" ")
@@ -307,4 +293,13 @@ pub fn percent(text: str) -> str {
         }
     }
     out.to_str() ?? ""
+}
+
+/// The TypeScript durable value codec stores a Date as its UTC ISO string.
+pub fn date_value(iso: str) -> std.json.Value {
+    let out: Map<str, std.json.Value> = Map.new()
+    let text = if iso.len() == 20 && iso.ends_with("Z") { "${iso[0..19]}.000Z" } else { iso.clone() }
+    out.insert("$$type", notation.value("date"))
+    out.insert("value", notation.value(text))
+    notation.value(out)
 }

@@ -20,13 +20,28 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Clie
 }
 
 pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let query = "EventSourceArn=${aws.percent(i.text("EventSourceArn"))}&FunctionName=${i.text("FunctionName")}"
-    let page = aws.function.lambda("GET", "$API?$query", Map.new())?
-    for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
-        // A deleted mapping stays in the list for a while.
-        if notation.at(mapping, "State").as_str() != .Some("Deleting") {
-            return notation.pick(notation.members(mapping), ["UUID"])
+    let query = "EventSourceArn=${aws.percent(i.text("EventSourceArn"))}&FunctionName=${aws.percent(i.text("FunctionName"))}"
+    let marker = ""
+    let found: Map<str, std.json.Value> = Map.new()
+    while true {
+        let page = aws.function.lambda("GET", "$API?$query$marker", Map.new())?
+        for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
+            if notation.at(mapping, "State").as_str() == .Some("Deleting") {
+                continue
+            }
+            if found.contains("UUID") {
+                fail .Refused("Several event source mappings match ${i.text("EventSourceArn")} and ${i.text("FunctionName")}")
+            }
+            found = notation.pick(notation.members(mapping), ["UUID"])
         }
+        let next = notation.at(page, "NextMarker").as_str() ?? ""
+        if next.is_empty() {
+            break
+        }
+        marker = "&Marker=${aws.percent(next)}"
+    }
+    if found.contains("UUID") {
+        return found
     }
     fail .NotFound("${i.text("FunctionName")} doesn't read ${i.text("EventSourceArn")}")
 }
@@ -36,11 +51,18 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     while true {
         let mapping = aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
         let state = notation.at(mapping, "State").as_str() ?? ""
-        if state == "Enabled" || state == "Disabled" {
+        let pending: Vec<str> = ["Creating", "Enabling", "Disabling", "Updating", "Deleting"]
+        if !pending.contains(state) {
             let out = notation.pick(notation.members(mapping), [
-                "UUID", "EventSourceArn", "FunctionArn", "BatchSize", "MaximumBatchingWindowInSeconds",
+                "UUID", "EventSourceMappingArn", "EventSourceArn", "FunctionArn", "BatchSize", "MaximumBatchingWindowInSeconds",
                 "FunctionResponseTypes", "ScalingConfig", "State",
             ])
+            if !out.contains("ScalingConfig") {
+                out.insert("ScalingConfig", notation.value(Map.new<str, str>()))
+            }
+            if !out.contains("FunctionResponseTypes") {
+                out.insert("FunctionResponseTypes", notation.value(Vec.new<str>()))
+            }
             out.insert("Enabled", notation.value(state == "Enabled"))
             return out
         }
@@ -53,8 +75,10 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fail
     let params: Map<str, std.json.Value> = Map.new()
     for name in changed {
         let default_value = match name {
-            // The default for a queue.
-            "BatchSize" => notation.value(10u64),
+            "BatchSize" => {
+                let service = i.text("EventSourceArn").split(":").get_cloned(2) ?? ""
+                notation.value(if service == "sqs" || service == "mq" { 10u64 } else { 100u64 })
+            },
             "MaximumBatchingWindowInSeconds" => notation.value(0u64),
             "Enabled" => notation.value(true),
             "FunctionResponseTypes" => notation.value(Vec.new<str>()),
