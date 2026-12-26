@@ -32,7 +32,7 @@ priv fn run_typescript(
     }) catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not start $cli from @notation/cli" },
     }
-    if !(try child.write_all(std.bytes.of_str(std.json.encode(wanted)))).is_ok() {
+    if !(try child.write_all(std.bytes.of_str(std.json.encode(provider_graph(wanted))))).is_ok() {
         std.sys.IoChild.abort(move child)
         fail EngineError { message: "could not send the graph to $cli" }
     }

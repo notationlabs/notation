@@ -90,47 +90,8 @@ export async function bloodDeployment(stage?: string): Promise<Deployment> {
   };
 }
 
-// The provider's deriveParams reads named dependencies. The corresponding
-// Blood params already refer to the resource that supplies each one.
-const dependencyFields: Record<string, Record<string, string>> = {
-  "aws/lambda/LambdaFunction": { role: "Role", zipFile: "CodeFilePath" },
-  "aws/lambda/LambdaFunctionConcurrency": { lambda: "FunctionName" },
-  "aws/lambda/LambdaPermission": { lambda: "FunctionName" },
-  "aws/lambda/LambdaRolePolicyAttachment": { role: "RoleName" },
-  "aws/apiGateway/Stage": { api: "ApiId" },
-  "aws/apiGateway/Authorizer": { api: "ApiId" },
-  "aws/apiGateway/LambdaIntegration": {
-    api: "ApiId",
-    lambda: "IntegrationUri",
-  },
-  "aws/apiGateway/Route": {
-    api: "ApiId",
-    lambdaIntegration: "Target",
-    auth: "AuthorizerId",
-  },
-  "cloudflare/containers/ContainerApplication": { script: "ScriptName" },
-  "cloudflare/kv/KVValue": { namespace: "NamespaceId" },
-  "cloudflare/kv/KVJsonValue": { namespace: "NamespaceId" },
-  "cloudflare/r2/R2CustomDomain": { bucket: "BucketName" },
-  "cloudflare/r2/R2PublicAccess": { bucket: "BucketName" },
-  "cloudflare/r2/R2LifecycleRule": { bucket: "BucketName" },
-  "cloudflare/secrets-store/SecretsStoreSecret": { store: "StoreId" },
-  "cloudflare/workers/WorkerScript": { code: "CodeFilePath" },
-  "cloudflare/workers/WorkerSubdomain": { script: "ScriptName" },
-};
-
 function isObject(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function outputId(value: unknown): string | undefined {
-  if (!isObject(value)) return;
-  if (isObject(value.$output) && typeof value.$output.resource === "string") {
-    return value.$output.resource;
-  }
-  if (Array.isArray(value.$text)) {
-    return value.$text.map(outputId).find(Boolean);
-  }
 }
 
 type Owner = Pick<BaseResource, "id" | "outputRef" | "credentials">;
@@ -216,32 +177,8 @@ function options<T extends Owner>(
 ) {
   const dependencies: Record<string, T> = {};
   const config = { ...node.params };
-  for (const [name, field] of Object.entries(
-    dependencyFields[node.type] ?? {},
-  )) {
-    const target = outputId(config[field]);
-    if (target) {
-      dependencies[name] = lookup(target);
-      // deriveParams fills this field from the dependency's current output.
-      delete config[field];
-    }
-  }
   for (const [name, target] of Object.entries(node.dependencies ?? {})) {
     dependencies[name] = lookup(target);
-  }
-  if (node.type.startsWith("cloudflare/")) delete config.AccountId;
-  if (node.type === "cloudflare/containers/ContainerImage") {
-    delete config.Tag;
-  }
-  if (
-    node.type === "cloudflare/containers/ContainerApplication" &&
-    dependencies.script
-  ) {
-    delete config.ClassName;
-  }
-  if (node.type === "cloudflare/workers/WorkerScript" && dependencies.code) {
-    delete config.MainModule;
-    delete config.CodeSha256;
   }
   return { config, dependencies };
 }
@@ -274,10 +211,6 @@ async function declareBloodGraph(manifest: Manifest) {
     const Resource = registry.get(type);
     if (!Resource) throw new Error(`No installed provider exports ${type}`);
     const { config, dependencies } = options(node, lookup);
-    for (const [field, values] of Object.entries(node.collected ?? {})) {
-      if (values.base === undefined) delete config[field];
-      else config[field] = values.base;
-    }
     return new Resource(id, {
       config: input(config, lookup) as Fields,
       dependencies,
@@ -337,7 +270,6 @@ async function declareStateless(manifest: Manifest) {
   collect<Driver>(manifest, (node, lookup) => {
     const Driver = classes.get(node.id)!;
     const { config, dependencies } = options(node, lookup);
-    if (node.type === "std/fs/File") delete config.sourceSha256;
     if (node.type === "cloudflare/workers/WorkerScript") {
       if (!node.identity) throw new Error(`${node.id} needs a name and owner`);
       if (

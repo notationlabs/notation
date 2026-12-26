@@ -180,13 +180,17 @@ pub fn resolve_params(
     resource: notation.Resource,
     known: Map<str, notation.Instance>,
     evaluation: Evaluation,
-) -> Map<str, std.json.Value> needs { Cloud } fails { EngineError } {
+) -> Inputs needs { Cloud } fails { EngineError } {
+    let config: Map<str, std.json.Value> = Map.new()
     let out: Map<str, std.json.Value> = Map.new()
     for name in resource.params.keys_view() {
         let field: Option<std.json.Value> = .None
         if resource.collected.get_view(name) is .Some(inputs) {
             if inputs.base is .Some(base) {
                 field = resolve(base, resource, known, evaluation)?
+                if field is .Some(value) {
+                    config.insert(name.clone(), value.clone())
+                }
             }
             for part in inputs.parts {
                 if !evaluation.exclude.is_empty() && notation.references(part, false).any({ ref => evaluation.exclude.contains(ref.resource)
@@ -206,6 +210,9 @@ pub fn resolve_params(
             }
         } else if resource.params.get_view(name) is .Some(value) {
             field = resolve(value, resource, known, evaluation)?
+            if field is .Some(resolved) {
+                config.insert(name.clone(), resolved.clone())
+            }
         }
         if field is .Some(value) {
             out.insert(name.clone(), move value)
@@ -214,7 +221,8 @@ pub fn resolve_params(
     if !evaluation.apply {
         cautious_worker_params(resource.kind, mut out)
     }
-    out
+    let _ = provider_config(resource, mut config)
+    Inputs { config, params: out }
 }
 
 /// TypeScript's cautiousPlanParams leaves unconfigured fields unknown
@@ -564,7 +572,7 @@ pub fn make_plan(
             diff: .None,
             replace_fields: [],
             replace_order: .None,
-            params: FrontEnd.params(resource, known, evaluation)?,
+            params: FrontEnd.params(resource, known, evaluation)?.params,
             depends_on: resource.depends_on.clone(),
         }
         let previous = record_of(records, resource.id)

@@ -2,6 +2,13 @@ namespace notation.cli
 
 // TypeScript: `serveGraph` in packages/core/src/orchestrator/serve-graph.ts
 
+/// The original config reconstructs a resource after it leaves the graph.
+/// Params also include values derived by the provider or contributed by peers.
+pub struct Inputs {
+    pub config: Map<str, std.json.Value> = Map.new()
+    pub params: Map<str, std.json.Value>
+}
+
 /// The app's infra program, in the language that the app is written in. The rest
 /// of the engine doesn't know which one that is.
 pub shareable service FrontEnd {
@@ -18,7 +25,7 @@ pub shareable service FrontEnd {
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
-    ) -> Map<str, std.json.Value> fails { EngineError }
+    ) -> Inputs fails { EngineError }
 }
 
 @derive(Copy, Eq)
@@ -73,7 +80,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
-    ) -> Map<str, std.json.Value> fails { EngineError } {
+    ) -> Inputs fails { EngineError } {
         resolve_params(resource, known, evaluation)?
     }
 }
@@ -112,12 +119,18 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
-    ) -> Map<str, std.json.Value> fails { EngineError } {
+    ) -> Inputs fails { EngineError } {
         let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
         let params = answer.get_view("params") ?? fail EngineError {
             message: "$NOTATION_JS did not print the params of ${resource.id}",
         }
-        notation.members(from_durable(params))
+        if evaluation.apply && answer.get_view("config").is_none() {
+            fail EngineError { message: "$NOTATION_JS did not return the config of ${resource.id}. Update @notation/cli." }
+        }
+        Inputs {
+            config: notation.members(from_durable(notation.at(answer, "config"))),
+            params: notation.members(from_durable(params)),
+        }
     }
 }
 

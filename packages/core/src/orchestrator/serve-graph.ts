@@ -1,6 +1,8 @@
 import {
+  deployLookup,
   isCredentialRef,
   onlyReplaceChanges,
+  resolveOutputRefs,
   type BaseResource,
   type OutputReadListener,
   type RecordedOutputs,
@@ -45,7 +47,7 @@ export type ParamsRequest = {
 };
 
 export type ParamsResponse =
-  { params: unknown; error?: undefined } | { error: string };
+  { params: unknown; config?: unknown; error?: undefined } | { error: string };
 
 /**
  * Lets an engine that isn't written in TypeScript deploy an app that is. Writes
@@ -109,9 +111,7 @@ export async function serveGraph(
           resource.create(params, {} as never),
         );
       }
-      return {
-        params: await resolveParams(resources, request),
-      };
+      return resolveParams(resources, request);
     },
   );
 }
@@ -156,14 +156,24 @@ async function resolveParams(
     }
   };
   if (!evaluation?.apply) {
-    return resource.planParams({ recordedOutputs, onOutputRead });
+    return {
+      params: await resource.planParams({ recordedOutputs, onOutputRead }),
+    };
   }
   const exclude = new Set(evaluation.exclude);
-  return resource.getParams({
+  const params = await resource.getParams({
     recordedOutputs,
     onOutputRead,
-    excludeContributionsFrom: new Set(resources.filter((r) => exclude.has(r.id))),
+    excludeContributionsFrom: new Set(
+      resources.filter((r) => exclude.has(r.id)),
+    ),
   });
+  // A delete reconstructs the resource with its original config. Params
+  // also contain derived fields and contributions from other resources.
+  return {
+    params,
+    config: resolveOutputRefs(resource.config ?? {}, deployLookup),
+  };
 }
 
 function assertPortable(resource: BaseResource) {

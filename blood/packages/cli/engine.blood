@@ -243,7 +243,9 @@ priv fn apply(
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
-    let raw = FrontEnd.params(resource, known, evaluation)?
+    let inputs = FrontEnd.params(resource, known, evaluation)?
+    let raw = inputs.params
+    let config = inputs.config
     let params = raw.clone()
     for name in params.keys_view() {
         if has_unknown(params.get_cloned(name) ?? .Null) {
@@ -279,7 +281,7 @@ priv fn apply(
             give_name(kind, wanted, resource.id, named, mut params)?
             fill_names(raw, mut params)
             decision(resource, .Create, [], .None, placeholder)
-            create(resource, params, retired, .None)?
+            create(resource, config, params, retired, .None)?
             return true
         },
         .Some(r) => r,
@@ -329,11 +331,11 @@ priv fn apply(
         return false
     }
     if change.decision == .DriftRecreate {
-        create(resource, params, record.retired, .Some(record.clone()))?
+        create(resource, config, params, record.retired, .Some(record.clone()))?
         return true
     }
     if change.decision.updates() {
-        update(resource, record, params, change)?
+        update(resource, record, config, params, change)?
         return false
     }
     let order = change.order ?? .DeleteFirst
@@ -351,14 +353,14 @@ priv fn apply(
             depends_on: record.needs(),
             retired_at: now(),
         })
-        create(resource, params, retired, .Some(record))?
+        create(resource, config, params, retired, .Some(record))?
         return true
     }
     let in_code = [r.id.clone() for r in wanted.resources]
     delete_blockers(record, in_code)?
     delete_retired(record, in_code)?
     delete_record(record)?
-    create(resource, params, [], .None)?
+    create(resource, config, params, [], .None)?
     true
 }
 
@@ -373,18 +375,6 @@ priv fn saved(kind: str, params: Map<str, std.json.Value>) -> Map<str, std.json.
     if Cloud.kind(kind, params) is .Some(found) {
         for name in found.hidden {
             let _ = out.remove(name)
-        }
-    }
-    out
-}
-
-/// The params that the code gives. Deploy adds those that it makes, such as a
-/// generated name.
-priv fn config_of(resource: notation.Resource, params: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
-    let out: Map<str, std.json.Value> = Map.new()
-    for name in resource.params.keys_view() {
-        if params.get_cloned(name) is .Some(value) {
-            out.insert(name.clone(), move value)
         }
     }
     out
@@ -437,6 +427,7 @@ priv fn delete_blockers(record: Record, in_code: Vec<str>) needs { Tools } fails
 /// replaces, which stays if the cloud refuses.
 priv fn create(
     resource: notation.Resource,
+    config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     retired: Vec<Retired>,
     before: Option<Record>,
@@ -446,7 +437,7 @@ priv fn create(
         kind: resource.kind.clone(),
         provider: provider_of(resource.kind),
         group: resource.group.clone(),
-        config: saved(resource.kind, config_of(resource, params)),
+        config: config.clone(),
         params: saved(resource.kind, params),
         output: Map.new(),
         depends_on: resource.depends_on.clone(),
@@ -576,6 +567,7 @@ priv fn recover(record: Record) -> Option<Record> needs { Tools } fails { Engine
 priv fn update(
     resource: notation.Resource,
     record: Record,
+    config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     change: Change,
 ) needs { Tools } fails { EngineError } {
@@ -595,7 +587,7 @@ priv fn update(
         kind: resource.kind.clone(),
         provider: provider_of(resource.kind),
         group: resource.group.clone(),
-        config: saved(resource.kind, config_of(resource, params)),
+        config: config.clone(),
         params: saved(resource.kind, params),
         output: move output,
         depends_on: resource.depends_on.clone(),
