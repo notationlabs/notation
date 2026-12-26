@@ -1,9 +1,8 @@
 namespace notation.sim
 
-/// Writes a program that can run each function of the app. It provides the
-/// `Sim` layers of the services that the function needs. A program for the
-/// cloud would provide their real layers instead.
-priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs } fails { SimError } {
+/// Builds one program per simulation. Each delivery has a fresh process,
+/// with a request and the current store on stdin.
+priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs, std.sys.Process } fails { SimError } {
     let package = notation.host.package_name() ?? fail .Failed("package.blood has no name")
     let dir = notation.host.PROGRAM_DIR
     let name = "${package.replace("-", "_")}_sim"
@@ -17,15 +16,24 @@ Package {
 }
 """)?
         std.sys.write_text("$dir/main.blood", program(name, manifest.functions))?
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "blood",
+            args: ["build", "--dev", "-o", "run.bin"],
+            cwd: dir.clone(),
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
     } catch {
+        std.sys.Nonzero { output, .. } => fail .Failed("${output.stdout}${output.stderr}".trim()),
         std.sys.IoError { .. } => fail .Failed("could not write $dir"),
     }
 }
 
 priv fn program(name: str, functions: Vec<notation.Function>) -> str {
     let out = "// Written by `sim`.\nnamespace $name\n\n"
-    out.push("pub fn main() needs { std.sys.Env, std.sys.Stdio } {\n")
-    out.push("    provide { notation.Sim.Program } {\n")
+    out.push("pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {\n")
+    out.push("    provide { notation.Sim.Program(notation.Call.read()?) } {\n")
     out.push("        let call = notation.Sim.call()\n")
     for f in functions {
         let run = "${f.path}.handle(call.request)"
@@ -37,4 +45,32 @@ priv fn program(name: str, functions: Vec<notation.Function>) -> str {
     }
     out.push("    }\n}\n")
     out
+}
+
+priv fn invoke(call: notation.Call) -> notation.Outcome needs { std.sys.Process } fails { SimError } {
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "${notation.host.PROGRAM_DIR}/run.bin",
+        args: [],
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail .Failed("could not start ${call.function}"),
+    }
+    if !(try child.write_all(std.bytes.of_str(std.json.encode(call)))).is_ok() {
+        std.sys.IoChild.abort(move child)
+        fail .Failed("could not send a request to ${call.function}")
+    }
+    let output = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail .Failed("could not read the reply from ${call.function}"),
+    }
+    if !(output.status is .Code(0)) {
+        fail .Failed("${call.function} failed: ${output.stderr.trim()}")
+    }
+    let outcome = std.json.decode<notation.Outcome>(output.stdout.trim()) ?? fail .Failed("${call.function} printed no outcome")
+    if outcome.reply.is_none() {
+        fail .Failed("no Blood handler for ${call.function}")
+    }
+    outcome
 }

@@ -7,11 +7,15 @@ sim <function> <body>        run a function
 Both also run the functions that receive messages.
 
 --header 'Name: value'   send a header, also as -H
+--claims '<JSON>'        give the route a simulated token
+--base64                the body is base64
 --stage <name>           use another stage
 """
 
 pub enum SimError {
     Usage
+    Unauthorized
+    Forbidden
     Failed(str)
 }
 
@@ -189,14 +193,20 @@ priv struct Asked {
     priv second: str
     priv body: str
     priv headers: Map<str, str>
+    priv claims: Option<str>
+    priv base64: bool
     priv stage: Option<str>
 }
 
 /// The call that the arguments ask for.
-priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery fails { SimError } {
-    let request = notation.Request { headers: asked.headers.clone(), body: asked.body.clone() }
+priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery needs { std.sys.Clock } fails { SimError } {
+    let request = notation.Request {
+        headers: asked.headers.clone(),
+        body: asked.body.clone(),
+        is_base64_encoded: asked.base64,
+    }
     if is_method(asked.first) {
-        let found = answerer(manifest, asked.first, asked.second, move request)?
+        let found = answerer(manifest, asked.first, asked.second, move request, asked.claims)?
         return Delivery {
             function: found.function.clone(),
             request: found.request.clone(),
@@ -204,10 +214,14 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery fails 
             line: found.line.clone(),
         }
     }
+    if asked.claims.is_some() {
+        fail .Failed("send --claims to a route with a JWT authorizer")
+    }
     request.body = asked.second.clone()
+    request.event = std.json.Value.parse(request.body) ?? .Null
     for f in manifest.functions {
         if f.id == asked.first {
-            if f.body.is_none() || !f.params.is_empty() {
+            if (f.body.is_none() && !f.raw_request) || !f.params.is_empty() || f.claims.is_some() {
                 fail .Failed("${f.id} takes a request. Send one with ${how_to_call(manifest, f)}")
             }
             let caller: Caller = if answers_http(manifest, f) { .Http } else { .User }
@@ -219,7 +233,7 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery fails 
 
 /// Runs the function that is asked for, then each function that receives a
 /// message it sent.
-priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { SimError } {
     // The sim makes no cloud calls, so it doesn't ask for a real account.
     let manifest = try {
         notation.host.manifest(asked.stage, ["CLOUDFLARE_ACCOUNT_ID=sim"])?
@@ -236,11 +250,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fa
         let call = waiting[next].clone()
         next += 1
         let request = notation.Call { function: call.function.clone(), request: call.request.clone(), store: store.clone() }
-        let outcome = try {
-            notation.host.ask<notation.Outcome>(notation.host.PROGRAM_DIR, ["NOTATION_CALL=${std.json.encode(request)}"])?
-        } catch {
-            notation.host.ProgramError { message } => fail .Failed(message),
-        }
+        let outcome = invoke(request)?
         for effect in outcome.effects {
             match effect {
                 .Read { .. } => (),
@@ -255,15 +265,22 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs } fa
     steps
 }
 
-priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { SimError } {
+priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { SimError } {
     let words: Vec<str> = []
     let headers: Map<str, str> = Map.new()
+    let claims: Option<str> = .None
+    let base64 = false
     let stage: Option<str> = .None
     let i: u64 = 0
     while i < args.len() {
         if args[i] == "--stage" {
             i += 1
             stage = .Some(args.get_cloned(i) ?? fail .Usage)
+        } else if args[i] == "--claims" {
+            i += 1
+            claims = .Some(args.get_cloned(i) ?? fail .Usage)
+        } else if args[i] == "--base64" {
+            base64 = true
         } else if args[i] == "--header" || args[i] == "-H" {
             i += 1
             let (name, value) = split_at(args.get_cloned(i) ?? fail .Usage, ":")
@@ -282,17 +299,23 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails {
         body: words.get_cloned(2) ?? "",
         headers,
         stage,
-    })?
+        claims,
+        base64,
+    }) catch {
+        SimError.Unauthorized => return "gateway ${words[0]} ${words[1]}\n  return 401 {\"message\":\"Unauthorized\"}",
+        SimError.Forbidden => return "gateway ${words[0]} ${words[1]}\n  return 403 {\"message\":\"Forbidden\"}",
+        _ => ?,
+    }
     std.text.join([show_step(step) for step in steps], "\n").trim()
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     try {
         let out = run(std.os.args())?
         std.sys.Stdio.write_out("$out\n")?
         0
     } catch {
-        SimError.Usage => {
+        SimError.Usage | SimError.Unauthorized | SimError.Forbidden => {
             std.sys.Stdio.eprintln(USAGE.trim())
             2
         },

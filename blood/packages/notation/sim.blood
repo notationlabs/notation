@@ -47,13 +47,14 @@ priv struct SimRun {
     priv outcome: Outcome
 }
 
-priv fn sim_open() -> std.sync.Shared<std.sync.Mutex<SimRun>> needs { std.sys.Env } {
-    let call: Option<Call> = match std.sys.Env.var("NOTATION_CALL") {
-        .Some(raw) => (try std.json.decode<Call>(raw)).ok(),
-        .None => .None,
-    }
+pub fn Call.read() -> Call needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let bytes = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+    std.json.decode<Call>((move bytes).into_str()?)?
+}
+
+priv fn sim_open(move call: Call) -> std.sync.Shared<std.sync.Mutex<SimRun>> {
     std.sync.Shared.new_mutex<SimRun>(SimRun {
-        call: call ?? Call { function: "", request: Request {}, store: Map.new() },
+        call: move call,
         outcome: Outcome { reply: .None, effects: [] },
     })
 }
@@ -68,9 +69,9 @@ priv fn sim_close(move shared: std.sync.Shared<std.sync.Mutex<SimRun>>) needs { 
     }
 }
 
-/// Runs the call in `NOTATION_CALL`, and prints an `Outcome` as JSON.
-pub layer Sim.Program: Sim needs { std.sys.Env, std.sys.Stdio } {
-    let run: std.sync.Shared<std.sync.Mutex<SimRun>> = sim_open()
+/// Runs a call and prints an `Outcome` as JSON.
+pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<SimRun>> = sim_open(move input)
     defer sim_close(move run)
 
     fn call() -> Call {

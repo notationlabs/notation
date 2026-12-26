@@ -99,6 +99,6 @@ node examples/shop/typescript/compare.mjs
 
 - **Worker bindings** other than KV.
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
-- **Simulator:** events and tokens.
+- **Simulator:** events.
 - **Credentials:** secret values, credential sources and rotation.
 - **Stateless apps:** `state: false`.

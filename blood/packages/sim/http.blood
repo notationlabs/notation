@@ -27,13 +27,19 @@ pub fn answerer(
     method: str,
     target: str,
     move request: notation.Request,
-) -> Answerer fails { SimError } {
+    claims: Option<str>,
+) -> Answerer needs { std.sys.Clock } fails { SimError } {
     let (path, query) = split_at(target, "?")
     // API Gateway joins the values of a name that is there twice. A Worker
     // that asks for a name gets the first value.
     let to_api = path.starts_with("/")
+    request.method = method.clone()
+    request.raw_query = query.clone()
     request.query = read_query(query, to_api)?
     if !to_api {
+        if claims.is_some() {
+            fail .Failed("Workers have no API Gateway authorizer")
+        }
         let (worker, _) = split_at(path, "/")
         let seen = target[worker.len()..target.len()].clone()
         if !seen.starts_with("/") {
@@ -41,13 +47,19 @@ pub fn answerer(
         }
         for f in manifest.functions {
             if f.id == worker && f.kind == "Worker" {
+                request.raw_path = split_at(seen, "?").0
+                let event: Map<str, std.json.Value> = Map.new()
+                event.insert("url", notation.value("https://$worker.local$seen"))
+                event.insert("method", notation.value(method))
+                event.insert("headers", notation.value(request.headers))
+                request.event = notation.value(event)
                 return Answerer { function: worker, request, line: "$method $seen" }
             }
         }
         fail .Failed("there is no Worker called $worker. A path of an API starts with a slash")
     }
 
-    let best: Option<(u64, str, Map<str, str>)> = .None
+    let best: Option<(u64, notation.Resource, Map<str, str>)> = .None
     let tied = false
     for r in manifest.resources {
         if r.kind != "aws/apiGateway/Route" {
@@ -66,7 +78,7 @@ pub fn answerer(
                 tied = true
             } else if best.is_none() || score > highest {
                 tied = false
-                best = .Some((score, route_function(manifest, r), params.clone()))
+                best = .Some((score, r.clone(), params.clone()))
             }
         }
     }
@@ -74,9 +86,20 @@ pub fn answerer(
         fail .Failed("more than one route matches $method $path")
     }
     match best {
-        .Some((_, function, params)) => {
+        .Some((_, route, params)) => {
             request.path = params.clone()
-            Answerer { function: function.clone(), request, line: "$method $target" }
+            request.raw_path = path.clone()
+            request.claims = authorize(manifest, route, claims)?
+            if request.headers.get_cloned("cookie") is .Some(line) {
+                request.cookies = [part.trim() for part in line.split(";")]
+                let _ = request.headers.remove("cookie")
+            }
+            request.event = gateway_event(request, route_key(route))
+            let function = route_function(manifest, route)
+            if function.is_empty() {
+                fail .Failed("no Blood handler for ${route_key(route)}")
+            }
+            Answerer { function, request, line: "$method $target" }
         },
         .None => fail .Failed("no route matches $method $path"),
     }
@@ -85,7 +108,8 @@ pub fn answerer(
 /// How to send a request to `function`, such as `GET /prices/{item}`.
 pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> str {
     if function.kind == "Worker" {
-        return "sim GET '${function.id}?${function.params[0]}=..'"
+        let query = if function.params.is_empty() { "" } else { "?${function.params[0]}=.." }
+        return "sim GET '${function.id}$query'"
     }
     for r in manifest.resources {
         if r.kind == "aws/apiGateway/Route" && route_function(manifest, r) == function.id {
@@ -195,4 +219,36 @@ priv fn split_at(text: str, sep: str) -> (str, str) {
     let at = text.find(sep) ?? text.len()
     let rest = if at == text.len() { at } else { at + sep.len() }
     (text[0..at].clone(), text[rest..text.len()].clone())
+}
+
+priv fn gateway_event(request: notation.Request, route: str) -> std.json.Value {
+    let event: Map<str, std.json.Value> = Map.new()
+    event.insert("version", notation.value("2.0"))
+    event.insert("routeKey", notation.value(route))
+    event.insert("rawPath", notation.value(request.raw_path))
+    event.insert("rawQueryString", notation.value(request.raw_query))
+    event.insert("pathParameters", notation.value(request.path))
+    event.insert("queryStringParameters", notation.value(request.query))
+    event.insert("headers", notation.value(request.headers))
+    event.insert("cookies", notation.value(request.cookies))
+    event.insert("isBase64Encoded", notation.value(request.is_base64_encoded))
+    if !request.body.is_empty() {
+        event.insert("body", notation.value(request.body))
+    }
+    let http: Map<str, str> = Map.new()
+    http.insert("method", request.method.clone())
+    http.insert("path", request.raw_path.clone())
+    let context: Map<str, std.json.Value> = Map.new()
+    context.insert("http", notation.value(http))
+    context.insert("routeKey", notation.value(route))
+    if !request.claims.is_empty() {
+        let jwt: Map<str, std.json.Value> = Map.new()
+        jwt.insert("claims", notation.value(request.claims))
+        jwt.insert("scopes", notation.value(token_scopes(request.claims)))
+        let authorizer: Map<str, std.json.Value> = Map.new()
+        authorizer.insert("jwt", notation.value(jwt))
+        context.insert("authorizer", notation.value(authorizer))
+    }
+    event.insert("requestContext", notation.value(context))
+    notation.value(event)
 }
