@@ -62,6 +62,18 @@ notation deploy --live
 
 What was deployed is saved in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. The TypeScript CLI uses the same file, so you can [switch between the two](/docs/typescript).
 
+## Replacing a resource
+
+To replace a resource even when its code hasn't changed, plan the replacement first.
+
+```sh
+notation plan --live --replace sqs-queue:orders
+```
+
+The plan shows the resources that depend on the queue and prints a deploy command. It includes a short hash, such as `--replace sqs-queue:orders@6df051bc`. Use the command from your plan. Deploy checks the hash while it holds the lock. If someone has replaced the queue since you made the plan, deploy stops.
+
+You can give `--replace` more than once. Replacing a KV namespace or an R2 bucket also requires `--override-loss-protection <id>` for that resource. The override only applies to a replacement you request explicitly. It doesn't allow a change to an immutable setting.
+
 ## Building functions
 
 `notation compile`, `plan --live` and `deploy --live` build the functions in `.notation/build`. Install [Zig](https://ziglang.org) to link the Linux programs for Lambda and `wasm-ld` to link the WebAssembly modules for Workers. Add the folder for the generated programs to `workspace.blood`:
@@ -85,4 +97,4 @@ The script uses [workerd](https://github.com/cloudflare/workerd) and a local KV 
 
 If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.
 
-`deploy` also reads the resources that didn't change in the code. If somebody changed or deleted one of them in the AWS console, `deploy` puts it back.
+`deploy --live` also reads the resources that didn't change in the code. If somebody changed or deleted one of them in the AWS console, `deploy` puts it back. Use `--no-drift-detection` to skip those reads for one deploy.

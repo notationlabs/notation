@@ -5,7 +5,7 @@ namespace aws.log_group
 pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "logGroupName", prefix: "/aws/lambda/", max: 512 }),
-        key: ["logGroupName"],
+        primary: "logGroupName",
     }
 }
 

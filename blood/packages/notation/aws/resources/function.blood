@@ -7,7 +7,7 @@ const API: str = "/2015-03-31/functions"
 pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "FunctionName", max: 64 }),
-        key: ["FunctionName"],
+        primary: "FunctionName",
         fixed: ["PackageType"],
         hidden: ["CodeFilePath"],
     }

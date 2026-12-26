@@ -5,14 +5,14 @@ namespace aws.event_bus_resource
 pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 256 }),
-        key: ["Name"],
+        primary: "Name",
         updates: false,
     }
 }
 
 /// The bus that every account has. It isn't made or deleted.
 pub fn default_kind() -> notation.Kind {
-    notation.Kind { key: ["Name"], updates: false }
+    notation.Kind { primary: "Name", updates: false }
 }
 
 /// Calls an operation of EventBridge.

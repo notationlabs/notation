@@ -6,8 +6,8 @@ const PATH: str = "/domains/custom"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
-        key: ["AccountId", "Jurisdiction", "BucketName", "Domain"],
-        fixed: ["ZoneId"],
+        primary: "Domain",
+        fixed: ["AccountId", "Jurisdiction", "BucketName", "ZoneId"],
         // The delete of a bucket detaches its domains.
         blocks: ["cloudflare/r2/R2Bucket"],
     }

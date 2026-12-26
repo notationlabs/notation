@@ -11,6 +11,9 @@ notation destroy   delete every resource in the stage
 --stage <name>   use another stage
 --json           print the plan as JSON
 --live           use the real cloud
+--replace <id>   plan a replacement, then deploy with <id>@<hash>
+--override-loss-protection <id>   allow the requested replacement to lose data
+--no-drift-detection              skip reads of unchanged resources on deploy
 """
 
 const FAKE: str = "This made no cloud calls. Add --live to use the real cloud."
@@ -55,6 +58,7 @@ priv fn check_name(name: str, label: str) fails { CliError } {
 priv struct Request {
     priv command: Command
     priv stage: Option<str>
+    priv options: DeployOptions
     /// Whether to use the real cloud. This is an option while the engine is new,
     /// so that nobody deploys by mistake.
     priv live: bool
@@ -65,6 +69,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let stage: Option<str> = .None
     let json = false
     let live = false
+    let options = DeployOptions {}
     let i: u64 = 0
     while i < args.len() {
         let word = args[i].clone()
@@ -72,6 +77,19 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             json = true
         } else if word == "--live" {
             live = true
+        } else if word == "--no-drift-detection" {
+            options.detect_drift = false
+        } else if word == "--replace" || word == "--override-loss-protection" {
+            i += 1
+            let id = args.get_cloned(i) ?? fail .Usage("$word needs a resource ID")
+            if id.is_empty() || id.starts_with("--") {
+                fail .Usage("$word needs a resource ID")
+            }
+            if word == "--replace" {
+                options.replace.push(replace_target(id))
+            } else {
+                options.override_loss_protection.push(move id)
+            }
         } else if word == "--stage" {
             i += 1
             stage = .Some(args.get_cloned(i) ?? fail .Usage("--stage needs a name"))
@@ -83,20 +101,27 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         i += 1
     }
     let name = std.text.join(words, " ")
+    if !options.detect_drift && name != "deploy" {
+        fail .Usage("only deploy has --no-drift-detection")
+    }
+    if name != "plan" && name != "deploy"
+        && (!options.replace.is_empty() || !options.override_loss_protection.is_empty()) {
+        fail .Usage("only plan and deploy accept replacement options")
+    }
     if name == "plan" {
-        return Request { command: .Plan { json }, stage, live }
+        return Request { command: .Plan { json }, stage, live, options }
     }
     if json {
         fail .Usage("only plan has --json")
     }
     if name == "compile" {
-        return Request { command: .Compile, stage, live }
+        return Request { command: .Compile, stage, live, options }
     }
     if name == "deploy" {
-        return Request { command: .Deploy, stage, live }
+        return Request { command: .Deploy, stage, live, options }
     }
     if name == "destroy" {
-        return Request { command: .Destroy, stage, live }
+        return Request { command: .Destroy, stage, live, options }
     }
     fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" })
 }
@@ -112,19 +137,26 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
     wanted
 }
 
-priv fn run(command: Command, wanted: notation.Manifest) needs { Tools } fails { CliError } {
+priv fn run(request: Request, wanted: notation.Manifest) needs { Tools } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
-        match command {
+        match request.command {
             .Compile => { let _ = FrontEnd.build(wanted)? },
-            .Plan { json: true } => Progress.line(std.json.encode(make_plan(State.records()?, wanted)?)),
-            .Plan { .. } => {
-                Progress.line("Planning $deployment\n")
-                Progress.line(show_plan(make_plan(State.records()?, wanted)?))
+            .Plan { json } => {
+                let plan = make_plan(State.records()?, wanted, request.options, false)?
+                if json {
+                    Progress.line(std.json.encode(plan))
+                } else {
+                    Progress.line("Planning $deployment\n")
+                    Progress.line(show_plan(plan))
+                    if !request.options.replace.is_empty() {
+                        Progress.line("\nTo deploy this plan:\n  ${deploy_command(request, plan, wanted.stage)}")
+                    }
+                }
             },
             .Deploy => {
                 Progress.line("Deploying $deployment")
-                deploy(wanted, .{})?
+                deploy(wanted, request.options)?
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
@@ -149,7 +181,7 @@ priv fn live(request: Request) needs {
     let deployment = "${wanted.app}:${wanted.stage}"
     let id = new_id()?
     provide { State.Sqlite(move file, move deployment, move id) } {
-        run(request.command, wanted)?
+        run(request, wanted)?
     }
 }
 
@@ -185,7 +217,7 @@ priv fn start(args: Vec<str>) needs {
         let wanted = declared()?
         let file = ".notation/fake/${wanted.app}--${wanted.stage}.json"
         provide { State.File(move file) } {
-            run(request.command, wanted)?
+            run(request, wanted)?
         }
     }
     if request.command is .Deploy | .Destroy {

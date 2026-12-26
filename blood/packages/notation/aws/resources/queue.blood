@@ -6,7 +6,7 @@ pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
     let fifo = (params.get_cloned("FifoQueue") ?? .Null).as_bool() ?? false
     notation.Kind {
         name: .Some(notation.NameRule { param: "QueueName", max: 80, ending: if fifo { ".fifo" } else { "" } }),
-        key: ["QueueUrl"],
+        primary: "QueueUrl",
         fixed: ["QueueName", "FifoQueue"],
         finds: true,
     }

@@ -47,6 +47,7 @@ Both CLIs read and write the same state, and make the same names for resources. 
 ```text
 $ notation plan --live
 -/+ replace std/fs/Zip lambda:checkout:zip (delete, then create)
+    sourceFilePath forces replacement
     filePath forces replacement
 ~ update aws/lambda/LambdaFunction lambda:checkout
 ...
@@ -101,5 +102,5 @@ node examples/shop/typescript/compare.mjs
 - **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
 - **Commands:** `viz`, `watch`, `dashboard` and `state deploy`.
-- **Planning:** showing drift in `plan`, `--replace` and credentials.
+- **Planning:** showing drift in `plan` and credentials.
 - **State:** the shared state on Cloudflare. Blood uses only the local file.

@@ -54,7 +54,7 @@ priv fn changes(i: notation.Instance, changed: Vec<str>) -> Map<str, std.json.Va
 pub fn api_kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 128 }),
-        key: ["ApiId"],
+        primary: "ApiId",
         fixed: ["ProtocolType"],
         finds: true,
     }
@@ -161,7 +161,8 @@ pub fn part_kind(part: Part) -> notation.Kind {
         .Authorizer => ["aws/apiGateway/Api"],
     }
     notation.Kind {
-        key: ["ApiId", part.key()],
+        primary: part.key(),
+        fixed: ["ApiId"],
         finds: part is .Route | .Authorizer,
         blocks,
     }

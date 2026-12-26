@@ -12,7 +12,8 @@ pub fn kind() -> notation.Kind {
     defaults.insert("State", notation.value("ENABLED"))
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 64 }),
-        key: ["Name", "EventBusName"],
+        primary: "Name",
+        fixed: ["EventBusName"],
         defaults,
         blocks: ["aws/eventBridge/EventBus"],
     }

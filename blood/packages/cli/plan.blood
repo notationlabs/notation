@@ -32,7 +32,10 @@ pub struct Diff {
 /// on what the deploy makes.
 @derive(std.Json)
 pub struct ReplaceField {
-    pub name: str
+    @std.Json(omit_empty)
+    pub name: str = ""
+    @std.Json(omit_empty)
+    pub requested: Option<bool> = .None
     pub known: bool
 }
 
@@ -49,13 +52,17 @@ pub struct PlanNode {
     pub replace_fields: Vec<ReplaceField>
     @std.Json(omit_empty)
     pub replace_order: Option<ReplaceOrder>
+    @std.Json(omit_empty)
+    pub instance_hash: Option<str> = .None
     pub params: Map<str, std.json.Value>
     pub depends_on: Vec<str>
 }
 
 /// What deploy will do, in the order it will do it.
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct Plan {
+    pub created_at: str
     pub nodes: Vec<PlanNode>
 }
 
@@ -240,6 +247,7 @@ pub fn compare(
     kind: notation.Kind,
     record: Record,
     after: Map<str, std.json.Value>,
+    requested: bool,
 ) -> Change {
     let change = Change {
         decision: .Noop,
@@ -278,7 +286,7 @@ pub fn compare(
             continue
         }
         change.names.push(name.clone())
-        if kind.fixed.contains(name) || kind.key.contains(name) || !kind.updates {
+        if kind.fixed.contains(name) || kind.primary == name || !kind.updates {
             change.replace_fields.push(ReplaceField { name: name.clone(), known: !has_unknown(new) })
         }
         if !before.contains(name) {
@@ -289,9 +297,12 @@ pub fn compare(
             change.diff.deleted.insert(name.clone(), .Null)
         }
     }
+    if requested {
+        change.replace_fields.push(ReplaceField { requested: .Some(true), known: true })
+    }
     if !change.replace_fields.is_empty() {
         change.decision = .Replace
-        change.order = .Some(if kind.name.is_some() { .CreateFirst } else { .DeleteFirst })
+        change.order = .Some(if kind.name.is_some() || kind.create_first { .CreateFirst } else { .DeleteFirst })
     } else if !change.names.is_empty() {
         change.decision = .Update
     }
@@ -325,7 +336,7 @@ pub fn check_change(
     }
     // TypeScript leaves every derived param unknown while a file is changing.
     // Check the real values again in apply before replacing anything.
-    let fixed = [f.name.clone() for f in change.replace_fields if f.known]
+    let fixed = [f.name.clone() for f in change.replace_fields if f.known && f.requested.is_none()]
     if !fixed.is_empty() && kind.keep is .Some(reason) {
         let fields = std.text.join(fixed, ", ")
         fail PlanError {
@@ -338,7 +349,11 @@ pub fn check_change(
 pub fn make_plan(
     records: Vec<Record>,
     wanted: notation.Manifest,
-) -> Plan needs { Cloud, FrontEnd } fails { PlanError, EngineError } {
+    options: DeployOptions,
+    applying: bool,
+) -> Plan needs { Cloud, FrontEnd, std.sys.Clock } fails { PlanError, EngineError } {
+    let deployment = "${wanted.app}:${wanted.stage}"
+    check_overrides(options, deployment, records, wanted, applying)?
     let nodes: Vec<PlanNode> = []
     // The resources whose outputs stay as they are.
     let known: Map<str, notation.Instance> = Map.new()
@@ -363,7 +378,8 @@ pub fn make_plan(
             if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
                 let _ = node.params.remove(rule.param)
             }
-            let change = compare(kind, record, node.params)
+            node.instance_hash = .Some(instance_hash(deployment, kind, record))
+            let change = compare(kind, record, node.params, options.replaces(node.id))
             check_change(resource, record, kind, change)?
             node.decision = change.decision
             if change.decision != .Noop {
@@ -405,7 +421,7 @@ pub fn make_plan(
             depends_on: record.depends_on.clone(),
         })
     }
-    Plan { nodes: move nodes }
+    Plan { created_at: now(), nodes: move nodes }
 }
 
 priv fn count(plan: Plan, decision: Decision) -> u64 {
@@ -449,6 +465,10 @@ pub fn show_plan(plan: Plan) -> str {
         }
         out.push("$symbol ${decision_name(node.decision)} ${node.kind} ${node.id}$order\n")
         for field in node.replace_fields {
+            if field.requested.is_some() {
+                out.push("    replaced by --replace\n")
+                continue
+            }
             let reason = if field.known { "forces replacement" } else { "unknown, may force replacement" }
             out.push("    ${field.name} $reason\n")
         }

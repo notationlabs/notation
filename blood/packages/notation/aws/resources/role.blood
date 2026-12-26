@@ -8,7 +8,7 @@ pub fn kind() -> notation.Kind {
     defaults.insert("MaxSessionDuration", notation.value(3600u64))
     notation.Kind {
         name: .Some(notation.NameRule { param: "RoleName", max: 64 }),
-        key: ["RoleName"],
+        primary: "RoleName",
         fixed: ["Path"],
         defaults,
     }

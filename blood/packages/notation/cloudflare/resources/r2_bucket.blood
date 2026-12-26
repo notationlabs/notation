@@ -6,8 +6,10 @@ pub fn kind() -> notation.Kind {
     let defaults: Map<str, std.json.Value> = Map.new()
     defaults.insert("StorageClass", notation.value("Standard"))
     notation.Kind {
-        key: ["AccountId", "BucketName", "Jurisdiction"],
+        primary: "BucketName",
+        fixed: ["AccountId", "Jurisdiction"],
         defaults,
+        protect: true,
         keep: .Some("Replacing this R2 bucket would delete it first. A bucket can't be renamed, or move to another account or jurisdiction. Set the name, the jurisdiction or CLOUDFLARE_ACCOUNT_ID back to keep the bucket. To start fresh, first destroy this deployment, or deploy to another stage."),
     }
 }

@@ -8,7 +8,8 @@ namespace cloudflare.account_token
 pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 120 }),
-        key: ["AccountId", "TokenId"],
+        primary: "TokenId",
+        fixed: ["AccountId"],
     }
 }
 

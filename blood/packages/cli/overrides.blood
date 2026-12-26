@@ -1,0 +1,106 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/overrides.ts
+
+pub struct ReplaceTarget {
+    pub id: str
+    pub hash: Option<str> = .None
+}
+
+priv fn replace_target(text: str) -> ReplaceTarget {
+    let at = text.rfind("@") ?? 0
+    if at > 0 {
+        let hash = std.text.lower(text[at + 1..text.len()])
+        if hash.len() == 8 && std.enc.is_lower_hex(hash) {
+            return ReplaceTarget { id: text[0..at].clone(), hash: .Some(move hash) }
+        }
+    }
+    ReplaceTarget { id: text.clone() }
+}
+
+/// TypeScript hashes JSON.stringify([deploymentId, [[primaryKey, output]]]).
+/// Each supported resource has a single primary key.
+priv fn instance_hash(deployment: str, kind: notation.Kind, record: Record) -> str {
+    let key = record.output.get_cloned(kind.primary) ?? .Null
+    let input = "[${std.json.encode(deployment)},[[${std.json.encode(kind.primary)},${key.encode()}]]]"
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
+    hash[0..8].clone()
+}
+
+pub fn DeployOptions.replaces(options: DeployOptions, id: str) -> bool {
+    options.replace.any { target => target.id == id }
+}
+
+/// Deploy checks the targets while it has the lock, before it changes any
+/// resource. A plan printed before a different deploy may now be out of date.
+priv fn check_overrides(
+    options: DeployOptions,
+    deployment: str,
+    records: Vec<Record>,
+    wanted: notation.Manifest,
+    applying: bool,
+) needs { Cloud } fails { PlanError } {
+    for id in options.override_loss_protection {
+        if !options.replaces(id) {
+            fail PlanError { message: "--override-loss-protection $id needs --replace $id" }
+        }
+    }
+    for target in options.replace {
+        let id = target.id
+        let .Some(record) = record_of(records, id) else {
+            let at = id.rfind("@") ?? 0
+            if at > 0 && record_of(records, id[0..at]).is_some() {
+                fail PlanError { message: "The instance hash in $id must be 8 hex characters" }
+            }
+            fail PlanError { message: "Cannot replace $id because it isn't in the state of $deployment" }
+        }
+        if !wanted.resources.any({ r => r.id == id }) {
+            fail PlanError { message: "$id is no longer in the code. Deploy will delete it." }
+        }
+        if record.last_operation == .Creating {
+            fail PlanError { message: "Run deploy without --replace to finish creating $id first" }
+        }
+        let kind = kind_for(id, record.kind, record.params)?
+        let actual = instance_hash(deployment, kind, record)
+        if target.hash is .Some(given) {
+            if given != actual {
+                fail PlanError { message: "$id has the instance hash $actual in $deployment. The command specified $given." }
+            }
+        } else if applying {
+            fail PlanError { message: "--replace $id needs an instance hash. Run plan --replace $id first." }
+        }
+        if kind.protect && !options.override_loss_protection.contains(id) {
+            fail PlanError {
+                message: "Replacing $id would delete its data. To allow this, pass --override-loss-protection $id with --replace.",
+            }
+        }
+    }
+}
+
+priv fn quoted(value: str) -> str {
+    for c in value.chars() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || c == '-' || c == '_' || c == ':' || c == '.' || c == '@' || c == '/') {
+            return "'${value.replace("'", "'\\''")}'"
+        }
+    }
+    value.clone()
+}
+
+priv fn deploy_command(request: Request, plan: Plan, stage: str) -> str {
+    let out = "notation deploy --stage $stage"
+    if request.live {
+        out.push(" --live")
+    }
+    for target in request.options.replace {
+        for node in plan.nodes {
+            if node.id == target.id && node.instance_hash is .Some(hash) {
+                out.push(" --replace ${quoted("${target.id}@$hash")}")
+            }
+        }
+    }
+    for id in request.options.override_loss_protection {
+        out.push(" --override-loss-protection ${quoted(id)}")
+    }
+    out
+}

@@ -11,7 +11,8 @@ const MIDNIGHT: str = "T00:00:00.000Z"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
-        key: ["AccountId", "BucketName", "Jurisdiction", "RuleId"],
+        primary: "RuleId",
+        fixed: ["AccountId", "BucketName", "Jurisdiction"],
         // A bucket that is created again has only Cloudflare's own rule.
         blocks: ["cloudflare/r2/R2Bucket"],
     }

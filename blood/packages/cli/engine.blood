@@ -31,6 +31,8 @@ pub struct DeployOptions {
     /// Whether to read each unchanged resource, and put back what was changed
     /// outside the code.
     pub detect_drift: bool = true
+    pub replace: Vec<ReplaceTarget> = []
+    pub override_loss_protection: Vec<str> = []
 }
 
 priv fn started(operation: str, i: notation.Instance) needs { Progress } {
@@ -91,10 +93,9 @@ pub fn deploy(
     wanted: notation.Manifest,
     options: DeployOptions,
 ) needs { Tools } fails { EngineError, PlanError } {
-    // Finds what can be known to be wrong before anything changes.
-    let _ = make_plan(State.records()?, wanted)?
     State.lock()?
     defer State.unlock()
+    let _ = make_plan(State.records()?, wanted, options, true)?
     for resource in wanted_in_order(wanted)? {
         apply(resource, wanted, options)?
     }
@@ -169,11 +170,10 @@ priv fn delete_record(record: Record) needs { Tools } fails { EngineError } {
 priv fn look(
     i: notation.Instance,
 ) -> Option<Map<str, std.json.Value>> needs { Cloud } fails { EngineError } {
-    let kind = Cloud.kind(i.kind, i.params) ?? notation.Kind { key: [] }
+    let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
     let target = i.clone()
-    let missing = [name.clone() for name in kind.key if i.get(name).is_none()]
     try {
-        if !missing.is_empty() {
+        if i.get(kind.primary).is_none() {
             if !kind.finds {
                 return .None
             }
@@ -243,7 +243,7 @@ priv fn apply(
         record = finish_read(record)?
     }
     give_name(kind, wanted, resource.id, record.params, mut params)?
-    let change = compare(kind, record, params)
+    let change = compare(kind, record, params, options.replaces(resource.id))
     check_change(resource, record, kind, change)?
     if change.decision == .Noop {
         if options.detect_drift {
@@ -267,12 +267,17 @@ priv fn apply(
         update(resource, record, params, change.names)?
         return
     }
-    let fields = std.text.join([f.name.clone() for f in change.replace_fields], ", ")
+    let fields = std.text.join([
+        if f.requested.is_some() { "--replace" } else { f.name.clone() }
+        for f in change.replace_fields
+    ], ", ")
     let order = change.order ?? .DeleteFirst
     Progress.line("→ replace ${resource.id} ${resource.kind} ($fields; ${order_name(order)})")
     if kind.name is .Some(rule) {
         let _ = params.remove(rule.param)
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
+    }
+    if order == .CreateFirst {
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
             config: record.config.clone(),
@@ -343,7 +348,7 @@ priv fn give_name(
 /// Deploy comes to them later, and makes them again.
 priv fn delete_blockers(record: Record) needs { Tools } fails { EngineError } {
     for other in State.records()? {
-        let kind = Cloud.kind(other.kind, other.params) ?? notation.Kind { key: [] }
+        let kind = Cloud.kind(other.kind, other.params) ?? fail EngineError { message: "Unknown type ${other.kind} of ${other.id}" }
         if other.depends_on.contains(record.id) && kind.blocks.contains(record.kind) {
             delete_blockers(other)?
             delete_retired(other)?
@@ -550,7 +555,7 @@ priv fn undo_drift(
     }
     let names = std.text.join(changed, ", ")
     for name in changed {
-        if kind.fixed.contains(name) || kind.key.contains(name) || !kind.updates {
+        if kind.fixed.contains(name) || kind.primary == name || !kind.updates {
             fail EngineError {
                 message: "${i.id} failed: $name was changed outside Notation, and only a replacement can put it back",
             }

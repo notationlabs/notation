@@ -9,11 +9,13 @@ pub struct Kind {
     /// How deploy makes the resource's name. A resource with a generated name
     /// can be replaced by creating the new one first.
     pub name: Option<NameRule> = .None
-    /// The params and outputs that identify the resource in the cloud.
-    pub key: Vec<str>
-    /// The params that can only change by replacing the resource. The params in
-    /// `key` are always fixed.
+    /// The primary key in the TypeScript schema. Only this part of the key
+    /// goes into the instance hash for --replace.
+    pub primary: str
+    /// The other params that force replacement, including secondary keys.
     pub fixed: Vec<str> = []
+    /// Whether to create the replacement first even without a generated name.
+    pub create_first: bool = false
     /// The params that only an operation needs, such as the path of a file. They
     /// aren't saved, and a change of them alone does nothing.
     pub hidden: Vec<str> = []
@@ -29,8 +31,10 @@ pub struct Kind {
     pub finds: bool = false
     /// The types that can't be deleted while a resource of this type uses them.
     pub blocks: Vec<str> = []
-    /// Why deploy never replaces the resource, if it doesn't.
+    /// Why a change of a fixed param must never replace the resource.
     pub keep: Option<str> = .None
+    /// Whether even an explicit replacement needs a loss protection override.
+    pub protect: bool = false
 }
 
 /// The rule for a generated name, `<prefix><app>--<stage>--<id>-<8 hex digits>`.

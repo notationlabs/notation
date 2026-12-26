@@ -28,7 +28,10 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
         return cloudflare.kind_of(kind, params)
     }
     match kind {
-        "std/fs/Zip" | "std/fs/File" => .Some(notation.Kind { key: ["filePath"], changing: ["fileSha256"] }),
+        "std/fs/Zip" => .Some(notation.Kind {
+            primary: "sourceFilePath", fixed: ["filePath"], changing: ["fileSha256"],
+        }),
+        "std/fs/File" => .Some(notation.Kind { primary: "filePath", changing: ["fileSha256"] }),
         _ => .None,
     }
 }

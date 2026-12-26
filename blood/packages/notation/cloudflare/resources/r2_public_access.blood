@@ -6,7 +6,8 @@ const PATH: str = "/domains/managed"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
-        key: ["AccountId", "BucketName", "Jurisdiction"],
+        primary: "BucketName",
+        fixed: ["AccountId", "Jurisdiction"],
         updates: false,
         // A bucket that is created again has public access off.
         blocks: ["cloudflare/r2/R2Bucket"],
