@@ -24,6 +24,8 @@ Use `notation.output("sqs-queue:orders", "QueueArn")` for the ARN that this depl
 
 Use `notation.state_output("sqs-queue:orders", "QueueArn")` in a contribution for the ARN at the start of the deploy. Its reader can run before the queue. On the first deploy the field is absent. During a replacement it keeps the old ARN. Only outputs that stay fixed between replacements can be read this way.
 
+Some values have a type that only the app knows. For example, a [KV document](/docs/stores) can get its fields from several modules. The manifest names the params to check. Once the engine has merged the fields and resolved their outputs, it sends the complete value to the program on stdin. The app tries to decode it and reports any mismatch. Both engines use that same check.
+
 The manifest also lists each function with the services that it needs. The infra program doesn't contain the functions, so a program that runs them is written from this list:
 
 ```text

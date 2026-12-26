@@ -71,6 +71,34 @@ settings.json_value<Vec<u64>>("prices", "display/prices", [5, 10, 20])
 
 The first argument to each method is the resource ID. The second is the key inside KV. Deploy can restore a changed value, so give the Worker its own keys for data that changes at runtime.
 
+### A document in several parts
+
+Use the same type in the infra code and the Worker.
+
+```blood
+@derive(std.Json)
+pub struct Display {
+    pub currency: str
+    pub prices: Vec<u64>
+}
+```
+
+The infra code can declare the document in one module and pass it to another to fill in the prices.
+
+```blood
+let page = settings.document<Display>(
+    id: "product", key: "display",
+    value: .Some(std.json.Value.parse(r#"{"currency":"GBP"}"#)?),
+)
+let prices: Map<str, Vec<u64>> = Map.new()
+prices.insert("prices", [5, 10, 20])
+page.contribute(prices)
+```
+
+The resource ID is `kv-json:product`, the same as for `kvJson({ id: "product", … })` in TypeScript. Contributions merge object keys. Two different values for a single key conflict, including two different arrays. Plan checks that the result decodes as `Display`. If a field needs an output that doesn't exist yet, deploy checks it before writing the key.
+
+Bind the namespace with `("SETTINGS", .Kv(settings))`. A Worker that needs `cloudflare.Env` reads the document with `cloudflare.read_kv_json<Display>("SETTINGS", "display")?`. A missing key gives `.None`. A wrong type or invalid JSON gives `cloudflare.KvJsonError`.
+
 ## R2
 
 ```blood

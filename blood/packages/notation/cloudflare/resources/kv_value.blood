@@ -28,19 +28,54 @@ priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
     "${namespace_path(i)?}/values/${cloudflare.segment(i.text("Key"))?}"
 }
 
-/// The text to store. JSON has its names in order, so that equal values have
-/// equal text.
-priv fn encoded(form: Form, i: notation.Instance) -> str fails { notation.Fault } {
-    let value = cloudflare.param(i, "Value")
-    match form {
-        .Json => cloudflare.sorted(value, false).encode(),
-        .Text => {
-            let .Some(text) = value.as_str() else {
-                fail .Refused("the Value of ${i.id} isn't text. Use KVJsonValue for JSON.")
-            }
-            text
-        },
+const MAX_BYTES: u64 = 25 * 1024 * 1024
+
+// packages/cloudflare/src/json.ts. The TypeScript encoder would drop a
+// __proto__ key and convert an infinite number to null.
+priv fn problem(value: std.json.Value) -> Option<str> {
+    if value.get_view("__proto__").is_some() {
+        return .Some("the key __proto__ isn't supported")
     }
+    match value {
+        .Object { values, .. } | .List { items: values } => {
+            for i in 0..values.len() {
+                if problem(values[i]) is .Some(issue) {
+                    return .Some(issue)
+                }
+            }
+        },
+        .Number { .. } => {
+            let n = value.as_f64() ?? return .Some("a number is outside the JSON range")
+            if !std.f64.is_finite(n) {
+                return .Some("a number isn't finite")
+            }
+        },
+        _ => (),
+    }
+    .None
+}
+
+/// Validate at plan and before a write. The order of the keys must be
+/// stable so that two equivalent documents have the same text.
+pub fn validate(form: Form, id: str, value: std.json.Value) -> str fails { notation.Fault } {
+    let text = match form {
+        .Json => {
+            if problem(value) is .Some(issue) {
+                fail .Refused("Invalid Value for $id. $issue")
+            }
+            cloudflare.sorted(value, false).encode()
+        },
+        .Text => value.as_str() ?? fail .Refused("the Value of $id isn't text. Use KVJsonValue for JSON."),
+    }
+    if text.len() > MAX_BYTES {
+        fail .Refused("The Value of $id is ${text.len()} bytes, more than the limit of $MAX_BYTES")
+    }
+    text
+}
+
+priv fn encoded(form: Form, i: notation.Instance) -> str fails { notation.Fault } {
+    let value = i.params.get_view("Value") ?? fail .Refused("${i.id} needs Value")
+    validate(form, i.id, value)?
 }
 
 /// Whether the namespace has the key. The list shows a write at once. A read can
@@ -173,7 +208,14 @@ priv fn decoded(form: Form, i: notation.Instance, text: str) -> std.json.Value {
     if cloudflare.sorted(declared, false).encode() == text {
         return declared
     }
-    (try std.json.Value.parse(text)).ok() ?? notation.value(text)
+    if (try std.json.Value.parse(text)).ok() is .Some(parsed) && (try validate(.Json, i.id, parsed)).is_ok() {
+        return parsed
+    }
+    let raw = notation.value(text)
+    if raw.encode().len() <= MAX_BYTES {
+        return raw
+    }
+    notation.value("<${std.utf16.utf8_to_utf16(text).len()} characters that are not a valid JSON value>")
 }
 
 /// Writes the whole key. This removes an expiry or metadata that it was given

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { bundle, type BundleOptions } from "@notation/build/resources";
 import {
@@ -16,8 +17,10 @@ import {
   text,
   type BaseResource,
   type Input,
+  type ParamChecks,
   type ResourceGroupRef,
   type ResourceType,
+  type StandardSchemaV1,
   type StatelessResource,
 } from "@notation/resource";
 import { fs } from "@notation/std/resources";
@@ -29,6 +32,7 @@ type Declaration = {
   type: ResourceType;
   group?: ResourceGroupRef | null;
   params: Fields;
+  checks?: string[];
   dependsOn: string[];
   dependencies?: Record<string, string>;
   writer?: boolean;
@@ -193,6 +197,38 @@ function options<T extends Owner>(
   return { config, dependencies };
 }
 
+/** Use the declaring program's decoder after the provider merges contributions.
+ * The schema stays in the app and the value travels on stdin. */
+function bloodChecks(node: Declaration, stage: string): ParamChecks {
+  const checks: Record<string, StandardSchemaV1> = {};
+  for (const param of node.checks ?? []) {
+    checks[param] = {
+      "~standard": {
+        version: 1,
+        vendor: "notation",
+        async validate(value) {
+          const input = JSON.stringify({ id: node.id, param, value });
+          const pending = run(fromProjectRoot(".notation/build/infra.bin"), {
+            env: { ...process.env, NOTATION_STAGE: stage, NOTATION_CHECK: "1" },
+          });
+          const [{ stdout }] = await Promise.all([
+            pending,
+            pipeline([input], pending.child.stdin!),
+          ]);
+          const reply: unknown = JSON.parse(stdout);
+          if (!isObject(reply) || typeof reply.problem !== "string") {
+            throw new Error(`No result for the check of ${node.id}.${param}`);
+          }
+          return reply.problem
+            ? { issues: [{ message: reply.problem }] }
+            : { value };
+        },
+      },
+    };
+  }
+  return checks;
+}
+
 async function declareBloodGraph(manifest: Manifest) {
   const providers = new Set<string>();
   for (const { type } of manifest.resources) {
@@ -224,6 +260,7 @@ async function declareBloodGraph(manifest: Manifest) {
     return new Resource(id, {
       config: input(config, lookup) as Fields,
       dependencies,
+      ...(node.checks?.length && { checks: bloodChecks(node, manifest.stage) }),
     });
   });
 
@@ -283,6 +320,9 @@ async function declareStateless(manifest: Manifest) {
     );
   }
   collect<Driver>(manifest, (node, lookup) => {
+    if (node.checks?.length) {
+      throw new Error(`Stateless resources cannot have checks (${node.id})`);
+    }
     const Driver = classes.get(node.id)!;
     const { config, dependencies } = options(node, lookup);
     if (node.type === "cloudflare/workers/WorkerScript") {

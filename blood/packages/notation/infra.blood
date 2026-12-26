@@ -11,6 +11,7 @@ pub service Infra {
     fn stage() -> str
     fn declare(move resource: Resource)
     fn declared(id: str) -> bool
+    fn check(id: str, param: str, validate: fn(str) -> str)
     /// Adds to a param of a resource that is already declared. See `merge`.
     fn contribute(id: str, param: str, value: std.json.Value)
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
@@ -55,9 +56,11 @@ priv struct Run {
     priv manifest: Manifest
     priv offers: Vec<Offer>
     priv problems: Vec<str>
+    priv check: Option<CheckInput>
+    priv result: CheckResult = CheckResult { problem: "No matching parameter check in the app" }
 }
 
-priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env } {
+priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env, std.sys.Stdio } {
     std.sync.Shared.new_mutex<Run>(Run {
         manifest: Manifest {
             app: app.name.clone(),
@@ -67,6 +70,7 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
             typescript_cli: app.typescript_cli.clone(),
             resources: [],
         },
+        check: read_check(),
         offers: [],
         problems: [],
     })
@@ -355,7 +359,15 @@ pub fn relink(mut resource: Resource) {
     add_dependencies(mut resource)
 }
 
-priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {
+priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio, std.sys.Env } {
+    if std.sys.Env.var("NOTATION_CHECK") == .Some("1") {
+        let output = std.sync.Shared.with_mutex(shared) { mut r => std.json.encode(r.result) }
+        if (try std.sys.Stdio.write_out(output)).is_err() {
+            std.sys.Stdio.eprintln("Could not write the result of the check")
+        }
+        std.sync.Shared.release_mutex(move shared)
+        return
+    }
     let (manifest, problems) = std.sync.Shared.with_mutex(shared) { mut run =>
         let problems = connect(mut run)
         for resource in mut run.manifest.resources {
@@ -391,6 +403,25 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
 
     fn declare(move resource: Resource) {
         std.sync.Shared.with_mutex(run) { mut r => r.manifest.resources.push(move resource) }
+    }
+
+    fn check(id: str, param: str, validate: fn(str) -> str) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if r.check is .Some(input) && input.id == id && input.param == param {
+                r.result.problem = validate(input.value.encode()).clone()
+            }
+            let found = false
+            for resource in mut r.manifest.resources {
+                if resource.id == id {
+                    resource.checks.push(param.clone())
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                r.problems.push("No resource $id to check")
+            }
+        }
     }
 
     fn declared(id: str) -> bool {

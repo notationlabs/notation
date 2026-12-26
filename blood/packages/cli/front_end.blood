@@ -43,11 +43,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {
         try {
-            let wanted = if mode == .Inspect {
-                notation.host.manifest(stage)?
-            } else {
-                built_manifest(stage, mode)?
-            }
+            let wanted = built_manifest(stage, mode)?
             if mode != .Reuse {
                 notation.host.check_functions(wanted)?
             }
@@ -77,7 +73,11 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         built
     }
 
-    fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
+    fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError } {
+        if !partial {
+            check_inputs(resource, params, stage, mode)?
+        }
+    }
 
     fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
         let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
@@ -96,7 +96,11 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
     ) -> Inputs fails { EngineError } {
-        resolve_params(resource, known, evaluation)?
+        let inputs = resolve_params(resource, known, evaluation)?
+        if !evaluation.apply {
+            check_inputs(resource, inputs.params, stage, mode)?
+        }
+        inputs
     }
 }
 

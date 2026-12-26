@@ -34,14 +34,19 @@ priv struct ZipParams {
     priv file_path: str
 }
 
+/// A preview must not replace the program that --no-compile will deploy.
+priv fn infra_program(mode: BuildMode) -> str {
+    if mode == .Inspect { ".notation/inspect.bin" } else { "$BUILD_DIR/infra.bin" }
+}
+
 /// Run the compiled declaration each time, so even a build reused in a
 /// different stage gets the right app, stage and provider settings.
 priv fn built_manifest(
     stage: Option<str>,
     mode: BuildMode,
 ) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    let program = "$BUILD_DIR/infra.bin"
-    if mode == .Compile {
+    let program = infra_program(mode)
+    if mode != .Reuse {
         notation.host.clear_programs()
         command("blood", ["build", "--dev", "-o", program.clone()])?
     }

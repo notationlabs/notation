@@ -70,14 +70,16 @@ pub fn kv_namespace(options: NamespaceOptions) -> Namespace needs { Infra } {
 }
 
 pub fn Namespace.value(ns: Namespace, id: str, key: str, text: str) needs { notation.Infra } {
-    declare_key(ns, id, key, "KVValue", notation.value(text))
+    declare_key(ns, id, key, "KVValue", .Some(notation.value(text)))
 }
 
 pub fn Namespace.json_value<T: std.Json>(ns: Namespace, id: str, key: str, value: T) needs { notation.Infra } {
-    declare_key(ns, id, key, "KVJsonValue", notation.value(value))
+    declare_key(ns, id, key, "KVJsonValue", .Some(notation.value(value)))
 }
 
-priv fn declare_key(ns: Namespace, id: str, key: str, kind: str, value: std.json.Value) needs { notation.Infra } {
+priv fn declare_key(
+    ns: Namespace, id: str, key: str, kind: str, value: Option<std.json.Value>, group: Option<notation.Group> = .None,
+) needs { notation.Infra } {
     let encoded = " `\"#%/<>?\\^{}"
     let bytes: u64 = 0
     let invalid = key.is_empty() || key == "." || key == ".."
@@ -96,9 +98,12 @@ priv fn declare_key(ns: Namespace, id: str, key: str, kind: str, value: std.json
     params.insert("AccountId", notation.value(notation.output(ns.id.text(), "AccountId")))
     params.insert("NamespaceId", notation.value(notation.output(ns.id.text(), "NamespaceId")))
     params.insert("Key", notation.value(key))
-    params.insert("Value", value.clone())
+    if value is .Some(item) {
+        params.insert("Value", item.clone())
+    }
     notation.Infra.declare(notation.Resource {
         id: id.clone(), kind: "cloudflare/kv/$kind", params,
+        group: group.clone(),
         fixed: ["AccountId", "NamespaceId", "Key"],
     })
 }

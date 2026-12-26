@@ -1,0 +1,47 @@
+namespace notation.cli
+
+/// A document that uses an output can only be checked after that output
+/// is available. Ask the declaring program to decode the complete value.
+priv fn check_inputs(
+    resource: notation.Resource, fields: Map<str, std.json.Value>, stage: Option<str>, mode: BuildMode,
+) needs { std.sys.Process } fails { EngineError } {
+    for name in resource.checks {
+        let value = fields.get_cloned(name) ?? fail EngineError { message: "${resource.id} needs $name" }
+        if has_unknown(value) || contains_marker(value, "~physicalName") {
+            continue
+        }
+        let input = notation.CheckInput { id: resource.id.clone(), param: name.clone(), value: plain(value) }
+        let result = ask_check(input, stage, mode)?
+        if !result.problem.is_empty() {
+            fail EngineError { message: "Invalid $name for ${resource.id}. ${result.problem}" }
+        }
+    }
+}
+
+priv fn ask_check(
+    input: notation.CheckInput, stage: Option<str>, mode: BuildMode,
+) -> notation.CheckResult needs { std.sys.Process } fails { EngineError } {
+    let args: Vec<str> = ["NOTATION_CHECK=1"]
+    if stage is .Some(name) {
+        args.push("NOTATION_STAGE=$name")
+    }
+    args.push(infra_program(mode))
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "env", args: move args, cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not start the check for ${input.id}" },
+    }
+    if (try child.write_all(std.bytes.of_str(std.json.encode(input)))).is_err() {
+        std.sys.IoChild.abort(move child)
+        fail EngineError { message: "Could not send ${input.param} to the check for ${input.id}" }
+    }
+    let output = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not read the check for ${input.id}" },
+    }
+    if !(output.status is .Code(0)) {
+        fail EngineError { message: "The check for ${input.id} failed" }
+    }
+    std.json.decode<notation.CheckResult>(output.stdout) ?? fail EngineError {
+        message: "No result for the check of ${input.id}.${input.param}",
+    }
+}

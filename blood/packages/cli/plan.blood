@@ -448,6 +448,19 @@ pub fn kind_for(
 
 priv fn validate_params(i: notation.Instance) fails { PlanError } {
     validate_secrets(i)?
+    let form: Option<cloudflare.kv_value.Form> = match i.kind {
+        "cloudflare/kv/KVJsonValue" => .Some(.Json),
+        "cloudflare/kv/KVValue" => .Some(.Text),
+        _ => .None,
+    }
+    if form is .Some(encoding) {
+        let value = i.params.get_view("Value") ?? fail PlanError { message: "${i.id} needs Value" }
+        if !has_unknown(value) {
+            let _ = cloudflare.kv_value.validate(encoding, i.id, plain(value)) catch {
+                fault => fail PlanError { message: fault.message() },
+            }
+        }
+    }
     validate_container(i) catch {
         fault => fail PlanError { message: "${i.id}: ${fault.message()}" },
     }

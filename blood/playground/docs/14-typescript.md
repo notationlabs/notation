@@ -13,6 +13,8 @@ This page lists what each part of the Blood version replaces.
 | `router(api).post("/orders", () => checkout)` | `api.post("/orders", runtime.checkout.lambda(..))` |
 | `eventSourceMapping({ source: orders, target: () => ship })` | `orders.subscribe(runtime.ship.lambda(..))` |
 | `new kv.KVNamespace(id, { config: { Title } })` | A service with `@derive(cloudflare.Kv)` and `@cloudflare.Kv(id: ..)`, declared with `ViewCounts.kv()` and titled `<app>--<stage>--<id>` |
+| `kvJson({ id, namespace, key, schema })` | [`namespace.document<Display>(id: .., key: ..)`](/docs/stores) and `document.contribute(fields)` |
+| `readKVJson(env.SETTINGS, key, schema)` | `cloudflare.read_kv_json<Display>("SETTINGS", key)?` |
 | `event.pathParameters?.item` | A parameter, `item: str` |
 | `event.queryStringParameters?.quantity` | A parameter, `quantity: Option<u64>` |
 | `event.headers["x-tenant"]` | A parameter with `@aws.Lambda(header: "X-Tenant")` |
