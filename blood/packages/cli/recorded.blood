@@ -19,6 +19,18 @@ priv fn stable_output(kind: str, field: str) -> bool needs { Cloud } {
     schema.is_stable(field)
 }
 
+priv fn unread(message: str) -> std.json.Value {
+    let entry: Map<str, str> = Map.new()
+    entry.insert("unread", message.clone())
+    notation.value(entry)
+}
+
+priv fn recorded(record: Record) -> std.json.Value {
+    let entry: Map<str, std.json.Value> = Map.new()
+    entry.insert("outputs", notation.value(record.output))
+    notation.value(entry)
+}
+
 /// A replacement stays invisible to state refs for the whole deployment.
 priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -> Evaluation needs { Cloud } fails { PlanError } {
     let targets: Set<str> = Set.new()
@@ -40,13 +52,7 @@ priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -
     for id in targets.items_view() {
         let entry: std.json.Value = .Null
         if record_of(records, id) is .Some(record) && record.last_operation != .Creating {
-            let fields: Map<str, std.json.Value> = Map.new()
-            if record.needs_read {
-                fields.insert("unread", notation.value("it has not been read yet"))
-            } else {
-                fields.insert("outputs", notation.value(record.output))
-            }
-            entry = notation.value(fields)
+            entry = if record.needs_read { unread("it has not been read yet") } else { recorded(record) }
         }
         evaluation.recorded_outputs.insert(id.clone(), move entry)
     }
@@ -54,18 +60,16 @@ priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -
 }
 
 /// A target may itself depend on its reader, so finish outstanding reads
-/// before walking the graph. An absent target has no previous outputs.
+/// before walking the graph. A failed read blocks its readers. Losing
+/// the store still stops the entire deployment.
 priv fn finish_state_reads(records: Vec<Record>, mut evaluation: Evaluation) needs { Tools } fails { EngineError } {
     for record in records {
         if !record.needs_read || !evaluation.recorded_outputs.contains(record.id) {
             continue
         }
-        let read = finish_read(record, true)?
-        let entry: std.json.Value = .Null
-        if !read.needs_read {
-            let fields: Map<str, std.json.Value> = Map.new()
-            fields.insert("outputs", notation.value(read.output))
-            entry = notation.value(fields)
+        let entry: std.json.Value = match (try finish_read(record, true)) {
+            .Ok(read) => if read.needs_read { .Null } else { recorded(read) },
+            .Err(error) => if error.stop { fail error } else { unread(error.message) },
         }
         evaluation.recorded_outputs.insert(record.id.clone(), move entry)
     }
@@ -75,9 +79,9 @@ priv fn previous_output(ref: std.json.Value, evaluation: Evaluation) -> Option<s
     let id = notation.at(ref, "resource").as_str() ?? ""
     let name = notation.at(ref, "name").as_str() ?? ""
     let entry = evaluation.recorded_outputs.get_cloned(id) ?? fail EngineError { message: "No state snapshot for $id" }
-    if entry.get_view("unread").is_some() {
+    if notation.at(entry, "unread").as_str() is .Some(reason) {
         if evaluation.apply {
-            fail EngineError { message: "Finish the read of $id before using $id.$name from state" }
+            fail EngineError { message: "$id.$name is read from state, but deploy could not finish the read of $id. $reason" }
         }
         return .Some(unknown())
     }

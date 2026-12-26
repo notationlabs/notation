@@ -259,8 +259,15 @@ priv fn apply(
     let placeholder = !evaluation.exclude.is_empty()
     let known: Map<str, notation.Instance> = Map.new()
     let records = State.records()?
+    let previous = record_of(records, resource.id)
     for record in records {
-        known.insert(record.id.clone(), record.instance())
+        if record.id == resource.id && record.needs_read {
+            let read = finish_read(record, true)?
+            known.insert(record.id.clone(), read.instance())
+            previous = .Some(move read)
+        } else {
+            known.insert(record.id.clone(), record.instance())
+        }
     }
     let inputs = FrontEnd.params(resource, known, evaluation)?
     let raw = inputs.params
@@ -273,7 +280,6 @@ priv fn apply(
             }
         }
     }
-    let previous = record_of(records, resource.id)
     if is_source(resource.kind) {
         apply_source(wanted, resource, params, previous)?
         return false
@@ -301,9 +307,6 @@ priv fn apply(
     }
     while previous is .Some(current) {
         let record = current.clone()
-        if record.needs_read && !evaluation.recorded_outputs.contains(record.id) {
-            record = finish_read(record, true)?
-        }
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
             detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
