@@ -10,6 +10,27 @@ api.post("/orders", runtime.checkout.lambda())
 
 The methods are `get`, `post`, `put`, `patch` and `delete`. A function can have several routes, in the same API or in different ones.
 
+## Cross-origin requests
+
+If the shop runs at a different origin, give the API the origins and methods that a browser may use.
+
+```blood
+let api = aws.api(
+    id: "shop",
+    cors: .Some(aws.Cors {
+        allow_origins: .Some(["https://shop.example.org"]),
+        allow_methods: .Some(["GET", "POST"]),
+        allow_headers: .Some(["Content-Type"]),
+        max_age: .Some(600),
+    }),
+    stage: aws.StageOptions {
+        defaults: .Some(aws.RouteSettings { detailed_metrics_enabled: .Some(true) }),
+    },
+)
+```
+
+`stage` sets the default stage's access logs, variables, tags and settings for individual routes. Once you set a stage description or a default throttling limit, API Gateway lets you change it but won't remove it. A limit of zero blocks every request.
+
 ## Parameters
 
 The parameters of a function are the parts of the request that it uses. `price` uses the `{item}` in the path, and a quantity from the query string:

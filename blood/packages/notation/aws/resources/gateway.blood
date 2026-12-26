@@ -6,12 +6,26 @@ namespace aws.gateway
 /// TypeScript, with a capital one. The settings in `nested` have such names too.
 /// The names in others, such as `Tags`, belong to the app.
 priv fn renamed(params: Map<str, std.json.Value>, capital: bool) -> Map<str, std.json.Value> {
-    let nested: Vec<str> = ["corsconfiguration", "accesslogsettings", "defaultroutesettings", "jwtconfiguration"]
+    let nested: Vec<str> = ["corsconfiguration", "accesslogsettings", "defaultroutesettings", "jwtconfiguration", "tlsconfig"]
     let out: Map<str, std.json.Value> = Map.new()
     for name in params.keys_view() {
         let value = params.get_cloned(name) ?? .Null
         if nested.contains(std.text.lower(name)) {
             value = notation.value(renamed(notation.members(value), capital))
+        }
+        if std.text.lower(name) == "routesettings"
+            || std.text.lower(name) == "requestparameters" {
+            let entries = notation.members(value)
+            let converted: Map<str, std.json.Value> = Map.new()
+            for key in entries.keys_view() {
+                let entry = entries.get_cloned(key) ?? .Null
+                if entry is .Object { .. } {
+                    converted.insert(key.clone(), notation.value(renamed(notation.members(entry), capital)))
+                } else {
+                    converted.insert(key.clone(), entry)
+                }
+            }
+            value = notation.value(converted)
         }
         let first = name[0..1]
         let start = if capital { std.text.upper(first) } else { std.text.lower(first) }
@@ -41,12 +55,18 @@ priv fn body(i: notation.Instance) -> Map<str, std.json.Value> {
     notation.pick(i.params, names)
 }
 
-/// The changed params. One that isn't in the code any more is emptied, which
-/// removes it.
-priv fn changes(i: notation.Instance, changed: Vec<str>) -> Map<str, std.json.Value> {
-    let out: Map<str, std.json.Value> = Map.new()
-    for name in changed {
-        out.insert(name.clone(), i.params.get_cloned(name) ?? notation.value(""))
+/// The fields that API Gateway removes on an empty string.
+priv fn changes(
+    i: notation.Instance,
+    changed: Vec<str>,
+    removable: Vec<str>,
+) -> Map<str, std.json.Value> {
+    let out = body(i)
+    let _ = out.remove("Tags")
+    for name in removable {
+        if changed.contains(name) && !i.params.contains(name) {
+            out.insert(name.clone(), notation.value(""))
+        }
     }
     out
 }
@@ -77,12 +97,17 @@ priv fn find(
     key: str,
 ) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let next = ""
+    let match_id: Option<std.json.Value> = .None
     while true {
         let page = call("GET", if next.is_empty() { path.clone() } else { "$path?nextToken=${aws.percent(next)}" }, Map.new())?
         for item in notation.items(page.get_cloned("Items") ?? .Null) {
             let found = renamed(notation.members(item), true)
             if (found.get_cloned(name) ?? .Null).as_str() == .Some(value.clone()) {
-                return notation.pick(found, [key.clone()])
+                let candidate = found.get_cloned(key) ?? fail .Refused("API Gateway returned no $key for $value")
+                if match_id is .Some(id) && id != candidate {
+                    fail .Refused("API Gateway has several resources with $name equal to $value")
+                }
+                match_id = .Some(candidate)
             }
         }
         next = (page.get_cloned("NextToken") ?? .Null).as_str() ?? ""
@@ -90,12 +115,14 @@ priv fn find(
             break
         }
     }
-    fail .NotFound("there is no $value")
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert(key.clone(), match_id ?? fail .NotFound("there is no $value"))
+    out
 }
 
 pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
-    let out = call("GET", "/$id", Map.new())?
+    let out = api_settings("/$id")?
     let xml = aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
     let account = aws.between(xml, "<Account>", "</Account>")
     out.insert(
@@ -107,17 +134,22 @@ pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Cl
 
 pub fn update_api(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
-    let settings = [name.clone() for name in changed if name != "Tags"]
-    if changed.contains("CorsConfiguration") {
-        // AWS keeps the CORS settings that an update leaves out, so this starts
-        // again from none.
-        let _ = call("DELETE", "/$id/cors", Map.new()) catch {
-            fault => if fault is .NotFound(_) { Map.new<str, std.json.Value>() } else { fail fault },
-        }
-        settings = [name.clone() for name in settings if name != "CorsConfiguration" || i.params.contains(name)]
+    let path = "/$id"
+    let current = if changed.contains("CorsConfiguration") || changed.contains("Tags") {
+        api_settings(path)?
+    } else {
+        Map.new()
     }
-    if !settings.is_empty() {
-        let _ = call("PATCH", "/$id", changes(i, settings))?
+    if changed.contains("CorsConfiguration") && must_delete(current, i.params, "CorsConfiguration") {
+        let _ = call("DELETE", "$path/cors", Map.new())?
+    }
+    if changed.len() > 1 || !changed.contains("Tags") {
+        let params = changes(i, changed, ["Description", "Version"])
+        let _ = params.remove("ProtocolType")
+        let _ = call("PATCH", path, params)?
+    }
+    if changed.contains("Tags") {
+        set_tags(path, object(current, "Tags"), object(i.params, "Tags"))?
     }
 }
 
@@ -188,6 +220,13 @@ pub fn read_part(
     i: notation.Instance,
 ) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let out = call("GET", one(part, i), Map.new())?
+    if part == .Stage {
+        read_stage(mut out, i.params)
+        let _ = out.remove("CreatedDate")
+        let _ = out.remove("LastUpdatedDate")
+        let _ = out.remove("LastDeploymentStatusMessage")
+        let _ = out.remove("ApiGatewayManaged")
+    }
     out.insert("ApiId", i.get("ApiId") ?? .Null)
     out
 }
@@ -204,7 +243,63 @@ pub fn update_part(
     i: notation.Instance,
     changed: Vec<str>,
 ) needs { aws.Client } fails { notation.Fault } {
-    let _ = call("PATCH", one(part, i), changes(i, [name.clone() for name in changed if name != "Tags"]))?
+    let path = one(part, i)
+    let removable: Vec<str> = match part {
+        .Stage => ["ClientCertificateId"],
+        .Integration => ["CredentialsArn", "Description"],
+        .Route => ["ModelSelectionExpression", "OperationName", "RouteResponseSelectionExpression", "Target"],
+        .Authorizer => [],
+    }
+    let maps: Vec<str> = match part {
+        .Stage => ["StageVariables"],
+        .Integration => ["RequestParameters", "RequestTemplates", "ResponseParameters"],
+        .Route => ["RequestModels"],
+        .Authorizer => [],
+    }
+    let needs_read = maps.clone()
+    if part == .Stage {
+        for key in ["Tags", "DefaultRouteSettings", "RouteSettings", "AccessLogSettings"] {
+            needs_read.push(key.clone())
+        }
+    } else if part == .Route {
+        needs_read.push("RequestParameters")
+    }
+    let current: Map<str, std.json.Value> = Map.new()
+    for key in needs_read {
+        if changed.contains(key) {
+            current = call("GET", path, Map.new())?
+            break
+        }
+    }
+    let params = changes(i, changed, removable)
+    for key in maps {
+        if changed.contains(key) {
+            let values = entries(object(current, key), object(params, key), key == "ResponseParameters")
+            if !values.is_empty() {
+                params.insert(key.clone(), notation.value(values))
+            }
+        }
+    }
+    if part == .Stage {
+        let _ = params.remove("StageName")
+        update_stage(path, current, mut params, changed)?
+    } else if part == .Route {
+        if !params.contains("AuthorizationScopes") {
+            let scopes: Vec<str> = []
+            params.insert("AuthorizationScopes", notation.value(scopes))
+        }
+        if changed.contains("RequestParameters") {
+            for key in removed(object(current, "RequestParameters"), object(params, "RequestParameters")) {
+                let _ = call("DELETE", "$path/requestparameters/${aws.percent(key)}", Map.new())?
+            }
+        }
+    }
+    if changed.len() > 1 || !changed.contains("Tags") {
+        let _ = call("PATCH", path, params)?
+    }
+    if part == .Stage && changed.contains("Tags") {
+        set_tags(path, object(current, "Tags"), object(i.params, "Tags"))?
+    }
 }
 
 pub fn delete_part(part: Part, i: notation.Instance) needs { aws.Client } fails { notation.Fault } {

@@ -31,15 +31,6 @@ pub enum ReplaceOrder {
     DeleteFirst
 }
 
-/// The params that differ from the deployed ones. A changed param is listed
-/// whole.
-@derive(std.Json)
-pub struct Diff {
-    pub added: Map<str, std.json.Value>
-    pub deleted: Map<str, std.json.Value>
-    pub updated: Map<str, std.json.Value>
-}
-
 /// A param that forces a replacement. `known` is false when its value depends
 /// on what the deploy makes.
 @derive(std.Json)
@@ -271,7 +262,7 @@ pub fn compare(
 ) -> Change {
     let change = Change {
         decision: .Noop,
-        diff: Diff { added: Map.new(), deleted: Map.new(), updated: Map.new() },
+        diff: Diff {},
         names: [],
         replace_fields: [],
         order: .None,
@@ -299,23 +290,17 @@ pub fn compare(
         if kind.hidden.contains(name) {
             continue
         }
-        let left_out = kind.defaults.get_cloned(name) ?? .Null
-        let old = before.get_cloned(name) ?? left_out.clone()
-        let new = after.get_cloned(name) ?? left_out.clone()
-        if notation.same(old, new) && !pending.contains(name) {
+        let old = if before.contains(name) { before.get_cloned(name) } else { kind.defaults.get_cloned(name) }
+        let new = if after.contains(name) { after.get_cloned(name) } else { kind.defaults.get_cloned(name) }
+        let uncertain = has_unknown(new.clone() ?? .Null)
+        if !uncertain && !pending.contains(name) && old is .Some(a) && new is .Some(b) && notation.same(a, b) {
             continue
         }
         change.names.push(name.clone())
         if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || !kind.updates {
-            change.replace_fields.push(ReplaceField { name: name.clone(), known: !has_unknown(new) })
+            change.replace_fields.push(ReplaceField { name: name.clone(), known: !uncertain })
         }
-        if !before.contains(name) {
-            change.diff.added.insert(name.clone(), move new)
-        } else if after.contains(name) {
-            change.diff.updated.insert(name.clone(), move new)
-        } else {
-            change.diff.deleted.insert(name.clone(), .Null)
-        }
+        add_diff(mut change.diff, name, old, new)
     }
     if requested {
         change.replace_fields.push(ReplaceField { requested: .Some(true), known: true })
@@ -359,8 +344,13 @@ priv fn decide(
     params: Map<str, std.json.Value>,
     requested: bool,
     detect_drift: bool,
-) -> Change needs { Cloud } fails { EngineError } {
+) -> Change needs { Cloud } fails { PlanError, EngineError } {
     let change = compare(kind, record, params, requested)
+    if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
+        try { aws.gateway.check_stage(record.params, params)? } catch {
+            fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
+        }
+    }
     if !detect_drift || change.decision.replaces() {
         return change
     }
@@ -412,13 +402,8 @@ priv fn decide(
             if !drift.names.contains(name) {
                 drift.names.push(name.clone())
             }
-            let _ = drift.diff.updated.remove(name)
-            if change.diff.added.get_cloned(name) is .Some(value) {
-                drift.diff.added.insert(name.clone(), value)
-            } else if change.diff.updated.get_cloned(name) is .Some(value) {
-                drift.diff.updated.insert(name.clone(), value)
-            }
         }
+        include_diff(mut drift.diff, change.diff)
         drift.replace_fields = [ReplaceField { name: f.name.clone(), known: false } for f in drift.replace_fields]
     }
     drift

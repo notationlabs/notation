@@ -8,14 +8,75 @@ pub struct Api {
     pub id: notation.Id
 }
 
+/// The cross-origin requests the API accepts.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+pub struct Cors {
+    @std.Json(omit_empty)
+    pub allow_origins: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub allow_headers: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub allow_methods: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub allow_credentials: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub expose_headers: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub max_age: Option<u64> = .None
+}
+
 pub struct ApiOptions {
     pub id: str
+    pub cors: Option<Cors> = .None
+    pub description: Option<str> = .None
+    pub disable_execute_api_endpoint: Option<bool> = .None
+    pub version: Option<str> = .None
+    pub tags: Option<Map<str, str>> = .None
+    pub stage: StageOptions = StageOptions {}
+}
+
+pub struct StageOptions {
+    pub description: Option<str> = .None
+    pub tags: Option<Map<str, str>> = .None
+    pub variables: Option<Map<str, str>> = .None
+    pub access_logs: Option<AccessLogSettings> = .None
+    pub defaults: Option<RouteSettings> = .None
+    pub routes: Option<Map<str, RouteSettings>> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+pub struct AccessLogSettings {
+    pub destination_arn: str
+    pub format: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+pub struct RouteSettings {
+    @std.Json(omit_empty)
+    pub detailed_metrics_enabled: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub throttling_burst_limit: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub throttling_rate_limit: Option<f64> = .None
 }
 
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
 priv struct ApiParams {
     priv protocol_type: str
+    @std.Json(omit_empty)
+    priv cors_configuration: Option<Cors>
+    @std.Json(omit_empty)
+    priv description: Option<str>
+    @std.Json(omit_empty)
+    priv disable_execute_api_endpoint: Option<bool>
+    @std.Json(omit_empty)
+    priv version: Option<str>
+    @std.Json(omit_empty)
+    priv tags: Option<Map<str, str>>
 }
 
 @derive(std.Json)
@@ -24,6 +85,18 @@ priv struct StageParams {
     priv api_id: notation.Output
     priv stage_name: str
     priv auto_deploy: bool
+    @std.Json(omit_empty)
+    priv description: Option<str>
+    @std.Json(omit_empty)
+    priv tags: Option<Map<str, str>>
+    @std.Json(omit_empty)
+    priv stage_variables: Option<Map<str, str>>
+    @std.Json(omit_empty)
+    priv access_log_settings: Option<AccessLogSettings>
+    @std.Json(omit_empty)
+    priv default_route_settings: Option<RouteSettings>
+    @std.Json(omit_empty)
+    priv route_settings: Option<Map<str, RouteSettings>>
 }
 
 @derive(std.Json)
@@ -59,7 +132,14 @@ pub fn api(options: ApiOptions) -> Api needs { Infra } {
         id: "api:${options.id}",
         kind: "aws/apiGateway/Api",
         group: group.clone(),
-        params: notation.params(ApiParams { protocol_type: "HTTP" }),
+        params: notation.params(ApiParams {
+            protocol_type: "HTTP",
+            cors_configuration: options.cors.clone(),
+            description: options.description.clone(),
+            disable_execute_api_endpoint: options.disable_execute_api_endpoint,
+            version: options.version.clone(),
+            tags: options.tags.clone(),
+        }),
         fixed: ["ProtocolType"],
         generated_name: true,
     })
@@ -71,6 +151,12 @@ pub fn api(options: ApiOptions) -> Api needs { Infra } {
             api_id: notation.output("api:${options.id}", "ApiId"),
             stage_name: "$$default",
             auto_deploy: true,
+            description: options.stage.description.clone(),
+            tags: options.stage.tags.clone(),
+            stage_variables: options.stage.variables.clone(),
+            access_log_settings: options.stage.access_logs.clone(),
+            default_route_settings: options.stage.defaults.clone(),
+            route_settings: options.stage.routes.clone(),
         }),
         depends_on: ["api:${options.id}"],
         fixed: ["StageName"],

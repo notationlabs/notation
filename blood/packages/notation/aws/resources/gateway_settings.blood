@@ -1,0 +1,171 @@
+namespace aws.gateway
+
+// TypeScript: packages/aws/src/resources/api-gateway/{changes,stage,tags}.ts
+
+priv fn object(fields: Map<str, std.json.Value>, name: str) -> Map<str, std.json.Value> {
+    notation.members(fields.get_cloned(name) ?? .Null)
+}
+
+priv fn removed(current: Map<str, std.json.Value>, desired: Map<str, std.json.Value>) -> Vec<str> {
+    [name.clone() for name in current.keys_view() if !desired.contains(name)]
+}
+
+/// These calls change only the entries they receive. An empty string removes
+/// a key and an empty object removes all the mappings for a status code.
+priv fn entries(
+    current: Map<str, std.json.Value>,
+    desired: Map<str, std.json.Value>,
+    mappings: bool,
+) -> Map<str, std.json.Value> {
+    let out = desired.clone()
+    for key in current.keys_view() {
+        if mappings {
+            let kept = object(desired, key)
+            if desired.contains(key) {
+                kept = entries(object(current, key), kept, false)
+            }
+            out.insert(key.clone(), notation.value(kept))
+        } else if !desired.contains(key) {
+            out.insert(key.clone(), notation.value(""))
+        }
+    }
+    out
+}
+
+/// A nonempty setting that has to be deleted before it can be set again.
+priv fn must_delete(
+    current: Map<str, std.json.Value>,
+    desired: Map<str, std.json.Value>,
+    name: str,
+) -> bool {
+    current.contains(name)
+        && (!desired.contains(name) || !removed(object(current, name), object(desired, name)).is_empty())
+}
+
+priv fn set_tags(
+    path: str,
+    current: Map<str, std.json.Value>,
+    desired: Map<str, std.json.Value>,
+) needs { aws.Client } fails { notation.Fault } {
+    let arn = "arn:aws:apigateway:${aws.Client.aws_region()}::/apis$path"
+    let url = "/v2/tags/${aws.percent(arn)}"
+    let keys = ["tagKeys=${aws.percent(key)}" for key in removed(current, desired)]
+    if !keys.is_empty() {
+        let _ = aws.rest_call("apigateway", "DELETE", "$url?${std.text.join(keys, "&")}", Map.new())?
+    }
+    if !desired.is_empty() {
+        let request: Map<str, std.json.Value> = Map.new()
+        request.insert("tags", notation.value(desired))
+        let _ = aws.rest_call("apigateway", "POST", url, request)?
+    }
+}
+
+/// APIs created by older versions carry a tag that belongs to Notation.
+priv fn api_settings(path: str) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let out = call("GET", path, Map.new())?
+    let tags = object(out, "Tags")
+    if tags.remove("notation:create-token").is_some() {
+        if tags.is_empty() {
+            let _ = out.remove("Tags")
+        } else {
+            out.insert("Tags", notation.value(tags))
+        }
+    }
+    out
+}
+
+priv fn limits() -> Vec<str> {
+    ["ThrottlingBurstLimit", "ThrottlingRateLimit"]
+}
+
+/// AWS supplies the other throttling limit when only one is set.
+priv fn read_stage(
+    mut out: Map<str, std.json.Value>,
+    params: Map<str, std.json.Value>,
+) {
+    if out.contains("DefaultRouteSettings") && params.contains("DefaultRouteSettings") {
+        let settings = object(out, "DefaultRouteSettings")
+        let wanted = object(params, "DefaultRouteSettings")
+        for key in limits() {
+            if !wanted.contains(key) {
+                let _ = settings.remove(key)
+            }
+        }
+        for key in ["DataTraceEnabled", "DetailedMetricsEnabled", "LoggingLevel"] {
+            let default = if key == "LoggingLevel" { notation.value("OFF") } else { notation.value(false) }
+            if !wanted.contains(key) && settings.get_cloned(key) == .Some(default) {
+                let _ = settings.remove(key)
+            }
+        }
+        out.insert("DefaultRouteSettings", notation.value(settings))
+    }
+    if out.contains("RouteSettings") && params.contains("RouteSettings") {
+        let routes = object(out, "RouteSettings")
+        let wanted = object(params, "RouteSettings")
+        for key in wanted.keys_view() {
+            let desired = object(wanted, key)
+            if routes.contains(key) && desired.contains("ThrottlingBurstLimit") != desired.contains("ThrottlingRateLimit") {
+                let settings = object(routes, key)
+                for limit in limits() {
+                    if !desired.contains(limit) {
+                        let _ = settings.remove(limit)
+                    }
+                }
+                routes.insert(key.clone(), notation.value(settings))
+            }
+        }
+        out.insert("RouteSettings", notation.value(routes))
+    }
+}
+
+pub fn check_stage(
+    previous: Map<str, std.json.Value>,
+    desired: Map<str, std.json.Value>,
+) fails { notation.Fault } {
+    let name = (previous.get_cloned("StageName") ?? .Null).as_str() ?? ""
+    if previous.contains("Description") && !desired.contains("Description") {
+        fail .Refused("API Gateway can't remove the description of the stage $name. Give Description a value.")
+    }
+    let before = object(previous, "DefaultRouteSettings")
+    let after = object(desired, "DefaultRouteSettings")
+    if !after.contains("$$unknown") {
+        for key in limits() {
+            if before.contains(key) && !after.contains(key) {
+                fail .Refused("API Gateway can't remove $key from the default route settings of the stage $name. Give it a limit. A limit of 0 throttles every request.")
+            }
+        }
+    }
+}
+
+priv fn update_stage(
+    path: str,
+    current: Map<str, std.json.Value>,
+    mut desired: Map<str, std.json.Value>,
+    changed: Vec<str>,
+) needs { aws.Client } fails { notation.Fault } {
+    if changed.contains("AccessLogSettings") && must_delete(current, desired, "AccessLogSettings") {
+        let _ = call("DELETE", "$path/accesslogsettings", Map.new())?
+    }
+    if changed.contains("RouteSettings") {
+        let before = object(current, "RouteSettings")
+        let after = object(desired, "RouteSettings")
+        for key in before.keys_view() {
+            if must_delete(before, after, key) {
+                let _ = call("DELETE", "$path/routesettings/${aws.percent(key)}", Map.new())?
+            }
+        }
+    }
+    if changed.contains("DefaultRouteSettings") {
+        let before = object(current, "DefaultRouteSettings")
+        let settings = object(desired, "DefaultRouteSettings")
+        for key in ["DataTraceEnabled", "DetailedMetricsEnabled", "LoggingLevel"] {
+            let default = if key == "LoggingLevel" { notation.value("OFF") } else { notation.value(false) }
+            if before.contains(key) && !settings.contains(key) && before.get_cloned(key) != .Some(default.clone()) {
+                settings.insert(key.clone(), default)
+            }
+        }
+        if !settings.is_empty() {
+            desired.insert("DefaultRouteSettings", notation.value(settings))
+        }
+    }
+}

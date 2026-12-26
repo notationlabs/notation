@@ -81,7 +81,16 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
             args.push("--data-raw")
             args.push(call.body.clone())
         }
-        args.push("https://$host${call.path}")
+        // The AWS SDK escapes the path again when it signs. curl signs its
+        // URL as given. Send the original path and leave the query alone.
+        let uri = call.path.split("?")[0]
+        if uri.contains("%") {
+            args.push("--request-target")
+            args.push(call.path.clone())
+            args.push("https://$host${uri.replace("%", "%25")}${call.path[uri.len()..call.path.len()]}")
+        } else {
+            args.push("https://$host${call.path}")
+        }
         let output = std.sys.Process.run_status(std.sys.Command {
             program: "curl",
             args: move args,
