@@ -11,6 +11,7 @@ import {
   validateParams,
   type BaseCredentialSource,
   type BaseResource,
+  type CredentialMarker,
   type RecordedOutputs,
 } from "@notation/resource";
 import {
@@ -32,6 +33,7 @@ import {
   credentialConsumers,
   credentialKey,
   findCredentialConsumers,
+  getChangedCredentials,
   setRecordedOutput,
   takesCredential,
 } from "./credentials";
@@ -81,7 +83,7 @@ import { readAndDecideSource } from "./sources";
 import { prefetchSources, prefetchedFor } from "./prefetch";
 import {
   mintedCredentials,
-  rotatesForCreate,
+  rotatesForWrite,
   throwIfUnobtainable,
   type UnobtainableCredential,
 } from "./unobtainable-credential";
@@ -275,6 +277,7 @@ export async function createPlan({
     return { ...node, decision, ...(diff ? { diff } : {}) };
   };
 
+  const lostCredentials = new Map<string, CredentialMarker[]>();
   const planResource = async (
     resource: BaseResource,
     cycle: DeployUnit | undefined,
@@ -340,6 +343,15 @@ export async function createPlan({
       if (replacesPlaceholder) action = withDrift(decided, detected);
       else if (unchangedParams) action = withPossibleDrift(decided, detected);
       else action = decided;
+    }
+    if (action.decision === "drift-update") {
+      // The update can inherit only credentials that the remote still has.
+      // Use the same comparison as durable/reconcile before obtainCredentials.
+      const lost = getChangedCredentials(action.patch, {
+        ...stateNode?.params,
+        ...action.remote,
+      });
+      if (lost.length) lostCredentials.set(resource.id, lost);
     }
 
     // As deploy does before it reaches the resources that take a credential
@@ -684,8 +696,8 @@ export async function createPlan({
     { producer: BaseResource; name: string }
   >();
 
-  // As deploy does when it reaches a resource that it creates again, and
-  // that takes a credential whose value it does not hold. See
+  // A create takes all the credentials. A drift update can also need the
+  // value of a credential, for example after a Worker lost a secret. See
   // `obtainCredentials`. `nodeById` holds the nodes planned so far.
   //
   // The params of `node` hold a marker only for a credential that gets no
@@ -695,28 +707,41 @@ export async function createPlan({
     node: PlanNode,
     nodeById: Map<string, PlanNode>,
   ) => {
-    if (keepsResource(node.decision)) return;
+    const lost =
+      node.decision === "drift-update"
+        ? lostCredentials.get(node.id)
+        : undefined;
+    if (keepsResource(node.decision) && !lost) return;
     const consumer = resourceById.get(node.id)!;
-    const late = [...uncertainRotations.values()].filter(({ producer, name }) =>
-      takesCredential(consumer, producer, name),
+    const needed = lost ?? findCredentialMarkers(node.params);
+    const definite = Boolean(lost) || renewed.has(node.id);
+    const late = [...uncertainRotations.values()].filter(
+      ({ producer, name }) =>
+        lost
+          ? lost.some(
+              ({ $credential }) =>
+                $credential.resource === producer.id &&
+                $credential.name === name,
+            )
+          : takesCredential(consumer, producer, name),
     );
-    for (const { $credential } of findCredentialMarkers(node.params)) {
+    for (const { $credential } of needed) {
       const { resource: id, name } = $credential;
       const producer = resourceById.get(id);
       const producerNode = nodeById.get(id);
       if (!producer || !producerNode) continue;
       if (isCredentialSource(producer)) continue;
       if (producerNode.rotates?.includes(name)) continue;
-      const rotates = rotatesForCreate({
+      const rotates = rotatesForWrite({
         consumer,
+        operation: lost ? "drift-update" : "create",
         consumerRecord: stateById.get(node.id),
         producer,
         name,
         record: stateById.get(id),
         overrides: identified,
         deploymentId,
-        // Deploy needs the value only if it creates the resource again.
-        unobtainable: renewed.has(node.id) ? unobtainable : [],
+        unobtainable: definite ? unobtainable : [],
       });
       if (!rotates) continue;
       producerNode.rotates = [...(producerNode.rotates ?? []), name];
@@ -725,11 +750,12 @@ export async function createPlan({
     }
     for (const { producer, name } of late) {
       const key = credentialKey({ resource: producer.id, name });
-      if (renewed.has(node.id)) uncertainRotations.delete(key);
+      if (definite) uncertainRotations.delete(key);
       else uncertainRotations.set(key, { producer, name });
-      // Deploy updates the resources before this one that take the
-      // credential. The first plan of each read it for drift.
+      // A drift update takes the new version along with earlier consumers.
+      // A create already receives the value in its first write.
       for (const [siblingId, sibling] of planned) {
+        if (siblingId === node.id && !lost) continue;
         if (!takesCredential(sibling.resource, producer, name)) continue;
         const first = nodeById.get(siblingId)!;
         if (keepsResource(first.decision)) await planAgain(siblingId);
@@ -793,8 +819,8 @@ export async function createPlan({
     }
     const node = await planResource(resource, cycle);
     nodeById.set(resource.id, node);
-    await planLateRotations(node, nodeById);
     planned.set(resource.id, { resource, cycle });
+    await planLateRotations(node, nodeById);
   }
   // The records whose retired instances deploy deletes with the record, in a
   // delete-first replace or a cascade, and not at the end of the deploy.

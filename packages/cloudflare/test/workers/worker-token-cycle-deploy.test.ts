@@ -431,12 +431,13 @@ function createHost() {
       leases.delete(executionId);
       skew += DEPLOYMENT_HOLD_LEASE_DURATION;
     },
-    async decisions() {
+    async decisions(driftDetection?: boolean) {
       const { resources } = await collectResourceGraph(infra, { scope });
       const planned = await createPlan({
         resources,
         state,
         registry,
+        driftDetection,
         app: scope.app,
         stage: scope.stage,
       });
@@ -809,6 +810,11 @@ describe.each([
         deleteSecret(id);
         log = [];
 
+        expect(await host.decisions(true)).toMatchObject({
+          [`worker:${id}`]: "drift-update",
+          [`worker:${id === "api" ? "web" : "api"}`]: "update",
+        });
+        expect(log.filter((entry) => entry.startsWith("roll"))).toEqual([]);
         await host.nextProcess("second");
 
         expect(log.filter((entry) => entry.startsWith("roll"))).toEqual([
