@@ -180,7 +180,8 @@ priv fn live(request: Request) needs {
     // The TypeScript CLI reads the same variable.
     let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
     let deployment = "${wanted.app}:${wanted.stage}"
-    let id = new_id()?
+    // The TypeScript waiter recognises a direct write to the SQLite hold row.
+    let id = "blood:${new_id()?}"
     provide { State.Sqlite(move file, move deployment, move id) } {
         run(request, wanted)?
     }

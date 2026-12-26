@@ -88,6 +88,8 @@ pub service State {
     fn remove(id: str) fails { EngineError }
     /// Stops other deploys of the same deployment until `unlock`.
     fn lock() fails { EngineError }
+    /// Check ownership before a cloud operation that has no preceding write.
+    fn renew() fails { EngineError }
     fn unlock()
 }
 
@@ -137,6 +139,8 @@ pub layer State.File(move path: str): State needs { std.sys.Fs } {
             },
         }
     }
+
+    fn renew() fails { EngineError } {}
 
     fn unlock() {
         try { std.sys.Fs.remove("$file.lock")? } catch { std.sys.IoError { .. } => () }

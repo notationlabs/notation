@@ -77,6 +77,10 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         }
     }
 
+    fn renew() fails { EngineError } {
+        commit(file, id, execution, "", [])?
+    }
+
     fn unlock() {
         try {
             commit(file, id, execution, UPSERT, [
@@ -194,7 +198,9 @@ priv fn commit(
         }
         if ours {
             write_hold(mut db, row, deployment, execution)?
-            let _ = db.exec_params(sql, params)?
+            if !sql.is_empty() {
+                let _ = db.exec_params(sql, params)?
+            }
         }
         ours
     } catch { fault => fail unreadable(path, fault) }
@@ -234,9 +240,14 @@ priv fn read_hold(
     if rows.is_empty() {
         return .None
     }
+    let value = std.json.Value.parse(rows[0]) catch { std.json.Bad { .. } => fail .Corrupt }
+    let holder = value.get_view("holder") ?? fail .Corrupt
     // Before leases, the holder was text. TypeScript reads that as expired too.
-    let hold = std.json.decode<Hold>(rows[0]) catch { std.json.Bad { .. } => return .None }
-    hold.holder
+    if holder.is_null() || holder.as_str().is_some() {
+        return .None
+    }
+    let held = std.json.decode<Holder>(holder.encode()) catch { std.json.Bad { .. } => fail .Corrupt }
+    .Some(move held)
 }
 
 priv fn write_hold(

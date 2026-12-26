@@ -148,7 +148,8 @@ priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
     }
 }
 
-priv fn delete_instance(i: notation.Instance) needs { Cloud } fails { EngineError } {
+priv fn delete_instance(i: notation.Instance) needs { Cloud, State } fails { EngineError } {
+    State.renew()?
     try { Cloud.delete(i)? } catch {
         // It is gone already.
         notation.Fault.NotFound(_) => (),
