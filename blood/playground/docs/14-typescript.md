@@ -27,7 +27,7 @@ This page lists what each part of the Blood version replaces.
 | `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
 | `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)` and `@aws.EventBus(id: ..)`, declared with `OrderEvents.event_bus()` |
 | `rule({ pattern, target })` | `events.order_placed.matching(..).subscribe(..)` |
-| `schedule(..)` | `aws.rate(1, .Day).subscribe(..)` and `aws.cron(..)` |
+| `schedule(..)` | `aws.rate(1, .Day).subscribe(..)`, `aws.cron(..)` and `aws.once(..)` |
 | `jwtAuthorizer({ issuer, audience })` and `authSchema(claims)` | `api.jwt_authorizer<Customer>(..)`, and a struct with `@derive(aws.Claims)` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
 | `bindings` in `$worker` | The `needs` row of the function |
@@ -100,7 +100,6 @@ node examples/shop/typescript/compare.mjs
 - **Responses:** headers, and a status other than 200 without an error.
 - **Queue messages:** text or a number as the whole message.
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
-- **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
 - **Credentials:** secret values, credential sources and rotation.
 - **Stateless apps:** `state: false`.

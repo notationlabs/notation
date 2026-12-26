@@ -40,6 +40,8 @@ pub struct Pattern<T> {
 /// What a text has to be.
 pub enum Text {
     Any
+    Exists(bool)
+    Matches(Vec<std.json.Value>)
     Is(str)
     OneOf(Vec<str>)
     IsNot(str)
@@ -53,6 +55,8 @@ pub enum Text {
 /// What a number has to be.
 pub enum Number<T> {
     Any
+    Exists(bool)
+    Matches(Vec<std.json.Value>)
     Is(T)
     OneOf(Vec<T>)
     IsNot(T)
@@ -68,6 +72,8 @@ pub enum Number<T> {
 /// What a value that isn't text or a number has to be.
 pub enum Choice<T> {
     Any
+    Exists(bool)
+    Matches(Vec<std.json.Value>)
     Is(T)
     OneOf(Vec<T>)
 }
@@ -90,6 +96,8 @@ priv fn compare<T: std.Json>(sign: str, number: T) -> std.json.Value {
 priv fn Text.matchers(text: Text) -> std.json.Value {
     match text {
         .Any => .Null,
+        .Exists(yes) => list([matcher("exists", yes)]),
+        .Matches(values) => notation.value(values),
         .Is(x) => list([notation.value(x)]),
         .OneOf(xs) => notation.value(xs),
         .IsNot(x) => list([matcher("anything-but", x)]),
@@ -103,6 +111,8 @@ priv fn Text.matchers(text: Text) -> std.json.Value {
 priv fn Number.matchers<T: std.Json>(number: Number<T>) -> std.json.Value {
     match number {
         .Any => .Null,
+        .Exists(yes) => list([matcher("exists", yes)]),
+        .Matches(values) => notation.value(values),
         .Is(x) => list([compare("=", x)]),
         .OneOf(xs) => list([compare("=", x) for x in xs]),
         .IsNot(x) => list([matcher("anything-but", x)]),
@@ -123,6 +133,8 @@ priv fn Number.matchers<T: std.Json>(number: Number<T>) -> std.json.Value {
 priv fn Choice.matchers<T: std.Json>(choice: Choice<T>) -> std.json.Value {
     match choice {
         .Any => .Null,
+        .Exists(yes) => list([matcher("exists", yes)]),
+        .Matches(values) => notation.value(values),
         .Is(x) => list([notation.value(x)]),
         .OneOf(xs) => notation.value(xs),
     }

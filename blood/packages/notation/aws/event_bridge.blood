@@ -106,6 +106,13 @@ pub struct RuleOptions {
     pub enabled: bool = true
     /// Without it, EventBridge tries 185 times in 24 hours.
     pub retry: Option<RetryOptions> = .None
+    /// Fields of the event outside its detail.
+    pub event_id: Text = .Any
+    pub version: Text = .Any
+    pub time: Text = .Any
+    pub account: Text = .Any
+    pub in_region: Text = .Any
+    pub resources: Text = .Any
 }
 
 pub fn derive_event_bus(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -437,13 +444,19 @@ priv struct RetryPolicy {
     priv maximum_event_age_in_seconds: u64
 }
 
-@derive(std.Json)
-@std.Json(rename_all: "kebab-case")
-priv struct EventPattern {
-    priv source: Vec<str>
-    priv detail_type: Vec<str>
-    @std.Json(omit_empty)
-    priv detail: Option<std.json.Value>
+/// Fields are kept in declaration order because EventBridge stores a JSON string.
+priv fn add_filter(mut pattern: Map<str, std.json.Value>, field: str, filter: Text) needs { Infra } {
+    if filter is .Any {
+        return
+    }
+    if pattern.contains(field) {
+        notation.Infra.refuse("the event pattern gives $field twice")
+    }
+    let values = notation.value(filter)
+    if values.len() == 0 {
+        notation.Infra.refuse("the event pattern needs a value for $field")
+    }
+    pattern.insert(field.clone(), values)
 }
 
 priv fn retry_policy(attempts: u64, age: u64) -> RetryPolicy {
@@ -488,10 +501,45 @@ pub fn Event.subscribe<T>(
     options: RuleOptions = RuleOptions {},
 ) needs { Infra } {
     let default_id = "${id_part(event.detail_type)}-${function.id}"
-    let id = notation.checked_id("Event.subscribe", options.id.clone() ?? default_id)
-    let detail: Option<std.json.Value> = .None
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("source", notation.value<Vec<str>>([event.source.clone()]))
+    fields.insert("detail-type", notation.value<Vec<str>>([event.detail_type.clone()]))
     if event.pattern is .Some(pattern) && !pattern.fields.is_null() {
-        detail = .Some(pattern.fields.clone())
+        fields.insert("detail", pattern.fields.clone())
+    }
+    declare_rule(event.bus, function.id, default_id, fields, options)
+}
+
+/// A rule whose pattern isn't tied to one event type, as in TypeScript's
+/// rule(). The function receives the detail of every matching event.
+pub fn Bus.rule<T>(
+    bus: Bus,
+    function: Function<T>,
+    pattern: std.json.Value,
+    options: RuleOptions = RuleOptions {},
+) needs { Infra } {
+    if !pattern.is_object() {
+        notation.Infra.refuse("an EventBridge pattern must be an object")
+    }
+    declare_rule(bus, function.id, function.id.text(), notation.members(pattern), options)
+}
+
+priv fn declare_rule(
+    bus: Bus,
+    function: notation.Id,
+    default_id: str,
+    move fields: Map<str, std.json.Value>,
+    options: RuleOptions,
+) needs { Infra } {
+    let id = notation.checked_id("an EventBridge rule", options.id.clone() ?? default_id.clone())
+    add_filter(mut fields, "id", options.event_id)
+    add_filter(mut fields, "version", options.version)
+    add_filter(mut fields, "time", options.time)
+    add_filter(mut fields, "account", options.account)
+    add_filter(mut fields, "region", options.in_region)
+    add_filter(mut fields, "resources", options.resources)
+    if fields.is_empty() {
+        notation.Infra.refuse("the EventBridge rule $id needs a pattern with at least one field")
     }
     let rule = "eventbridge-pattern-rule:$id"
     notation.Infra.declare(notation.Resource {
@@ -500,21 +548,17 @@ pub fn Event.subscribe<T>(
         group: .Some(notation.Group { kind: "aws/eventBridge/rule", id: id.text() }),
         params: notation.params(RuleParams {
             schedule_expression: .None,
-            event_bus_name: notation.value(notation.output(event.bus.resource(), "Name")),
-            event_pattern: .Some(std.json.encode(EventPattern {
-                source: [event.source.clone()],
-                detail_type: [event.detail_type.clone()],
-                detail,
-            })),
+            event_bus_name: notation.value(notation.output(bus.resource(), "Name")),
+            event_pattern: .Some(std.json.encode(fields)),
             state: .Some(if options.enabled { "ENABLED" } else { "DISABLED" }),
-            targets: [rule_target(function.id, options.retry)],
+            targets: [rule_target(function, options.retry)],
         }),
         fixed: ["EventBusName"],
         generated_name: true,
     })
     allow_calls(
         "eventbridge-pattern-permission:$id",
-        function.id,
+        function,
         "events.amazonaws.com",
         notation.output(rule, "Arn"),
     )
@@ -567,6 +611,24 @@ pub fn cron(expression: str) -> Schedule {
         .None
     }
     Schedule { expression: "cron(${std.text.join(fields, " ")})", problem }
+}
+
+/// A single minute, expressed in UTC as in toAwsScheduleExpression.
+pub fn once(at: std.time.Timestamp) -> Schedule {
+    let utc = std.time.utc(at)
+    let date = utc.date
+    let time = utc.time
+    let problem: Option<str> = if date.year < 1970 || date.year > 2199 {
+        .Some("must be between 1970 and 2199 UTC")
+    } else if time.second != 0 || time.nano != 0 {
+        .Some("must be a whole minute. Set seconds and fractions of a second to zero")
+    } else {
+        .None
+    }
+    Schedule {
+        expression: "cron(${time.minute.to_u64()} ${time.hour.to_u64()} ${date.day.to_u64()} ${date.month.to_u64()} ? ${date.year.to_i64()})",
+        problem,
+    }
 }
 
 /// What a schedule sends to its function.
