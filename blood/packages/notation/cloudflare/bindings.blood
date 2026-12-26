@@ -12,7 +12,7 @@ pub enum Binding {
     DurableObject(DurableObject)
     Kv(Namespace)
     R2(Bucket)
-    StoreSecret(str)
+    StoreSecret(StoredSecret)
     WorkerLoader
     VersionMetadata
 }
@@ -66,9 +66,9 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
                 }
                 result.bindings.push(binding("r2_bucket", name, fields))
             },
-            .StoreSecret(id) => result.bindings.push(binding("secrets_store_secret", name, [
-                ("store_id", notation.value(notation.output(id, "StoreId"))),
-                ("secret_name", notation.value(notation.output(id, "Name"))),
+            .StoreSecret(secret) => result.bindings.push(binding("secrets_store_secret", name, [
+                ("store_id", notation.value(notation.output(secret.id.text(), "StoreId"))),
+                ("secret_name", notation.value(notation.output(secret.id.text(), "Name"))),
             ])),
             .WorkerLoader => result.bindings.push(binding("worker_loader", name, [])),
             .VersionMetadata => result.bindings.push(binding("version_metadata", name, [])),

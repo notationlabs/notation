@@ -69,6 +69,8 @@ pub struct PlanNode {
     pub cycle: Option<Vec<str>> = .None
     @std.Json(omit_empty)
     pub placeholder: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub rotates: Vec<str> = []
     pub params: Map<str, std.json.Value>
     pub depends_on: Vec<str>
 }
@@ -222,6 +224,13 @@ pub fn resolve_params(
         cautious_worker_params(resource.kind, mut out)
     }
     let _ = provider_config(resource, mut config)
+    if resource.kind == TOKEN && !has_unknown(notation.value(out)) {
+        out = Cloud.derive(notation.Instance {
+            id: resource.id.clone(), kind: resource.kind.clone(), params: out.clone(), outputs: Map.new(),
+        }) catch {
+            fault => fail EngineError { message: "${resource.id}: ${fault.message()}" },
+        }
+    }
     Inputs { config, params: out }
 }
 
@@ -259,6 +268,7 @@ pub struct Change {
     pub names: Vec<str>
     pub replace_fields: Vec<ReplaceField>
     pub order: Option<ReplaceOrder>
+    pub observed_secrets: Option<std.json.Value> = .None
 }
 
 /// Compares the params of a deployed resource with those that the code gives
@@ -405,6 +415,7 @@ priv fn decide(
         desired.insert(name.clone(), without_nulls(expected))
     }
     let drift = compare(kind, observed, desired, false)
+    drift.observed_secrets = live.get_cloned("Secrets")
     if drift.decision == .Noop {
         return change
     }
@@ -509,6 +520,10 @@ priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } 
         if record.category != "credential-source" {
             let _ = kind_for(record.id, record.kind, record.params)?
         }
+        if record.kind == TOKEN && record.output.get_cloned("Value") is .Some(marker)
+            && token_id(marker) != .Some(record.id.clone()) {
+            fail PlanError { message: "Invalid credential marker for ${record.id}.Value in state" }
+        }
     }
 }
 
@@ -554,6 +569,7 @@ pub fn make_plan(
     let known: Map<str, notation.Instance> = Map.new()
     let in_code: Set<str> = Set.new()
     let delete_first: Set<str> = Set.new()
+    let rotate: Set<str> = Set.new()
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
@@ -601,6 +617,7 @@ pub fn make_plan(
         }
         let kind = kind_for(resource.id, resource.kind, node.params)?
         let raw = node.params.clone()
+        let before: Map<str, std.json.Value> = Map.new()
         if previous is .Some(record) {
             if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
                 let _ = node.params.remove(rule.param)
@@ -627,6 +644,9 @@ pub fn make_plan(
                 check_change(resource, kind, change, record, node.params, options, is_placeholder(step))?
             }
             node.decision = change.decision
+            if !recovering && (change.decision == .Noop || change.decision.updates() || applying) {
+                before = before_write(record, change)
+            }
             if change.decision.updates() || change.decision.replaces() {
                 node.diff = .Some(change.diff)
                 node.replace_fields = change.replace_fields
@@ -682,12 +702,16 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
+        for id in tokens_needed(node.kind, node.params, before) {
+            let _ = rotate.insert(id.clone())
+        }
         if replacing is .Some(at) {
             nodes[at] = move node
         } else {
             nodes.push(move node)
         }
     }
+    plan_rotations(mut nodes, records, rotate)
     for record in deletion_order(records)? {
         if !delete_first.contains(record.id) {
             plan_retired(record, mut nodes)?
@@ -739,7 +763,7 @@ pub fn decision_name(decision: Decision) -> str {
 pub fn show_plan(plan: Plan) -> str {
     let out = ""
     for node in plan.nodes {
-        if node.decision == .Noop {
+        if node.decision == .Noop && node.rotates.is_empty() {
             continue
         }
         let symbol = match node.decision {
@@ -748,13 +772,17 @@ pub fn show_plan(plan: Plan) -> str {
             .Replace | .DriftReplace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
             .DriftRecreate => "±",
             .DeleteOrphan | .DeleteRetired => "-",
-            .Noop => " ",
+            .Noop => "~",
         }
         let order = match node.replace_order {
             .Some(order) => " (${order_name(order)})",
             .None => "",
         }
-        out.push("$symbol ${decision_name(node.decision)} ${node.kind} ${node.id}$order\n")
+        let label = if node.decision == .Noop { "rotate" } else { decision_name(node.decision) }
+        out.push("$symbol $label ${node.kind} ${node.id}$order\n")
+        for name in node.rotates {
+            out.push("    $name gets a new value for its consumers\n")
+        }
         if node.retired_at is .Some(at) {
             out.push("    retired at $at\n")
         }

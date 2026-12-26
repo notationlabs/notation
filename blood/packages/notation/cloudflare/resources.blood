@@ -29,7 +29,8 @@ priv fn not_here(i: notation.Instance) -> notation.Fault {
     .Refused("Notation can't do this with ${i.kind}")
 }
 
-/// Makes the resource, and returns the part of its key that Cloudflare chose.
+/// Returns the part of the key that Cloudflare chose and, for a token,
+/// its one-time Value. The engine separates them before writing state.
 pub fn create(
     i: notation.Instance,
 ) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {

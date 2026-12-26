@@ -194,11 +194,15 @@ priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { 
 }
 
 pub fn Record.instance(r: Record) -> notation.Instance {
+    let outputs = r.output.clone()
+    if r.kind == TOKEN && !outputs.contains("Value") {
+        outputs.insert("Value", token_marker(r.id, .None))
+    }
     notation.Instance {
         id: r.id.clone(),
         kind: r.kind.clone(),
         params: r.params.clone(),
-        outputs: r.output.clone(),
+        outputs,
     }
 }
 

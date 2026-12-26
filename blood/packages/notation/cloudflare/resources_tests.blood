@@ -133,11 +133,11 @@ test "the order of names and items isn't a change" {
         let json = r#"{"b":2,"a":1}"#
         let value = instance("kv/KVJsonValue", "{\"AccountId\":\"a\",\"NamespaceId\":\"n1\",\"Key\":\"taken key\",\"Value\":$json}")
         assert (read(value)?.get_cloned("Value") ?? .Null).encode() == json
-        let policies = r#"[{"effect":"allow","permissionGroups":["A","B"],"resources":{"com.cloudflare.api.account.a":"*"}}]"#
-        let token = instance("tokens/AccountToken", "{\"AccountId\":\"a\",\"TokenId\":\"t1\",\"Policies\":$policies,\"ExpiresOn\":\"2031-01-01T00:00:00.000Z\"}")
+        let policies = r#"[{"effect":"allow","permissionGroups":["g1","g2"],"resources":{"com.cloudflare.api.account.a":"*"}}]"#
+        let token = instance("tokens/AccountToken", "{\"AccountId\":\"a\",\"TokenId\":\"t1\",\"Policies\":$policies,\"ExpiresOn\":\"2031-01-01T00:00:00Z\"}")
         let found = read(token)?
         assert (found.get_cloned("Policies") ?? .Null).encode() == policies
-        assert (found.get_cloned("ExpiresOn") ?? .Null).as_str() == .Some("2031-01-01T00:00:00.000Z")
+        assert (found.get_cloned("ExpiresOn") ?? .Null).as_str() == .Some("2031-01-01T00:00:00Z")
     }
 }
 

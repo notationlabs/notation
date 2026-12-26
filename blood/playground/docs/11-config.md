@@ -92,6 +92,29 @@ With `.Hmac`, set the same `NOTATION_TRACK_KEY` on every machine that plans or d
 
 Both engines use the source client from `@notation/cli`. Install the corresponding provider, `@notation/std`, `@notation/1password` or `@notation/infisical`. The reference goes into the graph. The state record holds the revision and a versioned marker. Run with `--live` to read the source. Plan compares revisions. Deploy requests the value only for a write that needs it. Destroy forgets the reference and leaves the source alone.
 
+## Account tokens
+
+Cloudflare returns a token's value once. Bind the credential directly to a Worker, put it in Secrets Store, or do both.
+
+```blood
+let token = cloudflare.account_token(
+    id: "reader",
+    policies: [
+        .{ effect: .Allow, permission_groups: ["Workers KV Storage Read"], resources: [.Account] },
+    ],
+)
+let store = cloudflare.secrets_store("store")
+let copy = store.secret("copy", token.clone())
+let _ = cloudflare.worker("api", .File("index.mjs"),
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [("TOKEN", .Secret(token)), ("STORED", .StoreSecret(copy))],
+)
+```
+
+The account token in `CLOUDFLARE_API_TOKEN` needs permission to manage account API tokens. Use the permission group names from Cloudflare in the policy. Both engines resolve those names to IDs when they plan or deploy.
+
+State holds a version for the token. If a Worker loses the binding or a new consumer needs the value later, deploy rolls the token once and updates its consumers. The old value stops working. Plan lists the rotation without requesting a new value. Destroy deletes the app's token and secret and leaves the account's store in place.
+
 ## Stateless apps
 
 `notation.App { name: "bootstrap", default_stage: "dev", stateless: true }` corresponds to `state: false`. Deploy with `notation deploy --live --engine typescript`. Each provider reads the destination to decide what to do. There is no deployment database, plan or destroy.

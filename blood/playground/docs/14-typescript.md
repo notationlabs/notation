@@ -121,7 +121,6 @@ The default engine is Blood. A command never changes engines to recover from an 
 node examples/shop/typescript/compare.mjs
 ```
 
-## Not in Blood yet
+## Credentials
 
-- Account tokens.
-- **Generated credentials.** Use `--engine typescript` for rotation and `--credential`.
+Both engines can rotate a [Cloudflare account token](/docs/config) and pass it to Workers and Secrets Store. A TypeScript provider can also declare a credential it cannot rotate. Use `--engine typescript --credential id.name@hash=ENV_VAR` to supply that value.

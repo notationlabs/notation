@@ -1,0 +1,234 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{credentials,durable/credentials}.ts
+
+const TOKEN: str = "cloudflare/tokens/AccountToken"
+
+priv fn token_marker(id: str, version: Option<str>) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("name", notation.value("Value"))
+    fields.insert("resource", notation.value(id))
+    fields.insert("version", notation.value(version))
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("$$credential", notation.value(fields))
+    notation.value(out)
+}
+
+priv fn hold_token(
+    id: str, value: str,
+) -> std.json.Value needs { Credentials, std.sys.Random } fails { notation.Fault } {
+    if value.is_empty() {
+        fail .Unknown("Cloudflare gave no value for $id")
+    }
+    let uuid = std.Uuid.v4() catch {
+        std.os.Errno { .. } => fail .Unknown("Could not generate a credential version for $id"),
+    }
+    Credentials.keep(id, uuid.text(), value)
+    token_marker(id, .Some(uuid.text()))
+}
+
+/// Only return the marker. A failed read, including a read after a crash,
+/// must never find the one-time value in the resource record.
+priv fn creation_output(
+    i: notation.Instance, move result: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> needs { Credentials, std.sys.Random } fails { notation.Fault } {
+    if i.kind == TOKEN {
+        let value = (result.remove("Value") ?? .Null).as_str() ?? ""
+        if ((result.get_cloned("TokenId") ?? .Null).as_str() ?? "").is_empty() {
+            fail .Unknown("Cloudflare gave no ID for ${i.id}")
+        }
+        result.insert("Value", hold_token(i.id, value)?)
+    }
+    result
+}
+
+priv fn token_id(marker: std.json.Value) -> Option<str> {
+    let ref = notation.at(marker, "$$credential")
+    if notation.at(ref, "name").as_str() == .Some("Value") {
+        return notation.at(ref, "resource").as_str()
+    }
+    .None
+}
+
+priv fn version_of(marker: std.json.Value) -> str {
+    notation.at(marker, "$$credential.version").as_str() ?? ""
+}
+
+priv fn bindings_of(kind: str, fields: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    match kind {
+        "cloudflare/workers/WorkerScript" => notation.members(fields.get_cloned("Secrets") ?? .Null),
+        "cloudflare/secrets-store/SecretsStoreSecret" => notation.pick(fields, ["Value"]),
+        _ => Map.new(),
+    }
+}
+
+/// Renaming a binding requires the value even if its old name already
+/// took the same version. A Worker can inherit only under the same name.
+priv fn tokens_needed(
+    kind: str, params: Map<str, std.json.Value>, previous: Map<str, std.json.Value>,
+) -> Vec<str> {
+    let old = bindings_of(kind, previous)
+    let ids: Vec<str> = []
+    for (name, marker) in entries(bindings_of(kind, params)) {
+        if token_id(marker) is .Some(id) && !ids.contains(id)
+            && (version_of(marker).is_empty() || !notation.same(old.get_cloned(name) ?? .Null, marker)) {
+            ids.push(id.clone())
+        }
+    }
+    ids
+}
+
+/// All bindings of one token take the new version together. The config
+/// can take a subset of them when another resource contributes bindings.
+priv fn set_versions(
+    kind: str, mut fields: Map<str, std.json.Value>, versions: Map<str, std.json.Value>,
+) -> bool {
+    let bindings = bindings_of(kind, fields)
+    let changed = false
+    for (name, marker) in entries(bindings) {
+        if token_id(marker) is .Some(id) && versions.get_cloned(id) is .Some(current)
+            && !notation.same(marker, current) {
+            changed = true
+            bindings.insert(name.clone(), current.clone())
+        }
+    }
+    if changed {
+        if kind == "cloudflare/workers/WorkerScript" {
+            fields.insert("Secrets", notation.value(bindings))
+        } else if bindings.get_cloned("Value") is .Some(value) {
+            fields.insert("Value", move value)
+        }
+    }
+    changed
+}
+
+priv fn obtain_token(id: str) -> std.json.Value needs { Tools } fails { EngineError } {
+    let record = record_of(State.records()?, id) ?? fail EngineError { message: "No token $id" }
+    if record.kind != TOKEN {
+        fail EngineError { message: "$id has no generated credential Value" }
+    }
+    let old = record.output.get_cloned("Value") ?? .Null
+    if Credentials.held(id, version_of(old)).is_some() {
+        return old
+    }
+    State.renew()?
+    let i = record.instance()
+    operation(i, "rotate", "start", credential: "Value")
+    let marker = try {
+        hold_token(id, Cloud.rotate(i, "Value")?)?
+    } catch {
+        fault => {
+            operation(i, "rotate", "error", credential: "Value", error: fault.message())
+            fail EngineError { message: "$id.Value: ${fault.message()}" }
+        },
+    }
+    record.output.insert("Value", marker.clone())
+    State.write(record)?
+    operation(i, "rotate", "success", credential: "Value")
+    marker
+}
+
+/// A drift read or a delete-first replacement can reveal a need for a
+/// token after its producer has already run.
+priv fn obtain_credentials(
+    kind: str, config: Map<str, std.json.Value>, params: Map<str, std.json.Value>, previous: Map<str, std.json.Value>,
+) -> Inputs needs { Tools } fails { EngineError } {
+    let fields = Inputs { config: config.clone(), params: params.clone() }
+    let versions: Map<str, std.json.Value> = Map.new()
+    for id in tokens_needed(kind, params, previous) {
+        versions.insert(id.clone(), obtain_token(id)?)
+    }
+    if !versions.is_empty() {
+        let _ = set_versions(kind, mut fields.params, versions)
+        let _ = set_versions(kind, mut fields.config, versions)
+    }
+    fields
+}
+
+priv fn before_write(record: Record, change: Change) -> Map<str, std.json.Value> {
+    let previous = record.params.clone()
+    if record.pending_update is .Some(update) {
+        for name in update.fields {
+            let _ = previous.remove(name)
+        }
+    }
+    if change.observed_secrets is .Some(bindings) {
+        previous.insert("Secrets", bindings.clone())
+    }
+    previous
+}
+
+/// Plan every consumer against the same unknown version, including
+/// consumers that occur earlier than the one that needs the value.
+priv fn plan_rotations(
+    mut nodes: Vec<PlanNode>, records: Vec<Record>, rotate: Set<str>,
+) {
+    if rotate.is_empty() {
+        return
+    }
+    let versions: Map<str, std.json.Value> = Map.new()
+    for node in mut nodes {
+        if node.kind == TOKEN && rotate.contains(node.id)
+            && (node.decision == .Noop || node.decision.updates()) {
+            node.rotates = ["Value"]
+            versions.insert(node.id.clone(), unknown())
+        }
+    }
+    for node in mut nodes {
+        let kind = node.kind.clone()
+        if !set_versions(kind, mut node.params, versions)
+            || !(node.decision == .Noop || node.decision.updates()) {
+            continue
+        }
+        if record_of(records, node.id) is .Some(record) && kind_of(node.kind, node.params) is .Some(schema) {
+            let change = compare(schema, record, node.params, false)
+            if node.decision == .Noop {
+                node.decision = .Update
+            }
+            let diff = node.diff.clone() ?? Diff {}
+            include_diff(mut diff, change.diff)
+            node.diff = .Some(move diff)
+        }
+    }
+}
+
+/// A later drift read can make a token roll after an earlier consumer
+/// has finished. Bring those consumers up to date even when the write
+/// that needed the rotation failed.
+priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fails { EngineError } {
+    let .Apply { units, wanted, evaluation, .. } = work else { return }
+    if !wanted.resources.any({ r => r.kind == TOKEN }) {
+        return
+    }
+    let records = State.records()?
+    let versions: Map<str, std.json.Value> = Map.new()
+    for record in records {
+        if record.kind == TOKEN && record.output.get_cloned("Value") is .Some(marker)
+            && Credentials.held(record.id, version_of(marker)).is_some() {
+            versions.insert(record.id.clone(), marker.clone())
+        }
+    }
+    if versions.is_empty() {
+        return
+    }
+    for i in 0..units.len() {
+        if !(result.results[i] is .Done) {
+            continue
+        }
+        for id in units[i].members {
+            let .Some(record) = record_of(records, id) else { continue }
+            let fields = record.params.clone()
+            if !set_versions(record.kind, mut fields, versions) {
+                continue
+            }
+            try {
+                let resource = declaration(wanted, id)?
+                let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, false, false)?
+            } catch {
+                PlanError { message } => result.results[i] = .Failed(message),
+                EngineError { message, stop: false } => result.results[i] = .Failed(message),
+                _ => ?,
+            }
+        }
+    }
+}

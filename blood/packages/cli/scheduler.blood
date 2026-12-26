@@ -124,5 +124,9 @@ priv fn run_jobs(
             schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
         }
     }
-    report_jobs(jobs, std.sync.Mutex.into_inner(move schedule))?
+    let result = std.sync.Mutex.into_inner(move schedule)
+    if result.stopped.is_none() {
+        refresh_consumers(work, mut result)?
+    }
+    report_jobs(jobs, result)?
 }

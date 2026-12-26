@@ -6,8 +6,12 @@ pub shareable service Cloud {
     /// What the engine has to know about a type, or `.None` if Notation doesn't
     /// have the type.
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind>
-    /// Makes the resource, and returns the part of its key that the cloud chose.
+    /// Resolve provider-specific fields in a Blood declaration.
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// The key and any credentials issued by the create. Only the key
+    /// and the versions of the credentials go into state.
     fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault }
     /// Looks for a resource without the part of its key that the cloud chose,
     /// and returns that part. Only for a type that `finds`.
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
@@ -53,6 +57,20 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
 } {
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         kind_of(kind, params)
+    }
+
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if i.kind == TOKEN {
+            return cloudflare.account_token.derive(i)?
+        }
+        i.params.clone()
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        if i.kind == TOKEN && name == "Value" {
+            return cloudflare.account_token.roll(i)?
+        }
+        fail .Refused("${i.kind} can't rotate $name")
     }
 
     fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
@@ -113,8 +131,21 @@ pub layer Cloud.Fake: Cloud {
         kind_of(kind, params)
     }
 
-    fn create(_i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        Map.new()
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        i.params.clone()
+    }
+
+    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        let out: Map<str, std.json.Value> = Map.new()
+        if i.kind == TOKEN {
+            out.insert("TokenId", notation.value("fake:${i.id}:TokenId"))
+            out.insert("Value", notation.value("fake:${i.id}:Value"))
+        }
+        out
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        "fake:${i.id}:$name"
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {

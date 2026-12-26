@@ -45,6 +45,8 @@ priv fn apply_jobs(
     let jobs: Vec<Job> = []
     let rules = Rules {}
     let changes: Map<str, u64> = Map.new()
+    let tokens = [resource.id.clone() for resource in wanted.resources if resource.kind == TOKEN]
+    let consumers: Map<str, u64> = Map.new()
     for i in 0..units.len() {
         let job = Job { id: std.text.join(units[i].members, ", ") }
         for id in units[i].members {
@@ -52,6 +54,14 @@ priv fn apply_jobs(
             for parent in resource.depends_on {
                 if index.get_cloned(parent) is .Some(earlier) {
                     wait_for_job(mut job, earlier, true)
+                }
+                // A new consumer or drift can require a rotation. The next
+                // consumer of that token must see the new version.
+                if tokens.contains(parent) {
+                    if consumers.get_cloned(parent) is .Some(earlier) && earlier != i {
+                        wait_for_job(mut job, earlier, false)
+                    }
+                    consumers.insert(parent.clone(), i)
                 }
             }
             if resource.kind == "cloudflare/r2/R2LifecycleRule" {
@@ -81,7 +91,7 @@ priv fn apply_jobs(
 /// Each member runs twice only if it needs a placeholder. Keep both passes
 /// together so a resource outside the cycle sees the finished outputs.
 priv fn apply_unit(
-    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation,
+    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Vec<str>,
 ) needs { Tools } fails { EngineError, PlanError } {
     let created: Set<str> = Set.new()
     let first = evaluation.clone()
@@ -95,6 +105,9 @@ priv fn apply_unit(
         }
         if apply(resource, wanted, options, first, false, false)? && placeholder {
             created.insert(id.clone())
+        }
+        if rotate.contains(id) {
+            let _ = obtain_token(id)?
         }
     }
     first.exclude = []
@@ -139,14 +152,14 @@ priv fn delete_jobs(order: Vec<Record>) -> Vec<Job> {
 }
 
 priv enum Work {
-    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation }
+    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Vec<str> }
     Delete { order: Vec<Record>, in_code: Vec<str>, destroying: bool }
 }
 
 priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
     try {
         match work {
-            .Apply { units, wanted, options, evaluation } => apply_unit(units[i], wanted, options, evaluation)?,
+            .Apply { units, wanted, options, evaluation, rotate } => apply_unit(units[i], wanted, options, evaluation, rotate)?,
             .Delete { order, in_code, destroying } => {
                 let record = order[i]
                 delete_retired(record, in_code)?

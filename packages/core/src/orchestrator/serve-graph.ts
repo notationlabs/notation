@@ -1,6 +1,5 @@
 import {
   deployLookup,
-  isCredentialRef,
   onlyReplaceChanges,
   resolveOutputRefs,
   type BaseResource,
@@ -70,9 +69,6 @@ export async function serveGraph(
     throw new Error("State store has no URL. Run notation state deploy first.");
   }
   const { resources } = await getResourceGraph(entryPoint, { app, stage });
-  for (const resource of resources) {
-    assertPortable(resource);
-  }
   const manifest: GraphManifest = {
     app,
     stage,
@@ -174,19 +170,4 @@ async function resolveParams(
     params,
     config: resolveOutputRefs(resource.config ?? {}, deployLookup),
   };
-}
-
-function assertPortable(resource: BaseResource) {
-  if (
-    resource
-      .getOutputRefs()
-      .some(
-        (ref) =>
-          isCredentialRef(ref) && ref.resource.kind !== "credential-source",
-      )
-  ) {
-    throw new Error(
-      `${resource.id} uses a generated credential. Select --engine typescript`,
-    );
-  }
 }

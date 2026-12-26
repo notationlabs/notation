@@ -187,7 +187,7 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
         let message = "${call.method} $place: $reason$end"
         let fault: notation.Fault = if answer.status == 404 && is_missing(code) {
             .NotFound(message)
-        } else if answer.status >= 500 {
+        } else if answer.status >= 500 || uncertain_token_create(call, answer.status, code, reason) {
             .Unknown(message)
         } else {
             .Refused(message)
@@ -195,6 +195,13 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
         fail Failure { fault, code }
     }
     .Null
+}
+
+// The createAccountToken blueprint marks even an invalid CIDR as a
+// request that may have created a token. A permission denial is definite.
+priv fn uncertain_token_create(call: Call, status: u64, code: str, reason: str) -> bool {
+    call.method == "POST" && call.path.ends_with("/tokens") && status == 400 && code == "1001"
+        && reason != "sub-token is not allowed to have permissions to manage other tokens"
 }
 
 /// The code and the message of the first error in an answer.
