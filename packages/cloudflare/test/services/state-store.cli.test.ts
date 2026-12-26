@@ -234,6 +234,20 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     await run(["deploy"], true);
     expect(writes()).toEqual([]);
     expect(readFileSync(config, "utf8")).toBe(pin(code));
+
+    // Durable 0.11 accepts the same WebSocket handshake but omits
+    // readHistory from the methods it serves.
+    const incompatible = older.replace('"readHistory",', "");
+    cloud.versions[0].modules[0].content_base64 =
+      Buffer.from(incompatible).toString("base64");
+    writeFileSync(config, code);
+    const upgrade = /state store is too old.*notation state deploy/;
+    await expect(run(["deploy"], true)).rejects.toThrow(upgrade);
+    expect(writes()).toEqual([]);
+    writeFileSync(config, pin(code));
+    await run(["plan"]);
+    await expect(run(["deploy"])).rejects.toThrow(upgrade);
+
     writeFileSync(config, pin(custom));
     writeFileSync(join(root, ".env"), "NOTATION_STATE_TOKEN=wrong-default");
     writeFileSync(join(root, ".private"), "STORE=wrong");
@@ -246,6 +260,7 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     await run(["state", "deploy"], true);
     expect(writes()).toEqual(["POST"]);
     expect(cloud.versions[1].modules[0].content_base64).toBe(uploaded);
+    await run(["deploy"]);
     expect(existsSync(join(root, ".notation/workflows.db"))).toBe(false);
   } finally {
     api.close();

@@ -89,6 +89,7 @@ export class NodeDurableRuntime {
   readonly clock: () => number;
   readonly #connection: ReturnType<typeof createSqliteDb> | RemoteStoreRuntime;
   readonly #runtime: SqliteRuntime | RemoteStoreRuntime;
+  readonly #remoteStore?: "managed" | "unmanaged";
   readonly #logger: Logger;
   readonly #leaseDuration: number | undefined;
   #running = false;
@@ -132,7 +133,7 @@ export class NodeDurableRuntime {
     const run = statelessRun(scope);
     const ref = stateTokenRef(store);
     const token = async () => stateToken(await run.credential(ref));
-    const opts = { deployment: scope };
+    const opts = { deployment: { ...scope, state: store } };
     const target = declareDetached(() => store.declare({ app }));
     const found = await run.read(store.name, () => target.read());
     const current = found && stateOrigin(found.url);
@@ -228,6 +229,11 @@ export class NodeDurableRuntime {
 
     if (remote) {
       this.#connection = this.#runtime = remote;
+      const { state } = opts.deployment;
+      this.#remoteStore =
+        typeof state === "object" && "declare" in state
+          ? "managed"
+          : "unmanaged";
     } else {
       if (
         opts.deployment.state !== undefined &&
@@ -339,6 +345,31 @@ export class NodeDurableRuntime {
     return this.#runtime.executions.get(executionId);
   }
 
+  // Durable 0.11 accepts a 0.12 connection but rejects the history read
+  // on every delivery. Check before admission to avoid endless retries.
+  // Checking on connect would also block `notation state deploy`.
+  async #checkRemoteStore(executionId: string): Promise<void> {
+    try {
+      await this.#runtime.heap.readHistory({ executionId });
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        error.message !==
+          'The runtime does not serve "heap.readHistory" to this caller'
+      ) {
+        throw error;
+      }
+      const upgrade =
+        this.#remoteStore === "managed"
+          ? "Run notation state deploy to upgrade it."
+          : "Ask the store operator to upgrade it to support heap.readHistory.";
+      throw new Error(
+        `The state store is too old for this version of Notation. ${upgrade}`,
+        { cause: error },
+      );
+    }
+  }
+
   /**
    * Admits a new execution. An ID that already names an execution is
    * rejected rather than resumed, so a run never replays recorded steps
@@ -349,6 +380,7 @@ export class NodeDurableRuntime {
     executionId,
     params,
   }: RunWorkflowOptions): Promise<void> {
+    if (this.#remoteStore) await this.#checkRemoteStore(executionId);
     const admission = await this.#runtime.executions.admit({
       executionId,
       workflowId,
