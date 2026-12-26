@@ -1,6 +1,3 @@
-import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
-import { durableValueCodec } from "@notation/durable/runtime";
 import {
   isCredentialRef,
   type BaseResource,
@@ -8,11 +5,14 @@ import {
 } from "@notation/resource";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "./graph";
+import { serveRequests, type Channel } from "./line-protocol";
 
 /** The first line that `serveGraph` writes. */
 export type GraphManifest = {
   app: string;
   stage: string;
+  /** Null means SQLite. The token always stays with the state client. */
+  state: { url: string } | null;
   resources: {
     id: string;
     type: string;
@@ -46,9 +46,17 @@ export type ParamsResponse =
  * an engine can read them.
  */
 export async function serveGraph(
-  { entryPoint, app, stage }: Deployment,
-  { input, write }: { input: Readable; write: (line: string) => void },
+  { entryPoint, app, stage, state }: Deployment,
+  channel: Channel,
 ): Promise<void> {
+  if (state === false) {
+    throw new Error(
+      "The deployment graph requires state. This project is stateless.",
+    );
+  }
+  if (typeof state === "object" && !state.url) {
+    throw new Error("State store has no URL. Run notation state deploy first.");
+  }
   const { resources } = await getResourceGraph(entryPoint, { app, stage });
   for (const resource of resources) {
     assertPortable(resource);
@@ -58,6 +66,7 @@ export async function serveGraph(
   const manifest: GraphManifest = {
     app,
     stage,
+    state: state && state !== "sqlite" && state.url ? { url: state.url } : null,
     resources: resources.map((resource) => ({
       id: resource.id,
       type: resource.type,
@@ -69,21 +78,10 @@ export async function serveGraph(
         .sort(),
     })),
   };
-  write(`${JSON.stringify(manifest)}\n`);
-
-  for await (const line of createInterface({ input })) {
-    let response: string;
-    try {
-      const { id, outputs } = decode(line) as ParamsRequest;
-      const params = await planParams(resources, id, outputs);
-      response = encode({ params });
-    } catch (error) {
-      response = encode({
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    write(`${response}\n`);
-  }
+  channel.write(`${JSON.stringify(manifest)}\n`);
+  await serveRequests<ParamsRequest>(channel, async ({ id, outputs }) => ({
+    params: await planParams(resources, id, outputs),
+  }));
 }
 
 async function planParams(
@@ -108,16 +106,4 @@ function assertPortable(resource: BaseResource) {
       `${resource.id} uses a credential, which only the TypeScript engine can deploy`,
     );
   }
-}
-
-function encode(value: unknown): string {
-  const encoding = durableValueCodec.encode(value);
-  if (encoding.status === "invalid") throw new Error(encoding.message);
-  return encoding.canonical;
-}
-
-function decode(line: string): unknown {
-  const decoding = durableValueCodec.decode(line);
-  if (decoding.status === "invalid") throw new Error(decoding.message);
-  return decoding.value;
 }

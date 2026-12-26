@@ -2,11 +2,56 @@ import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import {
   configPath,
+  loadProject,
   NodeDurableRuntime,
+  serveState,
+  stateOrigin,
   type DeploymentIdentity,
   type ManagedStateStore,
 } from "@notation/core";
 import { saveStateUrl } from "./state-url";
+import { redirectStdoutToStderr } from "./stdio";
+
+/** A Blood app names a token variable. A TypeScript app supplies a credential
+ * reference in its config. Only connect to the origin that the graph named. */
+export async function connectState(
+  options: DeploymentIdentity & { url: string; tokenEnv?: string },
+) {
+  const { write, restore } = redirectStdoutToStderr();
+  const { app, stage, url, tokenEnv } = options;
+  try {
+    let runtime: NodeDurableRuntime;
+    if (tokenEnv !== undefined) {
+      runtime = await NodeDurableRuntime.openRemote(
+        { app, stage },
+        url,
+        tokenEnv,
+      );
+    } else {
+      const { config } = await loadProject();
+      const { state } = config;
+      if (
+        config.app !== app ||
+        typeof state !== "object" ||
+        stateOrigin(state.url) !== stateOrigin(url)
+      ) {
+        throw new Error(
+          "The app or its state store changed after loading the graph",
+        );
+      }
+      runtime = await NodeDurableRuntime.open({
+        deployment: { app, stage, state },
+      });
+    }
+    try {
+      await serveState(runtime, { input: process.stdin, write });
+    } finally {
+      runtime.close();
+    }
+  } finally {
+    restore();
+  }
+}
 
 export async function deployStateStore(
   deployment: DeploymentIdentity,

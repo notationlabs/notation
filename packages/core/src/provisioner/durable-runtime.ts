@@ -122,6 +122,19 @@ export class NodeDurableRuntime {
     return this.connect(opts, state.url, token, { signal });
   }
 
+  /** A Blood app names the variable holding the token in its declaration. */
+  static async openRemote(
+    { app, stage }: DeploymentIdentity,
+    url: string,
+    tokenEnv: string,
+  ) {
+    return this.connect(
+      { deployment: { app, stage } },
+      stateOrigin(url),
+      stateToken(process.env[tokenEnv]),
+    );
+  }
+
   static async deployStore(
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,

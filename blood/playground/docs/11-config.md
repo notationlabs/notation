@@ -45,3 +45,22 @@ A stage is a separate copy of the app, such as `dev` or `prod`. Without `default
 let timeout: u64 = if notation.Infra.stage() == "prod" { 60 } else { 5 }
 let orders = Orders.queue_with(visibility_timeout: .Some(timeout))
 ```
+
+## Shared state
+
+By default the live CLI keeps the deployment in SQLite. To use an existing state store, give the app its HTTPS origin and the name of the variable that holds the token.
+
+```blood
+let store = notation.SharedState {
+    url: "https://state.example.com",
+    token_env: "SHOP_STATE_TOKEN",
+    client: "../../node_modules/.bin/notation",
+}
+let app = notation.App { name: "shop", default_stage: "dev", state: .Some(store) }
+```
+
+`client` points to the TypeScript CLI from `@notation/cli`. It connects to the store and keeps the deployment locked while Blood calls the providers. Install it outside the Blood package if your package manager creates symbolic links.
+
+For an app written in TypeScript, the CLI reads the store and its token source from `notation.config.ts`. Run `notation state deploy --live` there to provision or upgrade a managed store. This runs the TypeScript provisioner and can write the store's URL into the config.
+
+Both versions use the same app name and stage to find the deployment. An unavailable store stops the command. Changing where an app keeps state doesn't move its records.

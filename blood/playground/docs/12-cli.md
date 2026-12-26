@@ -8,6 +8,7 @@ Run the CLI in the folder that has `package.blood`.
 | `notation plan` | Shows what deploy will change |
 | `notation deploy` | Creates, updates and deletes resources to match the code |
 | `notation destroy` | Deletes every resource in the stage |
+| `notation state deploy --live` | Provisions the shared store declared in `notation.config.ts` |
 
 `--stage prod` uses another stage. `notation plan --json` prints the plan as JSON.
 
@@ -61,7 +62,7 @@ export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 notation deploy --live
 ```
 
-What was deployed is saved in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. The TypeScript CLI uses the same file, so you can [switch between the two](/docs/typescript).
+By default the CLI saves the deployment in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. Both CLIs also support [shared state](/docs/config). Use the same store when you [switch between the two](/docs/typescript).
 
 ## Replacing a resource
 

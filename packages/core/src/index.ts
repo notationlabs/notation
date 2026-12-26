@@ -4,6 +4,7 @@ export * from "./config/project";
 export * from "./provisioner";
 export * from "./orchestrator/graph";
 export * from "./orchestrator/serve-graph";
+export * from "./orchestrator/serve-state";
 export * from "./utils/paths";
 export * from "./visualiser/chart";
 export * from "./orchestrator/resource";

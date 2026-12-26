@@ -60,7 +60,7 @@ For Workers, each local file changes from a JavaScript module to a pair of modul
 
 Going back, the TypeScript CLI's `plan` can show `may force replacement` for integrations, routes, Workers and subdomains. It doesn't know all the params until it builds the files. Once it has them, it only updates the functions and their files.
 
-Use the same app name, stage and IDs in both versions, and run both in the same folder or with the same `NOTATION_DATABASE_PATH`.
+Use the same app name, stage and IDs in both versions. For local state, run both in the same folder or with the same `NOTATION_DATABASE_PATH`. For [shared state](/docs/config), use the same HTTPS origin.
 
 ## A TypeScript app with the Blood CLI
 
@@ -81,7 +81,7 @@ The Blood CLI can also deploy an app that is still in TypeScript. In a folder wi
 
 The TypeScript program keeps running during a deploy, because the params of a TypeScript resource can come from any function, such as `map`.
 
-This works with an app whose state is in the local file. It needs `--live`, and it refuses an app that uses credentials.
+This needs `--live`. The graph includes the location of the state store. Its token stays with the TypeScript client.
 
 ## The same resources
 
@@ -101,6 +101,6 @@ node examples/shop/typescript/compare.mjs
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
 - **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
-- **Commands:** `viz`, `watch`, `dashboard` and `state deploy`.
+- **Commands:** `viz`, `watch` and `dashboard`.
 - **Credentials:** secret values, credential sources and rotation.
-- **State:** the shared state on Cloudflare. Blood uses only the local file.
+- **Stateless apps:** `state: false`.

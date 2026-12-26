@@ -50,6 +50,7 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
         manifest: Manifest {
             app: app.name.clone(),
             stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
+            state: app.state.clone(),
             resources: [],
         },
         offers: [],

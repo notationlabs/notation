@@ -1,0 +1,88 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/orchestrator/serve-state.ts
+
+priv fn state_args(wanted: notation.Manifest, state: notation.SharedState) -> Vec<str> {
+    let args: Vec<str> = [
+        "state", "connect", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(), "--url", state.url.clone(),
+    ]
+    if !state.token_env.is_empty() {
+        args.push("--token-env")
+        args.push(state.token_env.clone())
+    }
+    args
+}
+
+@derive(std.Json)
+priv struct StateRequest {
+    priv op: str
+    @std.Json(omit_empty)
+    priv id: Option<str> = .None
+    @std.Json(omit_empty)
+    priv record: Option<Record> = .None
+}
+
+/// The TypeScript client stays connected to the coordinator until the
+/// command ends. It renews the lease while this process calls the cloud.
+pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment)?
+    defer close_program(move program)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        let answer = ask_program(program, notation.value(StateRequest { op: "records" }))?
+        let records = notation.at(answer, "records")
+        if !(records is .List { .. }) {
+            fail EngineError { message: "The state store didn't return its records" }
+        }
+        let out: Vec<Record> = []
+        for value in notation.items(records) {
+            out.push(read_record(value.encode())?)
+        }
+        out
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        let request = StateRequest { op: "write", record: .Some(record.clone()) }
+        let _ = ask_program(program, notation.value(request))?
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        let request = StateRequest { op: "remove", id: .Some(id.clone()) }
+        let _ = ask_program(program, notation.value(request))?
+    }
+
+    fn lock() fails { EngineError } {
+        let _ = ask_program(program, notation.value(StateRequest { op: "lock" }))?
+    }
+
+    fn renew() fails { EngineError } {
+        let _ = ask_program(program, notation.value(StateRequest { op: "renew" }))?
+    }
+
+    fn unlock() {
+        // Closing the connection also releases the lease.
+        let _ = try ask_program(program, notation.value(StateRequest { op: "unlock" }))
+    }
+}
+
+priv fn open_state(
+    client: str,
+    move args: Vec<str>,
+    deployment: str,
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+    let program = start_program(client, move args)?
+    let line = try {
+        std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
+    } catch {
+        fault => {
+            close_program(move program)
+            fail fault
+        },
+    }
+    let reply = std.json.Value.parse(line) ?? .Null
+    if notation.at(reply, "deploymentId").as_str() != .Some(deployment.clone()) {
+        close_program(move program)
+        fail EngineError { message: "The state client didn't open $deployment" }
+    }
+    move program
+}

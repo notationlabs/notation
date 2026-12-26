@@ -66,11 +66,9 @@ The **plan** has a decision for each resource, such as `create` or `replace`. `d
 |---|---|---|
 | `FrontEnd` | Says what the app declares, and builds its functions | `Blood` and `TypeScript` |
 | `Cloud` | Creates, reads, updates and deletes a resource | `Live`, and `Fake`, which makes no calls |
-| `State` | Records what is deployed, and stops two deploys from running at once | `Sqlite`, and `File` for the fake cloud |
+| `State` | Records what is deployed, and stops two deploys from running at once | `Sqlite`, `Shared`, and `File` for the fake cloud |
 | `aws.Client`, `cloudflare.Client` | Send signed calls | `Curl` |
 
 `Cloud.Fake` replaces only the calls. The planner, the order, the state and the recovery are the same code in both.
 
-## Not built yet
-
-- State that a team can share. Both layers of `State` write a file on your computer.
+With [shared state](/docs/config), `State.Shared` sends reads and writes to the TypeScript client over pipes. That client uses the same WebSocket, store schemas and lease as a TypeScript deploy. It checks the record's version before changing it and releases the lock when the pipe closes.

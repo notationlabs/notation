@@ -10,7 +10,7 @@ import { defaultLogger } from "./logger";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
-import { deployStateStore } from "./state";
+import { connectState, deployStateStore } from "./state";
 import { startDashboardServer } from "@notation/dashboard";
 import {
   NodeDurableRuntime,
@@ -138,9 +138,19 @@ program
     });
   });
 
-program
+const stateCommand = program
   .command("state")
-  .description("Manage the project's state store")
+  .description("Manage the project's state store");
+
+stateCommand
+  .command("connect", { hidden: true })
+  .requiredOption("--app <name>")
+  .requiredOption("--stage <stage>")
+  .requiredOption("--url <origin>")
+  .option("--token-env <variable>")
+  .action(connectState);
+
+stateCommand
   .command("deploy")
   .description("Provision or upgrade the managed state store")
   .option(...configOption)

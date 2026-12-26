@@ -7,6 +7,7 @@ notation compile   build the app without deploying it
 notation plan      show what deploy will change
 notation deploy    create, update and delete resources to match the code
 notation destroy   delete every resource in the stage
+notation state deploy --live   provision the store in notation.config.ts
 
 --stage <name>   use another stage
 --json           print the plan as JSON
@@ -26,6 +27,7 @@ pub enum CliError {
 @derive(Copy)
 priv enum Command {
     Compile
+    DeployState
     Plan { json: bool }
     Deploy
     Destroy
@@ -118,6 +120,12 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     if name == "compile" {
         return Request { command: .Compile, stage, live, options }
     }
+    if name == "state deploy" {
+        if !live {
+            fail .Usage("state deploy needs --live")
+        }
+        return Request { command: .DeployState, stage, live, options }
+    }
     if name == "deploy" {
         return Request { command: .Deploy, stage, live, options }
     }
@@ -143,6 +151,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs { Tools } fails {
     try {
         match request.command {
             .Compile => { let _ = FrontEnd.build(wanted)? },
+            .DeployState => fail .Usage("state deploy needs notation.config.ts"),
             .Plan { json } => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
                 if json {
@@ -167,15 +176,25 @@ priv fn run(request: Request, wanted: notation.Manifest) needs { Tools } fails {
     } catch {
         PlanError { message } => fail .Failed(message),
         EngineError { message } => fail .Failed(message),
+        _ => ?,
     }
 }
 
 priv fn live(request: Request) needs {
-    Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random
+    Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let wanted = declared()?
     if request.command is .Plan { .. } | .Deploy {
         wanted = FrontEnd.build(wanted)?
+    }
+    if wanted.state is .Some(shared) && !(request.command is .Compile) {
+        let args = state_args(wanted, shared)
+        let client = shared.client.clone()
+        let deployment = "${wanted.app}:${wanted.stage}"
+        provide { State.Shared(move client, move args, move deployment) } {
+            run(request, wanted)?
+        }
+        return
     }
     // The TypeScript CLI reads the same variable.
     let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
@@ -194,6 +213,18 @@ priv fn start(args: Vec<str>) needs {
     let stage = request.stage.clone()
     if stage is .Some(name) {
         check_name(name, "stage")?
+    }
+    if request.command is .DeployState {
+        if !(std.sys.Fs.exists("notation.config.ts") ?? false) {
+            fail .Usage("state deploy needs a managed store in notation.config.ts")
+        }
+        let args: Vec<str> = ["state", "deploy", "--json"]
+        if stage is .Some(name) {
+            args.push("--stage")
+            args.push(name.clone())
+        }
+        Progress.line(command(NOTATION_JS, args)?.trim())
+        return
     }
     if std.sys.Fs.exists("notation.config.ts") ?? false {
         if request.command is .Compile {

@@ -26,9 +26,13 @@ pub layer FrontEnd.Blood(move stage: Option<str>): FrontEnd needs {
         try {
             let wanted = notation.host.manifest(stage)?
             notation.host.check_functions(wanted)?
+            if wanted.state is .Some(state) && state.token_env.is_empty() {
+                fail EngineError { message: "Set token_env to the name of the variable holding the state token" }
+            }
             wanted
         } catch {
             notation.host.ProgramError { message } => fail EngineError { message },
+            _ => ?,
         }
     }
 
@@ -56,6 +60,12 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>): FrontEnd needs { std.sys
 
     fn manifest() -> notation.Manifest fails { EngineError } {
         let line = std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
+        let graph = std.json.Value.parse(line) catch {
+            std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
+        }
+        if graph.get_view("state").is_none() {
+            fail EngineError { message: "The graph did not name a state store. Update the app's @notation/cli package." }
+        }
         std.json.decode<notation.Manifest>(line) catch {
             std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
         }
@@ -70,20 +80,11 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>): FrontEnd needs { std.sys
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
     ) -> Map<str, std.json.Value> fails { EngineError } {
-        let question = "${to_durable(notation.value(question_for(resource, known))).encode()}\n"
-        let line = std.sync.Shared.with_mutex(program) { mut child =>
-            child.write_all(std.bytes.of_str(question)) catch {
-                std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
-            }
-            read_line(mut child)?
+        let answer = ask_program(program, notation.value(question_for(resource, known)))?
+        let params = answer.get_view("params") ?? fail EngineError {
+            message: "$NOTATION_JS did not print the params of ${resource.id}",
         }
-        let answer = std.json.decode<Answer>(line) catch {
-            std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print the params of ${resource.id}" },
-        }
-        if answer.error is .Some(message) {
-            fail EngineError { message }
-        }
-        notation.members(from_durable(answer.params))
+        notation.members(from_durable(params))
     }
 }
 
@@ -91,12 +92,6 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>): FrontEnd needs { std.sys
 priv struct Question {
     priv id: str
     priv outputs: Map<str, Map<str, std.json.Value>>
-}
-
-@derive(std.Json)
-priv struct Answer {
-    priv params: std.json.Value = .Null
-    priv error: Option<str> = .None
 }
 
 priv fn question_for(resource: notation.Resource, known: Map<str, notation.Instance>) -> Question {
@@ -123,8 +118,15 @@ priv fn open_program(
         args.push("--stage")
         args.push(name.clone())
     }
+    start_program(NOTATION_JS, move args)?
+}
+
+priv fn start_program(
+    executable: str,
+    move args: Vec<str>,
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
     let child = std.sys.spawn_io(std.sys.Command {
-        program: NOTATION_JS.clone(),
+        program: executable.clone(),
         args: move args,
         cwd: "",
         stdout: .Capture,
@@ -132,10 +134,30 @@ priv fn open_program(
         timeout_ns: 0,
     }, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => fail EngineError {
-            message: "could not run $NOTATION_JS. Install the app's packages first",
+            message: "could not run $executable. Install the app's packages first",
         },
     }
     std.sync.Shared.new_mutex(move child)
+}
+
+priv fn ask_program(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    request: std.json.Value,
+) -> std.json.Value fails { EngineError } {
+    let question = "${to_durable(request).encode()}\n"
+    let line = std.sync.Shared.with_mutex(program) { mut child =>
+        child.write_all(std.bytes.of_str(question)) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
+        }
+        read_line(mut child)?
+    }
+    let answer = std.json.Value.parse(line) catch {
+        std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS gave an invalid answer" },
+    }
+    if notation.at(answer, "error").as_str() is .Some(message) {
+        fail EngineError { message }
+    }
+    answer
 }
 
 priv fn close_program(
