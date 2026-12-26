@@ -68,3 +68,42 @@ let app = notation.App {
 For an app written in TypeScript, the CLI reads the store and its token source from `notation.config.ts`. Run `notation state deploy --live` there to provision or upgrade a managed store. This runs the TypeScript provisioner and can write the store's URL into the config.
 
 Both versions use the same app name and stage to find the deployment. An unavailable store stops the command. Changing where an app keeps state doesn't move its records.
+
+## Credentials
+
+A credential names a value that the provider reads during deployment. Infra code can pass it to a Worker without reading the value.
+
+```blood
+let key = notation.env(id: "api-key", key: "SHOP_API_KEY", track: .Some(.Hmac))
+let secrets: Map<str, notation.Credential> = Map.new()
+secrets.insert("API_KEY", key)
+runtime.views.count.worker(
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    secrets: move secrets,
+)
+```
+
+With `.Hmac`, set the same `NOTATION_TRACK_KEY` on every machine that plans or deploys. A change to the value changes its revision. For generated values you can use `.Scrypt`. For an environment variable you can supply `version: .Some("v2")` instead and change it yourself. Without tracking or a version, a local source gets a new revision on each deploy.
+
+| Source | What it reads |
+|---|---|
+| `notation.env(id: .., key: ..)` | An environment variable |
+| `notation.dotenv(id: .., path: .., key: ..)` | A key in a dotenv file |
+| `notation.one_password(id: .., reference: ..)` | A field such as `op://vault/item/credential` |
+| `notation.infisical(id: .., project_id: .., environment: .., key: ..)` | A shared secret, with an optional `path` |
+
+Install the corresponding provider, `@notation/std`, `@notation/1password` or `@notation/infisical`. The reference goes into the graph. The state record holds the revision and a versioned marker.
+
+## Stateless apps
+
+`notation.App { name: "bootstrap", default_stage: "dev", stateless: true }` corresponds to `state: false`. Deploy with `notation deploy --live --engine typescript`. Each provider reads the destination to decide what to do. There is no deployment database, plan or destroy.
+
+A stateless app can read files, use credential sources, write secrets, and deploy KV namespaces, KV values, Workers and subdomains. Give each Worker an `identity: .Some(.{ name: "shop-preview", owner: "shop" })`. The provider checks the ownership tag before changing it.
+
+```blood
+let source = notation.env(id: "api", key: "API_KEY")
+let _ = notation.dotenv_secret(.Value(source), id: "copy", path: ".env.dev", key: "API_KEY")
+let _ = notation.dotenv_secret(.Random(32), id: "token", path: ".env.dev", key: "TOKEN")
+```
+
+The first writer keeps the key up to date. The second sets a missing token once, using 32 random bytes encoded as base64url. The file must be untracked and ignored by Git. Use `.Initial(source)` to copy an initial value. `notation.api_credential` and `notation.infisical_secret` also accept initial values.

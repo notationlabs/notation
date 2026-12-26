@@ -108,7 +108,8 @@ priv fn watch_app(request: Request) needs {
                     continue
                 },
             }
-            if wanted.app != initial.app || wanted.stage != initial.stage || wanted.state != initial.state {
+            if wanted.app != initial.app || wanted.stage != initial.stage
+                || wanted.state != initial.state || wanted.stateless != initial.stateless {
                 fail .Failed("The app, stage or state store changed. Restart watch to deploy the new config.")
             }
             break

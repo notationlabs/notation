@@ -51,6 +51,8 @@ pub struct WorkerOptions {
     pub url: bool = true
     pub observability: Observability = Observability {}
     pub logpush: bool = false
+    pub secrets: Map<str, notation.Credential> = Map.new()
+    pub identity: Option<notation.Identity> = .None
 }
 
 @derive(std.Json)
@@ -76,6 +78,8 @@ priv struct ScriptParams {
     priv bound_durable_objects: Vec<std.json.Value> = []
     priv observability: Observability
     priv logpush: bool
+    @std.Json(omit_empty)
+    priv secrets: Map<str, notation.Credential>
     priv tail_consumers: Vec<std.json.Value> = []
 }
 
@@ -145,7 +149,9 @@ pub fn declare_worker<E>(
             compatibility_flags: move flags,
             observability: move logs,
             logpush: options.logpush,
+            secrets: options.secrets.clone(),
         }),
+        identity: options.identity.clone(),
         fixed: ["AccountId"],
         generated_name: true,
     })

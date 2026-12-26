@@ -6,7 +6,9 @@ pub struct App {
     pub name: str
     /// The stage to use without `--stage`. If it is empty, `--stage` is required.
     pub default_stage: str = ""
-    /// Without a shared store the CLI uses local SQLite.
+    /// Use the stateless providers. They inspect the destination on each deploy.
+    pub stateless: bool = false
+    /// A stateful app uses local SQLite unless it names a shared store.
     pub state: Option<SharedState> = .None
     /// The client for the dashboard and shared state. It can live outside
     /// the Blood package.
@@ -27,6 +29,7 @@ pub struct SharedState {
 pub struct Manifest {
     pub app: str
     pub stage: str
+    pub stateless: bool = false
     pub typescript_cli: str = "node_modules/.bin/notation"
     pub state: Option<SharedState> = .None
     pub resources: Vec<Resource>
@@ -66,6 +69,13 @@ pub struct Resource {
     pub kind: str
     pub group: Option<Group> = .None
     pub params: Map<str, std.json.Value>
+    /// Named dependencies for provider classes with a deriveParams operation.
+    @std.Json(omit_empty)
+    pub dependencies: Map<str, str> = Map.new()
+    /// A stateless secret has the same type as its source.
+    pub writer: bool = false
+    @std.Json(omit_empty)
+    pub identity: Option<Identity> = .None
     /// The resources that this one needs first. `Infra.Program` adds those that
     /// `params` refers to.
     pub depends_on: Vec<str> = []
@@ -78,6 +88,13 @@ pub struct Resource {
     /// belong in the deployed params.
     @std.Json(omit_empty)
     pub build: Option<FileBuild> = .None
+}
+
+/// The name and ownership tag of an existing or new stateless Worker.
+@derive(std.Json)
+pub struct Identity {
+    pub name: str
+    pub owner: str
 }
 
 @derive(std.Json)

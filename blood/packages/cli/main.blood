@@ -263,6 +263,14 @@ priv fn run(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
     Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
+    if declared_app.stateless && !(request.command is .Compile | .Viz) {
+        if !(request.command is .Deploy | .Watch) {
+            fail .Failed("Stateless apps only support compile, viz, deploy and watch")
+        }
+        if request.typescript.is_none() {
+            fail .Failed("For a stateless app use --live --engine typescript")
+        }
+    }
     if !request.live {
         let file = ".notation/fake/${declared_app.app}--${declared_app.stage}.json"
         provide { State.File(move file) } {

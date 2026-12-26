@@ -16,7 +16,11 @@ import { redirectStdoutToStderr } from "./stdio";
 /** A Blood app names a token variable. A TypeScript app supplies a credential
  * reference in its config. Only connect to the origin that the graph named. */
 export async function connectState(
-  options: DeploymentIdentity & { url: string; tokenEnv?: string; config?: string },
+  options: DeploymentIdentity & {
+    url: string;
+    tokenEnv?: string;
+    config?: string;
+  },
 ) {
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage, url, tokenEnv } = options;

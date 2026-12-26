@@ -906,7 +906,7 @@ export async function versionRequest(
     secrets,
   }: { previous?: HostedNamespace[]; secrets: VersionBinding[] },
 ): Promise<CreateVersionInput> {
-  const code = await readCode(params.CodeFilePath, params.CodeSha256);
+  const modules = await versionModules(params);
   const hosted = params.DurableObjectNamespaces ?? [];
   const exports = durableObjectExports(
     hosted,
@@ -921,7 +921,7 @@ export async function versionRequest(
     worker_id: params.ScriptName,
     deploy: true,
     main_module: params.MainModule,
-    modules: versionModules(params, code),
+    modules,
     compatibility_date: params.CompatibilityDate,
     compatibility_flags: params.CompatibilityFlags ?? [],
     bindings: [...(params.Bindings ?? []), ...secrets],
@@ -931,10 +931,12 @@ export async function versionRequest(
 }
 
 /** Blood hashes the complete upload, including the loader and WebAssembly. */
-function versionModules(
-  { CodeFilePath, MainModule }: WorkerScriptParams,
-  code: Buffer,
-): CreateVersionInput["modules"] {
+export async function versionModules({
+  CodeFilePath,
+  MainModule,
+  CodeSha256,
+}: WorkerScriptParams): Promise<NonNullable<CreateVersionInput["modules"]>> {
+  const code = await readCode(CodeFilePath, CodeSha256);
   if (CodeFilePath.endsWith(".modules.json")) {
     const modules = v.parse(
       v.array(

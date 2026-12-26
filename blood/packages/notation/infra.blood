@@ -51,6 +51,7 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
             app: app.name.clone(),
             stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
             state: app.state.clone(),
+            stateless: app.stateless,
             typescript_cli: app.typescript_cli.clone(),
             resources: [],
         },
@@ -123,6 +124,14 @@ priv fn declared_twice(resources: Vec<Resource>) -> Vec<str> {
 /// is wrong.
 priv fn connect(mut run: Run) -> Vec<str> {
     let problems = run.problems.clone()
+    if run.manifest.stateless && run.manifest.state.is_some() {
+        problems.push("A stateless app cannot use a shared store")
+    }
+    for resource in run.manifest.resources {
+        if !run.manifest.stateless && (resource.writer || resource.identity.is_some()) {
+            problems.push("${resource.id} needs a stateless app")
+        }
+    }
     for id in declared_twice(run.manifest.resources) {
         problems.push("the infra code declares $id more than once")
     }
@@ -167,6 +176,11 @@ priv fn connect(mut run: Run) -> Vec<str> {
 
 /// Adds the resources that the params refer to, then sorts the list.
 priv fn add_dependencies(mut resource: Resource) {
+    for name in resource.dependencies.keys_view() {
+        if resource.dependencies.get_cloned(name) is .Some(id) && !resource.depends_on.contains(id) {
+            resource.depends_on.push(move id)
+        }
+    }
     for name in resource.params.keys_view() {
         if resource.params.get_view(name) is .Some(value) {
             for id in outputs_in(value) {

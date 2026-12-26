@@ -10,7 +10,9 @@ priv fn run_typescript(
     let args = options.clone()
     if watching {
         args[0] = "deploy"
-        args.push("--no-drift-detection")
+        if !wanted.stateless {
+            args.push("--no-drift-detection")
+        }
     }
     args.push("--blood-manifest")
     let cli = wanted.typescript_cli.clone()

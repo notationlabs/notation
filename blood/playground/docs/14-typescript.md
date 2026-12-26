@@ -38,6 +38,8 @@ This page lists what each part of the Blood version replaces.
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |
+| `sources.Env` and `sources.Dotenv` | [`notation.env` and `notation.dotenv`](/docs/config) |
+| `state: false` | `stateless: true` in `notation.App`, with the TypeScript engine |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
 A Lambda function in TypeScript receives a batch of SQS records and decodes each one. In Blood it receives one decoded message.
@@ -115,5 +117,4 @@ node examples/shop/typescript/compare.mjs
 
 - **Worker bindings** other than KV.
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
-- **Credentials:** secret values, credential sources and rotation.
-- **Stateless apps:** `state: false`.
+- **Credentials on the Blood engine.** For now use `--engine typescript` for credential sources and Worker secrets.

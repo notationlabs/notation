@@ -30,11 +30,13 @@ pub fn outputs_in(value: std.json.Value) -> Vec<str> {
 }
 
 priv fn collect_outputs(value: std.json.Value, mut found: Vec<str>) {
-    if value.get_view("$$output") is .Some(of) {
-        if of.get_view("resource") is .Some(resource) && resource.as_str() is .Some(id) {
-            found.push(id)
+    for marker in ["$$output", "$$credential"] {
+        if value.get_view(marker) is .Some(of) {
+            if of.get_view("resource") is .Some(resource) && resource.as_str() is .Some(id) {
+                found.push(id)
+            }
+            return
         }
-        return
     }
     match value {
         .List { items } => {
