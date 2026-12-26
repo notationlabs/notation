@@ -5,24 +5,15 @@ namespace notation.cli
 /// The TypeScript compiler watches its bundle inputs, including imports from
 /// linked packages. It runs this executable on each successful build.
 priv fn watch_typescript(stage: Option<str>) needs { std.sys.Process } fails { EngineError } {
-    try {
-        let args: Vec<str> = ["watch", "--blood-cli", std.sys.Process.self_path()?]
-        if stage is .Some(name) {
-            args.push("--stage")
-            args.push(name.clone())
-        }
-        let _ = std.sys.Process.run(std.sys.Command {
-            program: NOTATION_JS.clone(),
-            args: move args,
-            cwd: "",
-            stdout: .Inherit,
-            stderr: .Inherit,
-            timeout_ns: 0,
-        })?
-    } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "could not start the TypeScript watcher" },
-        std.sys.Nonzero { .. } => fail EngineError { message: "TypeScript watch stopped" },
+    let executable = std.sys.Process.self_path() catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not find the Blood CLI" },
     }
+    let args: Vec<str> = ["watch", "--blood-cli", executable]
+    if stage is .Some(name) {
+        args.push("--stage")
+        args.push(name.clone())
+    }
+    run_tool(NOTATION_JS, args)?
 }
 
 @derive(std.Json)

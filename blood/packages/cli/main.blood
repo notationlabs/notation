@@ -6,6 +6,7 @@ const USAGE: str = """
 notation compile   build the app without deploying it
 notation viz       print a link to a diagram of the app
 notation watch     deploy on each edit
+notation dashboard show the stage in the Notation dashboard
 notation plan      show what deploy will change
 notation deploy    create, update and delete resources to match the code
 notation destroy   delete every resource in the stage
@@ -32,6 +33,7 @@ priv enum Command {
     Compile
     Viz
     Watch
+    Dashboard
     DeployState
     Plan { json: bool }
     Deploy
@@ -136,6 +138,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         options.detect_drift = false
         return Request { command: .Watch, stage, live, options }
     }
+    if name == "dashboard" {
+        return Request { command: .Dashboard, stage, live, options }
+    }
     if name == "viz" {
         return Request { command: .Viz, stage, live, options }
     }
@@ -165,12 +170,13 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
     wanted
 }
 
-priv fn run(request: Request, wanted: notation.Manifest) needs { Tools } fails { CliError } {
+priv fn run(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {
             .Compile => { let _ = FrontEnd.build(wanted)? },
             .Viz => Progress.line(diagram_url(wanted)),
+            .Dashboard => dashboard(wanted, request.live)?,
             .DeployState => fail .Usage("state deploy needs notation.config.ts"),
             .Plan { json } => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
@@ -218,9 +224,9 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
     } else {
         declared_app.clone()
     }
-    if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz) {
+    if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard) {
         let args = state_args(wanted, shared)
-        let client = shared.client.clone()
+        let client = wanted.typescript_cli.clone()
         let deployment = "${wanted.app}:${wanted.stage}"
         provide { State.Shared(move client, move args, move deployment) } {
             run(request, wanted)?
@@ -285,6 +291,15 @@ priv fn start(args: Vec<str>) needs {
         }
         if request.command is .Watch {
             watch_typescript(request.stage)?
+            return
+        }
+        if request.command is .Dashboard {
+            let command: Vec<str> = ["dashboard"]
+            if stage is .Some(name) {
+                command.push("--stage")
+                command.push(name.clone())
+            }
+            run_tool(NOTATION_JS, command)?
             return
         }
         provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage, mode) } {

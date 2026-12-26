@@ -11,7 +11,7 @@ import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
 import { connectState, deployStateStore } from "./state";
-import { startDashboardServer } from "@notation/dashboard";
+import { bloodDashboard, dashboard } from "./dashboard";
 import {
   NodeDurableRuntime,
   loadProject,
@@ -87,10 +87,18 @@ program
 
 program
   .command("dashboard")
+  .addOption(new Option("--app <name>").hideHelp())
+  .addOption(new Option("--url <origin>").hideHelp())
+  .addOption(new Option("--token-env <variable>").hideHelp())
+  .addOption(new Option("--fake").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Start Notation Dashboard")
   .action(async (options) => {
+    if (options.app !== undefined) {
+      await bloodDashboard(options);
+      return;
+    }
     const project = await load(options);
 
     if (project.config.state === false) {
@@ -103,13 +111,7 @@ program
       deployment: { ...deployment, state: project.config.state },
     });
 
-    try {
-      const server = await startDashboardServer({ state: runtime.state });
-      server.server.once("close", () => runtime.close());
-    } catch (error) {
-      runtime.close();
-      throw error;
-    }
+    await dashboard(runtime);
   });
 
 program

@@ -8,6 +8,9 @@ pub struct App {
     pub default_stage: str = ""
     /// Without a shared store the CLI uses local SQLite.
     pub state: Option<SharedState> = .None
+    /// The client for the dashboard and shared state. It can live outside
+    /// the Blood package.
+    pub typescript_cli: str = "node_modules/.bin/notation"
 }
 
 /// A state store deployed with `notation state deploy`. Only the name of
@@ -17,8 +20,6 @@ pub struct SharedState {
     pub url: str
     /// TypeScript configs supply their own credential reference.
     pub token_env: str = ""
-    /// The CLI from @notation/cli. It can live outside the Blood package.
-    pub client: str = "node_modules/.bin/notation"
 }
 
 /// Everything that an infra program declares.
@@ -26,6 +27,7 @@ pub struct SharedState {
 pub struct Manifest {
     pub app: str
     pub stage: str
+    pub typescript_cli: str = "node_modules/.bin/notation"
     pub state: Option<SharedState> = .None
     pub resources: Vec<Resource>
     pub functions: Vec<Function> = []

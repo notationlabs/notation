@@ -51,6 +51,7 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
             app: app.name.clone(),
             stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
             state: app.state.clone(),
+            typescript_cli: app.typescript_cli.clone(),
             resources: [],
         },
         offers: [],

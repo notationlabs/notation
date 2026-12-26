@@ -7,6 +7,7 @@ Run the CLI in the folder that has `package.blood`.
 | `notation compile` | Builds the app without deploying it |
 | `notation viz` | Prints a link to a Mermaid diagram of the resources and their dependencies |
 | `notation watch` | Deploys the app, then redeploys when you edit it |
+| `notation dashboard` | Shows the stage in a local dashboard |
 | `notation plan` | Shows what deploy will change |
 | `notation deploy` | Creates, updates and deletes resources to match the code |
 | `notation destroy` | Deletes every resource in the stage |
@@ -106,6 +107,12 @@ Use `notation deploy --live --no-compile` to deploy the last build. The CLI runs
 `notation watch` uses the fake cloud. Use `notation watch --live --stage dev` to deploy to a real stage as you edit. Watch skips drift detection. It finishes each deploy before starting another, even if you save a file while it's running.
 
 For a Blood app it watches the package and its workspace dependencies. For a TypeScript app it uses the TypeScript compiler's watcher and runs Blood on the rebuilt bundles. Restart watch after changing the config.
+
+## Dashboard
+
+Run `notation dashboard` and open [localhost:6682](http://localhost:6682). In another terminal run `notation deploy`. The dashboard shows each resource as the CLI records it. Add `--live` to both commands to see the actual deployment.
+
+The dashboard comes from [the TypeScript CLI](/docs/config). In this repo, build it with `pnpm turbo build --filter=@notation/cli...` before starting the dashboard.
 
 ## Recovery
 
