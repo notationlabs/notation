@@ -34,7 +34,8 @@ type Declaration = {
   dependencies?: Record<string, string>;
   writer?: boolean;
   identity?: { name: string; owner: string };
-  contributions?: Fields[];
+  collected?: Record<string, { base?: unknown; parts: unknown[] }>;
+  fixedDependencies?: string[];
   build?: { inputs: Fields };
 };
 
@@ -258,6 +259,10 @@ async function declareBloodGraph(manifest: Manifest) {
     const Resource = registry.get(type);
     if (!Resource) throw new Error(`No installed provider exports ${type}`);
     const { config, dependencies } = options(node, lookup);
+    for (const [field, values] of Object.entries(node.collected ?? {})) {
+      if (values.base === undefined) delete config[field];
+      else config[field] = values.base;
+    }
     return new Resource(id, {
       config: input(config, lookup) as Fields,
       dependencies,
@@ -268,11 +273,13 @@ async function declareBloodGraph(manifest: Manifest) {
   for (const node of manifest.resources) {
     const resource = lookup(node.id);
     resource.group = node.group ?? null;
-    for (const dependency of node.dependsOn) {
+    for (const dependency of node.fixedDependencies ?? node.dependsOn) {
       resource.dependOn(lookup(dependency));
     }
-    for (const part of node.contributions ?? []) {
-      resource.contribute(input(part, lookup) as Fields);
+    for (const [key, field] of Object.entries(node.collected ?? {})) {
+      for (const part of field.parts) {
+        resource.contribute({ [key]: input(part, lookup) });
+      }
     }
   }
 }

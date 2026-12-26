@@ -69,9 +69,12 @@ pub fn deploy(
 ) needs { Tools } fails { EngineError, PlanError } {
     State.lock()?
     defer State.unlock()
-    let _ = make_plan(State.records()?, wanted, options, true)?
+    let records = State.records()?
+    let _ = make_plan(records, wanted, options, true)?
+    let evaluation = snapshot(wanted, records, true)?
+    finish_state_reads(records, mut evaluation)?
     for resource in wanted_in_order(wanted)? {
-        apply(resource, wanted, options)?
+        apply(resource, wanted, options, evaluation)?
     }
     // Resources stop using an old instance when they are updated, so the old
     // ones are deleted last.
@@ -201,13 +204,15 @@ priv fn apply(
     resource: notation.Resource,
     wanted: notation.Manifest,
     options: DeployOptions,
+    evaluation: Evaluation,
 ) needs { Tools } fails { EngineError, PlanError } {
     let known: Map<str, notation.Instance> = Map.new()
     let records = State.records()?
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
-    let params = FrontEnd.params(resource, known)?
+    let raw = FrontEnd.params(resource, known, evaluation)?
+    let params = raw.clone()
     for name in params.keys_view() {
         if has_unknown(params.get_cloned(name) ?? .Null) {
             fail EngineError {
@@ -240,17 +245,25 @@ priv fn apply(
                 .None => Map.new<str, std.json.Value>(),
             }
             give_name(kind, wanted, resource.id, named, mut params)?
+            fill_names(raw, mut params)
             decision(resource, .Create)
             create(resource, params, retired, .None)?
             return
         },
         .Some(r) => r,
     }
-    if record.needs_read {
-        record = finish_read(record)?
+    if record.needs_read && !evaluation.recorded_outputs.contains(record.id) {
+        record = finish_read(record, true)?
     }
     give_name(kind, wanted, resource.id, record.params, mut params)?
-    let change = decide(kind, record, params, options.replaces(resource.id), options.detect_drift)?
+    fill_names(raw, mut params)
+    let change = decide(kind, record, params, options.replaces(resource.id), !record.needs_read && options.detect_drift)?
+    if record.needs_read {
+        // A resumed read left this flag set because the resource was absent.
+        change.decision = .DriftRecreate
+        change.replace_fields.clear()
+        change.order = .None
+    }
     check_change(resource, kind, change)?
     if change.decision == .DriftUpdate || change.decision == .DriftReplace {
         Progress.event(Event {
@@ -286,6 +299,7 @@ priv fn apply(
         let _ = params.remove(rule.param)
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
     }
+    fill_names(raw, mut params)
     if order == .CreateFirst {
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
@@ -434,7 +448,7 @@ priv fn create(
 const READS: u64 = 10
 
 /// Reads a resource that was just made or changed, and writes what it found.
-priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineError } {
+priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { Tools } fails { EngineError } {
     let i = record.instance()
     operation(i, "read", "start")
     let tries: u64 = 0
@@ -445,6 +459,10 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
                 // A new resource may not be everywhere yet.
                 std.time.sleep(std.time.millis(1000))
                 continue
+            },
+            notation.Fault.NotFound(_) if resuming => {
+                operation(i, "read", "success")
+                return record.clone()
             },
             fault => fail failed(i, "read", fault),
         }
@@ -466,6 +484,14 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
         next.pending_update = .None
         State.write(next)?
         operation(i, "read", "success")
+        if record.last_operation == .Update {
+            for (name, value) in entries(record.output) {
+                if stable_output(record.kind, name) && !record.params.contains(name)
+                    && !notation.same(value, next.output.get_cloned(name) ?? .Null) {
+                    fail EngineError { message: "An update of ${record.id} changed its immutable output $name. State has the new value." }
+                }
+            }
+        }
         return next
     }
     record.clone()

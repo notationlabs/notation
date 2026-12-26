@@ -69,12 +69,30 @@ priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) 
                 let name = if inside.is_empty() { param.clone() } else { "$param.$inside" }
                 return .Some("two parts of the infra code give $id different values for $name")
             }
+            if collects(resource.kind, param) {
+                let field = resource.collected.get_cloned(param) ?? Collected {
+                    base: resource.params.get_cloned(param),
+                }
+                field.parts.push(value.clone())
+                resource.collected.insert(param.clone(), move field)
+            }
             let merged = if resource.params.contains(param) { merge(before, value) } else { value.clone() }
             resource.params.insert(param.clone(), merged)
             return .None
         }
     }
     .Some("the infra code adds $param to $id, but doesn't declare it")
+}
+
+// The fields with a collect operation in the provider schemas.
+priv fn collects(kind: str, param: str) -> bool {
+    match kind {
+        "cloudflare/workers/WorkerScript" => param == "Bindings" || param == "TailConsumers" || param == "DurableObjectTransferSources",
+        "cloudflare/kv/KVJsonValue" => param == "Value",
+        "aws/lambda/LambdaFunction" => param == "Environment",
+        "aws/lambda/LambdaRolePolicy" => param == "PolicyDocument",
+        _ => false,
+    }
 }
 
 /// The outputs in the params that no resource can have.
@@ -86,7 +104,20 @@ priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
     let problems: Vec<str> = []
     for resource in resources {
         for name in resource.params.keys_view() {
-            for id in outputs_in(resource.params.get_cloned(name) ?? .Null) {
+            let param = resource.params.get_cloned(name) ?? .Null
+            let base = match resource.collected.get_view(name) {
+                .Some(field) => field.base.clone() ?? .Null,
+                .None => param.clone(),
+            }
+            if !references(base, true).is_empty() {
+                problems.push("A state output can only be used in a contribution to ${resource.id}")
+            }
+            for ref in references(param, true) {
+                if !ids.contains(ref.resource) {
+                    problems.push("${resource.id} reads state for ${ref.resource}, which isn't declared")
+                }
+            }
+            for id in outputs_in(param) {
                 if !ids.contains(id) {
                     problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
                 }
@@ -174,6 +205,31 @@ priv fn connect(mut run: Run) -> Vec<str> {
     problems
 }
 
+/// The resource can bind its own generated name before the create.
+pub fn physical_field(kind: str) -> str {
+    match kind {
+        "aws/apiGateway/Api" | "aws/eventBridge/rule" | "aws/eventBridge/EventBus"
+        | "cloudflare/secrets-store/SecretsStoreSecret" | "cloudflare/tokens/AccountToken" => "Name",
+        "aws/lambda/LambdaFunction" => "FunctionName",
+        "aws/lambda/LambdaIamRole" => "RoleName",
+        "aws/lambda/LambdaLogGroup" => "logGroupName",
+        "aws/sqs/Queue" => "QueueName",
+        "cloudflare/workers/WorkerScript" => "ScriptName",
+        _ => "",
+    }
+}
+
+priv fn add_edges(resource: Resource, value: std.json.Value, mut edges: Vec<str>) {
+    for ref in references(value, false) {
+        if ref.resource == resource.id && ref.name == physical_field(resource.kind) {
+            continue
+        }
+        if !edges.contains(ref.resource) {
+            edges.push(ref.resource.clone())
+        }
+    }
+}
+
 /// Adds the resources that the params refer to, then sorts the list.
 priv fn add_dependencies(mut resource: Resource) {
     for name in resource.dependencies.keys_view() {
@@ -181,16 +237,26 @@ priv fn add_dependencies(mut resource: Resource) {
             resource.depends_on.push(move id)
         }
     }
+    let fixed = resource.depends_on.clone()
+    let all = fixed.clone()
     for name in resource.params.keys_view() {
         if resource.params.get_view(name) is .Some(value) {
-            for id in outputs_in(value) {
-                if !resource.depends_on.contains(id) {
-                    resource.depends_on.push(id.clone())
+            add_edges(resource, value, mut all)
+            if resource.collected.get_view(name) is .Some(field) {
+                if field.base is .Some(base) {
+                    add_edges(resource, base, mut fixed)
                 }
+            } else {
+                add_edges(resource, value, mut fixed)
             }
         }
     }
-    resource.depends_on.sort()
+    if !resource.collected.is_empty() {
+        fixed.sort()
+        resource.fixed_dependencies = .Some(move fixed)
+    }
+    all.sort()
+    resource.depends_on = move all
 }
 
 priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio } {

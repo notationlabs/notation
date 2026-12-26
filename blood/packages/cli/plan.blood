@@ -160,21 +160,17 @@ priv fn unknown() -> std.json.Value {
 
 /// Whether a value has a part that is only known after deploy.
 pub fn has_unknown(value: std.json.Value) -> bool {
-    if value.get_view("$$unknown").is_some() {
+    contains_marker(value, "$$unknown")
+}
+
+priv fn contains_marker(value: std.json.Value, name: str) -> bool {
+    if value.get_view(name).is_some() {
         return true
     }
     match value {
-        .List { items } => {
-            for i in 0..items.len() {
-                if has_unknown(items[i]) {
-                    return true
-                }
-            }
-            false
-        },
-        .Object { values, .. } => {
+        .List { items: values } | .Object { values, .. } => {
             for i in 0..values.len() {
-                if has_unknown(values[i]) {
+                if contains_marker(values[i], name) {
                     return true
                 }
             }
@@ -186,59 +182,90 @@ pub fn has_unknown(value: std.json.Value) -> bool {
 
 /// Puts the outputs of `known` in place of the references to them. A reference
 /// to any other resource becomes `{"$unknown": "after-apply"}`.
-pub fn resolve(
+priv fn resolve(
     value: std.json.Value,
+    resource: notation.Resource,
     known: Map<str, notation.Instance>,
-) -> std.json.Value needs { Cloud } {
+    evaluation: Evaluation,
+) -> Option<std.json.Value> needs { Cloud } fails { EngineError } {
+    if value.get_view("$$state") is .Some(ref) {
+        return previous_output(ref, evaluation)?
+    }
     for key in ["$$output", "$$credential"] {
         if value.get_view(key) is .Some(of) {
             let id = notation.at(of, "resource").as_str() ?? ""
             let name = notation.at(of, "name").as_str() ?? ""
-            return match known.get_cloned(id) {
+            if id == resource.id && name == notation.physical_field(resource.kind) {
+                return .Some(own_name(name))
+            }
+            return .Some(match known.get_cloned(id) {
                 .Some(instance) => Cloud.output(instance, name) ?? unknown(),
                 .None => unknown(),
-            }
+            })
         }
     }
     if value.get_view("$$text") is .Some(parts) {
         let text = ""
         for part in notation.items(parts) {
-            let resolved = resolve(part, known)
+            let resolved = resolve(part, resource, known, evaluation)? ?? return .None
             if has_unknown(resolved) {
-                return unknown()
+                return .Some(unknown())
+            }
+            if contains_credential(resolved) || resolved.get_view("~physicalName").is_some() {
+                fail EngineError { message: "A credential or a resource's own name must be passed whole" }
             }
             text.push(resolved.as_str() ?? resolved.encode())
         }
-        return notation.value(text)
+        return .Some(notation.value(text))
     }
     match value {
         .List { items } => {
             let out: Vec<std.json.Value> = []
             for i in 0..items.len() {
-                out.push(resolve(items[i], known))
+                if resolve(items[i], resource, known, evaluation)? is .Some(item) {
+                    out.push(item.clone())
+                }
             }
-            .List { items: out.items }
+            .Some(.List { items: out.items })
         },
         .Object { keys, values } => {
-            let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
+            let names: Vec<str> = []
             let out: Vec<std.json.Value> = []
             for i in 0..values.len() {
-                out.push(resolve(values[i], known))
+                if resolve(values[i], resource, known, evaluation)? is .Some(item) {
+                    names.push(keys[i].clone())
+                    out.push(item.clone())
+                }
             }
-            .Object { keys: names.items, values: out.items }
+            .Some(.Object { keys: names.items, values: out.items })
         },
-        _ => value.clone(),
+        _ => .Some(value.clone()),
     }
 }
 
 pub fn resolve_params(
     resource: notation.Resource,
     known: Map<str, notation.Instance>,
-) -> Map<str, std.json.Value> needs { Cloud } {
+    evaluation: Evaluation,
+) -> Map<str, std.json.Value> needs { Cloud } fails { EngineError } {
     let out: Map<str, std.json.Value> = Map.new()
     for name in resource.params.keys_view() {
-        if resource.params.get_view(name) is .Some(value) {
-            out.insert(name.clone(), resolve(value, known))
+        let field = resource.params.get_cloned(name)
+        if !evaluation.exclude.is_empty() && resource.collected.get_view(name) is .Some(inputs) {
+            field = inputs.base.clone()
+            for part in inputs.parts {
+                if notation.references(part, false).any({ ref => evaluation.exclude.contains(ref.resource)
+                    && !(ref.resource == resource.id && ref.name == notation.physical_field(resource.kind)) }) {
+                    continue
+                }
+                field = .Some(match field {
+                    .Some(previous) => notation.merge(previous, part),
+                    .None => part.clone(),
+                })
+            }
+        }
+        if field is .Some(value) && resolve(value, resource, known, evaluation)? is .Some(result) {
+            out.insert(name.clone(), result.clone())
         }
     }
     out
@@ -512,6 +539,7 @@ pub fn make_plan(
 ) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     check_records(records)?
+    let evaluation = snapshot(wanted, records, false)?
     check_overrides(options, deployment, records, wanted, applying)?
     let nodes: Vec<PlanNode> = []
     // The resources whose outputs stay as they are.
@@ -530,7 +558,7 @@ pub fn make_plan(
             diff: .None,
             replace_fields: [],
             replace_order: .None,
-            params: FrontEnd.params(resource, known)?,
+            params: FrontEnd.params(resource, known, evaluation)?,
             depends_on: resource.depends_on.clone(),
         }
         let previous = record_of(records, resource.id)
@@ -558,6 +586,7 @@ pub fn make_plan(
             continue
         }
         let kind = kind_for(resource.id, resource.kind, node.params)?
+        let raw = node.params.clone()
         if previous is .Some(record) {
             if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
                 let _ = node.params.remove(rule.param)
@@ -566,6 +595,7 @@ pub fn make_plan(
                 && record.params.get_cloned(rule.param) is .Some(name) {
                 node.params.insert(rule.param.clone(), move name)
             }
+            fill_names(raw, mut node.params)
             let recovering = record.last_operation == .Creating
             let change = decide(kind, record, node.params, options.replaces(node.id),
                 !recovering && !applying && options.detect_drift)?
@@ -609,6 +639,7 @@ pub fn make_plan(
         if kind.name is .Some(rule) && (node.decision.replaces() || !node.params.contains(rule.param)) {
             node.params.insert(rule.param.clone(), unknown())
         }
+        fill_names(raw, mut node.params)
         if node.decision == .Create || node.decision.replaces() {
             let _ = known.remove(node.id)
         } else if node.decision == .DriftRecreate {

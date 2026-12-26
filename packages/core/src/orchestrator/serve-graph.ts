@@ -1,6 +1,7 @@
 import {
   isCredentialRef,
   type BaseResource,
+  type RecordedOutputs,
   type ResourceGroupRef,
 } from "@notation/resource";
 import type { Deployment } from "src/config/deployment";
@@ -20,6 +21,8 @@ export type GraphManifest = {
     /** Empty. An engine asks for the params when it knows the outputs. */
     params: {};
     dependsOn: string[];
+    fixedDependencies: string[];
+    stateTarget: boolean;
   }[];
 };
 
@@ -31,6 +34,11 @@ export type GraphManifest = {
 export type ParamsRequest = {
   id: string;
   outputs: Record<string, unknown>;
+  evaluation?: {
+    recordedOutputs?: RecordedOutputs;
+    apply: boolean;
+    exclude?: string[];
+  };
 };
 
 export type ParamsResponse =
@@ -69,6 +77,11 @@ export async function serveGraph(
       type: resource.type,
       group: resource.group ?? null,
       params: {},
+      stateTarget: resource.isStateRefTarget(),
+      fixedDependencies: resource
+        .getFixedDependencies()
+        .map(({ id }) => id)
+        .sort(),
       dependsOn: resource
         .getDependencies()
         .map(({ id }) => id)
@@ -94,7 +107,7 @@ export async function serveGraph(
         );
       }
       return {
-        params: await planParams(resources, request.id, request.outputs),
+        params: await resolveParams(resources, request),
       };
     },
   );
@@ -118,17 +131,22 @@ export async function buildFile(
   return { params };
 }
 
-async function planParams(
+async function resolveParams(
   resources: BaseResource[],
-  id: string,
-  outputs: ParamsRequest["outputs"],
+  { id, outputs, evaluation }: ParamsRequest,
 ) {
   const resource = resources.find((candidate) => candidate.id === id);
   if (!resource) throw new Error(`The app has no resource ${id}`);
   for (const other of resources) {
-    other.setOutput((outputs[other.id] ?? null) as never);
+    other.setOutput((Object.hasOwn(outputs, other.id) ? outputs[other.id] : null) as never);
   }
-  return resource.planParams();
+  const recordedOutputs = evaluation?.recordedOutputs;
+  if (!evaluation?.apply) return resource.planParams({ recordedOutputs });
+  const exclude = new Set(evaluation.exclude);
+  return resource.getParams({
+    recordedOutputs,
+    excludeContributionsFrom: new Set(resources.filter((r) => exclude.has(r.id))),
+  });
 }
 
 function assertPortable(resource: BaseResource) {

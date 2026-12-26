@@ -1,0 +1,154 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/recorded-outputs.ts
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Evaluation {
+    pub apply: bool
+    @std.Json(omit_empty)
+    pub recorded_outputs: Map<str, std.json.Value> = Map.new()
+    @std.Json(omit_empty)
+    pub exclude: Vec<str> = []
+}
+
+/// The non-hidden outputs for which onlyReplaceChanges returns true in
+/// the provider schemas. A cycle may read these from a placeholder.
+priv fn stable_output(kind: str, field: str) -> bool {
+    let fields: Vec<str> = match kind {
+        "aws/apiGateway/Api" => ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate", "Name", "ProtocolType"],
+        "aws/apiGateway/LambdaIntegration" => ["IntegrationId", "ApiId"],
+        "aws/apiGateway/Route" => ["RouteId", "ApiId"],
+        "aws/apiGateway/Authorizer" => ["ApiId", "AuthorizerId"],
+        "aws/apiGateway/Stage" => ["StageName", "ApiId"],
+        "aws/eventBridge/DefaultEventBus" | "aws/eventBridge/EventBus" => ["Name", "Arn"],
+        "aws/eventBridge/rule" => ["Name", "EventBusName", "Arn"],
+        "aws/lambda/LambdaEventSourceMapping" => ["UUID", "EventSourceArn", "EventSourceMappingArn"],
+        "aws/lambda/LambdaFunction" => ["FunctionName", "FunctionArn", "PackageType"],
+        "aws/lambda/LambdaFunctionConcurrency" => ["FunctionName"],
+        "aws/lambda/LambdaIamRole" => ["RoleName", "Arn", "CreateDate", "Path", "RoleId"],
+        "aws/lambda/LambdaLogGroup" => ["logGroupName"],
+        "aws/lambda/LambdaPermission" => ["FunctionName", "StatementId"],
+        "aws/lambda/LambdaRolePolicy" => ["RoleName", "PolicyName"],
+        "aws/lambda/LambdaRolePolicyAttachment" => ["RoleName", "PolicyArn"],
+        "aws/sqs/Queue" => ["QueueUrl", "QueueArn", "QueueName", "FifoQueue"],
+        "cloudflare/containers/ContainerApplication" => ["AccountId", "ApplicationId", "Name", "HostedNamespaceId", "ScriptName"],
+        "cloudflare/containers/ContainerImage" => ["AccountId", "Repository", "Tag"],
+        "cloudflare/containers/ContainerRegistry" => ["AccountId", "Domain", "Kind", "Auth"],
+        "cloudflare/kv/KVNamespace" => ["AccountId", "NamespaceId", "Jurisdiction"],
+        "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => ["AccountId", "NamespaceId", "Key"],
+        "cloudflare/r2/R2Bucket" => ["AccountId", "BucketName", "Jurisdiction"],
+        "cloudflare/r2/R2CustomDomain" => ["AccountId", "Jurisdiction", "BucketName", "Domain", "ZoneId"],
+        "cloudflare/r2/R2LifecycleRule" => ["AccountId", "BucketName", "Jurisdiction", "RuleId"],
+        "cloudflare/r2/R2PublicAccess" => ["AccountId", "BucketName", "Jurisdiction", "Domain", "Url"],
+        "cloudflare/secrets-store/SecretsStore" => ["AccountId", "StoreId"],
+        "cloudflare/secrets-store/SecretsStoreSecret" => ["AccountId", "StoreId", "Name", "SecretId"],
+        "cloudflare/tokens/AccountToken" => ["AccountId", "Name", "TokenId"],
+        "cloudflare/workers/WorkerScript" | "cloudflare/workers/WorkerSubdomain" => ["AccountId", "ScriptName"],
+        "std/fs/File" => ["filePath"],
+        "std/fs/Zip" => ["sourceFilePath", "filePath"],
+        _ => [],
+    }
+    fields.contains(field)
+}
+
+/// A replacement stays invisible to state refs for the whole deployment.
+priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -> Evaluation fails { PlanError } {
+    let targets: Set<str> = Set.new()
+    for resource in wanted.resources {
+        if resource.state_target == .Some(true) {
+            targets.insert(resource.id.clone())
+        }
+        for (_, value) in entries(resource.params) {
+            for ref in notation.references(value, true) {
+                let .Some(other) = wanted.resources.find({ r => r.id == ref.resource }) else {
+                    fail PlanError { message: "No state target ${ref.resource} in the graph" }
+                }
+                if !stable_output(other.kind, ref.name) {
+                    fail PlanError { message: "Can't read ${other.id}.${ref.name} from state. Only an output that changes on replacement can be read." }
+                }
+                targets.insert(other.id.clone())
+            }
+        }
+    }
+    let evaluation = Evaluation { apply }
+    for id in targets.items_view() {
+        let entry: std.json.Value = .Null
+        if record_of(records, id) is .Some(record) && record.last_operation != .Creating {
+            let fields: Map<str, std.json.Value> = Map.new()
+            if record.needs_read {
+                fields.insert("unread", notation.value("it has not been read yet"))
+            } else {
+                fields.insert("outputs", notation.value(record.output))
+            }
+            entry = notation.value(fields)
+        }
+        evaluation.recorded_outputs.insert(id.clone(), move entry)
+    }
+    evaluation
+}
+
+/// A target may itself depend on its reader, so finish outstanding reads
+/// before walking the graph. An absent target has no previous outputs.
+priv fn finish_state_reads(records: Vec<Record>, mut evaluation: Evaluation) needs { Tools } fails { EngineError } {
+    for record in records {
+        if !record.needs_read || !evaluation.recorded_outputs.contains(record.id) {
+            continue
+        }
+        let read = finish_read(record, true)?
+        let entry: std.json.Value = .Null
+        if !read.needs_read {
+            let fields: Map<str, std.json.Value> = Map.new()
+            fields.insert("outputs", notation.value(read.output))
+            entry = notation.value(fields)
+        }
+        evaluation.recorded_outputs.insert(record.id.clone(), move entry)
+    }
+}
+
+priv fn previous_output(ref: std.json.Value, evaluation: Evaluation) -> Option<std.json.Value> fails { EngineError } {
+    let id = notation.at(ref, "resource").as_str() ?? ""
+    let name = notation.at(ref, "name").as_str() ?? ""
+    let entry = evaluation.recorded_outputs.get_cloned(id) ?? fail EngineError { message: "No state snapshot for $id" }
+    if entry.get_view("unread").is_some() {
+        if evaluation.apply {
+            fail EngineError { message: "Finish the read of $id before using $id.$name from state" }
+        }
+        return .Some(unknown())
+    }
+    notation.members(notation.at(entry, "outputs")).get_cloned(name)
+}
+
+priv fn own_name(field: str) -> std.json.Value {
+    let marker: Map<str, str> = Map.new()
+    marker.insert("~physicalName", field.clone())
+    notation.value(marker)
+}
+
+priv fn fill_name(value: std.json.Value, names: Map<str, std.json.Value>) -> std.json.Value {
+    if value.get_view("~physicalName") is .Some(field) && field.as_str() is .Some(key) {
+        return names.get_cloned(key) ?? unknown()
+    }
+    match value {
+        .Object { keys, values } => {
+            let fields: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() {
+                fields.insert(keys[i].clone(), fill_name(values[i], names))
+            }
+            notation.value(fields)
+        },
+        .List { items } => {
+            let out = [fill_name(items[i], names) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn fill_names(fields: Map<str, std.json.Value>, mut params: Map<str, std.json.Value>) {
+    for (name, value) in entries(fields) {
+        if contains_marker(value, "~physicalName") {
+            params.insert(name.clone(), fill_name(value, params))
+        }
+    }
+}

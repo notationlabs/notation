@@ -17,6 +17,18 @@ pub fn output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone() } }
 }
 
+/// An immutable output as it was at the start of the deploy. Only a
+/// contribution can read it. It creates no dependency on its target.
+@derive(std.Json)
+pub struct StateOutput {
+    @std.Json(rename: "$$state")
+    pub of: OutputOf
+}
+
+pub fn state_output(resource: str, name: str) -> StateOutput {
+    StateOutput { of: OutputOf { resource: resource.clone(), name: name.clone() } }
+}
+
 /// The params of a resource, from a struct with a field for each param.
 pub fn params<T: std.Json>(fields: T) -> Map<str, std.json.Value> {
     (try std.json.decode<Map<str, std.json.Value>>(std.json.encode(fields))).ok() ?? Map.new()
@@ -24,29 +36,30 @@ pub fn params<T: std.Json>(fields: T) -> Map<str, std.json.Value> {
 
 /// The resources whose outputs `value` contains.
 pub fn outputs_in(value: std.json.Value) -> Vec<str> {
-    let found: Vec<str> = []
-    collect_outputs(value, mut found)
+    [ref.resource.clone() for ref in references(value, false)]
+}
+
+pub fn references(value: std.json.Value, state: bool) -> Vec<OutputOf> {
+    let found: Vec<OutputOf> = []
+    collect_outputs(value, state, mut found)
     found
 }
 
-priv fn collect_outputs(value: std.json.Value, mut found: Vec<str>) {
-    for marker in ["$$output", "$$credential"] {
+priv fn collect_outputs(value: std.json.Value, state: bool, mut found: Vec<OutputOf>) {
+    for marker in ["$$output", "$$credential", "$$state"] {
         if value.get_view(marker) is .Some(of) {
-            if of.get_view("resource") is .Some(resource) && resource.as_str() is .Some(id) {
-                found.push(id)
+            if state == (marker == "$$state")
+                && of.get_view("resource") is .Some(resource) && resource.as_str() is .Some(id)
+                && of.get_view("name") is .Some(field) && field.as_str() is .Some(name) {
+                found.push(OutputOf { resource: id, name })
             }
             return
         }
     }
     match value {
-        .List { items } => {
-            for i in 0..items.len() {
-                collect_outputs(items[i], mut found)
-            }
-        },
-        .Object { values, .. } => {
+        .List { items: values } | .Object { values, .. } => {
             for i in 0..values.len() {
-                collect_outputs(values[i], mut found)
+                collect_outputs(values[i], state, mut found)
             }
         },
         _ => (),

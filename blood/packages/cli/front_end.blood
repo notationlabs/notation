@@ -17,6 +17,7 @@ pub service FrontEnd {
     fn params(
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
+        evaluation: Evaluation,
     ) -> Map<str, std.json.Value> fails { EngineError }
 }
 
@@ -70,8 +71,9 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
     fn params(
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
+        evaluation: Evaluation,
     ) -> Map<str, std.json.Value> fails { EngineError } {
-        resolve_params(resource, known)
+        resolve_params(resource, known, evaluation)?
     }
 }
 
@@ -108,8 +110,9 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
     fn params(
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
+        evaluation: Evaluation,
     ) -> Map<str, std.json.Value> fails { EngineError } {
-        let answer = ask_program(program, notation.value(question_for(resource, known)))?
+        let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
         let params = answer.get_view("params") ?? fail EngineError {
             message: "$NOTATION_JS did not print the params of ${resource.id}",
         }
@@ -121,9 +124,10 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
 priv struct Question {
     priv id: str
     priv outputs: Map<str, Map<str, std.json.Value>>
+    priv evaluation: Evaluation
 }
 
-priv fn question_for(resource: notation.Resource, known: Map<str, notation.Instance>) -> Question {
+priv fn question_for(resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation) -> Question {
     let outputs: Map<str, Map<str, std.json.Value>> = Map.new()
     for id in known.keys_view() {
         if known.get_view(id) is .Some(instance) {
@@ -136,7 +140,7 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
             outputs.insert(id.clone(), move sent)
         }
     }
-    Question { id: resource.id.clone(), outputs: move outputs }
+    Question { id: resource.id.clone(), outputs: move outputs, evaluation: evaluation.clone() }
 }
 
 priv fn open_program(

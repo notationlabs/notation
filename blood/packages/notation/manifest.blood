@@ -72,6 +72,14 @@ pub struct Resource {
     /// Named dependencies for provider classes with a deriveParams operation.
     @std.Json(omit_empty)
     pub dependencies: Map<str, str> = Map.new()
+    /// Keep contributions separate so a deploy can first omit those that
+    /// close a dependency cycle. `params` has their combined value.
+    @std.Json(omit_empty)
+    pub collected: Map<str, Collected> = Map.new()
+    @std.Json(omit_empty)
+    pub fixed_dependencies: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub state_target: Option<bool> = .None
     /// A stateless secret has the same type as its source.
     pub writer: bool = false
     @std.Json(omit_empty)
@@ -88,6 +96,13 @@ pub struct Resource {
     /// belong in the deployed params.
     @std.Json(omit_empty)
     pub build: Option<FileBuild> = .None
+}
+
+@derive(std.Json)
+pub struct Collected {
+    @std.Json(omit_empty)
+    pub base: Option<std.json.Value> = .None
+    pub parts: Vec<std.json.Value> = []
 }
 
 /// The name and ownership tag of an existing or new stateless Worker.

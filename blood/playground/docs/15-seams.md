@@ -20,6 +20,10 @@ The **manifest** lists every resource with its type, ID, params and dependencies
 { "$output": { "resource": "sqs-queue:orders", "name": "QueueArn" } }
 ```
 
+Use `notation.output("sqs-queue:orders", "QueueArn")` for the ARN that this deploy will leave in place. The queue comes before its reader. A resource can also use its own generated name, such as a Worker's `ScriptName`.
+
+Use `notation.state_output("sqs-queue:orders", "QueueArn")` in a contribution for the ARN at the start of the deploy. Its reader can run before the queue. On the first deploy the field is absent. During a replacement it keeps the old ARN. Only outputs that stay fixed between replacements can be read this way.
+
 The manifest also lists each function with the services that it needs. The infra program doesn't contain the functions, so a program that runs them is written from this list:
 
 ```text

@@ -41,6 +41,8 @@ This page lists what each part of the Blood version replaces.
 | `sources.Env` and `sources.Dotenv` | [`notation.env` and `notation.dotenv`](/docs/config) |
 | `Secrets: { KEY: source.credentials.value }` | `secrets` in `WorkerOptions`, a map of `notation.Credential` values |
 | `state: false` | `stateless: true` in `notation.App`, with the TypeScript engine |
+| `queue.outputRef("QueueArn")` | `notation.output("sqs-queue:orders", "QueueArn")` |
+| `queue["~state"].outputRef("QueueArn")` | `notation.state_output("sqs-queue:orders", "QueueArn")` |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
 A Lambda function in TypeScript receives a batch of SQS records and decodes each one. In Blood it receives one decoded message.
