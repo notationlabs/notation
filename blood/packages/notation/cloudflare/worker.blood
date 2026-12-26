@@ -99,6 +99,7 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
             handle: "cloudflare.Endpoint",
             provider: "cloudflare.Provider",
             options: "cloudflare.WorkerOptions",
+            services: ["cloudflare.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },

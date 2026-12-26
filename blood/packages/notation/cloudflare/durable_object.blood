@@ -25,3 +25,69 @@ pub fn durable_object(options: DurableObjectOptions) -> DurableObject needs { no
     notation.Infra.add_namespace(options.clone())
     DurableObject { id }
 }
+
+/// Declares the fetch method of an object hosted by a Blood Worker.
+@deriver(
+    derive_object,
+    attrs: notation.ParamAttrs,
+    outputs: ["fn {T}.object", "fn {T}.handle"],
+    uses: [
+        notation.Infra,
+        notation.Reply,
+        notation.Request,
+        notation.Request.text,
+        notation.Request.bytes,
+        notation.Response,
+        notation.responded,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
+        notation.replied,
+        notation.replied_nothing,
+        notation.failed,
+        notation.signature,
+        std.Option,
+        DurableObject,
+        Provider,
+        ObjectOptions,
+        declare_object,
+    ],
+)
+pub trait Object {}
+
+pub struct ObjectOptions {
+    pub id: str
+    pub class_name: str
+    pub host: str
+    pub protect: bool = true
+}
+
+pub fn derive_object(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, .{
+            name: "object",
+            declare: "cloudflare.declare_object",
+            handle: "cloudflare.DurableObject",
+            typed_handle: false,
+            provider: "cloudflare.Provider",
+            options: "cloudflare.ObjectOptions",
+            services: ["cloudflare.Env", "cloudflare.Storage"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+pub fn declare_object(
+    _default_id: str, signature: notation.Signature, options: ObjectOptions,
+) -> DurableObject needs { Infra } {
+    let ns = durable_object(
+        id: options.id.clone(), class_name: options.class_name.clone(), protect: options.protect,
+    )
+    if options.class_name == "default" {
+        notation.Infra.refuse("The default export of ${options.host} is its fetch handler. Give ${ns.id} a different class name.")
+    }
+    notation.Infra.offer(notation.Offer { service: "cloudflare.Storage", kind: "Worker", contributions: [] })
+    notation.Infra.add_function(signature.function("object:${ns.id}", "DurableObject", "worker:${options.host}"))
+    ns
+}

@@ -11,12 +11,30 @@ priv struct FileParams {
     priv source_sha256: str
 }
 
-priv fn build_worker(function: notation.Function) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+priv fn build_worker(function: notation.Function, wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
     let name = "${package.replace("-", "_")}_worker"
     let dir = notation.host.WORKER_DIR
     let wasm = "$BUILD_DIR/${function.id}.wasm"
     let file = "$BUILD_DIR/${function.id}.modules.json"
+    let symbols: Vec<str> = ["fetch", "read_input", "reply", "binding_call"]
+    let source = worker_program(name)
+    source.push(entry_point("fetch", function))
+    let host = WORKER_JS.clone()
+    let index: u64 = 0
+    for handler in wanted.functions {
+        if handler.kind == "DurableObject" && handler.resource == function.resource {
+            if index == 0 {
+                host.push(OBJECT_JS)
+            }
+            let symbol = "object_$index"
+            let class_name = object_class(wanted, handler)?
+            source.push(entry_point(symbol, handler))
+            host.push(object_export(symbol, class_name))
+            symbols.push(move symbol)
+            index += 1
+        }
+    }
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.make_dir_all(BUILD_DIR)?
@@ -25,16 +43,16 @@ Package {
     name: "$name"
     deps: [Dep { name: "$package" }, Dep { name: "notation" }]
     ffi: Ffi {
-        symbols: ["fetch", "read_input", "reply", "binding_call"]
+        symbols: ${std.json.encode(symbols)}
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
     }
 }
 """)?
-        std.sys.write_text("$dir/worker.blood", worker_program(name, function))?
+        std.sys.write_text("$dir/worker.blood", source)?
         command("blood", [
             "build", name.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", wasm.clone(),
         ])?
-        let modules = cloudflare.worker_script.modules(WORKER_JS, std.sys.Fs.read(wasm)?)
+        let modules = cloudflare.worker_script.modules(host, std.sys.Fs.read(wasm)?)
         std.sys.write_text(file, modules)?
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not build $file" },
@@ -44,13 +62,7 @@ Package {
 
 /// Only this generated package imports functions from the host. The app sees
 /// the services in the handler's needs row.
-priv fn worker_program(name: str, function: notation.Function) -> str {
-    let layers: Vec<str> = ["Environment"]
-    for need in function.needs {
-        if need != "cloudflare.Env" {
-            layers.push("$need.Live")
-        }
-    }
+priv fn worker_program(name: str) -> str {
     """
 // Written by notation.
 namespace $name
@@ -73,8 +85,28 @@ priv layer Environment: cloudflare.Env needs { Host } {
     }
 }
 
-@export("fetch")
-pub fn fetch(size: u32) needs { Host } {
+priv layer Store: cloudflare.Storage needs { Host } {
+    fn invoke(operation: str, payload: str) -> str {
+        read_input(Host.invoke("", operation, payload).to_u64())
+    }
+}
+
+"""
+}
+
+priv fn entry_point(symbol: str, function: notation.Function) -> str {
+    let layers: Vec<str> = ["Environment"]
+    for need in function.needs {
+        if need == "cloudflare.Storage" {
+            layers.push("Store")
+        } else if need != "cloudflare.Env" {
+            layers.push("$need.Live")
+        }
+    }
+    """
+
+@export("$symbol")
+pub fn $symbol(size: u32) needs { Host } {
     let request = std.json.decode<notation.Request>(read_input(size.to_u64())) catch {
         std.json.Bad { .. } => {
             Host.reply(std.json.encode(notation.Response { status: 400 }))
@@ -159,71 +191,119 @@ async function invoke(binding, action, payload) {
 }
 
 export default {
-  async fetch(request, env) {
-    const decode = new TextDecoder();
-    const chunks = [];
-    let size = 0;
-    if (request.body) {
-      for await (const chunk of request.body) {
-        size += chunk.byteLength;
-        if (size > 1024 * 1024) {
-          return Response.json({ error: "RequestTooLarge" }, { status: 413 });
-        }
-        chunks.push(chunk);
-      }
-    }
-    const bytesIn = Buffer.concat(chunks);
-    let body, is_base64_encoded = false;
-    try {
-      body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytesIn);
-    } catch {
-      body = bytesIn.toString("base64");
-      is_base64_encoded = true;
-    }
-    const url = new URL(request.url);
-    const headers = Object.fromEntries(request.headers);
-    const query = Object.create(null);
-    for (const [name, value] of url.searchParams) query[name] ??= value;
-    let input = encode.encode(JSON.stringify({
-      method: request.method, raw_path: url.pathname, raw_query: url.search.slice(1),
-      event: { method: request.method, url: request.url, headers, cf: request.cf },
-      query, headers, body, is_base64_encoded,
-    }));
-    let response;
-    const bytes = (ptr, length) => new Uint8Array(wasm.memory.buffer, ptr, length);
-    const text = (ptr, length) => decode.decode(bytes(ptr, length));
-    const host = {
-      read_input(ptr, length) {
-        bytes(ptr, length).set(input);
-        input = undefined;
-      },
-      reply(ptr, length) {
-        const result = JSON.parse(text(ptr, length));
-        const headers = new Headers(result.headers);
-        for (const cookie of result.cookies) headers.append("set-cookie", cookie);
-        const status = result.statusCode;
-        const empty = request.method === "HEAD" || [204, 205, 304].includes(status);
-        const body = result.isBase64Encoded ? Buffer.from(result.body, "base64") : result.body;
-        response = new Response(empty ? null : body, { status, headers });
-      },
-      binding_call: new WebAssembly.Suspending(async (name, n, action, a, body, b) => {
-        const key = text(name, n);
-        if (!Object.hasOwn(env, key)) throw new Error("No Worker binding " + key);
-        const value = await invoke(env[key], text(action, a), text(body, b));
-        if (typeof value !== "string") throw new Error("No value from binding " + key);
-        input = encode.encode(value);
-        return input.byteLength;
-      }),
-    };
-    const wasm = new WebAssembly.Instance(program, { env: host }).exports;
-    wasm.__wasm_call_ctors();
-    try {
-      await WebAssembly.promising(wasm.fetch)(input.byteLength);
-      return response;
-    } catch (error) {
-      console.error(error);
-      return Response.json({ message: "Internal Server Error" }, { status: 500 });
-    }
+  fetch(request, env) {
+    return run(request, env, "fetch");
   },
 };
+
+async function run(request, env, handler, ctx) {
+  const decode = new TextDecoder();
+  const chunks = [];
+  let size = 0;
+  if (request.body) {
+    for await (const chunk of request.body) {
+      size += chunk.byteLength;
+      if (size > 1024 * 1024) {
+        return Response.json({ error: "RequestTooLarge" }, { status: 413 });
+      }
+      chunks.push(chunk);
+    }
+  }
+  const bytesIn = Buffer.concat(chunks);
+  let body, is_base64_encoded = false;
+  try {
+    body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytesIn);
+  } catch {
+    body = bytesIn.toString("base64");
+    is_base64_encoded = true;
+  }
+  const url = new URL(request.url);
+  const headers = Object.fromEntries(request.headers);
+  const query = Object.create(null);
+  for (const [name, value] of url.searchParams) query[name] ??= value;
+  let input = encode.encode(JSON.stringify({
+    method: request.method, raw_path: url.pathname, raw_query: url.search.slice(1),
+    event: { method: request.method, url: request.url, headers, cf: request.cf },
+    query, headers, body, is_base64_encoded,
+  }));
+  let response;
+  const bytes = (ptr, length) => new Uint8Array(wasm.memory.buffer, ptr, length);
+  const text = (ptr, length) => decode.decode(bytes(ptr, length));
+  const host = {
+    read_input(ptr, length) {
+      bytes(ptr, length).set(input);
+      input = undefined;
+    },
+    reply(ptr, length) {
+      const result = JSON.parse(text(ptr, length));
+      const headers = new Headers(result.headers);
+      for (const cookie of result.cookies) headers.append("set-cookie", cookie);
+      const status = result.statusCode;
+      const empty = request.method === "HEAD" || [204, 205, 304].includes(status);
+      const body = result.isBase64Encoded ? Buffer.from(result.body, "base64") : result.body;
+      response = new Response(empty ? null : body, { status, headers });
+    },
+    binding_call: new WebAssembly.Suspending(async (name, n, action, a, body, b) => {
+      const key = text(name, n);
+      if (key && !Object.hasOwn(env, key)) throw new Error("No Worker binding " + key);
+      const value = key
+        ? await invoke(env[key], text(action, a), text(body, b))
+        : await storage(ctx, text(action, a), text(body, b));
+      if (typeof value !== "string") throw new Error("No value from binding " + key);
+      input = encode.encode(value);
+      return input.byteLength;
+    }),
+  };
+  const wasm = new WebAssembly.Instance(program, { env: host }).exports;
+  wasm.__wasm_call_ctors();
+  try {
+    await WebAssembly.promising(wasm[handler])(input.byteLength);
+    return response;
+  } catch (error) {
+    console.error(error);
+    return Response.json({ message: "Internal Server Error" }, { status: 500 });
+  }
+}
+"""
+
+priv fn object_export(symbol: str, class_name: str) -> str {
+    """
+
+class $symbol extends DurableObject {
+  fetch(request) {
+    return run(request, this.env, "$symbol", this.ctx);
+  }
+}
+export { $symbol as ${std.json.encode(class_name)} };
+"""
+}
+
+const OBJECT_JS: str = """
+
+import { DurableObject } from "cloudflare:workers";
+
+async function storage(ctx, action, payload) {
+  switch (action) {
+    case "name": return ctx.id.name || "";
+    case "get": {
+      const value = await ctx.storage.get(payload);
+      return JSON.stringify(value === undefined ? [] : [value]);
+    }
+    case "put": {
+      const { key, value } = JSON.parse(payload);
+      await ctx.storage.put(key, value);
+      return "";
+    }
+    case "delete": return JSON.stringify(await ctx.storage.delete(payload));
+    case "list": {
+      const items = await ctx.storage.list({ prefix: payload });
+      return JSON.stringify(Object.fromEntries(items));
+    }
+    case "sql": {
+      const { query, args } = JSON.parse(payload);
+      return JSON.stringify(ctx.storage.sql.exec(query, ...args).toArray());
+    }
+    default: throw new Error("Unknown storage operation");
+  }
+}
 """

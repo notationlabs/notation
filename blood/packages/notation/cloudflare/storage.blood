@@ -1,0 +1,94 @@
+namespace cloudflare
+
+/// Storage belongs to the current Durable Object. The Worker itself cannot
+/// ask for this service.
+pub service Storage {
+    fn invoke(operation: str, payload: str) -> str
+}
+
+@derive(std.Json, notation.Error)
+pub struct BadStorage {}
+
+/// The name passed to getByName, if this object was named.
+pub fn object_name() -> Option<str> needs { Storage } {
+    let name = Storage.invoke("name", "")
+    if name.is_empty() { .None } else { .Some(move name) }
+}
+
+pub fn storage_get<T: std.Json>(key: str) -> Option<T> needs { Storage } fails { BadStorage } {
+    // An empty list means absent. A stored JSON null is one entry.
+    let items = std.json.decode<Vec<T>>(Storage.invoke("get", key)) ?? fail BadStorage {}
+    (try items.pop()).ok()
+}
+
+pub fn storage_put<T: std.Json>(key: str, value: T) needs { Storage } {
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("key", notation.value(key))
+    fields.insert("value", notation.value(value))
+    let _ = Storage.invoke("put", std.json.encode(fields))
+}
+
+pub fn storage_delete(key: str) -> bool needs { Storage } {
+    Storage.invoke("delete", key) == "true"
+}
+
+pub fn storage_list<T: std.Json>(prefix: str = "") -> Map<str, T> needs { Storage } fails { BadStorage } {
+    std.json.decode<Map<str, T>>(Storage.invoke("list", prefix)) ?? fail BadStorage {}
+}
+
+/// Executes a statement against this object's SQLite database. Use ?
+/// placeholders in the query for the values in `args`.
+pub fn sql<T: std.Json>(query: str, args: Vec<std.json.Value> = []) -> Vec<T> needs { Storage } fails { BadStorage } {
+    let request = object([("query", notation.value(query)), ("args", notation.value(args))])
+    std.json.decode<Vec<T>>(Storage.invoke("sql", request.encode())) ?? fail BadStorage {}
+}
+
+pub layer Storage.Sim: Storage needs { notation.Sim } {
+    fn invoke(operation: str, payload: str) -> str {
+        let call = notation.Sim.call()
+        let name = notation.at(call.request.event, "objectName").as_str() ?? ""
+        if name.is_empty() {
+            notation.Sim.stop("Use sim GET ${call.function}:name/path to choose an object")
+        }
+        let resource = "${call.function}:$name"
+        match operation {
+            "name" => name.clone(),
+            "get" => {
+                notation.Sim.effect(.Read { resource: resource.clone(), key: payload.clone() })
+                match notation.Sim.stored(resource, payload) {
+                    .None => "[]",
+                    .Some(value) => "[$value]",
+                }
+            },
+            "list" => {
+                let values: Map<str, std.json.Value> = Map.new()
+                let base = "$resource/"
+                for path in call.store.keys_view() {
+                    if path.starts_with("$base$payload") {
+                        let key = path[base.len()..path.len()].clone()
+                        let raw = call.store.get_cloned(path) ?? continue
+                        notation.Sim.effect(.Read { resource: resource.clone(), key: key.clone() })
+                        values.insert(move key, std.json.Value.parse(raw) ?? .Null)
+                    }
+                }
+                std.json.encode(values)
+            },
+            "put" => {
+                let input = std.json.Value.parse(payload) ?? .Null
+                notation.Sim.effect(.Write {
+                    resource, key: notation.at(input, "key").as_str() ?? "", value: notation.at(input, "value").encode(),
+                })
+                ""
+            },
+            "delete" => {
+                let exists = notation.Sim.stored(resource, payload).is_some()
+                notation.Sim.effect(.Delete { resource, key: payload.clone() })
+                std.json.encode(exists)
+            },
+            _ => {
+                notation.Sim.stop("Run $operation in workerd with the object's SQLite database")
+                ""
+            },
+        }
+    }
+}

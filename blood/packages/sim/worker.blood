@@ -2,8 +2,9 @@ namespace notation.sim
 
 priv fn worker_env(manifest: notation.Manifest, function: str) -> Map<str, std.json.Value> {
     let result: Map<str, std.json.Value> = Map.new()
+    let .Some(handler) = manifest.functions.find({ f => f.id == function }) else { return result }
     for resource in manifest.resources {
-        if resource.id != "worker:$function" {
+        if resource.id != handler.resource {
             continue
         }
         let items = resource.params.get_cloned("Bindings") ?? .Null

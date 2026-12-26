@@ -109,3 +109,35 @@ Here `orders.mjs` exports `Cart` by name. The CLI uses the TypeScript [build too
 Keep the ID `carts` when renaming the class. To move the namespace, deploy the destination Worker first. Then move the class export to it and keep the binding on both Workers. Rename and move in separate deploys. Deploy checks the old host's name in state before transferring its objects.
 
 Deploy refuses to delete a protected namespace or its host. To allow removal, first deploy the namespace with `protect: false` while its Worker still hosts it. A later deploy can then remove it. `destroy` deletes the entire deployment, including protected namespaces.
+
+### Hosting the class in Blood
+
+Derive `cloudflare.Object` on the function that handles a request. Give its `.object` call the ID of the Blood Worker that will export the class.
+
+```blood
+@derive(cloudflare.Object)
+pub fn visit() -> u64 needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
+    let count = (cloudflare.storage_get<u64>("visits")? ?? 0) + 1
+    cloudflare.storage_put("visits", count)
+    count
+}
+
+@derive(cloudflare.Worker)
+pub fn page(user: str) -> notation.Response needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    cloudflare.object_fetch("VISITS", user, "https://visits.local/")?
+}
+```
+
+In the infra code, bind the namespace on its host.
+
+```blood
+let visits = visit.object(id: "visits", class_name: "Visits", host: "page")
+let _ = page.worker(
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [("VISITS", .DurableObject(visits))],
+)
+```
+
+The Worker and its classes share the same bindings. Each object has its own storage. `cloudflare.object_name()` gives the name of this object, here the value of `user`. `storage_list<T>(prefix)` lists matching keys and their values, and `storage_delete(key)` returns whether the key was there.
+
+Use `cloudflare.sql<Row>(query, args)?` for the object's [SQLite database](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). It decodes each row as a `Row` with `@derive(std.Json)`. Pass values for the query's `?` placeholders in a `Vec<std.json.Value>`.

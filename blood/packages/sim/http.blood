@@ -8,7 +8,7 @@ pub struct Answerer {
     pub line: str
 }
 
-const METHODS: [str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+const METHODS: [str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 pub fn is_method(word: str) -> bool {
     for method in METHODS {
@@ -41,20 +41,32 @@ pub fn answerer(
             fail .Failed("Workers have no API Gateway authorizer")
         }
         let (worker, _) = split_at(path, "/")
+        let object = worker.starts_with("object:")
+        let (id, name) = if object { split_at(worker[7..worker.len()], ":") } else { (worker.clone(), "") }
+        if object && name.is_empty() {
+            fail .Failed("Use object:<namespace>:<name> to choose an object")
+        }
+        let function = if object { "object:$id" } else { id.clone() }
         let seen = target[worker.len()..target.len()].clone()
         if !seen.starts_with("/") {
             seen = "/$seen"
         }
         for f in manifest.functions {
-            if f.id == worker && f.kind == "Worker" {
+            if f.id == function && (f.kind == "Worker" || f.kind == "DurableObject") {
                 request.raw_path = split_at(seen, "?").0
                 let event: Map<str, std.json.Value> = Map.new()
-                event.insert("url", notation.value("https://$worker.local$seen"))
+                if object {
+                    event.insert("objectName", notation.value(name))
+                }
+                event.insert("url", notation.value("https://$id.local$seen"))
                 event.insert("method", notation.value(method))
                 event.insert("headers", notation.value(request.headers))
                 request.event = notation.value(event)
-                return Answerer { function: worker, request, line: "$method $seen" }
+                return Answerer { function, request, line: "$method $seen" }
             }
+        }
+        if object {
+            fail .Failed("there is no Blood handler for the namespace $id")
         }
         fail .Failed("there is no Worker called $worker. A path of an API starts with a slash")
     }
@@ -107,6 +119,9 @@ pub fn answerer(
 
 /// How to send a request to `function`, such as `GET /prices/{item}`.
 pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> str {
+    if function.kind == "DurableObject" {
+        return "sim GET '${function.id}:name/path'"
+    }
     if function.kind == "Worker" {
         let query = if function.params.is_empty() { "" } else { "?${function.params[0]}=.." }
         return "sim GET '${function.id}$query'"

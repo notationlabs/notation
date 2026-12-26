@@ -67,7 +67,7 @@ pub fn build_functions(
     for function in wanted.functions {
         if function.kind == "Worker" {
             Progress.building(function.id)
-            build_worker(function)?
+            build_worker(function, wanted)?
         }
     }
     let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
@@ -114,6 +114,9 @@ priv fn attach_code(
     mut wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     for function in wanted.functions {
+        if function.kind == "DurableObject" {
+            continue
+        }
         if function.kind == "Worker" {
             let file = "$BUILD_DIR/${function.id}.modules.json"
             let bytes = std.sys.Fs.read(file) catch {

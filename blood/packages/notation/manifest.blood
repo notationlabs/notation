@@ -56,7 +56,7 @@ pub struct Function {
     /// an authorizer can call such a function.
     @std.Json(omit_empty)
     pub claims: Option<str> = .None
-    /// What it runs on, `Lambda` or `Worker`.
+    /// What it runs on, `Lambda`, `Worker` or `DurableObject`.
     pub kind: str
     /// The ID of its main resource, such as `lambda:checkout`.
     pub resource: str

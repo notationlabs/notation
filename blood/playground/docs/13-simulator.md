@@ -64,4 +64,13 @@ On its first run, `sim` fills `.notation/sim.json` with the KV values declared b
 
 For a Worker with `cloudflare.Env`, `sim` supplies literal text, JSON and KV bindings. It stops if a handler asks for a secret, a deployed output or another Cloudflare service. Use workerd to check those calls.
 
+To send a request directly to a [Durable Object](/docs/stores) written in Blood, include the namespace ID and object name.
+
+```sh
+sim GET object:visits:alice/
+sim GET object:visits:bob/
+```
+
+Their keys live separately in `.notation/sim.json`. Use workerd for SQL and for calls between Workers and objects.
+
 The [Simulator tab](/#simulator) of the playground draws the messages as they move. Click a function to run it.

@@ -64,6 +64,9 @@ pub struct FunctionNode {
     pub declare: str
     /// The type that the generated function returns.
     pub handle: str
+    pub typed_handle: bool = true
+    /// Runtime services that this kind of function can request directly.
+    pub services: Vec<str> = []
     /// The service that every node of the provider needs.
     pub provider: str
     /// The type of the options.
@@ -111,7 +114,7 @@ pub fn derive_function(
     for need in sig.needs {
         let path = std.meta.def_info(s, need).path.clone()
         for reserved in ["std.", "notation.", "aws.", "cloudflare."] {
-            if path.starts_with(reserved) && !(node.name == "worker" && path == "cloudflare.Env") {
+            if path.starts_with(reserved) && !node.services.contains(path) {
                 fail std.meta.Refused { field: "", reason: "a function can't use the service $path" }
             }
         }
@@ -208,7 +211,7 @@ pub fn derive_function(
     if body is .Some(p) && sig.params.len() == 1 + raw_requests {
         event_ty = p.ty
     }
-    let handle_args: Vec<std.meta.Ty> = [event_ty]
+    let handle_args: Vec<std.meta.Ty> = if node.typed_handle { [event_ty] } else { [] }
     if node.claims.is_some() {
         handle_args.push(claims_ty)
     }

@@ -24,37 +24,61 @@ priv fn bound_namespaces(script: notation.Resource) -> Vec<str> {
     ids
 }
 
-/// Read exports once per entry, before either engine sees the graph.
-/// A generated Blood fetch handler can call a namespace on another Worker.
+priv fn object_class(wanted: notation.Manifest, handler: notation.Function) -> str fails { EngineError } {
+    let id = handler.id.replace("object:", "")
+    let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
+    ns.class_name
+}
+
+/// Only external modules need the build tools to read their exports.
+priv fn external_exports(
+    wanted: notation.Manifest, entries: Set<str>,
+) -> Map<str, Vec<std.json.Value>> needs { std.sys.Process } fails { EngineError } {
+    let exports: Map<str, Vec<std.json.Value>> = Map.new()
+    if entries.is_empty() {
+        return exports
+    }
+    let program = start_program(wanted.typescript_cli, ["graph", "--files"])?
+    defer close_program(move program)
+    for code in entries.items_view() {
+        let input = wanted.resources.find { r => r.id == code } ?? fail EngineError { message: "No resource $code" }
+        let request = notation.params(input)
+        request.insert("inspect", notation.value(true))
+        let answer = ask_program(program, notation.value(request))?
+        exports.insert(code.clone(), notation.items(notation.at(answer, "exports.names")))
+    }
+    exports
+}
+
 priv fn hosts(
     wanted: notation.Manifest,
 ) -> Map<str, Namespace> needs { std.sys.Process } fails { EngineError } {
     let found: Map<str, Namespace> = Map.new()
-    let exports: Map<str, Vec<std.json.Value>> = Map.new()
-    let program = start_program(wanted.typescript_cli, ["graph", "--files"])?
-    defer close_program(move program)
+    let entries: Set<str> = Set.new()
+    let codes: Map<str, str> = Map.new()
     for script in wanted.resources {
-        if script.kind != "cloudflare/workers/WorkerScript" {
-            continue
-        }
-        let ids = bound_namespaces(script)
-        if ids.is_empty() {
+        if script.kind != "cloudflare/workers/WorkerScript" || bound_namespaces(script).is_empty() {
             continue
         }
         let refs = notation.outputs_in(script.params.get_cloned("CodeFilePath") ?? .Null)
         let code = refs.get_cloned(0) ?? fail EngineError { message: "No code for ${script.id}" }
-        if !exports.contains(code) {
-            let input = wanted.resources.find { r => r.id == code } ?? fail EngineError { message: "No resource $code" }
-            let names: Vec<std.json.Value> = []
-            if input.params.contains("filePath") || is_bundle(input.kind) {
-                let request = notation.params(input)
-                request.insert("inspect", notation.value(true))
-                let answer = ask_program(program, notation.value(request))?
-                names = notation.items(notation.at(answer, "exports.names"))
-            }
-            exports.insert(code.clone(), move names)
+        if !wanted.functions.any({ f => f.kind == "Worker" && f.resource == script.id }) {
+            let _ = entries.insert(code.clone())
         }
+        codes.insert(script.id.clone(), move code)
+    }
+    let exports = external_exports(wanted, entries)?
+    for script in wanted.resources {
+        let .Some(code) = codes.get_cloned(script.id) else { continue }
         let names = exports.get_cloned(code) ?? []
+        if !entries.contains(code) {
+            for handler in wanted.functions {
+                if handler.kind == "DurableObject" && handler.resource == script.id {
+                    names.push(notation.value(object_class(wanted, handler)?))
+                }
+            }
+        }
+        let ids = bound_namespaces(script)
         for id in ids {
             let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
             let use = found.get_cloned(id) ?? Namespace {}
@@ -72,6 +96,16 @@ priv fn hosts(
         if found.get_view(id) is .Some(use) && use.host.is_empty() {
             let name = (wanted.namespaces.get_cloned(id) ?? continue).class_name
             fail EngineError { message: "No Worker that binds $id exports $name. Export the class by name from the Worker's entry module." }
+        }
+    }
+    for f in wanted.functions {
+        if f.kind != "DurableObject" {
+            continue
+        }
+        let id = f.id.replace("object:", "")
+        if !wanted.functions.any({ worker => worker.kind == "Worker" && worker.resource == f.resource })
+            || !(found.get_view(id) is .Some(use) && use.host == f.resource) {
+            fail EngineError { message: "Bind $id on ${f.resource}, the Blood Worker that hosts ${f.path}" }
         }
     }
     found

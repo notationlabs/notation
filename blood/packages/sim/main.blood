@@ -245,7 +245,7 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery needs 
     request.event = std.json.Value.parse(request.body) ?? .Null
     for f in manifest.functions {
         if f.id == asked.first {
-            if (f.body.is_none() && !f.raw_request) || !f.params.is_empty() || f.claims.is_some() {
+            if f.kind == "DurableObject" || (f.body.is_none() && !f.raw_request) || !f.params.is_empty() || f.claims.is_some() {
                 fail .Failed("${f.id} takes a request. Send one with ${how_to_call(manifest, f)}")
             }
             let caller: Caller = if answers_http(manifest, f) { .Http } else { .User }
