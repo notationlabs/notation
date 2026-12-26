@@ -1,5 +1,16 @@
 # @notation/aws
 
+## 0.39.1
+
+### Patch Changes
+
+- Updated dependencies [7a55602]
+  - @notation/core@0.39.1
+  - @notation/build@0.39.1
+  - @notation/std@0.39.1
+  - @notation/resource@0.39.1
+  - @notation/utils@0.39.1
+
 ## 0.39.0
 
 ### Patch Changes
