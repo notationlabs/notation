@@ -1,0 +1,229 @@
+namespace notation.sim
+
+// Rules store their patterns as the same JSON that PutRule takes.
+// https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-pattern-operators.html
+
+/// Object fields must all match. Values in a list are alternatives.
+priv fn matches_event(pattern: std.json.Value, event: std.json.Value) -> bool fails { SimError } {
+    let .Object { keys, values } = pattern else { fail .Failed("an event pattern must be an object") }
+    for i in 0..keys.len() {
+        if keys[i] == "$$or" {
+            let .List { items } = values[i] else { fail .Failed("$$or needs a list of patterns") }
+            let found = false
+            for j in 0..items.len() {
+                if matches_event(items[j], event)? {
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                return false
+            }
+            continue
+        }
+        let actual = event.get_view(keys[i])
+        if actual is .Some(field) {
+            if !matches_field(values[i], field)? {
+                return false
+            }
+        } else if !matches_absence(values[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn matches_absence(pattern: std.json.Value) -> bool {
+    if pattern is .List { items } {
+        for i in 0..items.len() {
+            if notation.at(items[i], "exists").as_bool() == .Some(false) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn matches_field(pattern: std.json.Value, field: std.json.Value) -> bool fails { SimError } {
+    if field is .List { items } {
+        for i in 0..items.len() {
+            if matches_field(pattern, items[i])? {
+                return true
+            }
+        }
+        return false
+    }
+    if pattern.is_object() {
+        return field.is_object() && matches_event(pattern, field)?
+    }
+    let .List { items } = pattern else { fail .Failed("a pattern field needs a list or an object") }
+    for i in 0..items.len() {
+        if matches_value(items[i], field)? {
+            return true
+        }
+    }
+    false
+}
+
+priv fn matches_value(matcher: std.json.Value, field: std.json.Value) -> bool fails { SimError } {
+    let .Object { keys, values } = matcher else { return matcher == field }
+    if keys.len() != 1 {
+        fail .Failed("expected one operator in ${matcher.encode()}")
+    }
+    let operator = keys[0].clone()
+    let arg = values[0].clone()
+    if operator == "exists" {
+        return arg.as_bool() == .Some(true)
+    }
+    if operator == "anything-but" {
+        if arg is .List { items } {
+            for i in 0..items.len() {
+                if matches_value(items[i], field)? {
+                    return false
+                }
+            }
+            return true
+        }
+        return !matches_value(arg, field)?
+    }
+    if operator == "numeric" {
+        let number = field.as_f64() ?? return false
+        return matches_number(number, arg)?
+    }
+    let text = field.as_str() ?? return false
+    if arg is .List { items } {
+        for i in 0..items.len() {
+            if matches_text(text, operator, items[i])? {
+                return true
+            }
+        }
+        return false
+    }
+    matches_text(text, operator, arg)?
+}
+
+priv fn matches_number(number: f64, comparisons: std.json.Value) -> bool fails { SimError } {
+    let .List { items } = comparisons else { fail .Failed("numeric needs a list of comparisons") }
+    if items.len() == 0 || items.len() % 2 != 0 {
+        fail .Failed("numeric needs a number after each comparison")
+    }
+    for i in 0..items.len() / 2 {
+        let expected = items[2 * i + 1].as_f64() ?? fail .Failed("numeric needs a number")
+        let matches = match items[2 * i].as_str() ?? "" {
+            "=" => number == expected,
+            ">" => number > expected,
+            "<" => number < expected,
+            ">=" => number >= expected,
+            "<=" => number <= expected,
+            _ => fail .Failed("unknown numeric operator in ${comparisons.encode()}"),
+        }
+        if !matches {
+            return false
+        }
+    }
+    true
+}
+
+priv fn matches_text(text: str, operator: str, arg: std.json.Value) -> bool fails { SimError } {
+    let folded = notation.at(arg, "equals-ignore-case").as_str()
+    let value = if folded.is_some() { std.text.lower(text) } else { text.clone() }
+    let wanted = match folded {
+        .Some(word) => std.text.lower(word),
+        .None => arg.as_str() ?? fail .Failed("$operator needs text"),
+    }
+    match operator {
+        "prefix" => value.starts_with(wanted),
+        "suffix" => value.ends_with(wanted),
+        "equals-ignore-case" => std.text.lower(value) == std.text.lower(wanted),
+        "wildcard" => wildcard(value, wanted)?,
+        "cidr" => in_subnet(value, wanted)?,
+        _ => fail .Failed("sim doesn't know the EventBridge operator $operator"),
+    }
+}
+
+/// Match the literals between stars in order. The first and last are anchored.
+priv fn wildcard(text: str, pattern: str) -> bool fails { SimError } {
+    let parts: Vec<str> = []
+    let literal = std.bytes.Bytes.new()
+    let escaped = false
+    for i in 0..pattern.len() {
+        let c = pattern.byte(i)
+        if escaped {
+            if c != '*' && c != 92 {
+                fail .Failed("only * and a backslash can be escaped in an EventBridge wildcard")
+            }
+            literal.push_byte(c)
+            escaped = false
+        } else if c == 92 {
+            escaped = true
+        } else if c == '*' {
+            parts.push(literal.to_str() ?? "")
+            literal.clear()
+        } else {
+            literal.push_byte(c)
+        }
+    }
+    if escaped {
+        fail .Failed("an EventBridge wildcard can't end in a single backslash")
+    }
+    let last = literal.to_str() ?? ""
+    if parts.is_empty() {
+        return text == last
+    }
+    if !text.starts_with(parts[0]) || !text.ends_with(last) {
+        return false
+    }
+    let pos = parts[0].len()
+    for i in 1..parts.len() {
+        pos = (std.text.find_from(text, parts[i], pos) ?? return false) + parts[i].len()
+    }
+    pos <= text.len() - last.len()
+}
+
+priv fn in_subnet(text: str, cidr: str) -> bool fails { SimError } {
+    let (address, size) = split_at(cidr, "/")
+    let network = std.sys.IpAddr.parse(address) ?? fail .Failed("invalid network $cidr")
+    let bits = std.num.parse_u64(size) ?? fail .Failed("invalid CIDR mask $cidr")
+    let ip = std.sys.IpAddr.parse(text) ?? return false
+    match (network, ip) {
+        (.V4(a), .V4(b)) => common_bits(a.octets(), b.octets(), bits)?,
+        (.V6(a), .V6(b)) => common_bits(a.octets(), b.octets(), bits)?,
+        _ => false,
+    }
+}
+
+priv fn common_bits(a: [u8], b: [u8], bits: u64) -> bool fails { SimError } {
+    if bits > a.len() * 8 {
+        fail .Failed("CIDR prefix is longer than the address")
+    }
+    for i in 0..bits {
+        let mask = 128u64 >> (i % 8)
+        if (a[i / 8].to_u64() & mask) != (b[i / 8].to_u64() & mask) {
+            return false
+        }
+    }
+    true
+}
+
+test "a rule combines metadata, alternatives and nested event fields" {
+    let pattern = std.json.Value.parse("""
+    {
+        "resources": [{"wildcard": "arn:*:bucket/order-*.json"}],
+        "detail": {
+            "$$or": [{"attempt": [{"numeric": [">=", 2, "<", 5]}]}, {"manual": [true]}],
+            "cancelled": [{"exists": false}],
+            "country": [{"anything-but": {"equals-ignore-case": "GB"}}],
+            "address": [{"cidr": "192.0.2.0/25"}]
+        }
+    }
+    """)?
+    let event = """
+    {"resources":["other","arn:aws:bucket/order-5.json"],"detail":{"attempt":2,"country":"FR","address":"192.0.2.7"}}
+    """
+    assert matches_event(pattern, std.json.Value.parse(event)?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("FR", "gb"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace(":2,", ":5,"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("192.0.2.7", "192.0.2.129"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("attempt", "cancelled"))?)?
+    assert matches_event(pattern, std.json.Value.parse(event.replace("\"attempt\":2", "\"manual\":true"))?)?
+}

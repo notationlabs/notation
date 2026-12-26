@@ -7,6 +7,8 @@ pub struct Call {
     pub function: str
     pub request: Request
     pub store: Map<str, str>
+    /// IDs of resources bound to the function, by variable name.
+    pub bindings: Map<str, str> = Map.new()
 }
 
 /// Something that a function did to a resource while it ran.
@@ -15,6 +17,7 @@ pub enum Effect {
     Read { resource: str, key: str }
     Write { resource: str, key: str, value: str }
     Send { resource: str, body: str }
+    Publish { resource: str, source: str, detail_type: str, detail: str }
 }
 
 @derive(std.Json)

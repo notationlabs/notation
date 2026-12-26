@@ -52,7 +52,7 @@ pub fn main() needs {
 
 ## Workers
 
-For each Worker, the CLI builds a [WebAssembly module](https://developers.cloudflare.com/workers/runtime-apis/webassembly/) and a JavaScript module that imports it. The JavaScript handler makes a fresh instance for each request. It passes the query, headers and body to Blood and returns the status and JSON that the function gives it.
+For each Worker, the CLI builds a [WebAssembly module](https://developers.cloudflare.com/workers/runtime-apis/webassembly/) and a JavaScript module that imports it. The JavaScript handler makes a fresh instance for each request. It passes the URL, headers and body to Blood, then turns the reply into a Web `Response`. Binary bodies travel as base64.
 
 The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaScript handler waits for each KV operation before resuming the Blood function. A failed read ends the request. Only a missing key gives `.None`.
 

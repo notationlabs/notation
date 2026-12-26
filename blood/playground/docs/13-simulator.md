@@ -35,11 +35,24 @@ sim POST /orders '{"total":52500,"address":{"street":"A","country":"FR"}}' --cla
 
 The simulator supplies the route's issuer and first audience if you leave them out. It checks any `iss`, `aud`, `client_id`, `exp`, `nbf` and `iat` you give it. A protected route returns 401 for missing or invalid credentials and 403 for missing scopes. Only `--claims` supplies the test identity. An Authorization header alone can't do it.
 
+## Events
+
+The order above reaches `fulfil` and `review`. A British order skips `review`. When `fulfil` publishes `OrderShipped`, the simulator calls `tell_customer`.
+
+To try an outside event or trigger one scheduled call yourself, use the bus or schedule ID. In `examples/orders` you can run both of these.
+
+```sh
+sim event default '{"source":"aws.s3","detail-type":"Object Created","detail":{"object":{"key":"invoice.pdf"}}}'
+sim tick digest 2030-12-24T09:00:00Z
+```
+
+`sim event` matches the enabled rules on that bus. It uses `local` for the region and `000000000000` for the account unless you supply those fields in the event. `sim tick` runs the target once with the time you supply, or the current time. It doesn't wait for the next scheduled minute. Both commands deliver immediately and omit AWS's asynchronous retries.
+
 ## Deliveries
 
 If a function fails, `sim` does what the API or the queue would do. Order a `cake` to get a 409, or a `piano` to see a message fail until it reaches `orders-failed`. Retries run immediately, but on AWS each one waits for the queue's visibility timeout.
 
-To run a function, `sim` writes a small program that provides its services:
+The simulator builds one program and passes each new call to it over stdin. The program provides the services for the function:
 
 ```blood
 provide { shop.Orders.Sim } { shop.runtime.checkout.handle(call.request) }

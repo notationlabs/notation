@@ -264,14 +264,16 @@ pub fn sim_publish<T: std.Json>(
     detail_type: str,
     detail: T,
 ) needs { notation.Sim } {
-    notation.Sim.effect(.Send {
-        resource: bus_resource(notation.Id.new(id)),
-        body: std.json.encode(EventEntry {
-            event_bus_name: "",
-            source: source.clone(),
-            detail_type: detail_type.clone(),
-            detail: std.json.encode(detail),
-        }),
+    let variable = bus_variable(id)
+    let .Some(resource) = notation.Sim.call().bindings.get_cloned(variable) else {
+        notation.Sim.stop("no event bus is bound to $variable")
+        return
+    }
+    notation.Sim.effect(.Publish {
+        resource: resource.clone(),
+        source: source.clone(),
+        detail_type: detail_type.clone(),
+        detail: std.json.encode(detail),
     })
 }
 

@@ -41,6 +41,7 @@ test "a rule has the pattern of its event" {
 
 test "place reads the customer from the token, not from the body" {
     let call = notation.Call { function: "place", request: .{}, store: Map.new() }
+    call.bindings.insert("order_events", "eventbridge-bus:order-events")
     provide { std.sys.Stdio.Null, notation.Sim.Program(call), OrderEvents.Sim } {
         let body = "{\"sub\":\"mallory\",\"total\":1,\"address\":{\"street\":\"a\",\"country\":\"FR\"}}"
         let request = notation.Request { body }

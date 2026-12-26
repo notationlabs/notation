@@ -1,0 +1,145 @@
+namespace notation.sim
+
+/// The resource behind a variable comes from the same output as its value
+/// on Lambda. A service can publish to a named bus or to the default bus.
+priv fn bindings(manifest: notation.Manifest, function: str) -> Map<str, str> {
+    let result: Map<str, str> = Map.new()
+    for resource in manifest.resources {
+        if resource.id != "lambda:$function" {
+            continue
+        }
+        let env = resource.params.get_cloned("Environment") ?? .Null
+        let variables = notation.members(notation.at(env, "Variables"))
+        for name in variables.keys_view() {
+            let ids = notation.outputs_in(variables.get_cloned(name) ?? .Null)
+            if ids.len() == 1 {
+                result.insert(name.clone(), ids[0].clone())
+            }
+        }
+    }
+    result
+}
+
+@derive(std.Json)
+priv struct Event {
+    priv version: str = "0"
+    priv id: str
+    priv source: str
+    @std.Json(rename: "detail-type")
+    priv detail_type: str
+    priv detail: std.json.Value
+    priv time: str
+    priv account: str = "000000000000"
+    @std.Json(rename: "region")
+    priv in_region: str = "local"
+    priv resources: Vec<str> = []
+}
+
+priv fn event_time() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+priv fn submit(
+    manifest: notation.Manifest,
+    bus: str,
+    event: std.json.Value,
+    mut waiting: Vec<Delivery>,
+) fails { SimError } {
+    let declared = false
+    for r in manifest.resources {
+        if r.id == bus && (r.kind == "aws/eventBridge/EventBus" || r.kind == "aws/eventBridge/DefaultEventBus") {
+            declared = true
+        }
+        if r.kind != "aws/eventBridge/rule" || !enabled(r) {
+            continue
+        }
+        let name = r.params.get_cloned("EventBusName") ?? .Null
+        if !notation.outputs_in(name).contains(bus) {
+            continue
+        }
+        let .Some(encoded) = r.params.get_cloned("EventPattern") else { continue }
+        let pattern = std.json.Value.parse(encoded.as_str() ?? "") ?? fail .Failed("invalid pattern for ${r.id}")
+        if matches_event(pattern, event)? {
+            targets(r, event, false, mut waiting)?
+        }
+    }
+    if !declared {
+        fail .Failed("the app has no event bus $bus")
+    }
+}
+
+priv fn enabled(rule: notation.Resource) -> bool {
+    let state = rule.params.get_cloned("State") ?? .Null
+    state.as_str() != .Some("DISABLED")
+}
+
+priv fn targets(
+    rule: notation.Resource,
+    event: std.json.Value,
+    scheduled: bool,
+    mut waiting: Vec<Delivery>,
+) fails { SimError } {
+    let targets = rule.params.get_cloned("Targets") ?? .Null
+    let body = if scheduled { event.encode() } else { notation.at(event, "detail").encode() }
+    for i in 0..targets.len() {
+        let .Some(target) = targets.at_view(i) else { continue }
+        let ids = notation.outputs_in(notation.at(target, "Arn"))
+        if ids.len() != 1 || !ids[0].starts_with("lambda:") {
+            fail .Failed("sim needs a Lambda target for ${rule.id}")
+        }
+        waiting.push(Delivery {
+            function: ids[0].replace("lambda:", ""),
+            caller: .Event,
+            line: rule.id.clone(),
+            request: notation.Request { body: body.clone(), event: event.clone() },
+        })
+    }
+}
+
+priv fn start_event(manifest: notation.Manifest, name: str, body: str, mut waiting: Vec<Delivery>) needs {
+    std.sys.Clock
+} fails { SimError } {
+    let input = std.json.Value.parse(body) ?? fail .Failed("an event must be JSON")
+    let bus = if name == "default" { "eventbridge-default-bus" } else { "eventbridge-bus:$name" }
+    let source = notation.at(input, "source").as_str() ?? fail .Failed("an event needs a source")
+    let detail_type = notation.at(input, "detail-type").as_str() ?? fail .Failed("an event needs a detail-type")
+    let detail = input.get("detail") ?? fail .Failed("an event needs a detail")
+    let event = Event { id: "sim-1", source, detail_type, detail, time: event_time() }
+    let fields = notation.members(notation.value(event))
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            fields.insert(keys[i].clone(), values[i].clone())
+        }
+    }
+    submit(manifest, bus, notation.value(fields), mut waiting)?
+}
+
+priv fn tick(manifest: notation.Manifest, name: str, at: str, mut waiting: Vec<Delivery>) needs {
+    std.sys.Clock
+} fails { SimError } {
+    for r in manifest.resources {
+        if r.id != "eventbridge-rule:$name" || !r.params.contains("ScheduleExpression") {
+            continue
+        }
+        if !enabled(r) {
+            fail .Failed("schedule $name is disabled")
+        }
+        let time = if at.is_empty() {
+            event_time()
+        } else {
+            let instant = std.time.parse_rfc3339(at) ?? fail .Failed("give the tick an RFC 3339 timestamp")
+            std.time.format_rfc3339(instant)
+        }
+        let event = Event {
+            id: "sim-1",
+            source: "aws.events",
+            detail_type: "Scheduled Event",
+            detail: notation.value(Map.new<str, str>()),
+            time,
+            resources: ["arn:aws:events:local:000000000000:rule/$name"],
+        }
+        targets(r, notation.value(event), true, mut waiting)?
+        return
+    }
+    fail .Failed("the app has no schedule $name")
+}

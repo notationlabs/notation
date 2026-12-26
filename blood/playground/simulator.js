@@ -15,6 +15,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 let nodes = new Map();
 let edges = [];
 let dot;
+const ruleSources = new Map();
 
 /** The IDs of the resources whose outputs `value` contains. */
 const outputsIn = (value) =>
@@ -26,10 +27,11 @@ const outputsIn = (value) =>
 export const callTo = (name) =>
   sessionStorage[`call:${name}`] ?? `sim ${samples[name] ?? `${name} '{}'`}`;
 
-/** Draws the functions, the queues and the stores, and how data moves. */
+/** Draws the functions and the resources that pass data between them. */
 export function drawSimulation(container, { manifest }, ask) {
   const functions = { "aws/lambda/LambdaFunction": "lambda:", "cloudflare/workers/WorkerScript": "worker:" };
-  const data = ["aws/sqs/Queue", "cloudflare/kv/KVNamespace"];
+  ruleSources.clear();
+  const data = ["aws/sqs/Queue", "cloudflare/kv/KVNamespace", "aws/eventBridge/EventBus", "aws/eventBridge/DefaultEventBus"];
   const boxes = [];
   const links = [];
   for (const { id, type, group, params } of manifest.resources) {
@@ -39,11 +41,20 @@ export function drawSimulation(container, { manifest }, ask) {
     } else if (data.includes(type)) {
       boxes.push({ key: id, title: group?.id ?? id, lines: [], icons: iconsOf(type) });
       for (const to of outputsIn(params.RedrivePolicy)) links.push({ from: id, to, className: "dead-letters" });
-    } else if (type === "aws/lambda/LambdaEventSourceMapping") {
+    } else if (type === "aws/eventBridge/rule" && params.State !== "DISABLED") {
+      const bus = outputsIn(params.EventBusName)[0];
+      if (bus) {
+        ruleSources.set(id, bus);
+        for (const target of params.Targets) {
+          links.push({ from: bus, to: outputsIn(target.Arn)[0] });
+        }
+      }
+    } else if (type === "aws/lambda/LambdaEventSourceMapping" && params.Enabled !== false) {
       links.push({ from: outputsIn(params.EventSourceArn)[0], to: outputsIn(params.FunctionName)[0] });
     }
   }
-  const drawn = draw(container, boxes, links);
+  const keys = new Set(boxes.map((box) => box.key));
+  const drawn = draw(container, boxes, links.filter(({ from, to }) => keys.has(from) && keys.has(to)));
   ({ nodes, edges } = drawn);
   dot = element("circle", { id: "dot", r: 0 });
   drawn.svg.append(dot);
@@ -91,7 +102,7 @@ export async function replay(output, print) {
   let queue;
   for (const line of output.split("\n")) {
     print(line || " ", /^  fail /.test(line) ? "bad" : "");
-    const effect = line.match(/^  (read|write|send|retry|move) +([^\s/]+)/);
+    const effect = line.match(/^  (read|write|send|retry|move|publish) +([^\s/]+)/);
     if (effect) {
       const [, verb, resource] = effect;
       if (verb === "retry") {
@@ -109,8 +120,10 @@ export async function replay(output, print) {
       nodes.get(running)?.classList.add("failed");
       await wait(still.matches ? 0 : 320);
     } else if (/^[\w-]+ /.test(line)) {
-      running = functionKey(line.split(" ")[0]);
-      if (queue) await travel(queue, running, false);
+      const [name, rule] = line.split(" ");
+      running = functionKey(name);
+      const from = ruleSources.get(rule) ?? queue;
+      if (from) await travel(from, running, false);
       nodes.get(running)?.classList.remove("failed");
       await flash(running);
     }

@@ -3,8 +3,10 @@ namespace notation.sim
 const USAGE: str = """
 sim <method> <path> [body]   send a request to the app's API
 sim <function> <body>        run a function
+sim event <bus> <event>      publish a JSON event
+sim tick <schedule> [time]   trigger a schedule at an RFC 3339 time
 
-Both also run the functions that receive messages.
+Each also runs the functions that receive messages.
 
 --header 'Name: value'   send a header, also as -H
 --claims '<JSON>'        give the route a simulated token
@@ -23,6 +25,7 @@ pub enum SimError {
 pub enum Caller {
     /// The `sim` command, for a function that nothing calls over HTTP.
     User
+    Event
     Http
     Queue { id: str, receives: u64 }
 }
@@ -52,6 +55,7 @@ priv fn show_step(step: Step) -> str {
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
             .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
             .Send { resource, body } => out.push("  send   $resource $body\n"),
+            .Publish { resource, source, detail_type, detail } => out.push("  publish $resource $source $detail_type $detail\n"),
         }
     }
     let http = step.call.caller is .Http
@@ -112,6 +116,9 @@ priv fn receivers(manifest: notation.Manifest, queue: str) -> Vec<str> {
         if r.kind != "aws/lambda/LambdaEventSourceMapping" {
             continue
         }
+        if r.params.get_view("Enabled") is .Some(flag) && flag.as_bool() == .Some(false) {
+            continue
+        }
         if r.params.get_view("EventSourceArn") is .Some(source) && r.params.get_view("FunctionName") is .Some(target) {
             if notation.outputs_in(source).contains(queue) {
                 for id in notation.outputs_in(target) {
@@ -150,12 +157,23 @@ priv fn dead_letters(manifest: notation.Manifest, queue: str) -> Option<(str, u6
     .None
 }
 
+priv fn queue_request(body: str, id: str, count: u64) -> notation.Request {
+    let record: Map<str, std.json.Value> = Map.new()
+    let attributes: Map<str, str> = Map.new()
+    attributes.insert("ApproximateReceiveCount", "$count")
+    record.insert("messageId", notation.value(id))
+    record.insert("eventSource", notation.value("aws:sqs"))
+    record.insert("body", notation.value(body))
+    record.insert("attributes", notation.value(attributes))
+    notation.Request { body: body.clone(), event: notation.value(record) }
+}
+
 /// Calls the functions that are mapped to `queue`.
 priv fn deliver(manifest: notation.Manifest, queue: str, event: str, receives: u64, mut waiting: Vec<Delivery>) {
     for function in receivers(manifest, queue) {
         waiting.push(Delivery {
             function: function.clone(),
-            request: notation.Request { body: event.clone() },
+            request: queue_request(event, "sim-${waiting.len()}", receives),
             caller: .Queue { id: queue.clone(), receives },
         })
     }
@@ -170,7 +188,11 @@ priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting:
                 if receives < most {
                     waiting.push(Delivery {
                         function: call.function.clone(),
-                        request: call.request.clone(),
+                        request: queue_request(
+                            call.request.body,
+                            notation.at(call.request.event, "messageId").as_str() ?? "",
+                            receives + 1,
+                        ),
                         caller: .Queue { id: id.clone(), receives: receives + 1 },
                     })
                     .Some("retry  $id ${receives + 1} of $most")
@@ -240,28 +262,56 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     } catch {
         notation.host.ProgramError { message } => fail .Failed(message),
     }
-    let waiting: Vec<Delivery> = [first_call(manifest, asked)?]
+    let waiting: Vec<Delivery> = []
+    match asked.first {
+        "event" => start_event(manifest, asked.second, asked.body, mut waiting)?,
+        "tick" => tick(manifest, asked.second, asked.body, mut waiting)?,
+        _ => waiting.push(first_call(manifest, asked)?),
+    }
+    if waiting.is_empty() {
+        return []
+    }
     defer notation.host.clear_programs()
     write_program(manifest)?
     let store = load_store()
     let steps: Vec<Step> = []
     let next: u64 = 0
+    let event_id: u64 = 1
     while next < waiting.len() && steps.len() < MAX_STEPS {
         let call = waiting[next].clone()
         next += 1
-        let request = notation.Call { function: call.function.clone(), request: call.request.clone(), store: store.clone() }
+        let request = notation.Call {
+            function: call.function.clone(),
+            request: call.request.clone(),
+            store: store.clone(),
+            bindings: bindings(manifest, call.function),
+        }
         let outcome = invoke(request)?
         for effect in outcome.effects {
             match effect {
                 .Read { .. } => (),
                 .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
                 .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting),
+                .Publish { resource, source, detail_type, detail } => {
+                    event_id += 1
+                    let event = Event {
+                        id: "sim-$event_id",
+                        source: source.clone(),
+                        detail_type: detail_type.clone(),
+                        detail: std.json.Value.parse(detail) ?? fail .Failed("invalid event detail"),
+                        time: event_time(),
+                    }
+                    submit(manifest, resource, notation.value(event), mut waiting)?
+                },
             }
         }
         let after: Option<str> = if outcome.reply is .Some(.Ok(_)) | .Some(.Http(_)) { .None } else { return_message(manifest, call, mut waiting) }
         steps.push(Step { call: move call, outcome: move outcome, after: move after })
     }
     save_store(store)?
+    if next < waiting.len() {
+        fail .Failed("stopped after $MAX_STEPS calls with ${waiting.len() - next} still waiting. Check for a cycle")
+    }
     steps
 }
 
@@ -290,7 +340,14 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
         }
         i += 1
     }
-    if words.len() < 2 || words[0].starts_with("-") || words.len() > (if is_method(words[0]) { 3 } else { 2 }) {
+    if words.len() < 2 || words[0].starts_with("-") || words.len() > 3 {
+        fail .Usage
+    }
+    if words[0] == "tick" || words[0] == "event" {
+        if !headers.is_empty() || claims.is_some() || base64 || (words[0] == "event" && words.len() != 3) {
+            fail .Usage
+        }
+    } else if !is_method(words[0]) && words.len() != 2 {
         fail .Usage
     }
     let steps = call(Asked {
@@ -305,6 +362,9 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
         SimError.Unauthorized => return "gateway ${words[0]} ${words[1]}\n  return 401 {\"message\":\"Unauthorized\"}",
         SimError.Forbidden => return "gateway ${words[0]} ${words[1]}\n  return 403 {\"message\":\"Forbidden\"}",
         _ => ?,
+    }
+    if steps.is_empty() {
+        return "No matching rules on ${words[1]}"
     }
     std.text.join([show_step(step) for step in steps], "\n").trim()
 }
