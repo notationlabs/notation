@@ -74,6 +74,7 @@ export async function serveGraph(
   const { manifest, scope, resources, answer } = await graphSession(
     deployment,
     providers,
+    channel.write,
   );
   channel.write(`${JSON.stringify(manifest)}\n`);
   if (manifest.stateless) {
@@ -95,6 +96,7 @@ export type GraphQuery =
 export async function graphSession(
   { declare, entryPoint, app, stage, state }: Deployment,
   providers?: "plan" | "apply",
+  write?: Channel["write"],
 ) {
   const scope = { app, stage };
   const { resources } = await getResourceGraph(declare ?? entryPoint, scope, {
@@ -126,7 +128,8 @@ export async function graphSession(
         .sort(),
     })),
   };
-  const provider = providers && providerSession(resources, scope, providers);
+  const provider =
+    providers && providerSession(resources, scope, providers, write);
   const answer = async (request: GraphQuery) => {
     if ("provider" in request) {
       if (!provider) {

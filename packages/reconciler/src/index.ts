@@ -12,7 +12,13 @@ export * from "./resource-type";
 export { ResourceCycleError, placeholderParamsBlocker } from "./cycles";
 export * from "./overrides";
 export * from "./unobtainable-credential";
-export { SourcePrefetchError, type FailedSource } from "./prefetch";
+export {
+  SourcePrefetchError,
+  prefetchSources,
+  prefetchedFor,
+  type PrefetchedValues,
+  type FailedSource,
+} from "./prefetch";
 export * from "./reported-error";
 export { readSource, decideSource, sourceState } from "./sources";
 export {

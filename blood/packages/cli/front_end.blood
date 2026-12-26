@@ -157,9 +157,13 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
 
 priv fn exchange_provider(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value fails { EngineError } {
+) -> std.json.Value needs { Progress } fails { EngineError } {
     let envelope: Map<str, std.json.Value> = Map.new()
     envelope.insert("provider", request.clone())
+    if notation.at(request, "op").as_str() == .Some("source")
+        && notation.at(notation.at(request, "request"), "op").as_str() == .Some("prefetch") {
+        return ask_prefetch(program, notation.value(envelope))?
+    }
     ask_program(program, notation.value(envelope))?
 }
 
@@ -350,13 +354,21 @@ priv fn ask_program(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     request: std.json.Value,
 ) -> std.json.Value fails { EngineError } {
-    let question = "${to_durable(request).encode()}\n"
     let line = std.sync.Shared.with_mutex(program) { mut child =>
-        child.write_all(std.bytes.of_str(question)) catch {
-            std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
-        }
+        write_question(mut child, request)?
         read_line(mut child)?
     }
+    reply(line)?
+}
+
+priv fn write_question(mut child: std.sys.IoChild, request: std.json.Value) fails { EngineError } {
+    let question = "${to_durable(request).encode()}\n"
+    child.write_all(std.bytes.of_str(question)) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
+    }
+}
+
+priv fn reply(line: str) -> std.json.Value fails { EngineError } {
     let answer = std.json.Value.parse(line) catch {
         std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS gave an invalid answer" },
     }

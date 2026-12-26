@@ -55,6 +55,7 @@ import {
   stateProviderPackages,
 } from "../provisioner/resource-registry";
 import { sourceSession, type SourceRequest } from "./serve-sources";
+import type { Channel } from "./line-protocol";
 
 type Instance = {
   id: string;
@@ -109,11 +110,12 @@ export function providerSession(
   resources: BaseResource[],
   scope: NameScope,
   mode: "plan" | "apply",
+  write?: Channel["write"],
 ) {
   const declared = new Map(
     resources.map((resource) => [resource.id, resource]),
   );
-  const source = sourceSession(resources);
+  const source = sourceSession(resources, write);
   let registry = workflowRegistry({ resources });
 
   function inCode(id: string) {
@@ -175,7 +177,7 @@ export function providerSession(
     }
     if (request.op === "source") {
       const read = request.request;
-      if (mode === "plan" && (read.op !== "read" || !read.plan)) {
+      if (mode === "plan" && (read.op === "load" || !read.plan)) {
         throw new Error("A plan cannot load credentials");
       }
       return source(read);

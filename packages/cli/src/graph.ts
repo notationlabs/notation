@@ -59,6 +59,7 @@ export async function bloodGraph(providers?: "plan" | "apply") {
           session = await graphSession(
             await fromBlood(request.manifest),
             providers,
+            write,
           );
           return session.manifest;
         }

@@ -615,6 +615,9 @@ pub fn make_plan(
     check_records(records)?
     let evaluation = snapshot(wanted, records, false)?
     check_overrides(options, deployment, records, wanted, applying)?
+    if !applying {
+        prefetch_sources(wanted, evaluation)?
+    }
     let nodes: Vec<PlanNode> = []
     // The resources whose outputs stay as they are.
     let known: Map<str, notation.Instance> = Map.new()

@@ -113,6 +113,8 @@ With `.Hmac`, set the same `NOTATION_TRACK_KEY` on every machine that plans or d
 
 Both engines use the source client from `@notation/cli`. Install the corresponding provider, `@notation/std`, `@notation/1password` or `@notation/infisical`. The reference goes into the graph. The state record holds the revision and a versioned marker. Run with `--live` to read the source. Plan compares revisions. Deploy requests the value only for a write that needs it. Destroy forgets the reference and leaves the source alone.
 
+If several fields come from the same 1Password item, the source client fetches the item once per plan or deploy. It can ask you to unlock the vault. If a batch fails, the CLI lists the affected sources before writing any resources. A source that depends on another resource waits for that resource.
+
 ## Account tokens
 
 Cloudflare returns a token's value once. Bind the credential directly to a Worker, put it in Secrets Store, or do both.
