@@ -28,14 +28,19 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
         return cloudflare.kind_of(kind, params)
     }
     match kind {
-        "std/fs/Zip" => .Some(notation.Kind { key: ["filePath"], changing: ["fileSha256"] }),
-        "std/fs/File" => .Some(notation.Kind { key: ["filePath"] }),
+        "std/fs/Zip" | "std/fs/File" => .Some(notation.Kind { key: ["filePath"], changing: ["fileSha256"] }),
         _ => .None,
     }
 }
 
 priv fn is_cloudflare(i: notation.Instance) -> bool {
     i.kind.starts_with("cloudflare/")
+}
+
+// Both front ends build the files before the plan. Only a read has work to do
+// here (packages/std/src/resources/fs/{file,zip}.ts).
+priv fn is_file(i: notation.Instance) -> bool {
+    i.kind == "std/fs/Zip" || i.kind == "std/fs/File"
 }
 
 /// The real cloud.
@@ -45,7 +50,7 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     }
 
     fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if i.kind == "std/fs/Zip" {
+        if is_file(i) {
             Map.new()
         } else if is_cloudflare(i) {
             cloudflare.create(i)?
@@ -59,8 +64,8 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     }
 
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if i.kind == "std/fs/Zip" {
-            read_zip(i)?
+        if is_file(i) {
+            read_file(i)?
         } else if is_cloudflare(i) {
             cloudflare.read(i)?
         } else {
@@ -71,7 +76,7 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     fn update(i: notation.Instance, changed: Vec<str>) fails { notation.Fault } {
         if is_cloudflare(i) {
             cloudflare.update(i, changed)?
-        } else if i.kind != "std/fs/Zip" {
+        } else if !is_file(i) {
             aws.update(i, changed)?
         }
     }
@@ -79,7 +84,7 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     fn delete(i: notation.Instance) fails { notation.Fault } {
         if is_cloudflare(i) {
             cloudflare.delete(i)?
-        } else if i.kind != "std/fs/Zip" {
+        } else if !is_file(i) {
             aws.delete(i)?
         }
     }
@@ -89,14 +94,17 @@ pub layer Cloud.Live: Cloud needs { aws.Client, cloudflare.Client, std.sys.Fs } 
     }
 }
 
-/// The archive of a function's program, which `build_functions` made.
-priv fn read_zip(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
+priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
     let path = i.text("filePath")
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { .. } => fail .Refused("could not read $path"),
     }
+    let hash = std.crypto.sha256(bytes)
+    if i.kind == "std/fs/File" && std.enc.hex_str(hash) != i.text("sourceSha256") {
+        fail .Refused("$path changed after deploy started")
+    }
     let out = i.params.clone()
-    out.insert("fileSha256", notation.value(std.enc.base64_str(std.crypto.sha256(bytes), .Standard)))
+    out.insert("fileSha256", notation.value(std.enc.base64_str(hash, .Standard)))
     out
 }
 
