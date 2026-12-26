@@ -35,18 +35,9 @@ if (!files.length)
     },
   ]);
 
-const install = [
-  "install",
-  "--frozen-lockfile",
-  "--filter",
-  "!@notation/docs-site",
-];
-// The second install links the CLI that the build made.
-if (
-  !run("pnpm", install) ||
-  !run("pnpm", ["exec", "pok", "build"]) ||
-  !run("pnpm", install)
-) {
+// The docs site depends on a private repository.
+const install = ["--frozen-lockfile", "--filter", "!@notation/docs-site"];
+if (!run("pnpm", ["install", ...install]) || !run("pok", ["build"])) {
   report([{ name: "Install and build", status: "failed" }]);
 }
 

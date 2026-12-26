@@ -3,7 +3,7 @@ name: using-the-factory
 description: Have agents in containers build a new Cloudflare resource from a blueprint and merge it, by creating a GitHub issue. Use when asked to build a resource in the factory, or to follow up on a factory issue.
 ---
 
-The factory runs a job for each GitHub issue with the label `new resource`. An agent builds the resource with the skill implementing-a-blueprint, and uses subagents for the proofs and the reviews. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent sign it off before it merges. `.factory/infra.ts` declares the job, and only the `djgrant` account can start it.
+The factory runs a job for each GitHub issue with the label `new resource`. An agent builds the resource with the skill implementing-a-blueprint, and uses subagents for the proofs and the reviews. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent review the change before it merges. `.factory/infra.ts` declares the job, and only the `djgrant` account can start it.
 
 ## Create the issue
 
@@ -20,7 +20,7 @@ The issue form "New resource" on GitHub does the same. You can create several is
 
 ## Follow the job
 
-The job doesn't read comments, and it uses the issue's text from when it started. It opens a pull request when the build is done, and comments there with the result of the end-to-end tests and the sign-off. When it merges the pull request or stops, it comments on the issue.
+The job doesn't read comments, and it uses the issue's text from when it started. It opens a pull request when the build is done, and comments there with the results of the end-to-end tests and the review. When it merges the pull request or stops, it comments on the issue.
 
 If it stopped, fix the cause that the comment gives. Edit the issue if the agents need to know more. Then close the old pull request, and remove the label and add it again. That starts a new job from the beginning:
 

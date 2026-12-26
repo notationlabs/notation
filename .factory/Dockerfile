@@ -9,7 +9,7 @@ RUN apt-get update \
  && apt-get update \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g pnpm@11.17.0
+ && npm install -g pnpm@11.17.0 pokit@0.5.2 bun@1.5.0
 
 # The skills that notation's own skills refer to, such as execute-plan. Claude Code reads the skills in this folder for
 # every user. To update them, change the commit.

@@ -36,9 +36,9 @@ new Job("resource", {
   container: dev,
   requiredChecks: ["integration-tests"],
   workflow: (node) => {
-    const build = node("build", { agent: agent("builder"), secrets });
-    return node("sign-off", [build], {
-      agent: agent("lead"),
+    const build = node("build", { agent: agent("resource-builder"), secrets });
+    return node("review", [build], {
+      agent: agent("resource-reviewer"),
       check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
       secrets,
     });
