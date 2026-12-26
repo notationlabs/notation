@@ -1,11 +1,16 @@
 namespace notation.sim
 
-/// A function that answers a request, and what to call it with.
-pub struct Answerer {
-    pub function: str
-    pub request: notation.Request
-    /// The method and the path that it sees, such as `GET /?page=home`.
-    pub line: str
+/// The gateway can answer without invoking a function.
+priv enum First {
+    Invoke(Delivery)
+    Answer(Step)
+}
+
+priv fn gateway_reply(
+    move call: Delivery, status: u64, body: str = "",
+) -> First {
+    let reply = notation.Reply.Http(notation.Response { status, body: body.clone() })
+    .Answer(Step { call, outcome: notation.Outcome { reply: .Some(move reply), effects: [] }, after: .None })
 }
 
 const METHODS: [str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
@@ -22,13 +27,14 @@ pub fn is_method(word: str) -> bool {
 /// Finds the function that answers a request. `target` is a path of the app's
 /// API, such as `/prices/tea?quantity=2`, or starts with the ID of a Worker,
 /// such as `views-count?page=home`.
-pub fn answerer(
+priv fn answerer(
     manifest: notation.Manifest,
     method: str,
     target: str,
     move request: notation.Request,
     claims: Option<str>,
-) -> Answerer needs { std.sys.Clock } fails { SimError } {
+    api: Option<str>,
+) -> First needs { std.sys.Clock } fails { SimError } {
     let (path, query) = split_at(target, "?")
     // API Gateway joins the values of a name that is there twice. A Worker
     // that asks for a name gets the first value.
@@ -62,7 +68,7 @@ pub fn answerer(
                 event.insert("method", notation.value(method))
                 event.insert("headers", notation.value(request.headers))
                 request.event = notation.value(event)
-                return Answerer { function, request, line: "$method $seen" }
+                return .Invoke(Delivery { function, request, caller: .Http, line: "$method $seen" })
             }
         }
         if object {
@@ -71,10 +77,22 @@ pub fn answerer(
         fail .Failed("there is no Worker called $worker. A path of an API starts with a slash")
     }
 
+    if method == "OPTIONS" && selected_api(manifest, api)? is .Some(settings) {
+        if claims.is_some() {
+            fail .Failed("API Gateway answers a preflight without a token")
+        }
+        let headers = cors_headers(settings, request)
+        return gateway_reply(Delivery {
+            function: "gateway", request, caller: .Http, line: "$method $target", cors: .Some(move headers),
+        }, 204)
+    }
     let best: Option<(u64, notation.Resource, Map<str, str>)> = .None
     let tied = false
     for r in manifest.resources {
         if r.kind != "aws/apiGateway/Route" {
+            continue
+        }
+        if api is .Some(id) && !r.depends_on.contains("api:$id") {
             continue
         }
         let (route_method, pattern) = split_at(route_key(r), " ")
@@ -95,23 +113,36 @@ pub fn answerer(
         }
     }
     if tied {
-        fail .Failed("more than one route matches $method $path")
+        fail .Failed("more than one route matches $method $path. Choose an API with --api <id>.")
     }
     match best {
         .Some((_, route, params)) => {
-            request.path = params.clone()
-            request.raw_path = path.clone()
-            request.claims = authorize(manifest, route, claims)?
-            if request.headers.get_cloned("cookie") is .Some(line) {
-                request.cookies = [part.trim() for part in line.split(";")]
-                let _ = request.headers.remove("cookie")
+            let headers: Option<Map<str, str>> = match route_cors(manifest, route)? {
+                .Some(policy) => .Some(cors_headers(policy, request)),
+                .None => .None,
             }
-            request.event = gateway_event(request, route_key(route))
+            let delivery = Delivery {
+                function: "gateway", request, caller: .Http, line: "$method $target", cors: headers,
+            }
+            let identity = authorize(manifest, route, claims) catch {
+                SimError.Unauthorized => return gateway_reply(move delivery, 401, r#"{"message":"Unauthorized"}"#),
+                SimError.Forbidden => return gateway_reply(move delivery, 403, r#"{"message":"Forbidden"}"#),
+                _ => ?,
+            }
+            delivery.request.path = params.clone()
+            delivery.request.raw_path = path.clone()
+            delivery.request.claims = move identity
+            if delivery.request.headers.get_cloned("cookie") is .Some(line) {
+                delivery.request.cookies = [part.trim() for part in line.split(";")]
+                let _ = delivery.request.headers.remove("cookie")
+            }
+            delivery.request.event = gateway_event(delivery.request, route_key(route))
             let function = route_function(manifest, route)
             if function.is_empty() {
                 fail .Failed("no Blood handler for ${route_key(route)}")
             }
-            Answerer { function, request, line: "$method $target" }
+            delivery.function = move function
+            .Invoke(move delivery)
         },
         .None => fail .Failed("no route matches $method $path"),
     }

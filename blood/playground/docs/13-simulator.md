@@ -24,6 +24,21 @@ It finds the routes and the receivers in the infrastructure that you declared. I
 
 `-H 'X-Tenant: acme'` adds a header. Use `-H 'Cookie: sid=abc'` for cookies and `--base64` for an encoded body.
 
+## Check a cross-origin request
+
+For the [CORS configuration](/docs/apis) with `https://shop.example.org`, try a browser's preflight.
+
+```sh
+sim OPTIONS /orders --api shop \
+  -H 'Origin: https://shop.example.org' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+```
+
+The gateway answers with 204 without calling the handler. Look for `access-control-allow-origin` in the response. Change the origin to one outside the list and the status stays 204, with no allow headers. For a normal request, send just the `Origin` header.
+
+Use `--api` with the ID from `aws.api` when more than one API can answer the request.
+
 ## Try a protected route
 
 In `examples/orders`, give the authorizer test claims. Use invented values here. The simulator doesn't verify signatures or contact the identity provider.

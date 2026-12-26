@@ -12,6 +12,7 @@ Each also runs the functions that receive messages.
 --claims '<JSON>'        give the route a simulated token
 --base64                the body is base64
 --stage <name>           use another stage
+--api <id>               choose the API that receives this request
 """
 
 pub enum SimError {
@@ -37,6 +38,7 @@ pub struct Delivery {
     pub caller: Caller
     /// The method and the path of an HTTP request, or empty.
     pub line: str = ""
+    pub cors: Option<Map<str, str>> = .None
 }
 
 /// One function that ran, and what it did.
@@ -82,6 +84,9 @@ priv fn show_step(step: Step) -> str {
             let body = if head { "" } else { show_body(response) }
             out.push(if body.is_empty() { "  return ${response.status}\n" } else { "  return ${response.status} $body\n" })
             for name in response.headers.keys_view() {
+                if step.call.cors.is_some() && std.text.lower(name).starts_with("access-control-") {
+                    continue
+                }
                 out.push("  $name: ${response.headers.get_cloned(name) ?? ""}\n")
             }
             for cookie in response.cookies {
@@ -97,6 +102,11 @@ priv fn show_step(step: Step) -> str {
             }
         },
         .None => out.push("  fail   without a reply\n"),
+    }
+    if step.call.cors is .Some(headers) {
+        for name in headers.keys_view() {
+            out.push("  $name: ${headers.get_cloned(name) ?? ""}\n")
+        }
     }
     if step.after is .Some(line) {
         out.push("  $line\n")
@@ -239,23 +249,18 @@ priv struct Asked {
     priv claims: Option<str>
     priv base64: bool
     priv stage: Option<str>
+    priv api: Option<str>
 }
 
 /// The call that the arguments ask for.
-priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery needs { std.sys.Clock } fails { SimError } {
+priv fn first_call(manifest: notation.Manifest, asked: Asked) -> First needs { std.sys.Clock } fails { SimError } {
     let request = notation.Request {
         headers: asked.headers.clone(),
         body: asked.body.clone(),
         is_base64_encoded: asked.base64,
     }
     if is_method(asked.first) {
-        let found = answerer(manifest, asked.first, asked.second, move request, asked.claims)?
-        return Delivery {
-            function: found.function.clone(),
-            request: found.request.clone(),
-            caller: .Http,
-            line: found.line.clone(),
-        }
+        return answerer(manifest, asked.first, asked.second, move request, asked.claims, asked.api)?
     }
     if asked.claims.is_some() {
         fail .Failed("send --claims to a route with a JWT authorizer")
@@ -268,7 +273,7 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> Delivery needs 
                 fail .Failed("${f.id} takes a request. Send one with ${how_to_call(manifest, f)}")
             }
             let caller: Caller = if answers_http(manifest, f) { .Http } else { .User }
-            return Delivery { function: f.id.clone(), request, caller }
+            return .Invoke(Delivery { function: f.id.clone(), request, caller })
         }
     }
     fail .Failed("there is no function called ${asked.first}")
@@ -287,7 +292,10 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     match asked.first {
         "event" => start_event(manifest, asked.second, asked.body, mut waiting)?,
         "tick" => tick(manifest, asked.second, asked.body, mut waiting)?,
-        _ => waiting.push(first_call(manifest, asked)?),
+        _ => match first_call(manifest, asked)? {
+            .Invoke(delivery) => waiting.push(move delivery),
+            .Answer(step) => return [move step],
+        },
     }
     if waiting.is_empty() {
         return []
@@ -348,11 +356,18 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
     let claims: Option<str> = .None
     let base64 = false
     let stage: Option<str> = .None
+    let api: Option<str> = .None
     let i: u64 = 0
     while i < args.len() {
         if args[i] == "--stage" {
             i += 1
             stage = .Some(args.get_cloned(i) ?? fail .Usage)
+        } else if args[i] == "--api" {
+            if api.is_some() {
+                fail .Usage
+            }
+            i += 1
+            api = .Some(args.get_cloned(i) ?? fail .Usage)
         } else if args[i] == "--claims" {
             i += 1
             claims = .Some(args.get_cloned(i) ?? fail .Usage)
@@ -370,6 +385,9 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
     if words.len() < 2 || words[0].starts_with("-") || words.len() > 3 {
         fail .Usage
     }
+    if api.is_some() && (!is_method(words[0]) || !words[1].starts_with("/")) {
+        fail .Failed("--api needs an HTTP method and a path beginning with /")
+    }
     if words[0] == "tick" || words[0] == "event" {
         if !headers.is_empty() || claims.is_some() || base64 || (words[0] == "event" && words.len() != 3) {
             fail .Usage
@@ -385,11 +403,8 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
         stage,
         claims,
         base64,
-    }) catch {
-        SimError.Unauthorized => return "gateway ${words[0]} ${words[1]}\n  return 401 {\"message\":\"Unauthorized\"}",
-        SimError.Forbidden => return "gateway ${words[0]} ${words[1]}\n  return 403 {\"message\":\"Forbidden\"}",
-        _ => ?,
-    }
+        api,
+    })?
     if steps.is_empty() {
         return "No matching rules on ${words[1]}"
     }
