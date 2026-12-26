@@ -117,10 +117,6 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         fail std.meta.Refused { field: "", reason: "a queue can't be inside another service" }
     }
     let message_ty = ops[0].sig.params[0].ty
-    if std.meta.ty_node(s, message_ty) is .Str | .Bool | .Scalar { .. } {
-        // A function would take it from a request, not from the body.
-        fail std.meta.Refused { field: "", reason: "the messages of a queue are a struct or an enum" }
-    }
     let id = notation.service_id(s, "aws.Queue")?
 
     let b = std.meta.builder(s)

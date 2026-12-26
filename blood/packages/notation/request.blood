@@ -4,7 +4,7 @@ namespace notation
 // handler there reads `event.pathParameters` and `event.queryStringParameters`,
 // which are not typed.
 
-/// What a function is called with. A queue message has only a body.
+/// What a function is called with. For a queue, `event` is the current record.
 @derive(std.Json, Eq)
 pub struct Request {
     /// The value of each `{name}` in the route's path.
@@ -14,7 +14,47 @@ pub struct Request {
     pub headers: Map<str, str> = Map.new()
     /// The claims of the token that an authorizer checked.
     pub claims: Map<str, str> = Map.new()
+    pub method: str = ""
+    pub raw_path: str = ""
+    pub raw_query: str = ""
+    /// API Gateway supplies cookies separately. Workers use the Cookie header.
+    pub cookies: Vec<str> = []
+    /// The payload as it arrived. Use text() or bytes() to decode it.
     pub body: str = ""
+    pub is_base64_encoded: bool = false
+    /// The original Lambda event or record, or the Worker's request metadata.
+    pub event: std.json.Value = .Null
+}
+
+pub fn Request.cookie(request: Request, name: str) -> Option<str> {
+    let lines = request.cookies.clone()
+    if request.headers.get_cloned("cookie") is .Some(line) {
+        lines.push(line.clone())
+    }
+    for line in lines {
+        for part in line.split(";") {
+            let pair = std.text.splitn(part, "=", 2)
+            if pair.len() == 2 && pair[0].trim() == name {
+                return .Some(pair[1].trim())
+            }
+        }
+    }
+    .None
+}
+
+pub fn Request.bytes(request: Request) -> Vec<u8> fails { BadRequest } {
+    if !request.is_base64_encoded {
+        return std.bytes.of_str(request.body)
+    }
+    std.enc.base64_decode_vec(std.bytes.of_str(request.body), .Standard) ?? fail .UnreadableEvent
+}
+
+pub fn Request.text(request: Request) -> str fails { BadRequest } {
+    if !request.is_base64_encoded {
+        return request.body.clone()
+    }
+    let bytes = request.bytes()?
+    std.text.from_utf8(bytes) ?? fail .UnreadableEvent
 }
 
 /// Why a function didn't run. The caller gets a 400, or a 403 if the token is
@@ -35,23 +75,33 @@ pub enum BadRequest {
 pub struct ParamAttrs {
     /// The header that the parameter's value comes from.
     pub header: str = ""
+    pub cookie: str = ""
+    /// Decode a scalar from the JSON body.
+    pub body: bool = false
+    /// Take the whole body as UTF-8 or as bytes.
+    pub text: bool = false
+    pub bytes: bool = false
 }
 
 /// The body as a `T`. Generated `<fn>.handle` functions call this.
 pub fn read_body<T: std.Json>(request: Request) -> T fails { BadRequest } {
-    try { std.json.decode<T>(request.body)? } catch { std.json.Bad { .. } => fail .UnreadableEvent }
+    let text = request.text()?
+    std.json.decode<T>(text) ?? fail .UnreadableEvent
 }
 
-/// The parameter `name` as a `T`, from the header, the path or the query string.
+/// The parameter `name` as a `T`, from a cookie, header, path or query string.
 /// `quoted` is whether a `T` is text. Generated `<fn>.handle` functions call this.
 pub fn read_param<T: std.Json>(
     request: Request,
     name: str,
     header: str,
+    cookie: str,
     quoted: bool,
 ) -> T fails { BadRequest } {
     let raw = if !header.is_empty() {
         request.headers.get_cloned(std.text.lower(header))
+    } else if !cookie.is_empty() {
+        request.cookie(cookie)
     } else if request.path.contains(name) {
         request.path.get_cloned(name)
     } else {
@@ -81,6 +131,8 @@ pub struct Signature {
     pub needs: Vec<str>
     /// The parameters that come from the path or the query string.
     pub params: Vec<str>
+    /// Whether the function can read path parameters by name itself.
+    pub raw_request: bool
     /// The parameter that is the body.
     pub body: Option<str>
     /// The full name of the type of the claims that it takes.
@@ -89,11 +141,12 @@ pub struct Signature {
 
 /// Generated functions call this. `needs` and `params` have a space between the
 /// names, and `body` and `claims` are empty if the function doesn't take them.
-pub fn signature(path: str, needs: str, params: str, body: str, claims: str) -> Signature {
+pub fn signature(path: str, needs: str, params: str, body: str, claims: str, raw_request: bool) -> Signature {
     Signature {
         path: path.clone(),
         needs: words(needs),
         params: words(params),
+        raw_request,
         body: if body.is_empty() { .None } else { .Some(body.clone()) },
         claims: if claims.is_empty() { .None } else { .Some(claims.clone()) },
     }
@@ -110,6 +163,7 @@ pub fn Signature.function(s: Signature, id: str, kind: str, resource: str) -> Fu
         path: s.path.clone(),
         needs: s.needs.clone(),
         params: s.params.clone(),
+        raw_request: s.raw_request,
         body: s.body.clone(),
         claims: s.claims.clone(),
         kind: kind.clone(),

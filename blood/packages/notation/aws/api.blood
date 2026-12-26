@@ -210,7 +210,7 @@ priv fn check_route(
     guard: Option<Guard>,
 ) needs { Infra } {
     for name in path_params(path) {
-        if !function.params.contains(name) {
+        if !function.raw_request && !function.params.contains(name) {
             notation.Infra.refuse("the route $key has {$name}, but ${function.path} has no parameter called $name")
         }
     }

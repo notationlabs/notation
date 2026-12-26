@@ -19,6 +19,8 @@ This page lists what each part of the Blood version replaces.
 | `checkout.decode(event)`, for the body | A parameter that is a struct, `order: shop.Order` |
 | `$lambda({ id, event })` and `handler` | A function with `@derive(aws.Lambda)`. Its ID is its name, or the option `id` of `lambda_with` |
 | `env` and `policy` in `$lambda` | The `needs` row of the function |
+| `event.cookies`, `event.rawPath`, `event.body` | A `notation.Request` or individual [parameters](/docs/apis) |
+| `return { statusCode: 201, headers, cookies, body }` | Return a `notation.Response` |
 | `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
 | `return { batchItemFailures }` | `fail`, in a function that a queue calls |
 | `reportBatchItemFailures: true` | Always on |
@@ -96,9 +98,6 @@ node examples/shop/typescript/compare.mjs
 ## Not in Blood yet
 
 - **Worker bindings** other than KV.
-- **Requests:** cookies, a body that isn't JSON, and the raw event.
-- **Responses:** headers, and a status other than 200 without an error.
-- **Queue messages:** text or a number as the whole message.
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
 - **Simulator:** events and tokens.
 - **Credentials:** secret values, credential sources and rotation.

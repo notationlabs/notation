@@ -62,14 +62,6 @@ priv struct CrashBody {
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
-priv struct HttpAnswer {
-    priv status_code: u64
-    priv headers: Map<str, str>
-    priv body: str
-}
-
-@derive(std.Json)
-@std.Json(rename_all: "camelCase")
 priv struct BatchAnswer {
     priv batch_item_failures: Vec<FailedItem>
 }
@@ -90,7 +82,7 @@ priv fn turn_of(id: str, event: str) -> Turn {
                 if text_at(message, "eventSourceARN").ends_with(".fifo") {
                     turn.source = .FifoQueue
                 }
-                turn.waiting.push(notation.Request { body: text_at(message, "body") })
+                turn.waiting.push(notation.Request { body: text_at(message, "body"), event: message.to_owned() })
                 turn.messages.push(text_at(message, "messageId"))
             }
         }
@@ -107,7 +99,7 @@ priv fn turn_of(id: str, event: str) -> Turn {
         .Some(detail) => detail.encode(),
         .None => event.clone(),
     }
-    turn.waiting.push(notation.Request { body })
+    turn.waiting.push(notation.Request { body, event: json })
     turn
 }
 
@@ -138,22 +130,15 @@ priv fn Turn.answer(turn: Turn) -> EventAnswer {
             batch_item_failures: [FailedItem { item_identifier: f.item_identifier.clone() } for f in turn.failed],
         }))
     }
-    let (status, body) = match turn.last {
-        .Some(.Ok(body)) => { (200u64, body.clone()) },
-        .Some(.Failed(failure)) => {
-            if turn.source != .Http {
-                return .Crash(failure.clone())
-            }
-            (failure.http_status(), failure.http_body())
-        },
-        .None => { (200u64, "null") },
+    let reply = turn.last.clone() ?? .Ok("null")
+    if turn.source == .Http {
+        return .Result(std.json.encode(reply.http_response()))
     }
-    if turn.source != .Http {
-        return .Result(body)
+    match reply {
+        .Ok(body) => .Result(body.clone()),
+        .Http(response) => .Result(std.json.encode(response)),
+        .Failed(failure) => .Crash(failure.clone()),
     }
-    let headers: Map<str, str> = Map.new()
-    headers.insert("content-type", "application/json")
-    .Result(std.json.encode(HttpAnswer { status_code: status, headers, body }))
 }
 
 priv struct EventsRun {
@@ -178,13 +163,18 @@ pub layer Events.Lambda: Events needs { std.sys.Env, std.sys.Net, std.sys.Stdio 
             while true {
                 let (request, turn) = std.sync.Shared.with_mutex(run) { mut r =>
                     let request = r.turn.next()
-                    (request, r.turn.clone())
+                    let finished: Option<Turn> = if request.is_none() && !r.turn.id.is_empty() {
+                        .Some(r.turn.clone())
+                    } else {
+                        .None
+                    }
+                    (request, finished)
                 }
                 if request.is_some() {
                     return request
                 }
-                if !turn.id.is_empty() {
-                    send_answer(address, turn)?
+                if turn is .Some(finished) {
+                    send_answer(address, finished)?
                 }
                 let received = receive(address)?
                 std.sync.Shared.with_mutex(run) { mut r => r.turn = move received }
@@ -227,17 +217,31 @@ priv fn send_answer(address: str, turn: Turn) needs { std.sys.Net } fails { Host
 
 /// An event with payload format 2.0.
 priv fn http_request(event: std.json.Value) -> notation.Request {
-    let body = text_at(event, "body")
-    if event.get_view("isBase64Encoded") is .Some(encoded) && encoded.as_bool() == .Some(true) {
-        let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)).ok() ?? []
-        body = (try std.text.from_utf8(bytes)).ok() ?? ""
+    let headers: Map<str, str> = Map.new()
+    let original = texts_at(event, "headers")
+    for name in original.keys_view() {
+        headers.insert(std.text.lower(name), original.get_cloned(name) ?? "")
+    }
+    let cookies: Vec<str> = []
+    if event.get_view("cookies") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            if items[i].as_str() is .Some(text) {
+                cookies.push(text.clone())
+            }
+        }
     }
     notation.Request {
         path: texts_at(event, "pathParameters"),
         query: texts_at(event, "queryStringParameters"),
-        headers: texts_at(event, "headers"),
+        headers,
+        cookies,
+        method: text_at(notation.at(event, "requestContext.http"), "method"),
+        raw_path: text_at(event, "rawPath"),
+        raw_query: text_at(event, "rawQueryString"),
         claims: texts_at(notation.at(event, "requestContext.authorizer.jwt"), "claims"),
-        body,
+        body: text_at(event, "body"),
+        is_base64_encoded: notation.at(event, "isBase64Encoded").as_bool() == .Some(true),
+        event: event.clone(),
     }
 }
 
@@ -302,4 +306,59 @@ priv fn runtime_call(
         headers.insert(std.text.lower(line[0..colon]), line[colon + 1..line.len()].trim())
     }
     RuntimeReply { headers, body: text[end + 4..text.len()].clone() }
+}
+
+@derive(Lambda)
+priv fn upload(
+    request: notation.Request,
+    @Lambda(cookie: "sid") session: str,
+    @Lambda(bytes: true) content: Vec<u8>,
+) -> notation.Response {
+    let response = notation.Response.binary(content, status: 201)
+    response.headers.insert("location", request.raw_path.clone())
+    response.cookies.push("sid=$session; HttpOnly")
+    response
+}
+
+test "API Gateway passes cookies and arbitrary bytes in both directions" {
+    let turn = turn_of("1", """
+    {
+      "requestContext": {"http": {"method":"POST"}},
+      "rawPath": "/files/a",
+      "cookies": ["a=1", "sid=ab=="],
+      "body": "AP8=",
+      "isBase64Encoded": true
+    }
+    """)
+    let request = turn.waiting[0].clone()
+    assert request.method == "POST"
+    assert (try request.text()).ok().is_none()
+    turn.replied(upload.handle(request))
+    let raw = match turn.answer() {
+        .Result(text) => text.clone(),
+        .Crash(_) => "",
+    }
+    let sent = std.json.Value.parse(raw)?
+    assert notation.at(sent, "statusCode").encode() == "201"
+    assert notation.at(sent, "isBase64Encoded").as_bool() == .Some(true)
+    assert text_at(sent, "body") == "AP8="
+    assert text_at(notation.at(sent, "headers"), "location") == "/files/a"
+    assert notation.at(sent, "cookies").encode() == "[\"sid=ab==; HttpOnly\"]"
+}
+
+@derive(Lambda)
+priv fn quantity(@Lambda(body: true) count: u64, request: notation.Request) -> str {
+    "${text_at(request.event, "messageId")}=$count"
+}
+
+test "a scalar message is JSON and carries its original SQS record" {
+    let turn = turn_of("1", """
+    {"Records":[{"messageId":"m","body":"12"},{"messageId":"n","body":"bad"}]}
+    """)
+    let first = quantity.handle(turn.waiting[0])
+    assert first is .Ok("\"m=12\"")
+    turn.replied(move first)
+    let second = quantity.handle(turn.waiting[1])
+    turn.replied(move second)
+    assert turn.answer() is .Result("{\"batchItemFailures\":[{\"itemIdentifier\":\"n\"}]}")
 }

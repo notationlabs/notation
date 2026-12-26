@@ -41,7 +41,7 @@ pub struct Order {
 }
 ```
 
-A function can also take values from the path, the query string and the headers. See [APIs](/docs/apis).
+A function can also take values from the path, query string, headers and cookies, or read the whole request. See [APIs](/docs/apis).
 
 A function can fail. See [Errors](/docs/errors).
 
@@ -102,7 +102,7 @@ The file packager and bundler use the [TypeScript CLI](/docs/config) so the same
 
 ## :workers: Worker options
 
-A Worker takes its parameters from the query string, the headers and the body. The Blood handler reads up to 1 MiB of JSON per request and returns 413 for a larger body.
+A Worker takes its parameters from the query string, headers, cookies and body. The Blood handler reads up to 1 MiB per request and returns 413 for a larger body.
 
 A Worker always has options, because `compatibility_date` is required. Cloudflare runs the Worker as its runtime behaved on that date. Workers can share the same options:
 

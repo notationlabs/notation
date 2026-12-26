@@ -89,7 +89,8 @@ pub struct FunctionNode {
 ///
 /// A parameter that is text, a number or a `bool` comes from the path or the
 /// query string, or from a header if it has the attribute `header`. A parameter
-/// of another type is the body, or the claims of a token. See `FunctionNode`.
+/// of another type is the body, the request or the claims of a token. A
+/// parameter attribute can select the source explicitly.
 pub fn derive_function(
     s: std.meta.Schema,
     node: FunctionNode,
@@ -126,8 +127,34 @@ pub fn derive_function(
     let unit_ty = std.meta.push_ty(mut b, .Unit)
     let claims_ty = unit_ty
     let claims_path = ""
+    let raw_requests: u64 = 0
     for p in sig.params {
+        let header = std.meta.attr_str(p.attrs, "header", "")?
+        let cookie = std.meta.attr_str(p.attrs, "cookie", "")?
+        let json = std.meta.attr_bool(p.attrs, "body")?
+        let text = std.meta.attr_bool(p.attrs, "text")?
+        let bytes = std.meta.attr_bool(p.attrs, "bytes")?
+        let count: u64 = 0
+        for given in [!header.is_empty(), !cookie.is_empty(), json, text, bytes] {
+            if given {
+                count += 1
+            }
+        }
+        if count > 1 {
+            fail std.meta.Refused { field: p.name.clone(), reason: "choose one of header, cookie, body, text or bytes" }
+        }
+        if std.meta.ty_node(s, p.ty) is .Named { def, .. } && def.id == std.meta.declared_use(s, "notation.Request")?.id {
+            if count != 0 || raw_requests != 0 {
+                fail std.meta.Refused { field: p.name.clone(), reason: "a function takes one notation.Request without attributes" }
+            }
+            raw_requests += 1
+            args.push(std.meta.CallArg { convention: p.convention, value: request })
+            continue
+        }
         if node.claims is .Some(reader) && std.meta.has_impl(s, p.ty) {
+            if count != 0 {
+                fail std.meta.Refused { field: p.name.clone(), reason: "a token's claims can't have a parameter attribute" }
+            }
             if !claims_path.is_empty() {
                 fail std.meta.Refused { field: p.name.clone(), reason: "a function takes the claims of one token" }
             }
@@ -140,20 +167,21 @@ pub fn derive_function(
             args.push(std.meta.CallArg { convention: p.convention, value })
             continue
         }
-        let header = std.meta.attr_str(p.attrs, "header", "")?
-        let read = match plain_type(s, p.ty)? {
+        let plain_param: Option<bool> = if json || text || bytes { .None } else { plain_type(s, p.ty)? }
+        let read = match plain_param {
             .Some(quoted) => {
-                if header.is_empty() {
+                if header.is_empty() && cookie.is_empty() {
                     plain.push(p.name.clone())
                 }
                 let name_e = std.meta.str_lit(mut b, p.name)
                 let header_e = std.meta.str_lit(mut b, header)
+                let cookie_e = std.meta.str_lit(mut b, cookie)
                 let quoted_e = std.meta.bool_lit(mut b, quoted)
-                read_call(s, mut b, "notation.read_param", p.ty, [request, name_e, header_e, quoted_e])?
+                read_call(s, mut b, "notation.read_param", p.ty, [request, name_e, header_e, cookie_e, quoted_e])?
             },
             .None => {
-                if !header.is_empty() {
-                    fail std.meta.Refused { field: p.name.clone(), reason: "a header is text, a number or a bool" }
+                if !header.is_empty() || !cookie.is_empty() {
+                    fail std.meta.Refused { field: p.name.clone(), reason: "a header or cookie is text, a number or a bool" }
                 }
                 if body is .Some(first) {
                     fail std.meta.Refused {
@@ -162,7 +190,12 @@ pub fn derive_function(
                     }
                 }
                 body = .Some(p.clone())
-                read_call(s, mut b, "notation.read_body", p.ty, [request])?
+                if text || bytes {
+                    let reader = if text { "notation.Request.text" } else { "notation.Request.bytes" }
+                    std.meta.fn_call(mut b, std.meta.declared_use(s, reader)?, [std.meta.read_arg(request)])
+                } else {
+                    read_call(s, mut b, "notation.read_body", p.ty, [request])?
+                }
             },
         }
         let value = std.meta.push_expr(mut b, .Propagate { value: read })
@@ -172,7 +205,7 @@ pub fn derive_function(
     // messages have the type of the body. A schedule can call a function that
     // takes nothing.
     let event_ty = if sig.params.is_empty() { unit_ty } else { request_ty }
-    if body is .Some(p) && sig.params.len() == 1 {
+    if body is .Some(p) && sig.params.len() == 1 + raw_requests {
         event_ty = p.ty
     }
     let handle_args: Vec<std.meta.Ty> = [event_ty]
@@ -187,7 +220,10 @@ pub fn derive_function(
     if !sig.fails.is_empty() {
         result = std.meta.push_expr(mut b, .Propagate { value: result })
     }
-    let replied = if std.meta.ty_node(s, sig.return_type) is .Unit {
+    let result_type = std.meta.ty_node(s, sig.return_type)
+    let replied = if result_type is .Named { def, .. } && def.id == std.meta.declared_use(s, "notation.Response")?.id {
+        std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.responded")?, [std.meta.read_arg(result)])
+    } else if result_type is .Unit {
         std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.replied_nothing")?, [std.meta.read_arg(result)])
     } else {
         std.meta.push_expr(mut b, .Call {
@@ -199,7 +235,7 @@ pub fn derive_function(
         })
     }
     let errors = sig.fails.clone()
-    if !sig.params.is_empty() {
+    if sig.params.len() > raw_requests {
         errors.push(std.meta.declared_use(s, "notation.BadRequest")?)
     }
     let run = catch_errors(s, mut b, replied, errors)?
@@ -215,12 +251,14 @@ pub fn derive_function(
     }
     let body_e = std.meta.str_lit(mut b, body_name)
     let claims_e = std.meta.str_lit(mut b, claims_path)
+    let raw_e = std.meta.bool_lit(mut b, raw_requests != 0)
     let signature = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.signature")?, [
         std.meta.read_arg(path_e),
         std.meta.read_arg(needs_e),
         std.meta.read_arg(plain_e),
         std.meta.read_arg(body_e),
         std.meta.read_arg(claims_e),
+        std.meta.read_arg(raw_e),
     ])
     let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
     let options_e = std.meta.param(mut b, 0)

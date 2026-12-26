@@ -54,7 +54,11 @@ The type of a parameter decides where it comes from:
 | Parameter | Comes from |
 |---|---|
 | Text, a number or a `bool` | The `{name}` in the path. If the path doesn't have it, the query string |
-| The same, with the attribute `header` | A header |
+| The same, with `header: "X-Tenant"` or `cookie: "sid"` | A header or cookie |
+| The same, with `body: true` | The body, as JSON |
+| `str` with `text: true` | The body, as UTF-8 |
+| `Vec<u8>` with `bytes: true` | The original bytes, even if API Gateway sent base64 |
+| `notation.Request` | The whole request |
 | Any other type, such as a struct | The body, as JSON |
 
 A function can mix them, but it has only one body:
@@ -69,6 +73,25 @@ pub fn replace_order(
 ```
 
 On a Worker, the attribute is `@cloudflare.Worker(header: "X-Tenant")`.
+
+The whole request can accompany the typed parameters. It has `method`, `raw_path`, `raw_query`, maps for the path parameters, query and headers, and the original `event`. On a Worker, `event` holds the URL, method, headers and Cloudflare metadata. Use `request.cookie("sid")`, `request.text()?` and `request.bytes()?` to read the cookie and the decoded body.
+
+## Responses
+
+Return a `notation.Response` to choose the status, headers, cookies and body. Use `.text`, `.binary` or `.json` to set the content type, or leave the body empty with `notation.Response { status: 204 }`.
+
+```blood
+@derive(aws.Lambda)
+pub fn upload(
+    @aws.Lambda(bytes: true) content: Vec<u8>,
+    @aws.Lambda(cookie: "sid") session: str,
+) -> notation.Response {
+    let reply = notation.Response.binary(content, status: 201)
+    reply.headers.insert("location", "/files/latest")
+    reply.cookies.push("sid=$session; HttpOnly")
+    reply
+}
+```
 
 ## Missing and wrong values
 

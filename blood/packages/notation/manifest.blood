@@ -43,6 +43,8 @@ pub struct Function {
     pub needs: Vec<str>
     /// The parameters that come from the path or the query string.
     pub params: Vec<str> = []
+    /// Whether it takes the whole request.
+    pub raw_request: bool = false
     /// The parameter that is the body.
     pub body: Option<str> = .None
     /// The full name of the type of the claims that it takes. Only a route with
