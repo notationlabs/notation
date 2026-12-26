@@ -45,6 +45,10 @@ pub fn sql<T: std.Json>(query: str, args: Vec<std.json.Value> = []) -> Vec<T> ne
 
 pub layer Storage.Sim: Storage needs { notation.Sim } {
     fn invoke(operation: str, payload: str) -> str {
+        if operation.starts_with("container-") {
+            notation.Sim.stop("The simulator cannot run a container. Run the object with a container binding.")
+            return ""
+        }
         let call = notation.Sim.call()
         let name = notation.at(call.request.event, "objectName").as_str() ?? ""
         if name.is_empty() {

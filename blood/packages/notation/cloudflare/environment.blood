@@ -60,7 +60,11 @@ pub fn object_fetch(
 priv fn send_request(
     name: str, url: str, request: notation.Request, object_name: Option<str>,
 ) -> notation.Response needs { Env } fails { BadBinding } {
-    let payload = object([
+    result<notation.Response>(name, "fetch", request_payload(url, request, object_name).encode())?
+}
+
+pub fn request_payload(url: str, request: notation.Request, object_name: Option<str>) -> std.json.Value {
+    object([
         ("url", notation.value(url)),
         ("name", notation.value(object_name)),
         ("method", notation.value(request.method)),
@@ -68,7 +72,6 @@ priv fn send_request(
         ("body", notation.value(request.body)),
         ("base64", notation.value(request.is_base64_encoded)),
     ])
-    result<notation.Response>(name, "fetch", payload.encode())?
 }
 
 @derive(std.Json)

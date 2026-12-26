@@ -135,8 +135,7 @@ function metadata(file) {
   return { key, size, etag, version, uploaded, httpMetadata, customMetadata };
 }
 
-async function send(binding, payload) {
-  const { name, url, method, headers, body, base64 } = JSON.parse(payload);
+async function send(binding, { name, url, method, headers, body, base64 }) {
   const target = name === undefined ? binding : binding.getByName(name);
   const init = { method: method || "GET", headers };
   if (init.method !== "GET" && init.method !== "HEAD") {
@@ -158,7 +157,7 @@ async function invoke(binding, action, payload) {
       return binding;
     case "json": return JSON.stringify(binding);
     case "secret": return binding.get();
-    case "fetch": return send(binding, payload);
+    case "fetch": return send(binding, JSON.parse(payload));
     case "kv-invalid": throw new Error("Unexpected value in KV");
     case "kv-get": {
       const { key, cacheTtl } = JSON.parse(payload);
@@ -285,7 +284,35 @@ const OBJECT_JS: str = """
 
 import { DurableObject } from "cloudflare:workers";
 
+async function containerCall(container, action, payload) {
+  if (!container) return "";
+  try {
+    switch (action) {
+      case "container-running": return JSON.stringify(container.running);
+      case "container-start":
+        if (payload === "{}") container.start();
+        else container.start(JSON.parse(payload));
+        break;
+      case "container-timeout": await container.setInactivityTimeout(BigInt(payload)); break;
+      case "container-fetch": {
+        const { port, request } = JSON.parse(payload);
+        return await send(container.getTcpPort(port), request);
+      }
+      case "container-inspect": return JSON.stringify(await container.inspect());
+      case "container-signal": container.signal(Number(payload)); break;
+      case "container-monitor": await container.monitor(); break;
+      case "container-destroy": await container.destroy(); break;
+      default: throw new Error("Unknown container operation");
+    }
+    return "true";
+  } catch {
+    // Blood reports Unavailable to the handler, including during startup.
+    return "";
+  }
+}
+
 async function storage(ctx, action, payload) {
+  if (action.startsWith("container-")) return containerCall(ctx.container, action, payload);
   switch (action) {
     case "name": return ctx.id.name || "";
     case "get": {

@@ -188,6 +188,25 @@ let jobs = cloudflare.durable_object(
 
 Bind `jobs` on the Worker that exports `Job`. The class decides when to start the container and what to send it. The simulator doesn't run Docker.
 
+For a Blood class, pass the same `container` option to `job.object(id: "jobs", class_name: "Job", host: "jobs-api", …)`. Its handler can start the container and forward a request to a port.
+
+```blood
+@derive(cloudflare.Object)
+pub fn job(request: notation.Request) -> notation.Response
+    needs { cloudflare.Storage }
+    fails { cloudflare.container.Unavailable } {
+    if !cloudflare.container.running()? {
+        cloudflare.container.start()?
+    }
+    cloudflare.container.set_inactivity_timeout(60000)?
+    cloudflare.container.fetch(8080, "http://job/run", request) catch {
+        cloudflare.container.Unavailable { .. } => notation.Response { status: 503 },
+    }
+}
+```
+
+[`running()`](https://developers.cloudflare.com/containers/api/durable-object-container/) includes startup. If the process hasn't opened port 8080 yet, this handler returns 503. The timeout keeps the container around for a minute after the object becomes inactive. Use `inspect()` for the image and labels, `signal(15)` to request shutdown, `monitor()` to wait for exit and `destroy()` to stop it immediately.
+
 The context and an optional `dockerfile` path are relative to the project root. By default, deploy uses the Dockerfile in the context. Keep a context with symlinks outside the Blood package. The compiler rejects symlinks inside a package.
 
 Plan hashes paths, permissions, contents, link targets, the Dockerfile and `build_args`. It skips `.git` and includes files listed in `.dockerignore`. Keep secrets out of build arguments and `environment_variables`.

@@ -39,6 +39,7 @@ This page lists what each part of the Blood version replaces.
 | `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |
 | `$durableObject({ id: "carts", class: Cart })` | `cloudflare.durable_object(id: "carts", class_name: "Cart")` and `.DurableObject(carts)` |
 | `container` in `$durableObject` | [The `container` option](/docs/stores) of `durable_object` or `.object` |
+| `this.ctx.container.getTcpPort(8080).fetch(req)` | `cloudflare.container.fetch(8080, url, request)?` |
 | `bindings` in `$worker` | `WorkerOptions.bindings`, available to handlers that need `cloudflare.Env` |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
