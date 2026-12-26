@@ -1,5 +1,5 @@
 // Serves the playground and the docs, and updates the page when Blood code,
-// the docs or the page change. Run it with `node blood/playground/server.mjs`.
+// the docs or the page change. Run it with `pok playground`.
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
