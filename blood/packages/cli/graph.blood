@@ -1,0 +1,147 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/orchestrator/serve-graph.ts
+
+@derive(std.Json)
+priv struct Graph {
+    priv app: str
+    priv stage: str
+    priv state: Option<Map<str, str>>
+    @std.Json(omit_empty)
+    priv stateless: Option<bool> = .None
+    priv resources: Vec<GraphNode> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct GraphNode {
+    priv id: str
+    @std.Json(rename: "type")
+    priv kind: str
+    priv group: Option<notation.Group>
+    priv params: Map<str, std.json.Value> = Map.new()
+    priv depends_on: Vec<str>
+    priv fixed_dependencies: Vec<str>
+    priv state_target: bool
+}
+
+/// Keep the state client's token source and the function bodies in the app.
+/// The engine asks for params once it has evaluated the dependencies.
+priv fn public_graph(wanted: notation.Manifest) -> Graph fails { EngineError } {
+    let graph = Graph { app: wanted.app.clone(), stage: wanted.stage.clone(), state: .None }
+    if wanted.stateless {
+        graph.stateless = .Some(true)
+    } else if wanted.state is .Some(shared) {
+        let state: Map<str, str> = Map.new()
+        if !shared.name.is_empty() {
+            state.insert("name", shared.name.clone())
+        }
+        if !shared.url.is_empty() {
+            state.insert("url", shared.url.clone())
+        }
+        graph.state = .Some(move state)
+    }
+    let evaluation = snapshot(wanted, [], false) catch {
+        PlanError { message } => fail EngineError { message },
+    }
+    for resource in wanted.resources {
+        graph.resources.push(GraphNode {
+            id: resource.id.clone(), kind: resource.kind.clone(), group: resource.group.clone(),
+            depends_on: resource.depends_on.clone(), fixed_dependencies: fixed_edges(resource),
+            state_target: evaluation.recorded_outputs.contains(resource.id),
+        })
+    }
+    graph
+}
+
+@derive(std.Json)
+priv struct GraphRequest {
+    priv id: str
+    priv outputs: Option<Map<str, Map<str, std.json.Value>>> = .None
+    priv evaluation: Evaluation = Evaluation { apply: false }
+    priv check: Option<Map<str, std.json.Value>> = .None
+    priv partial: bool = false
+    priv write: Option<str> = .None
+}
+
+priv fn graph_answer(wanted: notation.Manifest, line: str) -> std.json.Value needs { FrontEnd } fails { EngineError, PlanError } {
+    let request = std.json.decode<GraphRequest>(line) ?? fail EngineError { message: "Invalid graph request" }
+    let id = request.id
+    let resource = wanted.resources.find({ r => r.id == id }) ?? fail EngineError { message: "The app has no resource $id" }
+    let answer: Map<str, std.json.Value> = Map.new()
+    if request.check is .Some(check) {
+        let params = notation.members(from_durable(notation.value(check)))
+        validate_params(notation.Instance { id: id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new() })?
+        FrontEnd.check(resource, params, request.partial)?
+    } else if request.write is .Some(hash) {
+        if !generated_file(resource.kind) {
+            fail EngineError { message: "No build output for $id" }
+        }
+        let file = file_request(resource, resource.params)?
+        if file.get_cloned("write") != .Some(notation.value(hash)) {
+            fail EngineError { message: "$id changed since the plan. Start a new deploy." }
+        }
+        FrontEnd.write_file(resource, resource.params)?
+        answer.insert("params", literal(notation.value(resource.params)))
+    } else {
+        let outputs = request.outputs ?? fail EngineError { message: "Give the known outputs for $id" }
+        let known: Map<str, notation.Instance> = Map.new()
+        for other in wanted.resources {
+            if outputs.get_view(other.id) is .Some(fields) {
+                known.insert(other.id.clone(), notation.Instance {
+                    id: other.id.clone(), kind: other.kind.clone(), params: Map.new(),
+                    outputs: notation.members(from_durable(notation.value(fields))),
+                })
+            }
+        }
+        for ref in resource.refs(false) {
+            if request.evaluation.placeholders.contains(ref.resource)
+                && !request.evaluation.exclude.contains(ref.resource)
+                && wanted.resources.find({ r => r.id == ref.resource }) is .Some(peer)
+                && !stable_output(peer.kind, ref.name) {
+                fail EngineError { message: "$id reads ${peer.id}.${ref.name}, which can change when its placeholder is updated" }
+            }
+        }
+        let inputs = FrontEnd.params(resource, known, request.evaluation)?
+        if request.evaluation.apply {
+            if has_unknown(notation.value(inputs.params)) {
+                fail EngineError { message: "$id needs outputs that haven't been deployed" }
+            }
+            answer.insert("config", notation.value(inputs.config))
+        } else {
+            validate_params(notation.Instance { id: id.clone(), kind: resource.kind.clone(), params: inputs.params.clone(), outputs: Map.new() })?
+        }
+        answer.insert("params", notation.value(inputs.params))
+    }
+    to_durable(notation.value(answer))
+}
+
+priv fn graph_error(message: str) -> std.json.Value {
+    let fields: Map<str, str> = Map.new()
+    fields.insert("error", message.clone())
+    notation.value(fields)
+}
+
+/// A bad question gets one error reply. The next one starts with fresh outputs.
+priv fn serve_graph(wanted: notation.Manifest) needs { FrontEnd, std.sys.Stdio } fails { EngineError } {
+    let graph = public_graph(wanted)?
+    try {
+        if !std.sys.Stdio.write_out_or_broken_pipe("${std.json.encode(graph)}\n")? || wanted.stateless {
+            return
+        }
+        let input = std.io.StdinLineReader.new(std.io.Options.bounded(128 * 1024 * 1024))
+        while true {
+            let .Some(line) = input.next_line()? else { return }
+            let answer = graph_answer(wanted, line) catch {
+                EngineError { message, .. } | PlanError { message } => graph_error(message),
+            }
+            if !std.sys.Stdio.write_out_or_broken_pipe("${answer.encode()}\n")? {
+                return
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not exchange graph messages" },
+        std.Malformed { .. } => fail EngineError { message: "Expected a UTF-8 graph request" },
+        std.io.TooLong { max } => fail EngineError { message: "Graph request exceeds $max bytes" },
+    }
+}

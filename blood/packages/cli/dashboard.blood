@@ -17,7 +17,7 @@ priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process
 /// instead of collecting their output until they exit.
 priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process } fails { EngineError } {
     try {
-        let _ = std.sys.Process.run(std.sys.Command {
+        let result = foreground(std.sys.Command {
             program: program.clone(),
             args: args.clone(),
             cwd: "",
@@ -25,8 +25,11 @@ priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process } fails {
             stderr: .Inherit,
             timeout_ns: 0,
         })?
+        if !(result is .Code(0)) {
+            fail EngineError { message: "${args[0]} stopped" }
+        }
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not run $program from @notation/cli" },
-        std.sys.Nonzero { .. } => fail EngineError { message: "${args[0]} stopped" },
+        _ => ?,
     }
 }

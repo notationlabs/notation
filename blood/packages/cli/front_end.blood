@@ -193,11 +193,12 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 }
 
 priv fn open_program(
-    stage: Option<str>,
-    mode: BuildMode,
-    config: str,
-    deploy: bool,
+    stage: Option<str>, mode: BuildMode, config: str, deploy: bool,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+    start_program(NOTATION_JS, graph_args(stage, mode, config, deploy))?
+}
+
+priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {
     let args: Vec<str> = ["graph", "--config", config.clone()]
     if deploy {
         args.push("--apply-stateless")
@@ -209,7 +210,7 @@ priv fn open_program(
         args.push("--stage")
         args.push(name.clone())
     }
-    start_program(NOTATION_JS, move args)?
+    args
 }
 
 /// Only stdout carries the protocol. Forward diagnostics as they happen,

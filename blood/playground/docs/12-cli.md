@@ -5,6 +5,7 @@ Run the CLI from the app folder or a subfolder. It stops at the nearest package.
 | Command | What it does |
 |---|---|
 | `notation compile` | Builds the app without deploying it |
+| `notation graph` | Prints the resource graph and answers requests for params |
 | `notation viz` | Prints a link to a Mermaid diagram of the resources and their dependencies |
 | `notation watch` | Deploys the app, then redeploys when you edit it |
 | `notation dashboard` | Shows the stage in a local dashboard |
@@ -16,6 +17,22 @@ Run the CLI from the app folder or a subfolder. It stops at the nearest package.
 `--stage prod` uses another stage. `plan --json` prints the plan as a single object. `deploy --json` and `destroy --json` print one event per line. Build messages go to stderr. Use `--pretty` for terminal output.
 
 `viz` puts the diagram in the link. The link contains resource types, IDs and group names, so check those before sharing it. The command doesn't open a browser.
+
+## Graph
+
+`notation graph` writes the app, stage, store location and dependencies as one line of JSON. To see only that line, close the input.
+
+```sh
+notation graph </dev/null
+```
+
+For a stateful app you can ask for a resource's params. Send one request per line. Give the outputs you know, keyed by resource ID.
+
+```sh
+echo '{"id":"sqs-queue:orders","outputs":{}}' | notation graph --no-compile
+```
+
+The second line has the queue's params. A value that depends on a missing output is `{"$unknown":"after-apply"}`. Use `--no-compile` after `notation compile` to reuse the build. Both [front ends](/docs/typescript) speak the same protocol.
 
 ## Plan
 

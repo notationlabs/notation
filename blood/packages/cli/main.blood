@@ -4,6 +4,7 @@ namespace notation.cli
 
 const USAGE: str = """
 notation compile   build the app without deploying it
+notation graph     print the graph and answer requests for params
 notation viz       print a link to a diagram of the app
 notation watch     deploy on each edit
 notation dashboard show the stage in the Notation dashboard
@@ -20,7 +21,7 @@ notation state deploy --live   provision or upgrade the app's managed store
 --pretty         print human-readable output
 --json           print the plan or stream deployment events as JSON
 --live           use the real cloud
---no-compile     deploy from the last build
+--no-compile     deploy or read the graph from the last build
 --replace <id>   plan a replacement, then deploy with <id>@<hash>
 --override-loss-protection <id>   allow the requested replacement to lose data
 --no-drift-detection              skip reads of unchanged resources on deploy
@@ -36,6 +37,7 @@ pub enum CliError {
 @derive(Copy)
 priv enum Command {
     Compile
+    Graph
     Viz
     Watch
     Dashboard
@@ -181,8 +183,8 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     if concurrent && name != "deploy" && name != "destroy" {
         fail .Usage("--concurrency needs deploy or destroy")
     }
-    if reuse && (name != "deploy" || !live) {
-        fail .Usage("--no-compile needs deploy --live")
+    if reuse && name != "graph" && (name != "deploy" || !live) {
+        fail .Usage("--no-compile needs graph or deploy --live")
     }
     if !options.detect_drift && name != "deploy" {
         fail .Usage("only deploy has --no-drift-detection")
@@ -204,6 +206,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let command: Command = match name {
         "plan" => .Plan,
         "compile" => .Compile,
+        "graph" => .Graph,
         "watch" => .Watch,
         "dashboard" => .Dashboard,
         "viz" => .Viz,
@@ -230,7 +233,7 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Process, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -243,7 +246,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
     }
 }
 
-priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process } fails { CliError } {
+priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process, std.sys.Stdio } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {
@@ -255,6 +258,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
                     }
                 }
             },
+            .Graph => serve_graph(FrontEnd.build(wanted)?)?,
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
             .DeployState => provision(wanted, request.pretty)?,
@@ -290,11 +294,11 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
-    if declared_app.stateless && !(request.command is .Compile | .Viz) {
+    if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
         if !(request.command is .Deploy | .Watch) {
-            fail .Failed("Stateless apps only support compile, viz, deploy and watch")
+            fail .Failed("Stateless apps only support compile, graph, viz, deploy and watch")
         }
         if !request.live {
             fail .Failed("Stateless apps read their destinations. Use --live to deploy.")
@@ -328,7 +332,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         FrontEnd.deploy_stateless(wanted)?
         return
     }
-    if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard | .DeployState) {
+    if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard | .DeployState) {
         if shared.url.is_empty() && !(request.command is .Deploy) {
             fail .Failed("State store has no URL. Run notation state deploy --live first.")
         }
@@ -351,7 +355,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -361,7 +365,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.tasks.Tasks, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
+    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -380,12 +384,16 @@ priv fn start(request: Request) needs {
     }
     let mode: BuildMode = if request.reuse {
         .Reuse
-    } else if request.command is .Compile || (request.live && request.command is .Plan | .Deploy | .Watch) {
+    } else if request.command is .Compile | .Graph || (request.live && request.command is .Plan | .Deploy | .Watch) {
         .Compile
     } else {
         .Inspect
     }
     if ts {
+        if request.command is .Graph {
+            run_tool(NOTATION_JS, graph_args(stage, mode, config, false))?
+            return
+        }
         if request.command is .Compile {
             command(NOTATION_JS, ["compile", "--config", config.clone()])?
             return
@@ -419,7 +427,7 @@ priv fn start(request: Request) needs {
         }
         return
     }
-    if request.live {
+    if request.live || request.command is .Graph {
         provide {
             aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
             Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode),
@@ -449,7 +457,7 @@ pub fn main() -> u8 needs {
         if project_dir(request.config)? is .Some(root) {
             return in_project(root, args)?
         }
-        let stream = request.json && (request.command is .Deploy | .Destroy)
+        let stream = request.command is .Graph || (request.json && request.command is .Deploy | .Destroy)
         provide { std.tasks.PoolTasks, Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
             start(request)?
         }

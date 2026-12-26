@@ -56,7 +56,7 @@ priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.
         env = .Some(move vars)
     }
     try {
-        let result = std.sys.Process.run_status(std.sys.Command {
+        let result = foreground(std.sys.Command {
             program: std.sys.Process.self_path()?,
             args: move local,
             cwd: dir.clone(),
@@ -65,11 +65,21 @@ priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.
             stderr: .Inherit,
             timeout_ns: 0,
         })?
-        match result.status {
+        match result {
             .Code { code } => code,
             _ => 1,
         }
     } catch {
         std.sys.IoError { .. } => fail .Failed("could not start notation in $dir"),
     }
+}
+
+/// Both the project subprocess and the app's CLI may serve graph requests
+/// on stdin. Process.run_status would give them end of input.
+priv fn foreground(command: std.sys.Command) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true,
+    })?
+    std.sys.IoChild.close_exit(move child)?
 }
