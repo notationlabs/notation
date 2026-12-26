@@ -22,6 +22,8 @@ This page lists what each part of the Blood version replaces.
 | `return { statusCode: 409, body }` | `fail shop.SoldOut { item }`, with the status on the error |
 | `return { batchItemFailures }` | `fail`, in a function that a queue calls |
 | `reportBatchItemFailures: true` | Always on |
+| `lambda({ id, code, handler, runtime })` | `aws.lambda(id: .., code: .File(..), handler: .., runtime: ..)`, or `.Zip(..)` for an archive |
+| `bundle({ id, entry, platform })` | `notation.bundle(id: .., entry: .., platform: .Node)` for Lambda or `.Workerd` for a Worker |
 | `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
 | `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)` and `@aws.EventBus(id: ..)`, declared with `OrderEvents.event_bus()` |
 | `rule({ pattern, target })` | `events.order_placed.matching(..).subscribe(..)` |
@@ -93,7 +95,6 @@ node examples/shop/typescript/compare.mjs
 
 ## Not in Blood yet
 
-- **Lambda functions from other code:** `lambda({ code, handler, runtime })`.
 - **Worker bindings** other than KV.
 - **Requests:** cookies, a body that isn't JSON, and the raw event.
 - **Responses:** headers, and a status other than 200 without an error.

@@ -1,0 +1,172 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/resources/fs and packages/build/src/resources/bundle.ts
+
+priv fn is_bundle(kind: str) -> bool {
+    kind == "build/bundle/Bundle"
+}
+
+priv fn generated_file(kind: str) -> bool {
+    is_bundle(kind) || kind == "std/fs/Zip"
+}
+
+priv fn needs_builder(resource: notation.Resource) -> bool {
+    is_bundle(resource.kind) || (resource.kind == "std/fs/Zip" && resource.params.contains("sourceFilePath"))
+}
+
+/// The TypeScript packager fixes the archive's time and compression. Reusing
+/// it keeps the same source file from producing a different Lambda hash.
+priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let build = false
+    for resource in mut wanted.resources {
+        if resource.kind == "std/fs/File" && !resource.params.contains("sourceSha256")
+            && resource.params.get_cloned("filePath") is .Some(value) && value.as_str() is .Some(path) {
+            let bytes = std.sys.Fs.read(path) catch {
+                std.sys.IoError { .. } => fail EngineError { message: "could not read $path for ${resource.id}" },
+            }
+            resource.params.insert("sourceSha256", notation.value(std.enc.hex_str(std.crypto.sha256(bytes))))
+        }
+        build = build || needs_builder(resource)
+    }
+    if !build {
+        return
+    }
+    let program = start_program(wanted.typescript_cli, ["graph", "--files"])?
+    defer close_program(move program)
+    let exports: Map<str, std.json.Value> = Map.new()
+    for resource in mut wanted.resources {
+        if needs_builder(resource) {
+            let answer = ask_program(program, notation.value(resource))?
+            let fields = answer.get_view("params") ?? fail EngineError {
+                message: "The TypeScript packager gave no params for ${resource.id}",
+            }
+            resource.build = .Some(notation.FileBuild {
+                client: wanted.typescript_cli.clone(),
+                inputs: resource.params.clone(),
+            })
+            resource.params = notation.members(from_durable(fields))
+            if answer.get_view("exports") is .Some(names) {
+                exports.insert(resource.id.clone(), from_durable(names))
+            }
+        }
+    }
+    for resource in wanted.resources {
+        if resource.kind != "aws/lambda/LambdaFunction" {
+            continue
+        }
+        for dependency in resource.depends_on {
+            if exports.get_view(dependency) is .Some(found) {
+                let names = notation.items(notation.at(found, "names"))
+                let stars = notation.items(notation.at(found, "stars"))
+                let handler = (resource.params.get_cloned("Handler") ?? .Null).as_str() ?? ""
+                let export = handler.replace("index.", "")
+                if stars.is_empty() && !names.is_empty() && !names.contains(notation.value(export)) {
+                    fail EngineError { message: "${resource.id} needs $export, but $dependency doesn't export it" }
+                }
+            }
+        }
+    }
+}
+
+priv fn file_request(
+    resource: notation.Resource,
+    params: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> fails { EngineError } {
+    let key = if is_bundle(resource.kind) { "FileSha256" } else { "sourceSha256" }
+    let hash = params.get_cloned(key) ?? fail EngineError { message: "${resource.id} has no $key" }
+    let request: Map<str, std.json.Value> = Map.new()
+    request.insert("id", notation.value(resource.id))
+    request.insert("type", notation.value(resource.kind))
+    request.insert("write", hash)
+    request
+}
+
+priv fn write_blood_file(
+    resource: notation.Resource,
+    params: Map<str, std.json.Value>,
+) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let request = file_request(resource, params)?
+    if resource.build is .Some(file) {
+        let program = start_program(file.client, ["graph", "--files"])?
+        defer close_program(move program)
+        request.insert("params", notation.value(file.inputs))
+        let _ = ask_program(program, notation.value(request))?
+        return
+    }
+    // Lambda needs the executable bit on bootstrap. The timestamp is fixed
+    // so that the same program makes the same archive.
+    let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
+    let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
+    let bytes = std.sys.Fs.read(source) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not read $source" },
+    }
+    if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
+        fail EngineError { message: "$source changed since the plan. Start a new deploy." }
+    }
+    if !source.starts_with("$BUILD_DIR/") || !source.ends_with("/bootstrap") || !zip.starts_with("$BUILD_DIR/")
+        || !zip.ends_with(".zip") || source.split("/").contains("..") || zip.split("/").contains("..") {
+        fail EngineError { message: "Invalid bootstrap archive for ${resource.id}" }
+    }
+    command("touch", ["-t", "198001010000", source.clone()])?
+    if std.sys.Fs.exists(zip) ?? true {
+        try { std.sys.Fs.remove(zip)? } catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not remove $zip" },
+        }
+    }
+    let _ = command("zip", ["-X", "-q", "-j", zip.clone(), source.clone()])?
+}
+
+priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
+    let bundle = is_bundle(i.kind)
+    let path = if bundle { i.text("FilePath") } else { i.text("filePath") }
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => {
+            if !(std.sys.Fs.exists(path) ?? true) {
+                fail .NotFound("no file at $path")
+            }
+            fail .Refused("could not read $path")
+        },
+    }
+    let hash = std.crypto.sha256(bytes)
+    if i.kind == "std/fs/File" && std.enc.hex_str(hash) != i.text("sourceSha256") {
+        fail .Refused("$path changed after deploy started")
+    }
+    let encoded = notation.value(std.enc.base64_str(hash, .Standard))
+    let out = i.params.clone()
+    if bundle {
+        out = notation.pick(i.params, ["FilePath"])
+        out.insert("FileSha256", encoded.clone())
+        out.insert("filePath", notation.value(path))
+    }
+    out.insert("fileSha256", encoded)
+    out
+}
+
+/// Only generated files belong to the deployment. Keep the input of a File
+/// and any file that has since been replaced by a different build.
+priv fn delete_file(i: notation.Instance) needs { std.sys.Fs } fails { notation.Fault } {
+    if i.kind == "std/fs/File" {
+        return
+    }
+    let path = i.text("filePath")
+    if path.starts_with("/") || path.split("/").contains("..") || !(std.sys.Fs.exists(path) ?? true) {
+        return
+    }
+    let actual = read_file(i)?
+    if actual.get_cloned("fileSha256") != i.outputs.get_cloned("fileSha256") {
+        return
+    }
+    try {
+        if is_bundle(i.kind) {
+            let id = i.text("Id")
+            let dir = "dist/.bundles/$id"
+            if !id.is_empty() && id != "." && !id.contains("/") && (path == "$dir/index.zip" || path == "$dir/index.mjs") {
+                std.sys.Fs.remove_tree(dir)?
+            }
+        } else if path == "${i.text("sourceFilePath")}.zip" || (path.starts_with("$BUILD_DIR/") && path.ends_with(".zip")) {
+            std.sys.Fs.remove(path)?
+        }
+    } catch {
+        std.sys.IoError { .. } => fail .Refused("could not remove $path"),
+    }
+}

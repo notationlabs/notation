@@ -174,7 +174,14 @@ priv fn run(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {
-            .Compile => { let _ = FrontEnd.build(wanted)? },
+            .Compile => {
+                let built = FrontEnd.build(wanted)?
+                for resource in built.resources {
+                    if generated_file(resource.kind) {
+                        FrontEnd.write_file(resource, resource.params)?
+                    }
+                }
+            },
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
             .DeployState => fail .Usage("state deploy needs notation.config.ts"),

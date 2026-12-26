@@ -42,8 +42,7 @@ export type ParamsResponse =
  * with a `ParamsResponse`, also as lines. Only this process can work out
  * params, because `deriveParams` and `map` are functions.
  *
- * Expects a compiled app. It creates the zip files, as they are local, so that
- * an engine can read them.
+ * Only a write request from deploy can create an archive or bundle.
  */
 export async function serveGraph(
   { entryPoint, app, stage, state }: Deployment,
@@ -60,8 +59,6 @@ export async function serveGraph(
   const { resources } = await getResourceGraph(entryPoint, { app, stage });
   for (const resource of resources) {
     assertPortable(resource);
-    if (resource.type !== "std/fs/Zip") continue;
-    await resource.create(await resource.getParams(), {} as never);
   }
   const manifest: GraphManifest = {
     app,
@@ -79,9 +76,46 @@ export async function serveGraph(
     })),
   };
   channel.write(`${JSON.stringify(manifest)}\n`);
-  await serveRequests<ParamsRequest>(channel, async ({ id, outputs }) => ({
-    params: await planParams(resources, id, outputs),
-  }));
+  await serveRequests<ParamsRequest | WriteFileRequest>(
+    channel,
+    async (request) => {
+      if ("write" in request) {
+        const resource = resources.find(({ id }) => id === request.id);
+        if (
+          !resource ||
+          (resource.type !== "std/fs/Zip" &&
+            resource.type !== "build/bundle/Bundle")
+        ) {
+          throw new Error(`No build output for ${request.id}`);
+        }
+        const params = await resource.getParams();
+        return await buildFile(resource.id, params, request.write, () =>
+          resource.create(params, {} as never),
+        );
+      }
+      return {
+        params: await planParams(resources, request.id, request.outputs),
+      };
+    },
+  );
+}
+
+type WriteFileRequest = { id: string; write: string };
+
+/** Build only the file whose inputs deploy compared and recorded. */
+export async function buildFile(
+  id: string,
+  params: Record<string, unknown>,
+  expected: string | undefined,
+  write: () => Promise<unknown>,
+) {
+  if (expected !== undefined) {
+    if ((params.sourceSha256 ?? params.FileSha256) !== expected) {
+      throw new Error(`${id} changed since the plan. Start a new deploy.`);
+    }
+    await write();
+  }
+  return { params };
 }
 
 async function planParams(

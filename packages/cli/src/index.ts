@@ -3,7 +3,7 @@ import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
-import { graph } from "./graph";
+import { graph, buildFiles } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
@@ -206,6 +206,7 @@ program
 
 program
   .command("graph")
+  .addOption(new Option("--files").hideHelp())
   .option("--no-compile", "read an existing build")
   .option(...configOption)
   .option(...stageOption)
@@ -213,6 +214,10 @@ program
     "Print the resource graph as JSON, then read questions about params",
   )
   .action(async (options) => {
+    if (options.files) {
+      await buildFiles();
+      return;
+    }
     const deployment = resolveDeployment(await load(options), {
       stage: options.stage,
     });

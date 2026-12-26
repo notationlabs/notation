@@ -134,10 +134,6 @@ priv fn attach_code(
         let bytes = std.sys.Fs.read(program) catch {
             std.sys.IoError { .. } => fail EngineError { message: "No $program. Run notation compile first." },
         }
-        // The same program must make the same zip file, so its time is fixed.
-        command("touch", ["-t", "198001010000", program.clone()])?
-        command("rm", ["-f", zip.clone()])?
-        command("zip", ["-X", "-q", "-j", zip.clone(), program.clone()])?
         for resource in mut wanted.resources {
             if resource.id == "${function.resource}:zip" {
                 resource.params = notation.params(ZipParams {

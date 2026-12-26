@@ -396,6 +396,9 @@ priv fn create(
     i.params = params.clone()
     started("create", i)
     try {
+        if generated_file(resource.kind) {
+            FrontEnd.write_file(resource, params) catch { EngineError { message } => fail notation.Fault.Refused(message) }
+        }
         record.output = Cloud.create(i)?
         record.needs_read = true
     } catch {
@@ -510,6 +513,9 @@ priv fn update(
     let i = next.instance()
     i.params = params.clone()
     started("update", i)
+    if generated_file(resource.kind) {
+        FrontEnd.write_file(resource, params)?
+    }
     try { Cloud.update(i, changed)? } catch { fault => fail failed(i, fault) }
     State.write(next)?
     let _ = finish_read(next)?

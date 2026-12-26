@@ -10,6 +10,8 @@ pub service FrontEnd {
     /// Builds the code of the functions, and returns `wanted` with the params of
     /// the code.
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError }
+    /// Writes a generated file after the engine has decided to change it.
+    fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError }
     /// The params of a resource, with the outputs of the resources in `known`. A
     /// part that needs any other output is `{"$unknown": "after-apply"}`.
     fn params(
@@ -54,8 +56,15 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         if mode != .Reuse {
             build_functions(built)?
         }
+        build_inputs(mut built)?
         attach_code(mut built)?
         built
+    }
+
+    fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
+        if mode != .Inspect {
+            write_blood_file(resource, params)?
+        }
     }
 
     fn params(
@@ -88,8 +97,12 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode): FrontEn
     }
 
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
-        // The program did it before it printed the manifest.
         wanted.clone()
+    }
+
+    fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
+        let request = file_request(resource, params)?
+        let _ = ask_program(program, notation.value(request))?
     }
 
     fn params(

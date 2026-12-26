@@ -112,7 +112,8 @@ priv struct FunctionParams {
     priv code_sha256: notation.Output
     priv runtime: str
     priv handler: str
-    priv architectures: Vec<str>
+    @std.Json(omit_empty)
+    priv architectures: Option<Vec<str>>
     @std.Json(omit_empty)
     priv timeout: Option<u64>
     @std.Json(omit_empty)
@@ -247,6 +248,18 @@ pub fn declare_lambda<E, C>(
 ) -> Function<E, C> needs { Infra } {
     let name = options.id.clone() ?? default_id.clone()
     let id = notation.checked_id("a function", name)
+    declare_function(id, options, Code.Bootstrap)
+    notation.Infra.add_function(signature.function(name, "Lambda", lambda_resource(id)))
+    Function { id }
+}
+
+priv enum Code {
+    Bootstrap
+    External(ExternalLambda)
+}
+
+priv fn declare_function(id: notation.Id, options: LambdaOptions, code: Code) needs { Infra } {
+    let name = id.text()
     let function = lambda_resource(id)
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
     let log_group = notation.output("$function:log-group", "logGroupName")
@@ -294,12 +307,40 @@ pub fn declare_lambda<E, C>(
             notation.value(":*"),
         ],
     })
-    notation.Infra.declare(notation.Resource {
-        id: "$function:zip",
-        kind: "std/fs/Zip",
-        group: group.clone(),
-        params: Map.new(),
-    })
+    let file = "$function:zip"
+    let runtime = "provided.al2023"
+    let handler = "bootstrap"
+    let architectures: Option<Vec<str>> = .Some(["arm64"])
+    match code {
+        .Bootstrap => notation.Infra.declare(notation.Resource {
+            id: file.clone(),
+            kind: "std/fs/Zip",
+            group: group.clone(),
+            params: Map.new(),
+        }),
+        .External(source) => {
+            runtime = source.runtime.clone()
+            architectures = .None
+            let module = match source.code {
+                .File(path) => {
+                    notation.zip(file, path, group)
+                    file_name(path)
+                },
+                .Zip(path) => {
+                    notation.file(file, path, group)
+                    file_name(path)
+                },
+                .Bundle(bundle) => {
+                    if bundle.platform != .Node {
+                        notation.Infra.refuse("$name needs a bundle for .Node")
+                    }
+                    file = bundle.resource()
+                    "index"
+                },
+            }
+            handler = "$module.${source.handler}"
+        },
+    }
     notation.Infra.declare(notation.Resource {
         id: function.clone(),
         kind: "aws/lambda/LambdaFunction",
@@ -307,18 +348,16 @@ pub fn declare_lambda<E, C>(
         params: notation.params(FunctionParams {
             role: notation.output("$function:role", "Arn"),
             package_type: "Zip",
-            code_file_path: notation.output("$function:zip", "filePath"),
-            code_sha256: notation.output("$function:zip", "fileSha256"),
-            // The code is a Linux program called `bootstrap`, which Lambda runs
-            // without a language runtime.
-            runtime: "provided.al2023",
-            handler: "bootstrap",
-            architectures: ["arm64"],
+            code_file_path: notation.output(file, "filePath"),
+            code_sha256: notation.output(file, "fileSha256"),
+            runtime,
+            handler,
+            architectures,
             timeout: options.timeout,
             memory_size: options.memory,
             logging_config: LoggingConfig { log_format: "Text", log_group },
         }),
-        depends_on: ["$function:role", "$function:zip", "$function:role-policy"],
+        depends_on: ["$function:role", file, "$function:role-policy"],
         generated_name: true,
     })
     if options.concurrency is .Some(reserved) {
@@ -332,8 +371,6 @@ pub fn declare_lambda<E, C>(
             }),
         })
     }
-    notation.Infra.add_function(signature.function(name, "Lambda", function))
-    Function { id }
 }
 
 /// Refuses a value that AWS would refuse. `owner` is what has the option.

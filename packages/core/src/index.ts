@@ -3,6 +3,7 @@ export * from "./config/deployment";
 export * from "./config/project";
 export * from "./provisioner";
 export * from "./orchestrator/graph";
+export { serveRequests } from "./orchestrator/line-protocol";
 export * from "./orchestrator/serve-graph";
 export * from "./orchestrator/serve-state";
 export * from "./utils/paths";

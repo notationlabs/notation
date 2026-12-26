@@ -75,6 +75,31 @@ runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256))
 | `memory` | Megabytes | 128 |
 | `concurrency` | Copies of the function that can run at the same time | No limit of its own |
 
+## External Lambda code
+
+Pass `aws.lambda` a file or a ZIP from another build. The path starts in the app's folder.
+
+```blood
+let lookup = aws.lambda(
+    id: "lookup",
+    code: .File("external/prices.py"),
+    runtime: "python3.12",
+    handler: "lookup",
+)
+api.get("/prices/{item}", lookup)
+```
+
+Deploy archives `prices.py` as `prices.py.zip` and sets the handler to `prices.lookup`. With `.Zip("external/prices.zip")`, it reads the archive as it is. The defaults are `nodejs22.x` and `handler`. The function receives Lambda's original event. Use `aws.lambda_for<Order>(..)` to give a queue or an event the type of the message the function expects.
+
+A bundle can include imported modules.
+
+```blood
+let code = notation.bundle(id: "prices", platform: .Node, entry: "external/prices.ts")
+let lookup = aws.lambda(id: "lookup", code: .Bundle(code))
+```
+
+The file packager and bundler use the [TypeScript CLI](/docs/config) so the same source produces the same archive in either version. You can pass `modules` to `notation.bundle`, a map of generated module names to their source. A bundle can start at any of those names.
+
 ## :workers: Worker options
 
 A Worker takes its parameters from the query string, the headers and the body. The Blood handler reads up to 1 MiB of JSON per request and returns 413 for a larger body.

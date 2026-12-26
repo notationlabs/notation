@@ -72,6 +72,16 @@ pub struct Resource {
     /// Whether deploy generates the resource's name in the cloud. Such a
     /// resource can be replaced by creating the new one first.
     pub generated_name: bool = false
+    /// Only the file builder needs the source of virtual modules. They don't
+    /// belong in the deployed params.
+    @std.Json(omit_empty)
+    pub build: Option<FileBuild> = .None
+}
+
+@derive(std.Json)
+pub struct FileBuild {
+    pub client: str
+    pub inputs: Map<str, std.json.Value>
 }
 
 /// The construct that a resource belongs to, such as `Lambda checkout`.
