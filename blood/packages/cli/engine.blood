@@ -85,19 +85,18 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
         units: move units, wanted: wanted.clone(), options: options.clone(), evaluation: move evaluation, rotate,
     })?
     // Delete retired instances only after the dependents have moved.
-    let in_code = [r.id.clone() for r in wanted.resources]
-    cleanup(State.records()?, in_code, false, options.concurrency)?
+    cleanup(State.records()?, wanted, false, options.concurrency)?
 }
 
 /// Deletes everything in the deployment.
-pub fn destroy(limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
-    with_lock() { destroy_locked(limit)? }?
+pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
+    with_lock() { destroy_locked(wanted, limit)? }?
 }
 
-priv fn destroy_locked(limit: u64) needs { Tools } fails { EngineError, PlanError } {
+priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
     check_records(records)?
-    cleanup(records, [], true, limit)?
+    cleanup(records, wanted, true, limit)?
 }
 
 priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } fails { EngineError } {

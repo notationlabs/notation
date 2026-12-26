@@ -12,6 +12,7 @@ pub enum Decision {
     DriftReplace
     DriftRecreate
     DeleteOrphan
+    KeepOrphan
     DeleteRetired
     Noop
 }
@@ -515,11 +516,8 @@ priv fn check_namespace_loss(
     }
 }
 
-priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } {
+priv fn check_records(records: Vec<Record>) fails { PlanError } {
     for record in records {
-        if record.category != "credential-source" {
-            let _ = kind_for(record.id, record.kind, record.params)?
-        }
         if record.kind == TOKEN && record.output.get_cloned("Value") is .Some(marker)
             && token_id(marker) != .Some(record.id.clone()) {
             fail PlanError { message: "Invalid credential marker for ${record.id}.Value in state" }
@@ -712,18 +710,22 @@ pub fn make_plan(
         }
     }
     plan_rotations(mut nodes, records, rotate)
-    for record in deletion_order(records)? {
-        if !delete_first.contains(record.id) {
+    let pending = sweep(records, in_code, false, wanted)?
+    for record in pending.order {
+        let keep = pending.kept.contains(record.id)
+        if !keep && !delete_first.contains(record.id) {
             plan_retired(record, mut nodes)?
         }
         if in_code.contains(record.id) {
             continue
         }
-        check_namespace_loss(record, Map.new(), false)?
+        if !keep {
+            check_namespace_loss(record, Map.new(), false)?
+        }
         nodes.push(PlanNode {
             id: record.id.clone(),
             kind: record.kind.clone(),
-            decision: .DeleteOrphan,
+            decision: if keep { .KeepOrphan } else { .DeleteOrphan },
             diff: .None,
             replace_fields: [],
             replace_order: .None,
@@ -754,6 +756,7 @@ pub fn decision_name(decision: Decision) -> str {
         .DriftReplace => "drift-replace",
         .DriftRecreate => "drift-recreate",
         .DeleteOrphan => "delete-orphan",
+        .KeepOrphan => "keep-orphan",
         .DeleteRetired => "delete-retired",
         .Noop => "noop",
     }
@@ -772,6 +775,7 @@ pub fn show_plan(plan: Plan) -> str {
             .Replace | .DriftReplace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
             .DriftRecreate => "±",
             .DeleteOrphan | .DeleteRetired => "-",
+            .KeepOrphan => "!",
             .Noop => "~",
         }
         let order = match node.replace_order {
@@ -780,6 +784,9 @@ pub fn show_plan(plan: Plan) -> str {
         }
         let label = if node.decision == .Noop { "rotate" } else { decision_name(node.decision) }
         out.push("$symbol $label ${node.kind} ${node.id}$order\n")
+        if node.decision == .KeepOrphan {
+            out.push("    This resource or one of its dependents has no registered provider.\n")
+        }
         for name in node.rotates {
             out.push("    $name gets a new value for its consumers\n")
         }
@@ -817,6 +824,11 @@ pub fn show_plan(plan: Plan) -> str {
     }
     out.push("Plan: ${count(plan, .Create)} to create, ${count(plan, .Update) + count(plan, .DriftUpdate)} to update, ")
     out.push("${count(plan, .Replace) + count(plan, .DriftReplace)} to replace, ${count(plan, .DriftRecreate)} to recreate, ")
-    out.push("${count(plan, .DeleteOrphan) + count(plan, .DeleteRetired)} to delete, ${count(plan, .Noop)} unchanged.")
+    out.push("${count(plan, .DeleteOrphan) + count(plan, .DeleteRetired)} to delete, ")
+    let kept = count(plan, .KeepOrphan)
+    if kept > 0 {
+        out.push("$kept to leave in place, ")
+    }
+    out.push("${count(plan, .Noop)} unchanged.")
     out
 }

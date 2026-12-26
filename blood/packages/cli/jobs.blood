@@ -116,8 +116,8 @@ priv fn apply_unit(
     }
 }
 
-priv fn delete_jobs(order: Vec<Record>) -> Vec<Job> {
-    let links = [Link { id: r.id.clone(), depends_on: r.needs() } for r in order]
+priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
+    let links = [Link { id: r.id.clone(), depends_on: edges.get_cloned(r.id) ?? [] } for r in order]
     let loops: Map<str, u64> = Map.new()
     let groups = components(links)
     for i in 0..groups.len() {
@@ -128,9 +128,16 @@ priv fn delete_jobs(order: Vec<Record>) -> Vec<Job> {
     let jobs: Vec<Job> = []
     let rules = Rules {}
     let index: Map<str, u64> = Map.new()
+    let previous: Map<u64, u64> = Map.new()
     for i in 0..order.len() {
         let record = order[i]
         let job = Job { id: record.id.clone() }
+        if loops.get_cloned(record.id) is .Some(group) {
+            if previous.get_cloned(group) is .Some(earlier) {
+                wait_for_job(mut job, earlier, false)
+            }
+            previous.insert(group, i)
+        }
         if record.kind == "cloudflare/r2/R2LifecycleRule" {
             rules.previous(mut job, i, record)
         }
@@ -179,9 +186,30 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
 }
 
 priv fn cleanup(
-    records: Vec<Record>, in_code: Vec<str>, destroying: bool, limit: u64,
+    records: Vec<Record>, wanted: notation.Manifest, destroying: bool, limit: u64,
 ) needs { Tools } fails { EngineError, PlanError } {
-    let order = deletion_order([r.clone() for r in records if !r.retired.is_empty() || !in_code.contains(r.id)])?
-    let jobs = delete_jobs(order)
-    run_jobs(jobs, limit, .Delete { order: move order, in_code: in_code.clone(), destroying })?
+    let in_code: Set<str> = Set.new()
+    if !destroying {
+        for resource in wanted.resources {
+            in_code.insert(resource.id.clone())
+        }
+    }
+    let pending = sweep(records, in_code, destroying, wanted)?
+    let order: Vec<Record> = []
+    for record in pending.order {
+        if pending.missing.get_cloned(record.id) is .Some(kept) {
+            Progress.event(Event {
+                level: "warn", event: "reconciler.orphan-deletion.skipped",
+                reason: "resource-type-not-registered",
+                workflow: if destroying { "destroy" } else { "deploy" },
+                resource_id: record.id.clone(), resource_type: record.kind.clone(),
+                kept_dependencies: .Some(move kept),
+            })
+        } else if !pending.kept.contains(record.id) {
+            order.push(record.clone())
+        }
+    }
+    let jobs = delete_jobs(order, pending.edges)
+    let moved = [id.clone() for id in in_code.items_view()]
+    run_jobs(jobs, limit, .Delete { order: move order, in_code: move moved, destroying })?
 }

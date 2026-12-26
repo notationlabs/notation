@@ -229,7 +229,7 @@ priv fn first_edges_if_chosen(resource: notation.Resource, chosen: Set<str>) -> 
     if chosen.contains(resource.id) { fixed_edges(resource) } else { resource.depends_on.clone() }
 }
 
-priv fn deploy_units(wanted: notation.Manifest) -> Vec<Unit> fails { PlanError } {
+priv fn deploy_units(wanted: notation.Manifest, destroying: bool = false) -> Vec<Unit> fails { PlanError } {
     let links = [Link { id: r.id.clone(), depends_on: r.depends_on.clone() } for r in wanted.resources]
     if (try in_order(links)) is .Ok(ids) {
         return [Unit { members: [id.clone()] } for id in ids]
@@ -269,6 +269,9 @@ priv fn deploy_units(wanted: notation.Manifest) -> Vec<Unit> fails { PlanError }
         let resource = resources.get_view(id) ?? continue
         if members.len() == 1 && !resource.depends_on.contains(id) {
             units.push(Unit { members: [id.clone()] })
+        } else if destroying {
+            // An undeployable cycle must still be removable.
+            units.push(Unit { members: members.clone() })
         } else {
             units.push(resolve_cycle(members, resources)?)
         }
@@ -323,29 +326,41 @@ pub fn wanted_in_order(wanted: notation.Manifest) -> Vec<notation.Resource> fail
     out
 }
 
-priv fn may_delete(id: str, ids: Vec<str>, records: Vec<Record>, only_blocking: bool) -> bool {
+@derive(Copy, Eq)
+priv enum DeleteEdges {
+    All
+    Blocking
+    Recorded
+}
+
+priv fn may_delete(
+    id: str, ids: Vec<str>, records: Vec<Record>, edges: Map<str, Vec<str>>,
+    consider: DeleteEdges,
+) -> bool {
     let target = record_of(records, id) ?? return true
     for peer in records {
-        if peer.id == id || !ids.contains(peer.id) || !peer.needs().contains(id) {
+        if peer.id == id || !ids.contains(peer.id) || !(edges.get_cloned(peer.id) ?? []).contains(id) {
             continue
         }
-        if !only_blocking {
+        if consider == .All {
             return false
         }
-        if kind_of(peer.kind, peer.params) is .Some(kind) && kind.blocks.contains(target.kind) {
+        if kind_of(peer.kind, peer.params) is .Some(kind) && kind.blocks.contains(target.kind)
+            && (consider != .Recorded || peer.needs().contains(id)) {
             return false
         }
     }
     true
 }
 
-pub fn deletion_order(records: Vec<Record>) -> Vec<Record> fails { PlanError } {
-    let order = levels([Link { id: r.id.clone(), depends_on: r.needs() } for r in records])?
+priv fn deletion_order(records: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Record> fails { PlanError } {
+    let order = levels([Link { id: r.id.clone(), depends_on: edges.get_cloned(r.id) ?? [] } for r in records])?
     let out: Vec<Record> = []
     let ids = order.remaining
     while !ids.is_empty() {
-        let next = ids.find({ id => may_delete(id, ids, records, false) })
-            ?? ids.find({ id => may_delete(id, ids, records, true) }) ?? ids[0].clone()
+        let next = ids.find({ id => may_delete(id, ids, records, edges, .All) })
+            ?? ids.find({ id => may_delete(id, ids, records, edges, .Blocking) })
+            ?? ids.find({ id => may_delete(id, ids, records, edges, .Recorded) }) ?? ids[0].clone()
         if record_of(records, next) is .Some(record) {
             out.push(move record)
         }

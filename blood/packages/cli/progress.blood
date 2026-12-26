@@ -18,6 +18,10 @@ pub struct Event {
     @std.Json(omit_empty)
     pub reason: str = ""
     @std.Json(omit_empty)
+    pub workflow: str = ""
+    @std.Json(omit_empty)
+    pub kept_dependencies: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
     pub replaced_dependency: str = ""
     @std.Json(omit_empty)
     pub error_message: str = ""
@@ -72,6 +76,9 @@ pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sy
         std.sync.Shared.with_mutex(access) { mut _guard =>
             if stream {
                 print_line(std.json.encode(change))
+            } else if change.kept_dependencies is .Some(kept) {
+                let suffix = if kept.is_empty() { "" } else { ". Kept ${std.text.join(kept, ", ")}" }
+                std.sys.Stdio.eprintln("! No provider to delete ${change.resource_id} (${change.resource_type})$suffix")
             } else if change.level == "warn" {
                 std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
             } else if change.event == "reconciler.source.notice" {

@@ -52,6 +52,7 @@ SQS can't turn an existing queue into a FIFO queue, so it is replaced. Its dead-
 | `-/+` | Deletes it, then creates its replacement |
 | `±` | Recreates a missing resource with its original name |
 | `-` | Deletes it, because it is no longer in the code |
+| `!` | Keeps it because this engine lacks a provider for it or one of its dependents |
 
 [The playground](/) draws the same plan.
 
@@ -70,6 +71,8 @@ notation deploy --live
 By default the CLI saves the deployment in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. Both CLIs also support [shared state](/docs/config). Use the same store when you [switch between the two](/docs/typescript).
 
 Both engines change up to 10 resources at once. Use `--concurrency 4` on deploy or destroy to lower that limit. If a queue fails to deploy, the function that needs it waits for the next deploy. Independent resources can still finish. During destroy the order reverses. If a mapping fails to delete, its queue stays in place.
+
+If you remove a resource and its provider together, plan can show `keep-orphan`. Deploy and destroy name the resource and the dependencies they left in place. To finish the cleanup, run with the provider that created the resource. A credential source can always be forgotten because removing its record leaves the secret alone.
 
 ## Choosing the engine
 

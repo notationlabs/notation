@@ -279,7 +279,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                destroy(request.options.concurrency)?
+                destroy(wanted, request.options.concurrency)?
             },
         }
     } catch {

@@ -1,0 +1,98 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{orphan-sweep,durable/destroy}.ts
+
+priv struct Sweep {
+    priv order: Vec<Record>
+    priv edges: Map<str, Vec<str>>
+    priv kept: Set<str> = Set.new()
+    priv missing: Map<str, Vec<str>> = Map.new()
+}
+
+priv fn keep_dependencies(id: str, edges: Map<str, Vec<str>>) -> Vec<str> {
+    let found: Set<str> = Set.new()
+    let pending = edges.get_cloned(id) ?? []
+    let i: u64 = 0
+    while i < pending.len() {
+        let next = pending[i].clone()
+        i += 1
+        if next != id && edges.get_view(next) is .Some(deps) && found.insert(next.clone()) {
+            pending.append_cloned(deps)
+        }
+    }
+    let names = [name.clone() for name in found.items_view()]
+    names.sort()
+    names
+}
+
+/// An orphan with no provider keeps its dependencies alive. Find all of
+/// them before any deletion, including references in an unfinished update
+/// and the dependencies of retired instances.
+priv fn sweep(
+    records: Vec<Record>, in_code: Set<str>, destroying: bool, wanted: notation.Manifest,
+) -> Sweep needs { Cloud } fails { PlanError } {
+    let edges: Map<str, Vec<str>> = Map.new()
+    let swept: Vec<Record> = []
+    for record in records {
+        if destroying || !in_code.contains(record.id) {
+            edges.insert(record.id.clone(), record.needs())
+        } else if !record.retired.is_empty() {
+            let dependencies: Vec<str> = []
+            for old in record.retired {
+                dependencies.append_cloned(old.depends_on)
+            }
+            edges.insert(record.id.clone(), move dependencies)
+        } else {
+            continue
+        }
+        if !destroying || !wanted.resources.any({ r => r.id == record.id }) {
+            swept.push(record.clone())
+        }
+    }
+    if destroying {
+        // Break ties as TypeScript does. Take the orphans first, then
+        // the resources in code in reverse deployment order.
+        swept = deletion_order(swept, edges)?
+        let units = deploy_units(wanted, true)?
+        units.reverse()
+        for unit in units {
+            for id in unit.members {
+                if record_of(records, id) is .Some(record) {
+                    swept.push(record.clone())
+                }
+            }
+        }
+        for resource in wanted.resources {
+            let parents = edges.get_cloned(resource.id) ?? []
+            for id in resource.depends_on {
+                if !parents.contains(id) {
+                    parents.push(id.clone())
+                }
+            }
+            edges.insert(resource.id.clone(), move parents)
+        }
+    }
+    let order = deletion_order(swept, edges)?
+    let result = Sweep { order, edges: move edges }
+    for record in result.order {
+        if record.category == "credential-source" || Cloud.kind(record.kind, record.params).is_some() {
+            continue
+        }
+        let dependencies = keep_dependencies(record.id, result.edges)
+        result.kept.insert(record.id.clone())
+        for id in dependencies {
+            result.kept.insert(id.clone())
+        }
+        result.missing.insert(record.id.clone(), move dependencies)
+    }
+    if !result.kept.is_empty() {
+        let steps = [r.clone() for r in result.order if !result.kept.contains(r.id) || result.missing.contains(r.id)]
+        result.order = move steps
+        for record in records {
+            if result.kept.contains(record.id) && !result.missing.contains(record.id) {
+                result.order.push(record.clone())
+            }
+        }
+    }
+    result
+}
