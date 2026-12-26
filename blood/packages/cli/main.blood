@@ -218,7 +218,7 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    Cloud, FrontEnd, State, Progress, std.sys.Process, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Process, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -275,7 +275,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
-    Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { CliError, EngineError } {
     if declared_app.stateless && !(request.command is .Compile | .Viz) {
         if !(request.command is .Deploy | .Watch) {
@@ -324,7 +324,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
 }
 
 priv fn blood_app(request: Request) needs {
-    Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -334,7 +334,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
+    std.tasks.Tasks, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -417,7 +417,7 @@ pub fn main() -> u8 needs {
             return in_project(root, args)?
         }
         let stream = request.json && (request.command is .Deploy | .Destroy)
-        provide { Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
+        provide { std.tasks.PoolTasks, Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
             start(request)?
         }
         0

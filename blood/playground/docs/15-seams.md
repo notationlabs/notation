@@ -79,4 +79,6 @@ The field left out of a placeholder must be optional and updatable. Its peers ca
 
 `Cloud.Fake` replaces only the calls. The planner, the order, the state and the recovery are the same code in both.
 
+For SQLite, both engines use the same lease. It lasts 60 seconds. Blood renews it every 15 seconds, even during a Docker build or a rollout. A write checks ownership inside the transaction. If the process stops, another deploy can take the lock after the lease expires.
+
 With [shared state](/docs/config), `State.Shared` sends reads and writes to the TypeScript client over pipes. That client uses the same WebSocket, store schemas and lease as a TypeScript deploy. It checks the record's version before changing it and releases the lock when the pipe closes.

@@ -83,13 +83,14 @@ pub fn Retired.has_key(
 }
 
 /// The records of a deployment.
-pub service State {
+pub shareable service State {
     fn records() -> Vec<Record> fails { EngineError }
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
     /// Stops other deploys of the same deployment until `unlock`.
-    fn lock() fails { EngineError }
+    /// A lease with a renewal interval needs a timer until the last write.
+    fn lock() -> Option<std.time.Duration> fails { EngineError }
     /// Check ownership before a cloud operation that has no preceding write.
     fn renew() fails { EngineError }
     fn unlock()
@@ -131,7 +132,7 @@ pub layer State.File(move path: str): State needs { std.sys.Fs } {
         save(file, [r.clone() for r in load(file)? if r.id != id])?
     }
 
-    fn lock() fails { EngineError } {
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
         try {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
             std.sys.Fs.close(std.sys.Fs.open("$file.lock", .CreateNew)?)?
@@ -140,6 +141,7 @@ pub layer State.File(move path: str): State needs { std.sys.Fs } {
                 message: "Another deploy is running. If it isn't, because it was stopped, delete $file.lock",
             },
         }
+        .None
     }
 
     fn renew() fails { EngineError } {}

@@ -8,10 +8,9 @@ const RECORDS: str = "notation/resource-state"
 
 const HOLDS: str = "notation/deployment-hold"
 
-/// How long the deployment stays locked after the last write. TypeScript renews
-/// a lease of 60 seconds from a timer. This engine renews it at each write, and
-/// a single operation in the cloud can take longer than that.
-const LEASE_MILLIS: i64 = 300000
+/// The same lease and renewal interval as deployment-hold.ts.
+const LEASE_MILLIS: i64 = 60_000
+const RENEW_MILLIS: i64 = 15_000
 
 /// Who is deploying. TypeScript reads and writes the same row.
 @derive(std.Json)
@@ -64,7 +63,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         ])?
     }
 
-    fn lock() fails { EngineError } {
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
         try { std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")? } catch {
             std.sys.IoError { .. } => fail EngineError { message: "could not make the folder of $file" },
         }
@@ -75,6 +74,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         if !free {
             fail EngineError { message: "Another deploy of $id is running. Run the command again when it has finished." }
         }
+        .Some(std.time.millis(RENEW_MILLIS))
     }
 
     fn renew() fails { EngineError } {

@@ -6,7 +6,7 @@ namespace notation.cli
 // at the first resource that fails.
 
 /// What an engine uses.
-pub bundle Tools = { Cloud, FrontEnd, State, Credentials, Progress, std.sys.Clock, std.sys.Random }
+pub bundle Tools = { Cloud, FrontEnd, State, Credentials, Progress, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
 
 pub struct DeployOptions {
     /// Whether to read each unchanged resource, and put back what was changed
@@ -41,13 +41,38 @@ pub fn generated_name(
     "$body$suffix"
 }
 
+/// A build or rollout can take several leases. The timer stops and joins
+/// before unlock. The next write still checks the holder inside its transaction.
+priv fn maintain_lease(lease: Option<std.time.Duration>) needs { State, std.tasks.Tasks } {
+    let .Some(interval) = lease else { return }
+    while (try std.tasks.sleep(interval)).is_ok() {
+        // Retry a failed heartbeat on the next tick, as the TypeScript CLI does.
+        if (try State.renew()).is_err() {
+            continue
+        }
+    }
+}
+
+@inline
+priv fn with_lock(body: () -> () fails E) needs { State, std.tasks.Tasks } fails { EngineError, E } {
+    let lease = State.lock()?
+    defer State.unlock()
+    scope {
+        let timer = fork { maintain_lease(lease) }
+        defer std.tasks.Task.cancel(move timer)
+        body()?
+    }
+}
+
 /// Makes the cloud match `wanted`.
 pub fn deploy(
     wanted: notation.Manifest,
     options: DeployOptions,
 ) needs { Tools } fails { EngineError, PlanError } {
-    State.lock()?
-    defer State.unlock()
+    with_lock() { deploy_locked(wanted, options)? }?
+}
+
+priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
     let _ = make_plan(records, wanted, options, true)?
     let evaluation = snapshot(wanted, records, true)?
@@ -80,8 +105,10 @@ pub fn deploy(
 
 /// Deletes everything in the deployment.
 pub fn destroy() needs { Tools } fails { EngineError, PlanError } {
-    State.lock()?
-    defer State.unlock()
+    with_lock() { destroy_locked()? }?
+}
+
+priv fn destroy_locked() needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
     check_records(records)?
     for record in deletion_order(records)? {
