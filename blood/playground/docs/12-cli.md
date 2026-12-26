@@ -5,12 +5,15 @@ Run the CLI in the folder that has `package.blood`.
 | Command | What it does |
 |---|---|
 | `notation compile` | Builds the app without deploying it |
+| `notation viz` | Prints a link to a Mermaid diagram of the resources and their dependencies |
 | `notation plan` | Shows what deploy will change |
 | `notation deploy` | Creates, updates and deletes resources to match the code |
 | `notation destroy` | Deletes every resource in the stage |
 | `notation state deploy --live` | Provisions the shared store declared in `notation.config.ts` |
 
 `--stage prod` uses another stage. `notation plan --json` prints the plan as JSON.
+
+`viz` puts the diagram in the link. The link contains resource types, IDs and group names, so check those before sharing it. The command doesn't open a browser.
 
 ## Plan
 
