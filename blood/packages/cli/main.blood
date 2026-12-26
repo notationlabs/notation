@@ -217,7 +217,21 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
     wanted
 }
 
-priv fn run(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process } fails { CliError } {
+priv fn run(request: Request, wanted: notation.Manifest) needs {
+    Cloud, FrontEnd, State, Progress, std.sys.Process, std.sys.Clock, std.sys.Random
+} fails { CliError, EngineError } {
+    let reading = request.command is .Deploy | .Watch | .Plan
+    let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
+    if active && !request.live {
+        fail .Failed("Reading credential sources needs --live")
+    }
+    let client = wanted.typescript_cli.clone()
+    provide { Credentials.Session(move client, active) } {
+        execute(request, wanted)?
+    }
+}
+
+priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {

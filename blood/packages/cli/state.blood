@@ -10,6 +10,8 @@ pub struct Record {
     pub id: str
     @std.Json(rename: "type")
     pub kind: str
+    @std.Json(omit_empty, rename: "kind")
+    pub category: str = ""
     /// The package that has the type.
     pub provider: str
     pub group: Option<notation.Group>

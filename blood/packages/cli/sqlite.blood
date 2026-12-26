@@ -169,10 +169,8 @@ priv fn read_record(state: str) -> Record fails { EngineError } {
         std.json.Bad { .. } => fail EngineError { message: "a record in the state is not JSON" },
     }
     let id = notation.at(value, "id").as_str() ?? ""
-    if value.get_view("kind").is_some() {
-        fail EngineError {
-            message: "$id is the source of a credential, which only the TypeScript CLI can deploy for now",
-        }
+    if value.get_view("kind") is .Some(category) && category.as_str() != .Some("credential-source") {
+        fail EngineError { message: "$id has an unknown record kind" }
     }
     std.json.decode<Record>(from_durable(value).encode()) catch {
         std.json.Bad { .. } => fail EngineError { message: "the state has a record of $id that notation can't read" },

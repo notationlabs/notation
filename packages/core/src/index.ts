@@ -6,6 +6,7 @@ export * from "./orchestrator/graph";
 export { serveRequests } from "./orchestrator/line-protocol";
 export * from "./orchestrator/serve-graph";
 export * from "./orchestrator/serve-state";
+export * from "./orchestrator/serve-sources";
 export * from "./utils/paths";
 export * from "./visualiser/chart";
 export * from "./orchestrator/resource";

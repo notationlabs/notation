@@ -368,16 +368,16 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     out
 }
 
-/// The names of the secrets that the version has, if it doesn't have all the
-/// secrets of the code. Each name has the value `null`, as Cloudflare never
-/// returns a value, and the values in the code must not get into the state.
+/// Cloudflare returns names only. Keep each present secret's marker so
+/// that drift detection can tell which secret went missing.
 priv fn missing_secrets(i: notation.Instance, version: std.json.Value) -> Option<std.json.Value> {
     let there = secret_names(version)
     let out: Map<str, std.json.Value> = Map.new()
     let declared = notation.members(cloudflare.param(i, "Secrets"))
     for name in declared.keys_view() {
         if there.contains(name) {
-            out.insert(name.clone(), .Null)
+            let value = declared.get_cloned(name) ?? .Null
+            out.insert(name.clone(), if value.get_view("$$credential").is_some() { value } else { .Null })
         }
     }
     if out.len() == declared.len() { .None } else { .Some(notation.value(out)) }

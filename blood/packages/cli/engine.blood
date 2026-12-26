@@ -6,7 +6,7 @@ namespace notation.cli
 // at the first resource that fails.
 
 /// What an engine uses.
-pub bundle Tools = { Cloud, FrontEnd, State, Progress, std.sys.Clock, std.sys.Random }
+pub bundle Tools = { Cloud, FrontEnd, State, Credentials, Progress, std.sys.Clock, std.sys.Random }
 
 pub struct DeployOptions {
     /// Whether to read each unchanged resource, and put back what was changed
@@ -132,6 +132,10 @@ priv fn delete_instance(i: notation.Instance) needs { Cloud, State, Progress } f
 }
 
 priv fn delete_record(record: Record, dependency: str = "") needs { Tools } fails { EngineError } {
+    if record.category == "credential-source" {
+        State.remove(record.id)?
+        return
+    }
     let i = record.instance()
     let detail = OperationDetail {
         reason: if dependency.is_empty() { "" } else { "dependency-replaced" },
@@ -211,8 +215,15 @@ priv fn apply(
             }
         }
     }
-    let kind = kind_for(resource.id, resource.kind, params)?
     let found = record_of(records, resource.id)
+    if is_source(resource.kind) {
+        apply_source(wanted, resource, params, found)?
+        return
+    }
+    validate_secrets(notation.Instance {
+        id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
+    })?
+    let kind = kind_for(resource.id, resource.kind, params)?
     if found is .Some(record) && record.last_operation == .Creating {
         found = recover(record)?
     }
@@ -267,7 +278,7 @@ priv fn apply(
         return
     }
     if change.decision.updates() {
-        update(resource, record, params, change.names)?
+        update(resource, record, params, change)?
         return
     }
     let order = change.order ?? .DeleteFirst
@@ -346,6 +357,9 @@ priv fn give_name(
 /// Deploy comes to them later, and makes them again.
 priv fn delete_blockers(record: Record) needs { Tools } fails { EngineError } {
     for other in State.records()? {
+        if other.category == "credential-source" {
+            continue
+        }
         let kind = Cloud.kind(other.kind, other.params) ?? fail EngineError { message: "Unknown type ${other.kind} of ${other.id}" }
         if other.depends_on.contains(record.id) && kind.blocks.contains(record.kind) {
             delete_blockers(other)?
@@ -376,18 +390,19 @@ priv fn create(
         last_operation_at: now(),
         retired: retired.clone(),
     }
+    let i = record.instance()
+    i.params = params.clone()
+    let sent = for_write(i, Map.new<str, std.json.Value>())?
     // If deploy stops during the create, the next one finds this and looks for
     // the resource.
     State.write(record)?
-    let i = record.instance()
-    i.params = params.clone()
     operation(i, "create", "start")
     let taken_over = false
     try {
         if generated_file(resource.kind) {
             FrontEnd.write_file(resource, params) catch { EngineError { message } => fail notation.Fault.Refused(message) }
         }
-        record.output = Cloud.create(i)?
+        record.output = Cloud.create(sent) catch { fault => fail scrub_fault(fault, sent) }
         record.needs_read = true
     } catch {
         notation.Fault.Exists(text) => {
@@ -434,12 +449,19 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
             fault => fail failed(i, "read", fault),
         }
         let next = record.clone()
+        // The read can omit write-only fields. Keep the markers we just
+        // sent, and let the provider override every field it did return.
+        for (name, value) in entries(record.params) {
+            if !outputs.contains(name) {
+                outputs.insert(name.clone(), value.clone())
+            }
+        }
         for (name, value) in entries(record.output) {
             if !outputs.contains(name) {
                 outputs.insert(name.clone(), value.clone())
             }
         }
-        next.output = move outputs
+        next.output = saved(record.kind, outputs)
         next.needs_read = false
         next.pending_update = .None
         State.write(next)?
@@ -479,14 +501,19 @@ priv fn update(
     resource: notation.Resource,
     record: Record,
     params: Map<str, std.json.Value>,
-    changed: Vec<str>,
+    change: Change,
 ) needs { Tools } fails { EngineError } {
+    let changed = change.names
     let before = record.clone()
     before.pending_update = .Some(PendingUpdate {
         depends_on: resource.depends_on.clone(),
         fields: changed.clone(),
     })
-    State.write(before)?
+    let output = record.output.clone()
+    // A removed param must disappear from output too.
+    for name in record.params.keys_view() {
+        let _ = output.remove(name)
+    }
     let next = Record {
         id: resource.id.clone(),
         kind: resource.kind.clone(),
@@ -494,20 +521,28 @@ priv fn update(
         group: resource.group.clone(),
         config: saved(resource.kind, config_of(resource, params)),
         params: saved(resource.kind, params),
-        output: record.output.clone(),
+        output: move output,
         depends_on: resource.depends_on.clone(),
         last_operation: .Update,
         last_operation_at: now(),
         needs_read: true,
         retired: record.retired.clone(),
     }
-    let i = next.instance()
+    let i = record.instance()
     i.params = params.clone()
+    let previous = record.params.clone()
+    if change.decision == .DriftUpdate || record.pending_update.is_some() {
+        for name in changed {
+            let _ = previous.remove(name)
+        }
+    }
+    let sent = for_write(i, previous)?
+    State.write(before)?
     operation(i, "update", "start")
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(i, changed)? } catch { fault => fail failed(i, "update", fault) }
+    try { Cloud.update(sent, changed)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent)) }
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")

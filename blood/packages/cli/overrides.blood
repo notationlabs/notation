@@ -57,6 +57,9 @@ priv fn check_overrides(
         if !wanted.resources.any({ r => r.id == id }) {
             fail PlanError { message: "$id is no longer in the code. Deploy will delete it." }
         }
+        if record.category == "credential-source" {
+            fail PlanError { message: "Cannot replace $id. It is a credential source." }
+        }
         if record.last_operation == .Creating {
             fail PlanError { message: "Run deploy without --replace to finish creating $id first" }
         }

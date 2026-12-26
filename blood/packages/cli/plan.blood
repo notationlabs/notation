@@ -190,12 +190,14 @@ pub fn resolve(
     value: std.json.Value,
     known: Map<str, notation.Instance>,
 ) -> std.json.Value needs { Cloud } {
-    if value.get_view("$$output") is .Some(of) {
-        let id = notation.at(of, "resource").as_str() ?? ""
-        let name = notation.at(of, "name").as_str() ?? ""
-        return match known.get_cloned(id) {
-            .Some(instance) => Cloud.output(instance, name) ?? unknown(),
-            .None => unknown(),
+    for key in ["$$output", "$$credential"] {
+        if value.get_view(key) is .Some(of) {
+            let id = notation.at(of, "resource").as_str() ?? ""
+            let name = notation.at(of, "name").as_str() ?? ""
+            return match known.get_cloned(id) {
+                .Some(instance) => Cloud.output(instance, name) ?? unknown(),
+                .None => unknown(),
+            }
         }
     }
     if value.get_view("$$text") is .Some(parts) {
@@ -422,6 +424,9 @@ pub fn kind_for(
 }
 
 priv fn check_type(resource: notation.Resource, record: Record) fails { PlanError } {
+    if (record.category == "credential-source") != is_source(resource.kind) {
+        fail PlanError { message: "${resource.id} changed between a credential source and a resource" }
+    }
     if record.kind != resource.kind {
         fail PlanError {
             message: "${resource.id} is deployed as ${record.kind}, and the code makes it ${resource.kind}. Give the new resource another id.",
@@ -450,6 +455,9 @@ pub fn check_change(
 /// the new code may have removed the settings that make a change unsafe.
 priv fn check_records(records: Vec<Record>) needs { Cloud } fails { PlanError } {
     for record in records {
+        if record.category == "credential-source" {
+            continue
+        }
         let _ = kind_for(record.id, record.kind, record.params)?
         if record.kind == "cloudflare/workers/WorkerScript" {
             try {
@@ -501,7 +509,7 @@ pub fn make_plan(
     wanted: notation.Manifest,
     options: DeployOptions,
     applying: bool,
-) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress } fails { PlanError, EngineError } {
+) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     check_records(records)?
     check_overrides(options, deployment, records, wanted, applying)?
@@ -525,9 +533,32 @@ pub fn make_plan(
             params: FrontEnd.params(resource, known)?,
             depends_on: resource.depends_on.clone(),
         }
-        let kind = kind_for(resource.id, resource.kind, node.params)?
-        if record_of(records, resource.id) is .Some(record) {
+        let previous = record_of(records, resource.id)
+        if previous is .Some(record) {
             check_type(resource, record)?
+        }
+        let instance = notation.Instance {
+            id: resource.id.clone(), kind: resource.kind.clone(), params: node.params.clone(), outputs: Map.new(),
+        }
+        validate_secrets(instance)?
+        if is_source(resource.kind) {
+            if applying || has_unknown(notation.value(node.params)) {
+                let _ = known.remove(resource.id)
+                if previous.is_some() {
+                    node.decision = .Update
+                }
+            } else {
+                let source = read_source(wanted, instance, previous, true)?
+                node.decision = source.decision
+                node.diff = source.diff.clone()
+                instance.outputs = source.output.clone()
+                known.insert(resource.id.clone(), move instance)
+            }
+            nodes.push(move node)
+            continue
+        }
+        let kind = kind_for(resource.id, resource.kind, node.params)?
+        if previous is .Some(record) {
             if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
                 let _ = node.params.remove(rule.param)
             }

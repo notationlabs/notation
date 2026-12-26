@@ -92,7 +92,7 @@ With `.Hmac`, set the same `NOTATION_TRACK_KEY` on every machine that plans or d
 | `notation.one_password(id: .., reference: ..)` | A field such as `op://vault/item/credential` |
 | `notation.infisical(id: .., project_id: .., environment: .., key: ..)` | A shared secret, with an optional `path` |
 
-Install the corresponding provider, `@notation/std`, `@notation/1password` or `@notation/infisical`. The reference goes into the graph. The state record holds the revision and a versioned marker.
+Both engines use the source client from `@notation/cli`. Install the corresponding provider, `@notation/std`, `@notation/1password` or `@notation/infisical`. The reference goes into the graph. The state record holds the revision and a versioned marker. Run with `--live` to read the source. Plan compares revisions. Deploy requests the value only for a write that needs it. Destroy forgets the reference and leaves the source alone.
 
 ## Stateless apps
 

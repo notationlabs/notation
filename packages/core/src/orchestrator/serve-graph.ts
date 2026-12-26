@@ -50,7 +50,7 @@ export async function serveGraph(
 ): Promise<void> {
   if (state === false) {
     throw new Error(
-      "The deployment graph requires state. This project is stateless.",
+      "A stateless project needs deploy --live --engine typescript.",
     );
   }
   if (typeof state === "object" && !state.url) {
@@ -133,11 +133,15 @@ async function planParams(
 
 function assertPortable(resource: BaseResource) {
   if (
-    resource.kind === "credential-source" ||
-    resource.getOutputRefs().some(isCredentialRef)
+    resource
+      .getOutputRefs()
+      .some(
+        (ref) =>
+          isCredentialRef(ref) && ref.resource.kind !== "credential-source",
+      )
   ) {
     throw new Error(
-      `${resource.id} uses a credential, which only the TypeScript engine can deploy`,
+      `${resource.id} uses a generated credential. Select --engine typescript`,
     );
   }
 }

@@ -1,6 +1,7 @@
 import {
   buildFile,
   serveGraph,
+  serveSources,
   serveRequests,
   setConfigFile,
   type Deployment,
@@ -18,6 +19,16 @@ export async function graph(deployment: Deployment, build = true) {
       await compile(deployment);
     }
     await serveGraph(deployment, { input: process.stdin, write });
+  } finally {
+    restore();
+  }
+}
+
+export async function sources() {
+  setConfigFile("notation.config.ts");
+  const { write, restore } = redirectStdoutToStderr();
+  try {
+    await serveSources({ input: process.stdin, write });
   } finally {
     restore();
   }

@@ -39,6 +39,7 @@ This page lists what each part of the Blood version replaces.
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |
 | `sources.Env` and `sources.Dotenv` | [`notation.env` and `notation.dotenv`](/docs/config) |
+| `Secrets: { KEY: source.credentials.value }` | `secrets` in `WorkerOptions`, a map of `notation.Credential` values |
 | `state: false` | `stateless: true` in `notation.App`, with the TypeScript engine |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 
@@ -116,5 +117,5 @@ node examples/shop/typescript/compare.mjs
 ## Not in Blood yet
 
 - **Worker bindings** other than KV.
-- **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
-- **Credentials on the Blood engine.** For now use `--engine typescript` for credential sources and Worker secrets.
+- **Other resources:** Durable Objects, containers and account tokens. R2 has operations, but no function that declares a bucket.
+- **Generated credentials.** Use `--engine typescript` for rotation and `--credential`.

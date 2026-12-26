@@ -21,6 +21,10 @@ pub struct Event {
     @std.Json(omit_empty)
     pub error_message: str = ""
     @std.Json(omit_empty)
+    pub message: str = ""
+    @std.Json(omit_empty)
+    pub credential: str = ""
+    @std.Json(omit_empty)
     pub decision: Option<Decision> = .None
     @std.Json(omit_empty)
     pub replace_fields: Vec<ReplaceField> = []
@@ -57,6 +61,8 @@ pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sy
     fn event(change: Event) {
         if stream {
             print_line(std.json.encode(change))
+        } else if change.level == "warn" {
+            std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
         } else if reporting && pretty_event(change) is .Some(text) {
             print_line(text)
         }
@@ -96,6 +102,7 @@ priv struct OperationDetail {
     priv reason: str = ""
     priv dependency: str = ""
     priv error: str = ""
+    priv credential: str = ""
 }
 
 priv fn operation(
@@ -114,6 +121,7 @@ priv fn operation(
         reason: detail.reason.clone(),
         replaced_dependency: detail.dependency.clone(),
         error_message: detail.error.clone(),
+        credential: detail.credential.clone(),
     })
 }
 

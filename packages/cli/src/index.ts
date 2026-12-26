@@ -4,7 +4,7 @@ import { compile } from "./compile";
 import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
-import { graph, buildFiles } from "./graph";
+import { graph, buildFiles, sources } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
@@ -208,6 +208,7 @@ program
 program
   .command("graph")
   .addOption(new Option("--files").hideHelp())
+  .addOption(new Option("--sources").hideHelp())
   .option("--no-compile", "read an existing build")
   .option(...configOption)
   .option(...stageOption)
@@ -215,6 +216,10 @@ program
     "Print the resource graph as JSON, then read questions about params",
   )
   .action(async (options) => {
+    if (options.sources) {
+      await sources();
+      return;
+    }
     if (options.files) {
       await buildFiles();
       return;
