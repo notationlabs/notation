@@ -1,11 +1,18 @@
 Review the change between the commit `base.sha` in your input and `HEAD`. The change adds a resource for the blueprint that the issue names.
 
+Run this command before you run a test or a typecheck:
+
+```sh
+pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+```
+
 Reply with `fix` if:
 
 - The change has a bug.
 - The resource breaks a rule in the section "Protecting data and live resources" of `skills/implementing-a-blueprint/SKILL.md`.
-- The end-to-end tests do not cover the cases in step 5 of "Implementing a blueprint" in the same file.
+- The end-to-end tests do not cover the cases in step 5 of "Implementing a blueprint" in the same file. The job doesn't run tests with the tag `cost`, and leaves them out of the results that you get.
+- The change adds a claim about Cloudflare, in a comment or in the docs, that neither the blueprint nor the builder's summary supports.
 
 Do not reply with `fix` because of style or wording.
 
-Do not call the Cloudflare API.
+Do not call the Cloudflare API. Do not put the account's ID or the names of its other resources in your summary.

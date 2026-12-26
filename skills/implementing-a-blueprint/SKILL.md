@@ -44,7 +44,13 @@ The resource is notation's code and is edited by hand. The generator only writes
 5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, a change, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. The e2e tests are skipped without credentials and the run still passes, so check that they ran.
 6. When the e2e test passes, open the PR as a draft, so that CI runs the full suite while you review. On your machine, run only the tests that the change affects.
 7. Review and finish the PR as the execute-plan skill describes. If the resource changed after the last e2e run, run it again. Don't merge a resource whose e2e test hasn't passed.
-8. Report each fact you needed that the blueprint lacked, and any blueprint work that is still running.
+8. Report each fact you needed that the blueprint lacked, with the call, the response and the test that proves it. A claim about the provider in a comment or in the docs needs the same evidence, or a fact in the blueprint. Also report any blueprint work that is still running.
+
+### Working in a live account
+
+The test account may also run production. Don't change or delete anything that you didn't create, and delete everything that you did create. Don't create anything that is billed, and don't run tests with the tag `cost`. Give these rules to each subagent that calls the provider.
+
+The repository is public. Don't put the account's ID or the names of its other resources in code, commits or pull requests.
 
 ### Protecting data and live resources
 

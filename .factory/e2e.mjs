@@ -41,6 +41,8 @@ if (!run("pnpm", ["install", ...install]) || !run("pok", ["build"])) {
   report([{ name: "Install and build", status: "failed" }]);
 }
 
+// Factory asks for a repair when a test is skipped, so the tests that this filter leaves out aren't reported.
+const excludedTags = ["cost", "bench"];
 const output = join(mkdtempSync(join(tmpdir(), "e2e-")), "results.json");
 const passed = run("pnpm", [
   "exec",
@@ -49,7 +51,7 @@ const passed = run("pnpm", [
   "--config",
   "vitest.e2e.config.ts",
   "--tags-filter",
-  "!cost && !bench",
+  excludedTags.map((tag) => `!${tag}`).join(" && "),
   "--reporter=default",
   "--reporter=json",
   `--outputFile.json=${output}`,
@@ -59,7 +61,8 @@ const passed = run("pnpm", [
 const tests = [];
 for (const file of JSON.parse(readFileSync(output, "utf8")).testResults) {
   const path = relative(process.cwd(), file.name);
-  for (const { fullName, status } of file.assertionResults) {
+  for (const { fullName, status, tags } of file.assertionResults) {
+    if (tags.some((tag) => excludedTags.includes(tag))) continue;
     tests.push({
       name: `${path}: ${fullName}`,
       status: ["passed", "failed"].includes(status) ? status : "skipped",
@@ -73,6 +76,8 @@ for (const file of JSON.parse(readFileSync(output, "utf8")).testResults) {
     tests.push({ name: `${path}: setup and cleanup`, status: "failed" });
   }
 }
+if (!tests.length)
+  tests.push({ name: "At least one end-to-end test runs", status: "failed" });
 if (!passed && !tests.some(({ status }) => status === "failed"))
   tests.push({ name: "vitest", status: "failed" });
 report(tests);
