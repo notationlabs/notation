@@ -22,6 +22,7 @@ export async function graph(
   deployment: Deployment,
   build = true,
   applyStateless = false,
+  providers?: "plan" | "apply",
 ) {
   const { write, restore } = redirectStdoutToStderr();
   try {
@@ -32,6 +33,7 @@ export async function graph(
       deployment,
       { input: process.stdin, write },
       applyStateless,
+      providers,
     );
   } finally {
     restore();

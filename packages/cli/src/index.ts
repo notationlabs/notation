@@ -216,6 +216,9 @@ program
   .command("graph")
   .addOption(new Option("--files").hideHelp())
   .addOption(new Option("--sources").hideHelp())
+  .addOption(
+    new Option("--providers <mode>").choices(["plan", "apply"]).hideHelp(),
+  )
   .addOption(new Option("--apply-stateless").hideHelp())
   .addOption(new Option("--blood-stateless").hideHelp())
   .option("--no-compile", "read an existing build")
@@ -240,7 +243,12 @@ program
     const deployment = resolveDeployment(await load(options), {
       stage: options.stage,
     });
-    await graph(deployment, options.compile, options.applyStateless);
+    await graph(
+      deployment,
+      options.compile,
+      options.applyStateless,
+      options.providers,
+    );
   });
 
 program

@@ -16,6 +16,7 @@ import type { StateNode } from "@notation/state";
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
+import { providerSession, type ProviderRequest } from "./serve-providers";
 import { serveStateless } from "./serve-stateless";
 
 /** The first line that `serveGraph` writes. */
@@ -68,6 +69,7 @@ export async function serveGraph(
   { entryPoint, app, stage, state }: Deployment,
   channel: Channel,
   applyStateless = false,
+  providers?: "plan" | "apply",
 ): Promise<void> {
   const scope = { app, stage };
   const { resources } = await getResourceGraph(entryPoint, scope, {
@@ -106,36 +108,45 @@ export async function serveGraph(
     }
     return;
   }
-  await serveRequests<ParamsRequest | WriteFileRequest | CheckRequest>(
-    channel,
-    async (request) => {
-      if ("check" in request) {
-        const resource = resources.find(({ id }) => id === request.id);
-        if (!resource) {
-          throw new Error(`The app has no resource ${request.id}`);
-        }
-        await validateParams(resource, request.check, "deploy", {
-          partial: request.partial,
-        });
-        return {};
+  const provider = providers && providerSession(resources, scope, providers);
+  await serveRequests<
+    | ParamsRequest
+    | WriteFileRequest
+    | CheckRequest
+    | { provider: ProviderRequest }
+  >(channel, async (request) => {
+    if ("provider" in request) {
+      if (!provider) {
+        throw new Error("Provider operations need a deployment session");
       }
-      if ("write" in request) {
-        const resource = resources.find(({ id }) => id === request.id);
-        if (
-          !resource ||
-          (resource.type !== "std/fs/Zip" &&
-            resource.type !== "build/bundle/Bundle")
-        ) {
-          throw new Error(`No build output for ${request.id}`);
-        }
-        const params = await resource.getParams();
-        return await buildFile(resource.id, params, request.write, () =>
-          resource.create(params, {} as never),
-        );
+      return provider(request.provider);
+    }
+    if ("check" in request) {
+      const resource = resources.find(({ id }) => id === request.id);
+      if (!resource) {
+        throw new Error(`The app has no resource ${request.id}`);
       }
-      return resolveParams(resources, request);
-    },
-  );
+      await validateParams(resource, request.check, "deploy", {
+        partial: request.partial,
+      });
+      return {};
+    }
+    if ("write" in request) {
+      const resource = resources.find(({ id }) => id === request.id);
+      if (
+        !resource ||
+        (resource.type !== "std/fs/Zip" &&
+          resource.type !== "build/bundle/Bundle")
+      ) {
+        throw new Error(`No build output for ${request.id}`);
+      }
+      const params = await resource.getParams();
+      return await buildFile(resource.id, params, request.write, () =>
+        resource.create(params, {} as never),
+      );
+    }
+    return resolveParams(resources, request);
+  });
 }
 
 type CheckRequest = {
