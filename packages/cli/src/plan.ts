@@ -58,7 +58,9 @@ export async function plan(
     let result: Plan;
     const { restore } = redirectStdoutToStderr();
     try {
-      await compile(deployment, { logger });
+      if (!deployment.declare) {
+        await compile(deployment, { logger });
+      }
       result = await withDeployCommands(deployment, opts.config, () =>
         planApp({ deployment, emit, overrides: opts.overrides }),
       );
@@ -70,7 +72,9 @@ export async function plan(
   }
 
   const emit = createPrettyRenderer(logger);
-  await compile(deployment, { logger });
+  if (!deployment.declare) {
+    await compile(deployment, { logger });
+  }
   logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
   const result = await withDeployCommands(deployment, opts.config, () =>
     planApp({ deployment, emit, overrides: opts.overrides }),
@@ -114,6 +118,9 @@ export async function withDeployCommands<T>(
 /** `--config` when it is given, and `--stage`, for a printed command. */
 export function targetFlags(deployment: Deployment, config?: string): string {
   const stage = `--stage ${shellQuote(deployment.stage)}`;
+  if (deployment.declare) {
+    return `--live --engine typescript ${stage}`;
+  }
   return config === undefined
     ? stage
     : `--config ${shellQuote(config)} ${stage}`;

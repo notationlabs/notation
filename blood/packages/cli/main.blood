@@ -13,6 +13,10 @@ notation destroy   delete every resource in the stage
 notation state deploy --live   provision the store in notation.config.ts
 
 --stage <name>   use another stage
+--engine blood|typescript   choose the reconciler for a live app
+--credential <id.name@hash=variable>   supply a credential to the TypeScript engine
+--concurrency <count>   limit parallel operations on the TypeScript engine
+--pretty         print human-readable TypeScript output
 --json           print the plan as JSON
 --live           use the real cloud
 --no-compile     deploy from the last build
@@ -72,6 +76,7 @@ priv struct Request {
     /// so that nobody deploys by mistake.
     priv live: bool
     priv reuse: bool = false
+    priv typescript: Option<Vec<str>> = .None
 }
 
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
@@ -81,10 +86,30 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let live = false
     let reuse = false
     let options = DeployOptions {}
+    let engine: Option<str> = .None
+    let extra: Option<str> = .None
+    let forwarded: Vec<str> = []
     let i: u64 = 0
     while i < args.len() {
         let word = args[i].clone()
-        if word == "--json" {
+        let first = i
+        if word == "--engine" {
+            i += 1
+            let choice = args.get_cloned(i) ?? fail .Usage("--engine needs blood or typescript")
+            if engine.is_some() || (choice != "blood" && choice != "typescript") {
+                fail .Usage("choose one engine, blood or typescript")
+            }
+            engine = .Some(move choice)
+        } else if word == "--credential" || word == "--concurrency" {
+            extra = .Some(word.clone())
+            i += 1
+            let value = args.get_cloned(i) ?? fail .Usage("$word needs a value")
+            if value.is_empty() || value.starts_with("--") {
+                fail .Usage("$word needs a value")
+            }
+        } else if word == "--pretty" {
+            extra = .Some(word.clone())
+        } else if word == "--json" {
             json = true
         } else if word == "--live" {
             live = true
@@ -109,11 +134,27 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         } else if word.starts_with("-") {
             fail .Usage("unknown option $word")
         } else {
-            words.push(move word)
+            words.push(word.clone())
+        }
+        if word.starts_with("-") && word != "--engine" && word != "--live" {
+            for j in first..i + 1 {
+                forwarded.push(args[j].clone())
+            }
         }
         i += 1
     }
     let name = std.text.join(words, " ")
+    let typescript: Option<Vec<str>> = .None
+    if engine is .Some("typescript") {
+        if !live || !(name == "deploy" || name == "plan" || name == "destroy" || name == "watch") {
+            fail .Usage("--engine typescript needs plan, deploy, destroy or watch with --live")
+        }
+        let command: Vec<str> = [name.clone()]
+        command.append_move(move forwarded)
+        typescript = .Some(move command)
+    } else if extra is .Some(flag) {
+        fail .Usage("$flag needs --engine typescript")
+    }
     if reuse && (name != "deploy" || !live) {
         fail .Usage("--no-compile needs deploy --live")
     }
@@ -126,17 +167,17 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         fail .Usage("only plan and deploy accept replacement options")
     }
     if name == "plan" {
-        return Request { command: .Plan { json }, stage, live, options }
+        return Request { command: .Plan { json }, stage, live, options, typescript }
     }
-    if json {
-        fail .Usage("only plan has --json")
+    if json && typescript.is_none() {
+        fail .Usage("only plan has --json on the Blood engine")
     }
     if name == "compile" {
         return Request { command: .Compile, stage, live, options }
     }
     if name == "watch" {
         options.detect_drift = false
-        return Request { command: .Watch, stage, live, options }
+        return Request { command: .Watch, stage, live, options, typescript }
     }
     if name == "dashboard" {
         return Request { command: .Dashboard, stage, live, options }
@@ -151,10 +192,10 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         return Request { command: .DeployState, stage, live, options }
     }
     if name == "deploy" {
-        return Request { command: .Deploy, stage, live, options, reuse }
+        return Request { command: .Deploy, stage, live, options, reuse, typescript }
     }
     if name == "destroy" {
-        return Request { command: .Destroy, stage, live, options }
+        return Request { command: .Destroy, stage, live, options, typescript }
     }
     fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" })
 }
@@ -231,6 +272,10 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
     } else {
         declared_app.clone()
     }
+    if request.typescript is .Some(args) {
+        run_typescript(wanted, args, request.command is .Watch)?
+        return
+    }
     if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard) {
         let args = state_args(wanted, shared)
         let client = wanted.typescript_cli.clone()
@@ -295,6 +340,10 @@ priv fn start(args: Vec<str>) needs {
         if !request.live && !(request.command is .Viz) {
             // The app works out params from outputs, and the fake cloud has none.
             fail .Failed("A TypeScript app needs --live")
+        }
+        if request.typescript is .Some(original) {
+            run_tool(NOTATION_JS, original)?
+            return
         }
         if request.command is .Watch {
             watch_typescript(request.stage)?

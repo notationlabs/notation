@@ -69,6 +69,10 @@ notation deploy --live
 
 By default the CLI saves the deployment in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. Both CLIs also support [shared state](/docs/config). Use the same store when you [switch between the two](/docs/typescript).
 
+## Choosing the engine
+
+`--engine typescript` on a live `plan`, `deploy`, `destroy` or `watch` runs the original reconciler. You can do that with [either front end](/docs/typescript). `--concurrency` limits simultaneous changes on deploy or destroy. `--json` prints deploy and destroy events as one JSON object per line. Use `--pretty` for terminal output.
+
 ## Replacing a resource
 
 To replace a resource even when its code hasn't changed, plan the replacement first.

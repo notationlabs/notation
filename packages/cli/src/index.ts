@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
+import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
 import { graph, buildFiles } from "./graph";
@@ -116,6 +117,7 @@ program
 
 program
   .command("deploy")
+  .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Deploy Notation App")
@@ -128,8 +130,7 @@ program
   .option(...credentialOption("@hash"))
   .addOption(concurrencyOption())
   .action(async (options) => {
-    const project = await load(options);
-    const deployment = resolveDeployment(project, { stage: options.stage });
+    const deployment = await loadDeployment(options);
     await deploy(deployment, {
       output: outputMode(options),
       compile: options.compile,
@@ -185,6 +186,7 @@ stateCommand
 
 program
   .command("destroy")
+  .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Destroy Notation App")
@@ -192,12 +194,10 @@ program
   .addOption(prettyOption())
   .addOption(concurrencyOption())
   .action(async (options) => {
-    const project = await load(options);
-
-    if (project.config.state === false) {
+    const deployment = await loadDeployment(options);
+    if (deployment.state === false) {
       throw new Error("Destroy is unavailable with state: false.");
     }
-    const deployment = resolveDeployment(project, { stage: options.stage });
     await destroy(deployment, {
       output: outputMode(options),
       concurrency: options.concurrency,
@@ -226,6 +226,7 @@ program
 
 program
   .command("plan")
+  .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Plan Notation App")
@@ -238,12 +239,10 @@ program
   .option(...overrideLossProtectionOption)
   .option(...credentialOption("[@hash]"))
   .action(async (options) => {
-    const project = await load(options);
-
-    if (project.config.state === false) {
+    const deployment = await loadDeployment(options);
+    if (deployment.state === false) {
       throw new Error("Plan is unavailable with state: false.");
     }
-    const deployment = resolveDeployment(project, { stage: options.stage });
     await plan(deployment, {
       output: outputMode(options),
       overrides: parseOverrides(options),
@@ -291,6 +290,20 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
     );
   }
   return mode;
+}
+
+async function loadDeployment(options: {
+  bloodManifest?: boolean;
+  stage?: string;
+  config?: string;
+}) {
+  if (options.bloodManifest) {
+    if (options.config) {
+      throw new Error("A Blood manifest supplies its own config.");
+    }
+    return bloodDeployment(options.stage);
+  }
+  return resolveDeployment(await load(options), { stage: options.stage });
 }
 
 async function load(options: { config?: string }) {

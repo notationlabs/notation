@@ -1,0 +1,43 @@
+namespace notation.cli
+
+/// The inverse of FrontEnd.TypeScript. The TypeScript CLI collects this
+/// graph in the original provider classes and takes the deployment lock.
+priv fn run_typescript(
+    wanted: notation.Manifest,
+    options: Vec<str>,
+    watching: bool,
+) needs { std.sys.Process } fails { EngineError } {
+    let args = options.clone()
+    if watching {
+        args[0] = "deploy"
+        args.push("--no-drift-detection")
+    }
+    args.push("--blood-manifest")
+    let cli = wanted.typescript_cli.clone()
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: cli.clone(),
+        args: move args,
+        cwd: "",
+        stdout: .Inherit,
+        stderr: .Inherit,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Inherit,
+        stderr: .Inherit,
+        own_group: false,
+        reset_sigpipe: true,
+    }) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not start $cli from @notation/cli" },
+    }
+    if !(try child.write_all(std.bytes.of_str(std.json.encode(wanted)))).is_ok() {
+        std.sys.IoChild.abort(move child)
+        fail EngineError { message: "could not send the graph to $cli" }
+    }
+    let status = std.sys.IoChild.close_exit(move child) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not wait for $cli" },
+    }
+    if !(status is .Code(0)) {
+        fail EngineError { message: "TypeScript ${options[0]} failed" }
+    }
+}

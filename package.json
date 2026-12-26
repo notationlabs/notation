@@ -35,6 +35,7 @@
     "vitest": "^4.1.12"
   },
   "devDependencies": {
+    "@notation/cloudflare": "workspace:*",
     "glob": "^14.0.6"
   }
 }

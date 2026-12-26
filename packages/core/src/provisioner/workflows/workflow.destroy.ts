@@ -43,7 +43,7 @@ export async function destroyApp({
     );
   }
   const graph = await getResourceGraph(
-    deployment.entryPoint,
+    deployment.declare ?? deployment.entryPoint,
     { app: deployment.app, stage: deployment.stage },
     { declarationChecks: false },
   );

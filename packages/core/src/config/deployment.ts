@@ -26,7 +26,10 @@ export type Build = {
 /** A deployment identity with what it deploys. */
 export type Deployment = DeploymentIdentity &
   Build &
-  Partial<Pick<NotationConfig, "state">>;
+  Partial<Pick<NotationConfig, "state">> & {
+    /** Declarations supplied directly by a front end that has already built the app. */
+    declare?: () => Promise<void>;
+  };
 
 /** The key of a deployment's state: `<app>:<stage>`. */
 export function resolveDeploymentId(identity: DeploymentIdentity): string {

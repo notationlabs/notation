@@ -568,7 +568,9 @@ export const WorkerScript = workerScriptSchema
   .requireDependencies<WorkerScriptDependencies>()
   .deriveParams(async ({ deps }) => ({
     AccountId: accountId(),
-    MainModule: path.basename(deps.code.output.filePath),
+    MainModule: deps.code.output.filePath.endsWith(".modules.json")
+      ? "index.mjs"
+      : path.basename(deps.code.output.filePath),
     CodeFilePath: deps.code.output.filePath,
     CodeSha256: deps.code.output.fileSha256,
   }));
@@ -919,19 +921,55 @@ export async function versionRequest(
     worker_id: params.ScriptName,
     deploy: true,
     main_module: params.MainModule,
-    modules: [
-      {
-        name: params.MainModule,
-        content_type: "application/javascript+module",
-        content_base64: code.toString("base64"),
-      },
-    ],
+    modules: versionModules(params, code),
     compatibility_date: params.CompatibilityDate,
     compatibility_flags: params.CompatibilityFlags ?? [],
     bindings: [...(params.Bindings ?? []), ...secrets],
     ...(Object.keys(exports).length > 0 ? { exports } : {}),
     ...(containers.length > 0 ? { containers } : {}),
   };
+}
+
+/** Blood hashes the complete upload, including the loader and WebAssembly. */
+function versionModules(
+  { CodeFilePath, MainModule }: WorkerScriptParams,
+  code: Buffer,
+): CreateVersionInput["modules"] {
+  if (CodeFilePath.endsWith(".modules.json")) {
+    const modules = v.parse(
+      v.array(
+        v.object({
+          name: v.string(),
+          content_type: v.picklist([
+            "application/javascript+module",
+            "application/wasm",
+          ]),
+          content_base64: v.pipe(v.string(), v.base64()),
+        }),
+      ),
+      JSON.parse(code.toString("utf8")),
+    );
+    if (
+      !modules.some(
+        (module) =>
+          module.name === MainModule &&
+          module.content_type === "application/javascript+module",
+      ) ||
+      new Set(modules.map((module) => module.name)).size !== modules.length
+    ) {
+      throw new Error(
+        `Invalid Worker module list in ${CodeFilePath}. Expected unique names and a JavaScript entry ${MainModule}.`,
+      );
+    }
+    return modules;
+  }
+  return [
+    {
+      name: MainModule,
+      content_type: "application/javascript+module",
+      content_base64: code.toString("base64"),
+    },
+  ];
 }
 
 /**

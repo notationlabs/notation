@@ -87,6 +87,22 @@ The TypeScript program keeps running during a deploy, because the params of a Ty
 
 This needs `--live`. The graph includes the location of the state store. Its token stays with the TypeScript client.
 
+## A Blood app with the TypeScript engine
+
+Choose the engine separately from the language of the app.
+
+```sh
+notation plan --live --engine typescript
+notation deploy --live --engine typescript --concurrency 4
+notation plan --live --engine blood
+```
+
+The Blood CLI builds the package and pipes the declarations to `@notation/cli`. The TypeScript engine collects the original provider classes, resolves their outputs and takes the usual deployment lock. The Lambda archive keeps its executable `bootstrap`. The Worker version includes both the loader and WebAssembly.
+
+Set [`typescript_cli`](/docs/config) to the executable and install the providers used by the app, such as `@notation/aws` and `@notation/cloudflare`. Node looks for them from the package folder. They can live in a parent folder. Keep one version of `@notation/resource` across the packages.
+
+The default engine is Blood. A command never changes engines to recover from an error.
+
 ## The same resources
 
 `examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 33 resources, with the same types, IDs and dependencies. This prints where their plans differ:

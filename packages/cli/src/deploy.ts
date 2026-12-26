@@ -53,7 +53,7 @@ export async function deploy(
   }
   assertHashesGiven(deployment, opts);
 
-  if (opts.compile !== false) {
+  if (opts.compile !== false && !deployment.declare) {
     await compile(deployment, { logger });
   }
   logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
