@@ -3,8 +3,10 @@ import { readEntryExports } from "@notation/build";
 import {
   buildFile,
   fromProjectRoot,
+  getResourceGraph,
   serveGraph,
   serveSources,
+  serveStateless,
   serveRequests,
   setConfigFile,
   type Deployment,
@@ -12,16 +14,45 @@ import {
 import { bundle, type BundleOptions } from "@notation/build/resources";
 import { fs } from "@notation/std/resources";
 import { compile } from "./compile";
+import { fromBlood, type Manifest } from "./blood";
 import { redirectStdoutToStderr } from "./stdio";
 
 /** Runs `serveGraph` on stdin and stdout. Other output goes to stderr. */
-export async function graph(deployment: Deployment, build = true) {
+export async function graph(
+  deployment: Deployment,
+  build = true,
+  applyStateless = false,
+) {
   const { write, restore } = redirectStdoutToStderr();
   try {
     if (build) {
       await compile(deployment);
     }
-    await serveGraph(deployment, { input: process.stdin, write });
+    await serveGraph(
+      deployment,
+      { input: process.stdin, write },
+      applyStateless,
+    );
+  } finally {
+    restore();
+  }
+}
+
+export async function bloodStateless() {
+  const { write, restore } = redirectStdoutToStderr();
+  try {
+    await serveStateless<Manifest>(
+      { input: process.stdin, write },
+      async (manifest) => {
+        if (!manifest.stateless) throw new Error("Expected a stateless app");
+        const { app, stage, declare } = await fromBlood(manifest);
+        const scope = { app, stage };
+        const { resources } = await getResourceGraph(declare!, scope, {
+          mode: "stateless",
+        });
+        return { scope, resources };
+      },
+    );
   } finally {
     restore();
   }
@@ -48,7 +79,8 @@ async function workerExports(path: string) {
   if (!path.endsWith(".modules.json")) {
     return readEntryExports(path, source, "workerd");
   }
-  const modules: { name: string; content_base64: string }[] = JSON.parse(source);
+  const modules: { name: string; content_base64: string }[] =
+    JSON.parse(source);
   const main = modules.find((part) => part.name === "index.mjs");
   if (!main) {
     throw new Error(`No index.mjs in ${path}`);

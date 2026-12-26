@@ -233,6 +233,18 @@ priv fn connect(mut run: Run) -> Vec<str> {
         if !run.manifest.stateless && (resource.writer || resource.identity.is_some()) {
             problems.push("${resource.id} needs a stateless app")
         }
+        if resource.kind == "cloudflare/workers/WorkerScript" {
+            if run.manifest.stateless && resource.identity.is_none() {
+                problems.push("Give ${resource.id} an identity with a name and owner")
+            }
+            if !run.manifest.stateless && resource.params.get_view("Secrets") is .Some(.Object { values, .. }) {
+                for i in 0..values.len() {
+                    if values[i].get_view("secret").is_some() {
+                        problems.push("InitialSecret and GenerateSecret on ${resource.id} need a stateless app")
+                    }
+                }
+            }
+        }
     }
     for id in declared_twice(run.manifest.resources) {
         problems.push("the infra code declares $id more than once")

@@ -127,6 +127,17 @@ export function statelessRun(scope: NameScope) {
     resources: BaseResource[],
     emit?: ReconcilerEventEmitter,
   ) {
+    for (const step of await steps(resources, emit)) {
+      await step.apply();
+    }
+  }
+
+  /** Resolve dependencies and batch source reads once. Deferred writers
+   * run only when their owner asks the provider for an initial value. */
+  async function steps(
+    resources: BaseResource[],
+    emit?: ReconcilerEventEmitter,
+  ) {
     const writerInputs = new Set<BaseResource>();
     const nodes = resources.map((resource) => {
       const deploy = statelessDriver(resource);
@@ -199,10 +210,10 @@ export function statelessRun(scope: NameScope) {
       prefetched.set(source, prefetchedFor(batch, source).prefetched);
     }
 
-    for (const { resource, deploy } of levels.flat()) {
-      if (typeof deploy === "object" && deploy.deferred) continue;
-      await execute(resource, deploy);
-    }
+    return levels.flat().flatMap(({ resource, deploy }) => {
+      if (typeof deploy === "object" && deploy.deferred) return [];
+      return [{ id: resource.id, apply: () => execute(resource, deploy) }];
+    });
 
     async function execute(
       resource: BaseResource,
@@ -323,5 +334,5 @@ export function statelessRun(scope: NameScope) {
     }
   }
 
-  return { credential, deploy, read };
+  return { credential, deploy, steps, read };
 }

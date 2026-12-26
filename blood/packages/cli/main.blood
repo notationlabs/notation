@@ -79,6 +79,7 @@ priv struct Request {
     /// Whether to use the real cloud. This is an option while the engine is new,
     /// so that nobody deploys by mistake.
     priv live: bool
+    priv concurrent: bool
     priv reuse: bool = false
     priv typescript: Option<Vec<str>> = .None
 }
@@ -214,7 +215,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     if (json || pretty) && !(command is .Plan | .Deploy | .Destroy | .DeployState) {
         fail .Usage("--json and --pretty need plan, deploy, destroy or state deploy")
     }
-    Request { command, stage, config, json, pretty, live, options, reuse, typescript }
+    Request { command, stage, config, json, pretty, live, options, reuse, typescript, concurrent }
 }
 
 /// The deployment that the code declares.
@@ -292,8 +293,12 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         if !(request.command is .Deploy | .Watch) {
             fail .Failed("Stateless apps only support compile, viz, deploy and watch")
         }
-        if request.typescript.is_none() {
-            fail .Failed("For a stateless app use --live --engine typescript")
+        if !request.live {
+            fail .Failed("Stateless apps read their destinations. Use --live to deploy.")
+        }
+        if request.concurrent || !request.options.replace.is_empty() || !request.options.override_loss_protection.is_empty()
+            || (request.command is .Deploy && !request.options.detect_drift) {
+            fail .Usage("Stateless apps don't support --replace, --override-loss-protection, --no-drift-detection or --concurrency")
         }
     }
     if !request.live {
@@ -313,6 +318,11 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
     }
     if request.typescript is .Some(args) {
         run_typescript(wanted, args, request.command is .Watch)?
+        return
+    }
+    if wanted.stateless && request.command is .Deploy | .Watch {
+        Progress.line("Deploying ${wanted.app}:${wanted.stage}")
+        FrontEnd.deploy_stateless(wanted)?
         return
     }
     if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard | .DeployState) {
@@ -400,7 +410,7 @@ priv fn start(request: Request) needs {
         }
         provide {
             aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
-            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.TypeScript(move stage, mode, move config),
+            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy),
         } {
             once(request, declared()?)?
         }

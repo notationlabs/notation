@@ -8,6 +8,10 @@ pub enum Binding {
     Joined(notation.Joined)
     Json(std.json.Value)
     Secret(notation.Credential)
+    /// A stateless Worker uses this value when it first takes ownership.
+    InitialSecret(notation.Credential)
+    /// The Worker initializes a deferred writer during installation.
+    GenerateSecret { destination: notation.Credential, bytes: u64 }
     Service(str)
     DurableObject(DurableObject)
     Kv(Namespace)
@@ -21,7 +25,7 @@ priv struct Resolved {
     priv bindings: Vec<std.json.Value> = []
     priv text: Vec<std.json.Value> = []
     priv services: Vec<std.json.Value> = []
-    priv secrets: Map<str, notation.Credential> = Map.new()
+    priv secrets: Map<str, std.json.Value> = Map.new()
 }
 
 priv fn binding(kind: str, name: str, properties: Vec<(str, std.json.Value)>) -> std.json.Value {
@@ -47,7 +51,12 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             .Json(json) => result.bindings.push(binding("json", name, [("json", json.clone())])),
             .Output(ref) => result.text.push(binding("plain_text", name, [("text", notation.value(ref))])),
             .Joined(parts) => result.text.push(binding("plain_text", name, [("text", notation.value(parts))])),
-            .Secret(ref) => result.secrets.insert(name.clone(), ref.clone()),
+            .Secret(ref) => result.secrets.insert(name.clone(), notation.value(ref)),
+            .InitialSecret(ref) => result.secrets.insert(name.clone(), object([("secret", notation.value(ref))])),
+            .GenerateSecret { destination, bytes } => result.secrets.insert(name.clone(), object([
+                ("secret", notation.value(destination)),
+                ("initialValue", notation.random_value(bytes)),
+            ])),
             .Service(id) => result.services.push(binding("service", name, [
                 ("service", notation.value(notation.output("worker:$id", "ScriptName"))),
             ])),

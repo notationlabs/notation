@@ -138,9 +138,9 @@ State holds a version for the token. If a Worker loses the binding or a new cons
 
 ## Stateless apps
 
-`notation.App { name: "bootstrap", default_stage: "dev", stateless: true }` corresponds to `state: false`. Deploy with `notation deploy --live --engine typescript`. Each provider reads the destination to decide what to do. There is no deployment database, plan or destroy.
+`notation.App { name: "bootstrap", default_stage: "dev", stateless: true }` corresponds to `state: false`. Run `notation deploy --live`. Both engines ask the stateless providers in the app’s packages to read the destination and decide what to change. There is no deployment database, plan or destroy.
 
-A stateless app can read files, use credential sources, write secrets, and deploy KV namespaces, KV values, Workers and subdomains. Give each Worker an `identity: .Some(.{ name: "shop-preview", owner: "shop" })`. The provider checks the ownership tag before changing it.
+A stateless app can read files, use credential sources, write secrets, and deploy KV namespaces, KV values, Workers and subdomains. Give each Worker a name and owner. The provider checks the ownership tag before changing it.
 
 ```blood
 let source = notation.env(id: "api", key: "API_KEY")
@@ -149,3 +149,19 @@ let _ = notation.dotenv_secret(.Random(32), id: "token", path: ".env.dev", key: 
 ```
 
 The first writer keeps the key up to date. The second sets a missing token once, using 32 random bytes encoded as base64url. The file must be untracked and ignored by Git. Use `.Initial(source)` to copy an initial value. `notation.api_credential` and `notation.infisical_secret` also accept initial values.
+
+A Worker can also create its own secret on the first deploy. A deferred writer waits until the Worker needs the value.
+
+```blood
+let token = notation.dotenv_secret(.Deferred, id: "access", path: ".env", key: "TOKEN")
+let _ = cloudflare.worker("login", .File("index.mjs"),
+    identity: .Some(.{ name: "shop-preview", owner: "shop" }),
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    previews_enabled: .Some(false),
+    bindings: [("TOKEN", .GenerateSecret { destination: token, bytes: 32 })],
+)
+```
+
+Later versions inherit the secret. Use `.InitialSecret(source)` to copy an existing credential once or `.Secret(source)` to track its revision.
+
+Set `expect: .Some(.Absent)` in the identity to refuse an existing deployment. To check the one you inspected, use `expect: .Some(.Serving { url, version, enabled, verify_only: false })`. The deploy stops if any of those three properties changed. With `verify_only: true` the script must already match. The subdomain can still change.

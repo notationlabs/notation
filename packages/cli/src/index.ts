@@ -5,7 +5,7 @@ import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
-import { graph, buildFiles, sources } from "./graph";
+import { graph, buildFiles, sources, bloodStateless } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
@@ -216,6 +216,8 @@ program
   .command("graph")
   .addOption(new Option("--files").hideHelp())
   .addOption(new Option("--sources").hideHelp())
+  .addOption(new Option("--apply-stateless").hideHelp())
+  .addOption(new Option("--blood-stateless").hideHelp())
   .option("--no-compile", "read an existing build")
   .option(...configOption)
   .option(...stageOption)
@@ -231,10 +233,14 @@ program
       await buildFiles();
       return;
     }
+    if (options.bloodStateless) {
+      await bloodStateless();
+      return;
+    }
     const deployment = resolveDeployment(await load(options), {
       stage: options.stage,
     });
-    await graph(deployment, options.compile);
+    await graph(deployment, options.compile, options.applyStateless);
   });
 
 program

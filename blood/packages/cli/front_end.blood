@@ -17,6 +17,7 @@ pub shareable service FrontEnd {
     /// Builds the code of the functions, and returns `wanted` with the params of
     /// the code.
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError }
+    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError }
     /// Writes a generated file after the engine has decided to change it.
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError }
     /// The params of a resource, with the outputs of the resources in `known`. A
@@ -75,6 +76,12 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         built
     }
 
+    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
+        let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
+        defer close_program(move program)
+        run_stateless(program, .Some(provider_graph(wanted)))?
+    }
+
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
         if mode != .Inspect {
             write_blood_file(resource, params)?
@@ -94,8 +101,8 @@ const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str): FrontEnd needs { std.sys.Process } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config)?
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd needs { std.sys.Process, Progress } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, deploy)?
     defer close_program(move program)
 
     fn manifest() -> notation.Manifest fails { EngineError } {
@@ -113,6 +120,10 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
 
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
         wanted.clone()
+    }
+
+    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {
+        run_stateless(program, .None)?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
@@ -166,8 +177,12 @@ priv fn open_program(
     stage: Option<str>,
     mode: BuildMode,
     config: str,
+    deploy: bool,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
     let args: Vec<str> = ["graph", "--config", config.clone()]
+    if deploy {
+        args.push("--apply-stateless")
+    }
     if mode == .Reuse {
         args.push("--no-compile")
     }

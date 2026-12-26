@@ -10,6 +10,7 @@ import {
 import type { Deployment } from "src/config/deployment";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
+import { serveStateless } from "./serve-stateless";
 
 /** The first line that `serveGraph` writes. */
 export type GraphManifest = {
@@ -17,6 +18,7 @@ export type GraphManifest = {
   stage: string;
   /** Null means SQLite. The token always stays with the state client. */
   state: { url: string } | { name: string; url?: string } | null;
+  stateless?: boolean;
   resources: {
     id: string;
     type: string;
@@ -59,16 +61,16 @@ export type ParamsResponse =
 export async function serveGraph(
   { entryPoint, app, stage, state }: Deployment,
   channel: Channel,
+  applyStateless = false,
 ): Promise<void> {
-  if (state === false) {
-    throw new Error(
-      "A stateless project needs deploy --live --engine typescript.",
-    );
-  }
-  const { resources } = await getResourceGraph(entryPoint, { app, stage });
+  const scope = { app, stage };
+  const { resources } = await getResourceGraph(entryPoint, scope, {
+    mode: state === false ? "stateless" : "stateful",
+  });
   const manifest: GraphManifest = {
     app,
     stage,
+    ...(state === false && { stateless: true }),
     state:
       typeof state !== "object"
         ? null
@@ -92,6 +94,12 @@ export async function serveGraph(
     })),
   };
   channel.write(`${JSON.stringify(manifest)}\n`);
+  if (state === false) {
+    if (applyStateless) {
+      await serveStateless(channel, async () => ({ scope, resources }));
+    }
+    return;
+  }
   await serveRequests<ParamsRequest | WriteFileRequest>(
     channel,
     async (request) => {

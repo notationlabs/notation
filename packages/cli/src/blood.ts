@@ -11,6 +11,8 @@ import {
   type Deployment,
 } from "@notation/core";
 import {
+  isCredentialRef,
+  StatelessSecret,
   text,
   type BaseResource,
   type Input,
@@ -30,13 +32,27 @@ type Declaration = {
   dependsOn: string[];
   dependencies?: Record<string, string>;
   writer?: boolean;
-  identity?: { name: string; owner: string };
+  identity?: {
+    name: string;
+    owner: string;
+    service?: string;
+    expect?:
+      | "Absent"
+      | {
+          Serving: {
+            url: string;
+            version: string;
+            enabled: boolean;
+            verify_only: boolean;
+          };
+        };
+  };
   collected?: Record<string, { base?: unknown; parts: unknown[] }>;
   fixedDependencies?: string[];
   build?: { inputs: Fields };
 };
 
-type Manifest = {
+export type Manifest = {
   app: string;
   stage: string;
   stateless?: boolean;
@@ -47,12 +63,18 @@ type Manifest = {
 
 /** Read one built package. No module or config file is generated on disk. */
 export async function bloodDeployment(stage?: string): Promise<Deployment> {
-  setConfigFile("main.blood");
   const input: Buffer[] = [];
   for await (const chunk of process.stdin) {
     input.push(chunk);
   }
-  const manifest: Manifest = JSON.parse(Buffer.concat(input).toString());
+  return fromBlood(JSON.parse(Buffer.concat(input).toString()), stage);
+}
+
+export async function fromBlood(
+  manifest: Manifest,
+  stage?: string,
+): Promise<Deployment> {
+  setConfigFile("main.blood");
   const { app, state, stateless } = manifest;
   if (stateless && state) {
     throw new Error("A stateless app cannot use a shared store");
@@ -237,6 +259,14 @@ const drivers: Record<string, [string, string, string?]> = {
   "cloudflare/workers/WorkerSubdomain": ["workers", "WorkerSubdomain"],
 };
 
+function generateKey(id: string, spec: unknown) {
+  const size = isObject(spec) && spec.$random;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1) {
+    throw new Error(`${id} needs a positive number of random bytes`);
+  }
+  return () => randomBytes(size).toString("base64url");
+}
+
 async function declareStateless(manifest: Manifest) {
   const classes = new Map<string, Constructor>();
   for (const node of manifest.resources) {
@@ -266,18 +296,41 @@ async function declareStateless(manifest: Manifest) {
     }
     const fields = input(config, lookup) as Fields;
     if (
+      node.type === "cloudflare/workers/WorkerScript" &&
+      isObject(fields.Secrets)
+    ) {
+      for (const [name, binding] of Object.entries(fields.Secrets)) {
+        if (!isObject(binding) || !("initialValue" in binding)) continue;
+        const ref = binding.secret;
+        const writer = isCredentialRef(ref) && lookup(ref.resource.id);
+        if (!(writer instanceof StatelessSecret)) {
+          throw new Error(`${node.id}.${name} needs a deferred secret writer`);
+        }
+        binding.secret = writer;
+        binding.initialValue = generateKey(name, binding.initialValue);
+      }
+    }
+    if (
       node.writer &&
       isObject(fields.initialValue) &&
       "$random" in fields.initialValue
     ) {
-      const size = fields.initialValue.$random;
-      if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1) {
-        throw new Error(`${node.id} needs a positive number of random bytes`);
-      }
-      fields.initialValue = () => randomBytes(size).toString("base64url");
+      fields.initialValue = generateKey(node.id, fields.initialValue);
     }
+    const { expect, ...identity } = node.identity ?? {};
+    const version = expect && expect !== "Absent" && expect.Serving;
     return new Driver(node.id, {
-      ...node.identity,
+      ...identity,
+      ...(expect && {
+        expect: version
+          ? {
+              url: version.url,
+              version: version.version,
+              enabled: version.enabled,
+              verifyOnly: version.verify_only,
+            }
+          : null,
+      }),
       config: fields,
       dependencies,
     });

@@ -169,6 +169,17 @@ pub fn Resource.refs(resource: Resource, state: bool) -> Vec<OutputOf> {
 pub struct Identity {
     pub name: str
     pub owner: str
+    @std.Json(omit_empty)
+    pub service: Option<str> = .None
+    @std.Json(omit_empty)
+    pub expect: Option<ExpectedWorker> = .None
+}
+
+/// Stop if someone else deployed between inspecting the Worker and publishing it.
+@derive(std.Json)
+pub enum ExpectedWorker {
+    Absent
+    Serving { url: str, version: str, enabled: bool, verify_only: bool }
 }
 
 @derive(std.Json)

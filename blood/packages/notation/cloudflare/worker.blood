@@ -49,6 +49,7 @@ pub struct WorkerOptions {
     pub compatibility_flags: Vec<str> = []
     /// Whether to serve the Worker on workers.dev.
     pub url: bool = true
+    pub previews_enabled: Option<bool> = .None
     pub observability: Observability = Observability {}
     pub logpush: bool = false
     pub bindings: Vec<(str, Binding)> = []
@@ -80,7 +81,7 @@ priv struct ScriptParams {
     priv observability: Observability
     priv logpush: bool
     @std.Json(omit_empty)
-    priv secrets: Map<str, notation.Credential>
+    priv secrets: Map<str, std.json.Value>
     priv tail_consumers: Vec<std.json.Value> = []
 }
 
@@ -89,6 +90,8 @@ priv struct ScriptParams {
 priv struct SubdomainParams {
     priv account_id: notation.Output
     priv script_name: notation.Output
+    @std.Json(omit_empty)
+    priv previews_enabled: Option<bool>
 }
 
 pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -162,6 +165,9 @@ priv fn script(
     if name.len() > 63 || !valid_dns_label(name) {
         notation.Infra.refuse("The Worker ID \"$name\" must have 1 to 63 lowercase letters, digits or hyphens, with no leading or trailing hyphen")
     }
+    if !options.url && options.previews_enabled.is_some() {
+        notation.Infra.refuse("Enable the workers.dev URL on $name before setting previews_enabled")
+    }
     let flags = options.compatibility_flags.clone()
     flags.push("nodejs_compat")
     flags.sort()
@@ -205,6 +211,7 @@ priv fn script(
             params: notation.params(SubdomainParams {
                 account_id: notation.output("worker:$name", "AccountId"),
                 script_name: notation.output("worker:$name", "ScriptName"),
+                previews_enabled: options.previews_enabled,
             }),
             fixed: ["AccountId", "ScriptName"],
         })

@@ -40,12 +40,13 @@ This page lists what each part of the Blood version replaces.
 | `bindings` in `$worker` | `WorkerOptions.bindings`, available to handlers that need `cloudflare.Env` |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
+| `PreviewsEnabled` on `WorkerSubdomain` | `previews_enabled: .Some(false)` to turn off preview URLs |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |
 | `sources.Env` and `sources.Dotenv` | [`notation.env` and `notation.dotenv`](/docs/config) |
 | `Secrets: { KEY: source.credentials.value }` | `bindings: [("KEY", .Secret(source))]` |
-| `state: false` | `stateless: true` in `notation.App`, with the TypeScript engine |
+| `state: false` | [`stateless: true`](/docs/config) in `notation.App` |
 | `queue.outputRef("QueueArn")` | `notation.output("sqs-queue:orders", "QueueArn")` |
 | `queue["~state"].outputRef("QueueArn")` | `notation.state_output("sqs-queue:orders", "QueueArn")` |
 | `notation.config.ts` | `notation.App`, passed in `main` |
