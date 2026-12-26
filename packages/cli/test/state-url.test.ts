@@ -58,6 +58,29 @@ export default { state: store({
   expect(question).not.toHaveBeenCalled();
 });
 
+it("pins a literal Blood store and leaves an existing or computed URL alone", async () => {
+  file = join(dir, "app", "main.blood");
+  const code = `let store = notation.SharedState {
+    name: "app",
+    token: .Generate(.Dotenv { path: ".env", key: "TOKEN" }),
+}`;
+  const pinned = code.replace('"app",', `"app",\n    url: "${url}",`);
+  writeFileSync(file, code);
+  await saveStateUrl(file, code, store, false);
+  expect(read()).toBe(pinned);
+  for (const original of [
+    pinned,
+    pinned.replace(`"${url}"`, "endpoint()"),
+    code.replace('"app"', "worker_name()"),
+    code + "\n" + code,
+    "// " + code,
+  ]) {
+    writeFileSync(file, original);
+    await saveStateUrl(file, original, store, false);
+    expect(read()).toBe(original);
+  }
+});
+
 it.each([
   source.replace('name: "app"', 'name: "another-store"'),
   source.replace("@notation/cloudflare/services", "somewhere-else"),

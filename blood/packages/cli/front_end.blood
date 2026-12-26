@@ -50,8 +50,13 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
                 notation.host.check_functions(wanted)?
             }
             resolve_namespaces(mut wanted)?
-            if wanted.state is .Some(state) && state.token_env.is_empty() {
-                fail EngineError { message: "Set token_env to the name of the variable holding the state token" }
+            if wanted.state is .Some(state) {
+                if state.token is .Project {
+                    fail EngineError { message: "Give SharedState a token source, such as .Env(\"STATE_TOKEN\")" }
+                }
+                if state.name.is_empty() && (state.url.is_empty() || state.token is .Generate(_)) {
+                    fail EngineError { message: "Give a managed state store a Worker name, or use an existing URL and token source" }
+                }
             }
             wanted
         } catch {

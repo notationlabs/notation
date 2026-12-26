@@ -4,6 +4,7 @@ import {
   resolveDeploymentId,
   type DeploymentIdentity,
 } from "@notation/core";
+import { bloodState } from "./blood-state";
 import { startDashboardServer } from "@notation/dashboard";
 
 export async function dashboard(runtime: NodeDurableRuntime) {
@@ -20,11 +21,10 @@ export async function dashboard(runtime: NodeDurableRuntime) {
 export async function bloodDashboard(
   options: DeploymentIdentity & {
     fake?: boolean;
-    url?: string;
-    tokenEnv?: string;
+    bloodState?: string;
   },
 ) {
-  const { app, stage, fake, url, tokenEnv } = options;
+  const { app, stage, fake } = options;
   resolveDeploymentId({ app, stage });
   if (fake) {
     const path = `.notation/fake/${app}--${stage}.json`;
@@ -48,12 +48,10 @@ export async function bloodDashboard(
     });
     return;
   }
-  if (url !== undefined || tokenEnv !== undefined) {
-    if (!url || !tokenEnv) {
-      throw new Error("Shared state needs both a URL and a token variable");
-    }
+  if (options.bloodState) {
+    const state = await bloodState(JSON.parse(options.bloodState));
     await dashboard(
-      await NodeDurableRuntime.openRemote({ app, stage }, url, tokenEnv),
+      await NodeDurableRuntime.open({ deployment: { app, stage, state } }),
     );
     return;
   }

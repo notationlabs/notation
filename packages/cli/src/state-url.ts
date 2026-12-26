@@ -138,6 +138,46 @@ function insertUrl(
   );
 }
 
+// Blood config can be arbitrary code. Only pin a single SharedState literal
+// whose name is the first field. Leave computed and ambiguous stores alone.
+function insertBloodUrl(source: string, name: string, url: string) {
+  if (/\/\*|"""|r#+"|\$\{/.test(source)) return;
+  const tokens = [
+    ...source.matchAll(/\/\/[^\r\n]*|"(?:\\.|[^"\\\r\n])*"|[\w]+|[^\s]/g),
+  ].filter(([text]) => !text.startsWith("//"));
+  const at = tokens.findIndex(([text]) => text === "SharedState");
+  if (
+    at < 2 ||
+    tokens[at - 2][0] !== "notation" ||
+    tokens[at - 1][0] !== "." ||
+    tokens[at + 1]?.[0] !== "{" ||
+    tokens[at + 2]?.[0] !== "name" ||
+    tokens[at + 3]?.[0] !== ":" ||
+    tokens[at + 4]?.[0] !== JSON.stringify(name) ||
+    tokens[at + 5]?.[0] !== "," ||
+    tokens.slice(at + 1).some(([text]) => text === "SharedState")
+  ) {
+    return;
+  }
+
+  let depth = 0;
+  for (let i = at + 1; i < tokens.length; i++) {
+    const text = tokens[i][0];
+    if (text === "{") depth++;
+    if (depth === 1 && text === "url") return;
+    if (text === "}" && --depth === 0) {
+      const start = tokens[at + 2].index;
+      const end = tokens[at + 4].index + tokens[at + 4][0].length;
+      const indent = source.slice(0, start).match(/\r?\n[ \t]*$/)?.[0] ?? " ";
+      return (
+        source.slice(0, end) +
+        `,${indent}url: ${JSON.stringify(url)}` +
+        source.slice(end)
+      );
+    }
+  }
+}
+
 function git(file: string, ...args: string[]) {
   return spawnSync("git", ["--literal-pathspecs", ...args], {
     cwd: dirname(file),
@@ -227,15 +267,18 @@ export async function saveStateUrl(
   { name, url }: { name: string; url: string },
   interactive: boolean,
 ): Promise<void> {
+  const blood = file.endsWith(".blood");
   const manual = () =>
     console.error(
-      `Add url: ${JSON.stringify(url)} to the stateStore options in ${file} manually.`,
+      `Add url: ${JSON.stringify(url)} to the ${blood ? "SharedState" : "stateStore options"} in ${file} manually.`,
     );
   let updated: string | undefined;
   let base: string | undefined;
   let mode: number;
   try {
-    updated = insertUrl(file, original, name, url);
+    updated = blood
+      ? insertBloodUrl(original, name, url)
+      : insertUrl(file, original, name, url);
     if (!updated) return manual();
     if (interactive) base = commitBase(file, "");
     const stat = lstatSync(file);

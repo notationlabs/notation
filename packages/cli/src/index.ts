@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
+import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
@@ -17,6 +18,7 @@ import {
   NodeDurableRuntime,
   loadProject,
   resolveDeployment,
+  resolveDeploymentId,
   resolveDeploymentIdentity,
   resolveBuild,
   setConfigFile,
@@ -89,8 +91,7 @@ program
 program
   .command("dashboard")
   .addOption(new Option("--app <name>").hideHelp())
-  .addOption(new Option("--url <origin>").hideHelp())
-  .addOption(new Option("--token-env <variable>").hideHelp())
+  .addOption(new Option("--blood-state <descriptor>").hideHelp())
   .addOption(new Option("--fake").hideHelp())
   .option(...configOption)
   .option(...stageOption)
@@ -150,20 +151,29 @@ stateCommand
   .option(...configOption)
   .requiredOption("--app <name>")
   .requiredOption("--stage <stage>")
-  .requiredOption("--url <origin>")
-  .option("--token-env <variable>")
+  .option("--url <origin>")
+  .option("--store <name>")
+  .option("--blood-state <descriptor>")
+  .option("--deploy")
   .action(connectState);
 
 stateCommand
   .command("deploy")
   .description("Provision or upgrade the managed state store")
+  .addOption(new Option("--app <name>").hideHelp())
+  .addOption(new Option("--blood-state <descriptor>").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .option(...jsonOption)
   .addOption(prettyOption())
   .action(async (options) => {
-    const project = await load(options);
-    const store = project.config.state;
+    const { deployment, store } = options.bloodState
+      ? {
+          deployment: { app: options.app, stage: options.stage },
+          store: await bloodState(JSON.parse(options.bloodState)),
+        }
+      : await projectStore(options);
+    resolveDeploymentId(deployment);
 
     if (typeof store !== "object" || !("declare" in store)) {
       throw new Error(
@@ -171,9 +181,6 @@ stateCommand
       );
     }
 
-    const deployment = resolveDeploymentIdentity(project, {
-      stage: options.stage,
-    });
     const pretty = outputMode(options) === "pretty";
     const { runtime, url } = await deployStateStore(
       deployment,
@@ -296,6 +303,14 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
     );
   }
   return mode;
+}
+
+async function projectStore(options: { stage?: string; config?: string }) {
+  const project = await load(options);
+  return {
+    deployment: resolveDeploymentIdentity(project, { stage: options.stage }),
+    store: project.config.state,
+  };
 }
 
 async function loadDeployment(options: {

@@ -9,46 +9,49 @@ import {
   stateOrigin,
   type DeploymentIdentity,
   type ManagedStateStore,
+  type RemoteStateStore,
 } from "@notation/core";
+import { bloodState } from "./blood-state";
 import { saveStateUrl } from "./state-url";
 import { redirectStdoutToStderr } from "./stdio";
 
-/** A Blood app names a token variable. A TypeScript app supplies a credential
- * reference in its config. Only connect to the origin that the graph named. */
-export async function connectState(
-  options: DeploymentIdentity & {
-    url: string;
-    tokenEnv?: string;
-    config?: string;
-  },
-) {
+type Connection = DeploymentIdentity & {
+  url?: string;
+  store?: string;
+  config?: string;
+  bloodState?: string;
+  deploy?: boolean;
+};
+
+/** Recheck the destination against the graph before sending any credentials. */
+async function projectState(options: Connection): Promise<RemoteStateStore> {
+  setConfigFile(options.config);
+  const { config } = await loadProject();
+  const { state } = config;
+  if (
+    config.app === options.app &&
+    typeof state === "object" &&
+    (state.url
+      ? options.url && stateOrigin(state.url) === stateOrigin(options.url)
+      : "declare" in state && state.name === options.store)
+  ) {
+    return state;
+  }
+  throw new Error("The app or its state store changed after loading the graph");
+}
+
+export async function connectState(options: Connection) {
   const { write, restore } = redirectStdoutToStderr();
-  const { app, stage, url, tokenEnv } = options;
+  const { app, stage } = options;
   try {
-    let runtime: NodeDurableRuntime;
-    if (tokenEnv !== undefined) {
-      runtime = await NodeDurableRuntime.openRemote(
-        { app, stage },
-        url,
-        tokenEnv,
-      );
-    } else {
-      setConfigFile(options.config);
-      const { config } = await loadProject();
-      const { state } = config;
-      if (
-        config.app !== app ||
-        typeof state !== "object" ||
-        stateOrigin(state.url) !== stateOrigin(url)
-      ) {
-        throw new Error(
-          "The app or its state store changed after loading the graph",
-        );
-      }
-      runtime = await NodeDurableRuntime.open({
-        deployment: { app, stage, state },
-      });
-    }
+    const state = options.bloodState
+      ? await bloodState(JSON.parse(options.bloodState))
+      : await projectState(options);
+    const runtime =
+      options.deploy && !state.url && "declare" in state
+        ? (await deployStateStore({ app, stage }, state, "deploy", false))
+            .runtime
+        : await NodeDurableRuntime.open({ deployment: { app, stage, state } });
     try {
       await serveState(runtime, { input: process.stdin, write });
     } finally {
@@ -69,7 +72,13 @@ export async function deployStateStore(
     pretty && process.stdin.isTTY && process.stderr.isTTY && !process.env.CI,
   );
   const file = configPath();
-  const original = await readFile(file, "utf8");
+  const original = store.url
+    ? ""
+    : await readFile(file, "utf8").catch((error) => {
+        // A Blood package can put the declaration in any source file.
+        if (file.endsWith(".blood") && error.code === "ENOENT") return "";
+        throw error;
+      });
 
   if (interactive && !store.url) {
     const prompt = createInterface({

@@ -10,7 +10,7 @@ notation dashboard show the stage in the Notation dashboard
 notation plan      show what deploy will change
 notation deploy    create, update and delete resources to match the code
 notation destroy   delete every resource in the stage
-notation state deploy --live   provision the store in notation.config.ts
+notation state deploy --live   provision or upgrade the app's managed store
 
 --config <path>  use this TypeScript config or package.blood
 --stage <name>   use another stage
@@ -256,7 +256,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             },
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
-            .DeployState => fail .Usage("state deploy needs notation.config.ts"),
+            .DeployState => provision(wanted, request.pretty)?,
             .Plan => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
                 if request.json {
@@ -315,8 +315,11 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         run_typescript(wanted, args, request.command is .Watch)?
         return
     }
-    if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard) {
-        let args = state_args(wanted, shared, request.config)
+    if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard | .DeployState) {
+        if shared.url.is_empty() && !(request.command is .Deploy) {
+            fail .Failed("State store has no URL. Run notation state deploy --live first.")
+        }
+        let args = state_args(wanted, shared, request)
         let client = wanted.typescript_cli.clone()
         let deployment = "${wanted.app}:${wanted.stage}"
         provide { State.Shared(move client, move args, move deployment) } {
@@ -353,10 +356,7 @@ priv fn start(request: Request) needs {
     }
     let config = request.config.clone() ?? "notation.config.ts"
     let ts = config != "package.blood" && (std.sys.Fs.exists(config) ?? false)
-    if request.command is .DeployState {
-        if !ts {
-            fail .Usage("state deploy needs a managed store in notation.config.ts")
-        }
+    if request.command is .DeployState && ts {
         let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
         if stage is .Some(name) {
             provision.push("--stage")

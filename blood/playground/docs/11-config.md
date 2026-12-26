@@ -53,7 +53,7 @@ By default the live CLI keeps the deployment in SQLite. To use an existing state
 ```blood
 let store = notation.SharedState {
     url: "https://state.example.com",
-    token_env: "SHOP_STATE_TOKEN",
+    token: .Env("SHOP_STATE_TOKEN"),
 }
 let app = notation.App {
     name: "shop",
@@ -65,9 +65,30 @@ let app = notation.App {
 
 `typescript_cli` points to the TypeScript CLI from `@notation/cli`. It defaults to `node_modules/.bin/notation`. It connects to the store and keeps the deployment locked while Blood calls the providers. Install it outside the Blood package if your package manager creates symbolic links.
 
-For an app written in TypeScript, the CLI reads the store and its token source from `notation.config.ts`. Run `notation state deploy --live` there to provision or upgrade a managed store. This runs the TypeScript provisioner and can write the store's URL into the config.
+For a managed store, give the Cloudflare Worker a name. This example generates the token on the first deploy and writes it to a Git-ignored file.
 
-Both versions use the same app name and stage to find the deployment. An unavailable store stops the command. Changing where an app keeps state doesn't move its records.
+```blood
+let store = notation.SharedState {
+    name: "shop-state",
+    token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
+}
+```
+
+Install `@notation/cloudflare` in the project. Run `notation state deploy --live` to provision the store or upgrade its Worker. The first `notation deploy --live` can also provision a store without a URL. Plan never provisions it.
+
+The CLI saves the URL in `main.blood` when it finds a single `notation.SharedState` literal with `name` first. For a computed declaration, add the URL it prints to the store yourself. Once pinned, the CLI can use the store without managing the Worker. A TypeScript app gets the store and token source from `notation.config.ts`.
+
+| Token source | What it does |
+|---|---|
+| `.Env("KEY")` | Reads an environment variable |
+| `.Dotenv { path: ".env", key: "KEY" }` | Reads an existing key |
+| `.OnePassword("op://vault/item/credential")` | Reads a field from 1Password |
+| `.Infisical(.{ project_id: "project", environment: "dev", key: "KEY" })` | Reads a shared secret |
+| `.Generate(.Dotenv { .. })` | Creates a missing key in a dotenv file |
+| `.Generate(.ApiCredential { vault: "vault", title: "item" })` | Creates a missing 1Password API Credential |
+| `.Generate(.Infisical(.{ .. }))` | Creates a missing shared secret |
+
+Both versions use the same app name and stage to find the deployment. An unavailable store stops the command. Changing where an app keeps state doesn't move its records. Destroy removes the app's resources and leaves the store running.
 
 ## Credentials
 

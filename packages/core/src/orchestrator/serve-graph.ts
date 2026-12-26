@@ -16,7 +16,7 @@ export type GraphManifest = {
   app: string;
   stage: string;
   /** Null means SQLite. The token always stays with the state client. */
-  state: { url: string } | null;
+  state: { url: string } | { name: string; url?: string } | null;
   resources: {
     id: string;
     type: string;
@@ -65,14 +65,16 @@ export async function serveGraph(
       "A stateless project needs deploy --live --engine typescript.",
     );
   }
-  if (typeof state === "object" && !state.url) {
-    throw new Error("State store has no URL. Run notation state deploy first.");
-  }
   const { resources } = await getResourceGraph(entryPoint, { app, stage });
   const manifest: GraphManifest = {
     app,
     stage,
-    state: state && state !== "sqlite" && state.url ? { url: state.url } : null,
+    state:
+      typeof state !== "object"
+        ? null
+        : "declare" in state
+          ? { name: state.name, url: state.url }
+          : { url: state.url },
     resources: resources.map((resource) => ({
       id: resource.id,
       type: resource.type,

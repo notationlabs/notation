@@ -11,7 +11,7 @@ Run the CLI from the app folder or a subfolder. It stops at the nearest package.
 | `notation plan` | Shows what deploy will change |
 | `notation deploy` | Creates, updates and deletes resources to match the code |
 | `notation destroy` | Deletes every resource in the stage |
-| `notation state deploy --live` | Provisions the shared store declared in `notation.config.ts` |
+| `notation state deploy --live` | Provisions or upgrades the [shared store](/docs/config) declared by the app |
 
 `--stage prod` uses another stage. `plan --json` prints the plan as a single object. `deploy --json` and `destroy --json` print one event per line. Build messages go to stderr. Use `--pretty` for terminal output.
 

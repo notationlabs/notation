@@ -7,10 +7,8 @@ priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process
     if !live {
         args.push("--fake")
     } else if wanted.state is .Some(shared) {
-        args.push("--url")
-        args.push(shared.url.clone())
-        args.push("--token-env")
-        args.push(shared.token_env.clone())
+        args.push("--blood-state")
+        args.push(std.json.encode(shared))
     }
     run_tool(wanted.typescript_cli, args)?
 }

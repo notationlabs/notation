@@ -1,8 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { bundle, type BundleOptions } from "@notation/build/resources";
 import {
@@ -10,7 +8,6 @@ import {
   loadProviderRegistry,
   resolveDeploymentId,
   setConfigFile,
-  stateOrigin,
   type Deployment,
 } from "@notation/core";
 import {
@@ -22,7 +19,7 @@ import {
   type StatelessResource,
 } from "@notation/resource";
 import { fs } from "@notation/std/resources";
-import { sources } from "@notation/std/stateless";
+import { bloodState, projectProvider, type BloodState } from "./blood-state";
 
 type Fields = Record<string, unknown>;
 type Declaration = {
@@ -43,14 +40,14 @@ type Manifest = {
   app: string;
   stage: string;
   stateless?: boolean;
-  state?: { url: string; token_env: string } | null;
+  state?: BloodState | null;
   resources: Declaration[];
   functions: { kind: string; resource: string; id: string }[];
 };
 
 /** Read one built package. No module or config file is generated on disk. */
 export async function bloodDeployment(stage?: string): Promise<Deployment> {
-  setConfigFile("notation.config.ts");
+  setConfigFile("main.blood");
   const input: Buffer[] = [];
   for await (const chunk of process.stdin) {
     input.push(chunk);
@@ -75,16 +72,7 @@ export async function bloodDeployment(stage?: string): Promise<Deployment> {
     stage: manifest.stage,
     entryPoint: fromProjectRoot("main.blood"),
     files: {},
-    state: stateless
-      ? false
-      : state
-        ? {
-            url: stateOrigin(state.url),
-            token: new sources.Env("state-token", {
-              config: { key: state.token_env },
-            }).credentials.value,
-          }
-        : "sqlite",
+    state: stateless ? false : state ? await bloodState(state) : "sqlite",
     declare: () =>
       stateless ? declareStateless(manifest) : declareBloodGraph(manifest),
   };
@@ -250,7 +238,6 @@ const drivers: Record<string, [string, string, string?]> = {
 };
 
 async function declareStateless(manifest: Manifest) {
-  const require = createRequire(fromProjectRoot("package.json"));
   const classes = new Map<string, Constructor>();
   for (const node of manifest.resources) {
     const entry = drivers[node.type];
@@ -259,9 +246,7 @@ async function declareStateless(manifest: Manifest) {
     }
     const [namespace, name, writer] = entry;
     const packageName = `@notation/${node.type.split("/")[0]}/stateless`;
-    const provider = await import(
-      pathToFileURL(require.resolve(packageName)).href
-    );
+    const provider = await projectProvider(packageName);
     classes.set(
       node.id,
       node.writer ? provider.secrets[writer!] : provider[namespace][name],
