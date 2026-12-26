@@ -30,6 +30,7 @@ function worker(name) {
 }
 
 const runtime = new Miniflare({
+  cf: false,
   workers: [worker("views-record"), worker("views-count")],
 });
 try {
