@@ -32,33 +32,20 @@ pub shareable service Client {
     fn wait(milliseconds: u64)
 }
 
-pub struct Settings {
-    priv home: str
-    priv missing: Option<str>
-    priv session: bool
-}
-
-/// Read these once before starting a deployment or handling Lambda events.
-/// curl inherits the credentials, so the settings only need their presence.
-pub fn settings() -> Settings needs { std.sys.Env } {
-    let required: Vec<str> = ["AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-    Settings {
-        home: std.sys.Env.var("AWS_REGION") ?? "",
-        missing: required.find { name => (std.sys.Env.var(name) ?? "").is_empty() },
-        session: std.sys.Env.var("AWS_SESSION_TOKEN").is_some(),
-    }
-}
-
 /// curl signs each request with the credentials in its environment.
 pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, std.sys.Clock } {
+    let cache: std.sync.Shared<std.sync.Mutex<Option<Signing>>> = new_signing_cache()
+    defer drop_signing_cache(move cache)
+
     fn aws_region() -> str {
         config.home.clone()
     }
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
-        if config.missing is .Some(name) {
-            fail .Refused("the environment variable $name isn't set")
+        if config.home.is_empty() {
+            fail .Refused("Set AWS_REGION to the region to deploy to")
         }
+        let identity = signing(config, cache)?
         let home = config.home.clone()
         // IAM has a single address, and its calls are signed for this region.
         let global = call.service == "iam"
@@ -75,7 +62,7 @@ pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, st
             "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
             "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
         ]
-        if config.session {
+        if identity.session {
             args.push("--variable")
             args.push("%AWS_SESSION_TOKEN")
             args.push("--expand-header")
@@ -99,7 +86,7 @@ pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, st
         } else {
             args.push("https://$host${call.path}")
         }
-        let output = notation.run_curl(move args, call.body)?
+        let output = notation.run_curl(move args, call.body, move identity.env)?
         let end = output.stdout.rfind("\n") ?? 0
         let last = output.stdout[end..output.stdout.len()].trim()
         let words = last.split(" ")

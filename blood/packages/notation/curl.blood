@@ -4,18 +4,21 @@ namespace notation
 pub fn run_curl(
     move args: Vec<str>,
     input: str,
+    move env: Option<Vec<str>> = .None,
 ) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
-    piped("curl", move args, input)?
+    piped("curl", move args, input, move env)?
 }
 
 /// Pass a request or a registry password outside the argument list.
 pub fn piped(
     program: str, move args: Vec<str>, input: str,
+    move env: Option<Vec<str>> = .None,
 ) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
     let child = std.sys.spawn_io(std.sys.Command {
         program: program.clone(),
         args: move args,
         cwd: "",
+        env: move env,
         stdout: .Capture,
         stderr: .Capture,
         timeout_ns: 0,

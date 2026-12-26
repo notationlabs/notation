@@ -85,6 +85,14 @@ export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 notation deploy --live
 ```
 
+You can also use an AWS profile.
+
+```sh
+AWS_REGION=eu-west-2 AWS_PROFILE=staging notation deploy --live
+```
+
+An explicit `AWS_PROFILE` takes precedence over exported keys. For profiles, including the default when neither key is set, the Blood client runs [`aws configure export-credentials`](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html) on its first AWS request. Sign in with the AWS CLI before you deploy. The client keeps the session in memory and renews it near expiry. For temporary keys supplied directly, export `AWS_SESSION_TOKEN` with the key pair.
+
 By default the CLI saves the deployment in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. Both CLIs also support [shared state](/docs/config). Use the same store when you [switch between the two](/docs/typescript).
 
 If the cloud accepts a create or an update but the CLI can't read its outputs, state keeps the resource's key. The next deploy can finish the read with either engine, even with `--no-drift-detection`.
