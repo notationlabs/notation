@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlan } from "@notation/reconciler";
+import {
+  createPlan,
+  createResourceOperation,
+  createStepRunner,
+  runOperation,
+  toEmitStep,
+} from "@notation/reconciler";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -82,9 +88,21 @@ describe("KVNamespace", () => {
   it("doesn't take over a namespace that has the title already", async () => {
     mockFetch(() => ok([{ id: "other", title: params.Title }]));
 
-    await expect(namespace.create(params)).rejects.toThrow(
+    const stages: string[] = [];
+    const create = createResourceOperation(createStepRunner(), {
+      resource: namespace,
+      resourceParams: params,
+      executionId: "first-deploy",
+      dependsOn: [],
+      emit: toEmitStep(),
+      async *persist(_record, stage) {
+        if (stage) stages.push(stage);
+      },
+    });
+    await expect(runOperation(create)).rejects.toThrow(
       'The Cloudflare account acc already has a KV namespace titled "app--dev--cache". Give this namespace another title',
     );
+    expect(stages).toEqual(["creating", "restored"]);
     expect(calls).toHaveLength(1);
   });
 
