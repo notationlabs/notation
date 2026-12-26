@@ -3,6 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Factory runs this script without the image's environment, so it sets the proxy for the programs that it starts.
+process.env.NODE_OPTIONS = `--import ${fileURLToPath(new URL("cloudflare-proxy.mjs", import.meta.url))}`;
 
 const report = (tests) => {
   console.log(JSON.stringify(tests));

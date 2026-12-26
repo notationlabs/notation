@@ -9,6 +9,8 @@ The factory runs a job for each GitHub issue with the label `new resource`. An a
 
 Check first that codegen accepts the blueprint. `packages/codegen/test/installed.test.ts` lists the blueprints that it refuses. The job has no AWS credentials, Docker or test domain, so it can't build a resource that needs them.
 
+The job calls Cloudflare through the hub's proxy, which only allows the services in `COLLECTIONS` in `cloudflare-proxy.ts`, in the repository `notationlabs/factory-hub`. If the blueprint's service isn't there, ask the user to add it and deploy the hub first.
+
 ```sh
 gh issue create -R notationlabs/notation \
   --label "new resource" \

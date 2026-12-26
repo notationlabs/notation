@@ -27,7 +27,8 @@ const agent = (id: string) =>
     },
   });
 
-const secrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"];
+// The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains.
+const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
 
 new Job("resource", {
   // The issue form in .github/ISSUE_TEMPLATE/new-resource.yml adds the label. The repository is public, so only

@@ -6,7 +6,9 @@ Run this command before you build or test:
 pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 ```
 
-Do not create API tokens, DNS records or Workers routes, and tell each subagent that calls the Cloudflare API the same. If the Cloudflare token lacks a permission that you need, reply `blocked` and name the permission.
+You have no Cloudflare token. Programs that run on Node or Bun reach the Cloudflare API as usual, through a proxy that adds the token. For other programs, such as `curl`, use `http://cloudflare.factory/client/v4` in place of `https://api.cloudflare.com/client/v4`, and send no token.
+
+The proxy only lets you use resources whose names start with `ne2e-` or `bp-`. It refuses API tokens, DNS records, Workers routes and the services that it doesn't know. Tell each subagent that calls the Cloudflare API about these limits. If the proxy or Cloudflare refuses a request that you need, reply `blocked` with the request and the error. Do not look for another way to make it.
 
 Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
 

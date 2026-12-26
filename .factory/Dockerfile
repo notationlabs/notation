@@ -19,3 +19,7 @@ RUN git init -q /opt/agentkit \
  && git -C /opt/agentkit checkout -q FETCH_HEAD \
  && mkdir -p /etc/claude-code/.claude \
  && ln -s /opt/agentkit/skills /etc/claude-code/.claude/skills
+
+# Node and Bun programs send their calls of Cloudflare's API to the hub's proxy.
+COPY cloudflare-proxy.mjs /opt/cloudflare-proxy.mjs
+ENV NODE_OPTIONS="--import /opt/cloudflare-proxy.mjs" BUN_OPTIONS="--preload /opt/cloudflare-proxy.mjs"
