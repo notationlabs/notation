@@ -306,9 +306,14 @@ pub fn percent(text: str) -> str {
 }
 
 /// The TypeScript durable value codec stores a Date as its UTC ISO string.
-pub fn date_value(iso: str) -> std.json.Value {
+pub fn date_value(iso: str) -> std.json.Value fails { notation.Fault } {
+    let time = std.time.parse_rfc3339(iso) catch {
+        std.Malformed { .. } => fail .Refused("AWS returned an invalid timestamp: $iso"),
+    }
     let out: Map<str, std.json.Value> = Map.new()
-    let text = if iso.len() == 20 && iso.ends_with("Z") { "${iso[0..19]}.000Z" } else { iso.clone() }
+    let utc = std.time.format_rfc3339(time)
+    let millis = "${1000u64 + std.time.utc(time).time.nano.to_u64() / 1000000}"
+    let text = "${utc[0..19]}.${millis[1..4]}Z"
     out.insert("$$type", notation.value("date"))
     out.insert("value", notation.value(text))
     notation.value(out)

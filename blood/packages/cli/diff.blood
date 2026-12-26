@@ -11,6 +11,13 @@ pub struct Diff {
     pub updated: Map<str, std.json.Value> = Map.new()
 }
 
+priv fn plain_value(value: Option<std.json.Value>) -> Option<std.json.Value> {
+    match value {
+        .Some(item) => .Some(plain(item)),
+        .None => .None,
+    }
+}
+
 priv fn indexed(value: std.json.Value) -> Map<str, std.json.Value> {
     if value is .List { items } {
         let out: Map<str, std.json.Value> = Map.new()

@@ -1,0 +1,115 @@
+namespace notation.cli
+
+// @notation/durable/runtime, durableValueCodec. The engine keeps the tags
+// between reads and writes. Only the native providers exchange plain JSON.
+
+priv fn tag_of(value: std.json.Value) -> str {
+    if value.get_view("$$type") is .Some(tag) {
+        return tag.as_str() ?? ""
+    }
+    ""
+}
+
+/// A JSON object can have a member named `$type`, even one that looks like
+/// a date or an undefined value. The codec quotes the whole object once.
+priv fn literal_object(move value: std.json.Value) -> std.json.Value {
+    if value.get_view("$$type").is_none() {
+        return value
+    }
+    let wrapped: Map<str, std.json.Value> = Map.new()
+    wrapped.insert("$$type", notation.value("object"))
+    wrapped.insert("value", move value)
+    notation.value(wrapped)
+}
+
+@derive(Copy, Eq)
+priv enum Conversion {
+    /// A native provider or a Blood declaration supplied the JSON.
+    Literal
+    /// A native provider needs the original object.
+    Plain
+    /// Drop undefined object members as the provider would.
+    Read
+    /// Write canonical field order to SQLite.
+    Sort
+}
+
+priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [convert(items[i], mode) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let wrapped = !quoted && tag_of(value) == "object"
+            if mode == .Plain && wrapped {
+                return convert(notation.at(value, "value"), .Plain, true)
+            }
+            let fields: Map<str, std.json.Value> = Map.new()
+            if mode == .Sort {
+                let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
+                names.sort()
+                for name in names {
+                    fields.insert(name.clone(), convert(value.get(name) ?? .Null, .Sort))
+                }
+            } else {
+                for i in 0..keys.len() {
+                    let payload = wrapped && keys[i] == "value"
+                    if mode == .Read && !payload && tag_of(values[i]) == "undefined" {
+                        continue
+                    }
+                    fields.insert(keys[i].clone(), convert(values[i], mode, payload))
+                }
+            }
+            let out = notation.value(fields)
+            if mode == .Literal { literal_object(move out) } else { out }
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn from_durable(value: std.json.Value) -> std.json.Value {
+    convert(value, .Read)
+}
+
+priv fn to_durable(value: std.json.Value) -> std.json.Value {
+    convert(value, .Sort)
+}
+
+priv fn literal(value: std.json.Value) -> std.json.Value {
+    if contains_marker(value, "$$type") { convert(value, .Literal) } else { value.clone() }
+}
+
+priv fn plain(value: std.json.Value) -> std.json.Value {
+    if contains_marker(value, "$$type") { convert(value, .Plain) } else { value.clone() }
+}
+
+priv fn plain_fields(fields: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let raw: Map<str, std.json.Value> = Map.new()
+    for name in fields.keys_view() {
+        if fields.get_view(name) is .Some(value) {
+            raw.insert(name.clone(), plain(value))
+        }
+    }
+    raw
+}
+
+priv fn provider_input(i: notation.Instance) -> notation.Instance {
+    notation.Instance {
+        id: i.id.clone(), kind: i.kind.clone(), params: plain_fields(i.params), outputs: plain_fields(i.outputs),
+    }
+}
+
+priv fn provider_output(kind: str, fields: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for (key, value) in entries(fields) {
+        // IAM and API Gateway return Date outputs in the TypeScript schemas.
+        if (kind == "aws/lambda/LambdaIamRole" && (key == "CreateDate" || key == "RoleLastUsed"))
+            || (kind == "aws/apiGateway/Api" && key == "CreatedDate") {
+            out.insert(key.clone(), value.clone())
+        } else {
+            out.insert(key.clone(), literal(value))
+        }
+    }
+    out
+}

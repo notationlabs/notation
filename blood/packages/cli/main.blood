@@ -261,6 +261,9 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             .Plan => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
                 if request.json {
+                    for node in mut plan.nodes {
+                        node.params = plain_fields(node.params)
+                    }
                     Progress.line(std.json.encode(plan))
                 } else {
                     Progress.line("Planning $deployment\n")

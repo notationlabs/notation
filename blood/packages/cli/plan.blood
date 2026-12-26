@@ -172,7 +172,7 @@ priv fn resolve(
                     out.push(item.clone())
                 }
             }
-            .Some(.Object { keys: names.items, values: out.items })
+            .Some(literal_object(.Object { keys: names.items, values: out.items }))
         },
         _ => .Some(value.clone()),
     }
@@ -319,7 +319,7 @@ pub fn compare(
         if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || !kind.updates {
             change.replace_fields.push(ReplaceField { name: name.clone(), known: !uncertain })
         }
-        add_diff(mut change.diff, name, old, new)
+        add_diff(mut change.diff, name, plain_value(old), plain_value(new))
     }
     if requested {
         change.replace_fields.push(ReplaceField { requested: .Some(true), known: true })

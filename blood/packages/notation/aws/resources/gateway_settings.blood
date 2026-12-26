@@ -63,6 +63,9 @@ priv fn set_tags(
 /// APIs created by older versions carry a tag that belongs to Notation.
 priv fn api_settings(path: str) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
     let out = call("GET", path, Map.new())?
+    if out.get_cloned("CreatedDate") is .Some(date) && date.as_str() is .Some(iso) {
+        out.insert("CreatedDate", aws.date_value(iso)?)
+    }
     let tags = object(out, "Tags")
     if tags.remove("notation:create-token").is_some() {
         if tags.is_empty() {

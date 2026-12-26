@@ -42,7 +42,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
     let exports: Map<str, std.json.Value> = Map.new()
     for resource in mut wanted.resources {
         if needs_builder(resource) {
-            let answer = ask_program(program, notation.value(resource))?
+            let answer = ask_program(program, literal(notation.value(resource)))?
             let fields = answer.get_view("params") ?? fail EngineError {
                 message: "The TypeScript packager gave no params for ${resource.id}",
             }
@@ -50,7 +50,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
                 client: wanted.typescript_cli.clone(),
                 inputs: resource.params.clone(),
             })
-            resource.params = notation.members(from_durable(fields))
+            resource.params = notation.members(plain(from_durable(fields)))
             if answer.get_view("exports") is .Some(names) {
                 exports.insert(resource.id.clone(), from_durable(names))
             }
@@ -96,7 +96,7 @@ priv fn write_blood_file(
         let program = start_program(file.client, ["graph", "--files"])?
         defer close_program(move program)
         request.insert("params", notation.value(file.inputs))
-        let _ = ask_program(program, notation.value(request))?
+        let _ = ask_program(program, literal(notation.value(request)))?
         return
     }
     // Lambda needs the executable bit on bootstrap. The timestamp is fixed

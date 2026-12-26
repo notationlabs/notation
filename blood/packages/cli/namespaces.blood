@@ -44,7 +44,7 @@ priv fn external_exports(
         let input = wanted.resources.find { r => r.id == code } ?? fail EngineError { message: "No resource $code" }
         let request = notation.params(input)
         request.insert("inspect", notation.value(true))
-        let answer = ask_program(program, notation.value(request))?
+        let answer = ask_program(program, literal(notation.value(request)))?
         exports.insert(code.clone(), notation.items(notation.at(answer, "exports.names")))
     }
     exports

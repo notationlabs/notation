@@ -38,7 +38,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     }
     let created = xml_text(xml, "CreateDate")
     if !created.is_empty() {
-        out.insert("CreateDate", aws.date_value(created))
+        out.insert("CreateDate", aws.date_value(created)?)
     }
     let boundary = xml_text(xml, "PermissionsBoundaryArn")
     out.insert("PermissionsBoundary", if boundary.is_empty() { .Null } else { notation.value(boundary) })
@@ -46,7 +46,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     if !last.is_empty() {
         let used: Map<str, std.json.Value> = Map.new()
         if !xml_text(last, "LastUsedDate").is_empty() {
-            used.insert("LastUsedDate", aws.date_value(xml_text(last, "LastUsedDate")))
+            used.insert("LastUsedDate", aws.date_value(xml_text(last, "LastUsedDate"))?)
         }
         if !xml_text(last, "Region").is_empty() {
             used.insert("Region", notation.value(xml_text(last, "Region")))
