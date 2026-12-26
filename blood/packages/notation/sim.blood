@@ -9,6 +9,7 @@ pub struct Call {
     pub store: Map<str, str>
     /// IDs of resources bound to the function, by variable name.
     pub bindings: Map<str, str> = Map.new()
+    pub env: Map<str, std.json.Value> = Map.new()
 }
 
 /// Something that a function did to a resource while it ran.
@@ -16,6 +17,7 @@ pub struct Call {
 pub enum Effect {
     Read { resource: str, key: str }
     Write { resource: str, key: str, value: str }
+    Delete { resource: str, key: str }
     Send { resource: str, body: str }
     Publish { resource: str, source: str, detail_type: str, detail: str }
 }
@@ -90,6 +92,8 @@ pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
             // A later read in the same call sees the value.
             if effect is .Write { resource, key, value } {
                 r.call.store.insert("$resource/$key", value.clone())
+            } else if effect is .Delete { resource, key } {
+                let _ = r.call.store.remove("$resource/$key")
             }
             r.outcome.effects.push(move effect)
         }

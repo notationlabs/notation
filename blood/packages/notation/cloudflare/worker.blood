@@ -121,6 +121,9 @@ pub fn declare_worker<E>(
         params: Map.new(),
     })
     script(name, options, "worker:$name:code", "index.mjs", group)
+    notation.Infra.offer(notation.Offer {
+        service: "cloudflare.Env", kind: "Worker", contributions: [],
+    })
     notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
     Endpoint { id: notation.checked_id("a function", name) }
 }

@@ -25,7 +25,7 @@ Package {
     name: "$name"
     deps: [Dep { name: "$package" }, Dep { name: "notation" }]
     ffi: Ffi {
-        symbols: ["fetch", "read_input", "reply", "kv_get", "kv_put", "kv_invalid"]
+        symbols: ["fetch", "read_input", "reply", "binding_call"]
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
     }
 }
@@ -45,9 +45,11 @@ Package {
 /// Only this generated package imports functions from the host. The app sees
 /// the services in the handler's needs row.
 priv fn worker_program(name: str, function: notation.Function) -> str {
-    let layers: Vec<str> = ["Bindings"]
+    let layers: Vec<str> = ["Environment"]
     for need in function.needs {
-        layers.push("$need.Live")
+        if need != "cloudflare.Env" {
+            layers.push("$need.Live")
+        }
     }
     """
 // Written by notation.
@@ -56,9 +58,7 @@ namespace $name
 extern service Host {
     fn read_input(mut bytes: [u8]) = "read_input"
     fn reply(response: [u8]) = "reply"
-    fn get(binding: [u8], key: [u8]) -> i32 = "kv_get"
-    fn put(binding: [u8], key: [u8], value: [u8]) = "kv_put"
-    fn invalid(binding: [u8]) = "kv_invalid"
+    fn invoke(binding: [u8], action: [u8], payload: [u8]) -> u32 = "binding_call"
 }
 
 priv fn read_input(size: u64) -> str needs { Host } {
@@ -67,18 +67,9 @@ priv fn read_input(size: u64) -> str needs { Host } {
     (move bytes).into_str() ?? ""
 }
 
-priv layer Bindings: cloudflare.KvHost needs { Host } {
-    fn get(binding: str, key: str) -> Option<str> {
-        let size = Host.get(binding, key)
-        if size < 0 { .None } else { .Some(read_input(size.to_u64())) }
-    }
-
-    fn put(binding: str, key: str, value: str) {
-        Host.put(binding, key, value)
-    }
-
-    fn invalid(binding: str) {
-        Host.invalid(binding)
+priv layer Environment: cloudflare.Env needs { Host } {
+    fn invoke(binding: str, operation: str, payload: str) -> str {
+        read_input(Host.invoke(binding, operation, payload).to_u64())
     }
 }
 
@@ -99,12 +90,73 @@ pub fn fetch(size: u32) needs { Host } {
 }
 
 // Each call gets its own memory and pending input. JSPI pauses the Blood call
-// while KV is working, so even a handler that reads after a write runs once.
+// during a binding call, so even a handler that reads after a write runs once.
 const WORKER_JS: str = """
 import program from "./handler.wasm";
 import { Buffer } from "node:buffer";
 
 const encode = new TextEncoder();
+
+function metadata(file) {
+  if (!file) return null;
+  const { key, size, etag, version, uploaded, httpMetadata, customMetadata } = file;
+  return { key, size, etag, version, uploaded, httpMetadata, customMetadata };
+}
+
+async function send(binding, payload) {
+  const { name, url, method, headers, body, base64 } = JSON.parse(payload);
+  const target = name === undefined ? binding : binding.getByName(name);
+  const init = { method: method || "GET", headers };
+  if (init.method !== "GET" && init.method !== "HEAD") {
+    init.body = base64 ? Buffer.from(body, "base64") : body;
+  }
+  const res = await target.fetch(new Request(url, init));
+  const fields = Object.fromEntries(res.headers);
+  delete fields["set-cookie"];
+  return JSON.stringify({
+    statusCode: res.status, headers: fields, cookies: res.headers.getAll("Set-Cookie"),
+    body: Buffer.from(await res.arrayBuffer()).toString("base64"), isBase64Encoded: true,
+  });
+}
+
+async function invoke(binding, action, payload) {
+  switch (action) {
+    case "text":
+      if (typeof binding !== "string") throw new Error("Expected a text binding");
+      return binding;
+    case "json": return JSON.stringify(binding);
+    case "secret": return binding.get();
+    case "fetch": return send(binding, payload);
+    case "kv-invalid": throw new Error("Unexpected value in KV");
+    case "kv-get": return JSON.stringify(await binding.get(payload));
+    case "kv-put": {
+      const [key, value] = JSON.parse(payload);
+      await binding.put(key, value);
+      return "";
+    }
+    case "kv-delete":
+    case "r2-delete":
+      await binding.delete(payload);
+      return "";
+    case "r2-head": return JSON.stringify(metadata(await binding.head(payload)));
+    case "r2-get": {
+      const file = await binding.get(payload);
+      return JSON.stringify(file ? Buffer.from(await file.arrayBuffer()).toString("base64") : null);
+    }
+    case "r2-put": {
+      const { key, body, options } = JSON.parse(payload);
+      return JSON.stringify(metadata(await binding.put(key, Buffer.from(body, "base64"), options)));
+    }
+    case "r2-list": {
+      const items = await binding.list(JSON.parse(payload));
+      return JSON.stringify({
+        objects: items.objects.map(metadata), truncated: items.truncated,
+        cursor: items.cursor, prefixes: items.delimitedPrefixes,
+      });
+    }
+    default: throw new Error("Unknown binding operation");
+  }
+}
 
 export default {
   async fetch(request, env) {
@@ -154,18 +206,14 @@ export default {
         const body = result.isBase64Encoded ? Buffer.from(result.body, "base64") : result.body;
         response = new Response(empty ? null : body, { status, headers });
       },
-      kv_get: new WebAssembly.Suspending(async (name, n, key, k) => {
-        const value = await env[text(name, n)].get(text(key, k));
-        if (value === null) return -1;
+      binding_call: new WebAssembly.Suspending(async (name, n, action, a, body, b) => {
+        const key = text(name, n);
+        if (!Object.hasOwn(env, key)) throw new Error("No Worker binding " + key);
+        const value = await invoke(env[key], text(action, a), text(body, b));
+        if (typeof value !== "string") throw new Error("No value from binding " + key);
         input = encode.encode(value);
         return input.byteLength;
       }),
-      kv_put: new WebAssembly.Suspending(async (name, n, key, k, value, v) => {
-        await env[text(name, n)].put(text(key, k), text(value, v));
-      }),
-      kv_invalid(name, n) {
-        throw new Error("Unexpected value in KV binding " + text(name, n));
-      },
     };
     const wasm = new WebAssembly.Instance(program, { env: host }).exports;
     wasm.__wasm_call_ctors();

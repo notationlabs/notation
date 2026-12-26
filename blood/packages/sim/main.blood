@@ -54,6 +54,7 @@ priv fn show_step(step: Step) -> str {
         match effect {
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
             .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
+            .Delete { resource, key } => out.push("  delete $resource/$key\n"),
             .Send { resource, body } => out.push("  send   $resource $body\n"),
             .Publish { resource, source, detail_type, detail } => out.push("  publish $resource $source $detail_type $detail\n"),
         }
@@ -86,13 +87,14 @@ priv fn show_step(step: Step) -> str {
 
 const STORE_PATH: str = ".notation/sim.json"
 
-priv fn load_store() -> Map<str, str> needs { std.sys.Fs } {
+priv fn load_store(manifest: notation.Manifest) -> Map<str, str> needs { std.sys.Fs } fails { SimError } {
     try {
         std.json.decode<Map<str, str>>(std.sys.Fs.read_text(STORE_PATH)?)?
     } catch {
-        std.sys.IoError { .. } => Map.new(),
-        std.Malformed { .. } => Map.new(),
-        std.json.Bad { .. } => Map.new(),
+        std.sys.IoError { kind: .NotFound, .. } => initial_store(manifest),
+        std.sys.IoError { .. } => fail .Failed("could not read $STORE_PATH"),
+        std.Malformed { .. } => fail .Failed("invalid text in $STORE_PATH"),
+        std.json.Bad { .. } => fail .Failed("invalid store in $STORE_PATH"),
     }
 }
 
@@ -273,7 +275,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     }
     defer notation.host.clear_programs()
     write_program(manifest)?
-    let store = load_store()
+    let store = load_store(manifest)?
     let steps: Vec<Step> = []
     let next: u64 = 0
     let event_id: u64 = 1
@@ -285,12 +287,16 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
             request: call.request.clone(),
             store: store.clone(),
             bindings: bindings(manifest, call.function),
+            env: worker_env(manifest, call.function),
         }
         let outcome = invoke(request)?
         for effect in outcome.effects {
             match effect {
                 .Read { .. } => (),
                 .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
+                .Delete { resource, key } => {
+                    let _ = store.remove("$resource/$key")
+                },
                 .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting),
                 .Publish { resource, source, detail_type, detail } => {
                     event_id += 1

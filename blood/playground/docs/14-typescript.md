@@ -35,7 +35,7 @@ This page lists what each part of the Blood version replaces.
 | `worker({ id, code })` | `cloudflare.worker("api", .File("api.mjs"), ..)` or `.Bundle(code)` |
 | `addBindings(api, { FRONT: front })` | `api.add_bindings([("FRONT", .Service("front"))])` |
 | `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |
-| `bindings` in `$worker` | The `needs` row of the function |
+| `bindings` in `$worker` | `WorkerOptions.bindings`, available to handlers that need `cloudflare.Env` |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
 | `deployment()` | `notation.Infra.app()` and `notation.Infra.stage()` |

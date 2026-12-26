@@ -1,0 +1,173 @@
+namespace cloudflare
+
+/// A Worker's bindings for the current request. Only the generated Worker
+/// imports the host call, so a handler can run with a test layer too.
+pub service Env {
+    fn invoke(binding: str, operation: str, payload: str) -> str
+}
+
+/// Keep the value out of the error. It may be a secret.
+@derive(std.Json, notation.Error)
+pub struct BadBinding {
+    pub name: str
+}
+
+priv fn result<T: std.Json>(name: str, action: str, payload: str = "") -> T needs { Env } fails { BadBinding } {
+    std.json.decode<T>(Env.invoke(name, action, payload)) ?? fail BadBinding { name: name.clone() }
+}
+
+/// Plain text and Worker secrets are both strings.
+pub fn text(name: str) -> str needs { Env } {
+    Env.invoke(name, "text", "")
+}
+
+pub fn json<T: std.Json>(name: str) -> T needs { Env } fails { BadBinding } {
+    result<T>(name, "json")?
+}
+
+pub fn store_secret(name: str) -> str needs { Env } {
+    Env.invoke(name, "secret", "")
+}
+
+pub fn kv_get(name: str, key: str) -> Option<str> needs { Env } fails { BadBinding } {
+    result<Option<str>>(name, "kv-get", key)?
+}
+
+pub fn kv_put(name: str, key: str, value: str) needs { Env } {
+    let pair: Vec<str> = [key.clone(), value.clone()]
+    let _ = Env.invoke(name, "kv-put", std.json.encode(pair))
+}
+
+pub fn kv_delete(name: str, key: str) needs { Env } {
+    let _ = Env.invoke(name, "kv-delete", key)
+}
+
+/// Sends the method, headers and body to a service binding.
+pub fn fetch(
+    name: str, url: str, request: notation.Request = notation.Request {},
+) -> notation.Response needs { Env } fails { BadBinding } {
+    send_request(name, url, request, .None)?
+}
+
+/// Sends a request to the object with this name in a Durable Object namespace.
+pub fn object_fetch(
+    name: str, object_name: str, url: str, request: notation.Request = notation.Request {},
+) -> notation.Response needs { Env } fails { BadBinding } {
+    send_request(name, url, request, .Some(object_name.clone()))?
+}
+
+priv fn send_request(
+    name: str, url: str, request: notation.Request, object_name: Option<str>,
+) -> notation.Response needs { Env } fails { BadBinding } {
+    let payload = object([
+        ("url", notation.value(url)),
+        ("name", notation.value(object_name)),
+        ("method", notation.value(request.method)),
+        ("headers", notation.value(request.headers)),
+        ("body", notation.value(request.body)),
+        ("base64", notation.value(request.is_base64_encoded)),
+    ])
+    result<notation.Response>(name, "fetch", payload.encode())?
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct R2Object {
+    pub key: str
+    pub size: u64
+    pub etag: str
+    pub version: str
+    pub uploaded: str
+    pub http_metadata: Map<str, str> = Map.new()
+    pub custom_metadata: Map<str, str> = Map.new()
+}
+
+@derive(std.Json)
+pub struct R2Page {
+    pub objects: Vec<R2Object>
+    pub truncated: bool
+    pub cursor: Option<str> = .None
+    pub prefixes: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct ListOptions {
+    @std.Json(omit_empty)
+    pub prefix: str = ""
+    @std.Json(omit_empty)
+    pub delimiter: str = ""
+    @std.Json(omit_empty)
+    pub cursor: Option<str> = .None
+    @std.Json(omit_empty)
+    pub limit: Option<u64> = .None
+}
+
+pub fn r2_list(name: str, options: ListOptions = ListOptions {}) -> R2Page needs { Env } fails { BadBinding } {
+    result<R2Page>(name, "r2-list", std.json.encode(options))?
+}
+
+pub fn r2_head(name: str, key: str) -> Option<R2Object> needs { Env } fails { BadBinding } {
+    result<Option<R2Object>>(name, "r2-head", key)?
+}
+
+pub fn r2_get(name: str, key: str) -> Option<Vec<u8>> needs { Env } fails { BadBinding } {
+    let encoded = result<Option<str>>(name, "r2-get", key)? ?? return .None
+    let bytes = std.enc.base64_decode_vec(encoded, .Standard) ?? fail BadBinding { name: name.clone() }
+    .Some(move bytes)
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PutOptions {
+    pub http_metadata: Map<str, str> = Map.new()
+    pub custom_metadata: Map<str, str> = Map.new()
+}
+
+pub fn r2_put(
+    name: str, key: str, bytes: [u8], options: PutOptions = PutOptions {},
+) -> R2Object needs { Env } fails { BadBinding } {
+    let body = object([
+        ("key", notation.value(key)),
+        ("body", notation.value(std.enc.base64_str(bytes, .Standard))),
+        ("options", notation.value(options)),
+    ])
+    result<R2Object>(name, "r2-put", body.encode())?
+}
+
+pub fn r2_delete(name: str, key: str) needs { Env } {
+    let _ = Env.invoke(name, "r2-delete", key)
+}
+
+pub layer Env.Sim: Env needs { notation.Sim } {
+    fn invoke(binding: str, operation: str, payload: str) -> str {
+        let item = notation.Sim.call().env.get_cloned(binding) ?? .Null
+        let kind = notation.at(item, "type").as_str() ?? ""
+        if kind == "plain_text" && operation == "text" && notation.at(item, "text").as_str() is .Some(text) {
+            return text
+        }
+        if kind == "json" && operation == "json" && notation.outputs_in(item).is_empty() {
+            return notation.at(item, "json").encode()
+        }
+        let ids = notation.outputs_in(item)
+        if kind == "kv_namespace" && ids.len() == 1 {
+            let id = ids[0].clone()
+            if operation == "kv-get" {
+                notation.Sim.effect(.Read { resource: id.clone(), key: payload.clone() })
+                return std.json.encode(notation.Sim.stored(id, payload))
+            }
+            if operation == "kv-delete" {
+                notation.Sim.effect(.Delete { resource: move id, key: payload.clone() })
+                return ""
+            }
+            if operation == "kv-put" {
+                let pair = std.json.decode<Vec<str>>(payload) ?? []
+                if pair.len() == 2 {
+                    notation.Sim.effect(.Write { resource: move id, key: pair[0].clone(), value: pair[1].clone() })
+                    return ""
+                }
+            }
+        }
+        notation.Sim.stop("sim cannot run $operation on $binding. Check the Worker binding or run it in workerd.")
+        ""
+    }
+}

@@ -1,0 +1,39 @@
+namespace notation.sim
+
+priv fn worker_env(manifest: notation.Manifest, function: str) -> Map<str, std.json.Value> {
+    let result: Map<str, std.json.Value> = Map.new()
+    for resource in manifest.resources {
+        if resource.id != "worker:$function" {
+            continue
+        }
+        let items = resource.params.get_cloned("Bindings") ?? .Null
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            let .Some(name) = notation.at(item, "name").as_str() else { continue }
+            let kind = notation.at(item, "type").as_str() ?? ""
+            if kind == "kv_namespace" || kind == "json" || kind == "plain_text" {
+                result.insert(name, item.to_owned())
+            }
+        }
+    }
+    result
+}
+
+/// Seed declared KV entries once. Reapplying them on each request would
+/// bring back keys that a previous request deleted.
+priv fn initial_store(manifest: notation.Manifest) -> Map<str, str> {
+    let store: Map<str, str> = Map.new()
+    for r in manifest.resources {
+        if r.kind != "cloudflare/kv/KVValue" && r.kind != "cloudflare/kv/KVJsonValue" {
+            continue
+        }
+        let ids = notation.outputs_in(r.params.get_cloned("NamespaceId") ?? .Null)
+        let .Some(key) = (r.params.get_cloned("Key") ?? .Null).as_str() else { continue }
+        let .Some(value) = r.params.get_cloned("Value") else { continue }
+        if ids.len() == 1 && notation.outputs_in(value).is_empty() {
+            let raw = if r.kind == "cloudflare/kv/KVValue" { value.as_str() ?? "" } else { value.encode() }
+            store.insert("${ids[0]}/$key", raw)
+        }
+    }
+    store
+}

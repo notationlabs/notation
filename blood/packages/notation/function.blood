@@ -111,7 +111,7 @@ pub fn derive_function(
     for need in sig.needs {
         let path = std.meta.def_info(s, need).path.clone()
         for reserved in ["std.", "notation.", "aws.", "cloudflare."] {
-            if path.starts_with(reserved) {
+            if path.starts_with(reserved) && !(node.name == "worker" && path == "cloudflare.Env") {
                 fail std.meta.Refused { field: "", reason: "a function can't use the service $path" }
             }
         }

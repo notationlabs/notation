@@ -151,3 +151,28 @@ home.add_bindings([("ORIGIN", .Output(home.url()))])
 The service can be private. Its caller uses `env.SERVICE.fetch(request)`. The home page can read its own workers.dev URL as `env.ORIGIN`. `home.script_name()` gives the generated name. Both are references that deploy resolves.
 
 Use `.Secret(key)` for a [credential](/docs/config). Plain text and JSON appear in plans and state. Use `.WorkerLoader` for a Worker Loader and `.VersionMetadata` for version details. To send trace events to another Worker, set `tail_consumers: ["logger"]` and export a `tail` handler from the logger.
+
+## Reading a binding in Blood
+
+A handler that needs `cloudflare.Env` can use the bindings you give its `.worker` call. This one forwards a request to the private service above.
+
+```blood
+@derive(cloudflare.Worker)
+pub fn relay(request: notation.Request) -> notation.Response
+    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    cloudflare.fetch("SERVICE", "https://service.local/orders", request)?
+}
+```
+
+The reply keeps its status, headers, cookies and body. To call a named Durable Object, use `cloudflare.object_fetch("CARTS", "alice", url, request)?`.
+
+| Binding | Calls in `cloudflare` |
+| --- | --- |
+| Text and Worker secrets | `text("TITLE")` |
+| JSON | `json<Vec<str>>("FLAGS")?` |
+| Secrets Store | `store_secret("KEY")` |
+| KV | `kv_get("SETTINGS", key)?`, `kv_put("SETTINGS", key, value)`, `kv_delete("SETTINGS", key)` |
+| R2 | `r2_get("PHOTOS", key)?`, `r2_put("PHOTOS", key, bytes)?`, `r2_delete("PHOTOS", key)` |
+| R2 metadata | `r2_head("PHOTOS", key)?`, `r2_list("PHOTOS", prefix: "tea/")?` |
+
+KV reads return optional text. R2 reads return optional bytes. A missing key gives `.None`. A binding error fails the request.

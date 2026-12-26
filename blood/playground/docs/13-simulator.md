@@ -60,6 +60,8 @@ provide { shop.Orders.Sim } { shop.runtime.checkout.handle(call.request) }
 
 `Orders.Sim` and `checkout.handle` come from the derives. `Orders.Sim` records the message, and the real queue would send it. The workspace has to list `<app>/.notation/*` as a member, because `sim` puts the program there while it runs.
 
-Values that a function writes to a store are kept in `.notation/sim.json`, so the next run can read them.
+On its first run, `sim` fills `.notation/sim.json` with the KV values declared by the app. Later runs read that file, including changes and deletions made by handlers.
+
+For a Worker with `cloudflare.Env`, `sim` supplies literal text, JSON and KV bindings. It stops if a handler asks for a secret, a deployed output or another Cloudflare service. Use workerd to check those calls.
 
 The [Simulator tab](/#simulator) of the playground draws the messages as they move. Click a function to run it.
